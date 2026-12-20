@@ -139,3 +139,5 @@ Rules:
 | `rattle/compiler/syntax/tests/src/items.rt` | edited | impl blocks that start with a qualified path (#219) |
 | `antt/crates/antt-text/src/copy.rs` | edited | copier writes Path as Printer does in core text (#441) |
 | `x86-model/x86-run/docs/DETAILS.md` | edited | x86-run bars TIOCSTI keystroke injection (#455) |
+| `rattle/compiler/backend/refinement/linux/tests/src/lib.rt` | edited | Add the missing copyright and SPDX header (upstream #266) |
+| `rattle/compiler/backend/refinement/x86/tests/src/lib.rt` | edited | Add the missing copyright and SPDX header (upstream #266) |
