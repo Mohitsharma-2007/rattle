@@ -746,3 +746,5 @@ files:
   - {"path": "antt/crates/antt-core/src/files.rs", "change": "edited", "why": "Read a GNU archive that starts with a symbol index (anthropics/rattle#1455)"}
   - {"path": "antt/crates/antt-core/tests/core/forged.rs", "change": "edited", "why": "Tests for a GNU archive's symbol index, leading or misplaced (anthropics/rattle#1455)"}
   - {"path": "antt/docs/core-checker.md", "change": "edited", "why": "Say that an archive's leading symbol index is not read (anthropics/rattle#1455)"}
+  - {"path": "antt/crates/antt-values/src/globals/load.rs", "change": "edited", "why": "Refuse a char literal whose payload is not exactly one char (anthropics/rattle#1456)"}
+  - {"path": "antt/crates/antt-values/tests/machine.rs", "change": "edited", "why": "Test that a char literal payload is exactly one char (anthropics/rattle#1456)"}

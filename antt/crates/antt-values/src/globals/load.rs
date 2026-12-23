@@ -187,6 +187,12 @@ impl Nodes {
                 }
                 LIT => {
                     let (of, payload) = (extension(r.bytes()?).ok_or(CUT)?, r.bytes()?);
+                    // (a char literal holds exactly one char: no more, and not an invalid byte)
+                    if matches!(of, Extension::Char)
+                        && !str::from_utf8(payload).is_ok_and(|s| s.chars().count() == 1)
+                    {
+                        return Err(CUT);
+                    }
                     (it.id, it.k, it.n) = (of as u32, narrow(bytes.len()), narrow(payload.len()));
                     bytes.extend(payload);
                     named.push(i);

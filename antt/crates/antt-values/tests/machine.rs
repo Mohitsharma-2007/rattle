@@ -429,6 +429,25 @@ fn what_the_writer_writes_the_kernel_judges() {
 }
 
 #[test]
+fn a_char_literal_payload_must_be_one_char() {
+    task(NO_LIMIT, |m| {
+        let part = |payload: &[u8]| {
+            let mut bytes = vec![1, 48, 4, b'c', b'h', b'a', b'r'];
+            bytes.push(payload.len() as u8);
+            bytes.extend_from_slice(payload);
+            bytes
+        };
+        for bad in [&b"ab"[..], &b""[..], &[0xFF][..], &b"a b"[..]] {
+            assert!(m.terms_from(&part(bad), &[0]).is_err(), "{bad:?}");
+        }
+        for (good, want) in [("a", 'a'), ("\u{e9}", '\u{e9}'), ("\u{1f600}", '\u{1f600}')] {
+            let made = m.terms_from(&part(good.as_bytes()), &[0]).expect("a char");
+            assert!(matches!(m.terms.node(made[0]), Node::Char(c) if c == want));
+        }
+    });
+}
+
+#[test]
 fn bytes_that_are_cut_short_are_no_item() {
     let whole = double();
     for len in 0..whole.len() {
