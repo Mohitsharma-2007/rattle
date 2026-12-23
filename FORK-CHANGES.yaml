@@ -746,3 +746,4 @@ files:
   - {"path": "antt/crates/antt-core/src/files.rs", "change": "edited", "why": "Read a GNU archive that starts with a symbol index (anthropics/rattle#1455)"}
   - {"path": "antt/crates/antt-core/tests/core/forged.rs", "change": "edited", "why": "Tests for a GNU archive's symbol index, leading or misplaced (anthropics/rattle#1455)"}
   - {"path": "antt/docs/core-checker.md", "change": "edited", "why": "Say that an archive's leading symbol index is not read (anthropics/rattle#1455)"}
+  - {"path": "antt/crates/antt-meter/src/lib.rs", "change": "edited", "why": "Read `/proc/self/status` in pieces, so a long `Groups:` line does not hide `VmRSS:` (anthropics/rattle#1701)"}

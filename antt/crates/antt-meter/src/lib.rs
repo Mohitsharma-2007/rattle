@@ -29,7 +29,7 @@
 #![cfg_attr(windows, allow(dead_code))]
 
 use std::fs::File;
-#[cfg(not(any(target_os = "macos", windows)))]
+#[cfg(any(test, not(any(target_os = "macos", windows))))]
 use std::io::Read;
 use std::path::Path;
 #[cfg(test)]
@@ -86,12 +86,63 @@ pub fn resident() -> Option<u64> {
 
 #[cfg(not(any(target_os = "macos", windows)))]
 fn resident_by_proc() -> Option<u64> {
-    let mut text = [0u8; 4096];
-    let n = (std::fs::File::open("/proc/self/status")
-        .ok()?
-        .read(&mut text))
-    .ok()?;
-    kib_after(&text[..n], b"VmRSS:")?.checked_mul(1024)
+    let file = std::fs::File::open("/proc/self/status").ok()?;
+    kib_after_in(file, b"VmRSS:")?.checked_mul(1024)
+}
+
+/// The number in the first line of `text` that begins with `key`, as [`kib_after`] gives it, but read
+/// in pieces into a buffer of fixed size, so that a long line before it, such as a `Groups:` line with
+/// several hundred supplementary groups, does not push it out of view. It allocates nothing.
+#[cfg(any(test, not(any(target_os = "macos", windows))))]
+fn kib_after_in(mut text: impl Read, key: &[u8]) -> Option<u64> {
+    let mut piece = [0u8; 4096];
+    let mut at_start = true;
+    let mut matched = 0usize;
+    let mut after_key = false;
+    let mut number = None;
+    loop {
+        let n = text.read(&mut piece).ok()?;
+        if n == 0 {
+            return None;
+        }
+        for &b in &piece[..n] {
+            if after_key {
+                if b == b'\n' {
+                    return number;
+                }
+                if b.is_ascii_whitespace() {
+                    if number.is_some() {
+                        return number;
+                    }
+                    continue;
+                }
+                if b.is_ascii_digit() {
+                    let digit = u64::from(b - b'0');
+                    number = Some(number.unwrap_or(0u64).checked_mul(10)?.checked_add(digit)?);
+                    continue;
+                }
+                return number;
+            }
+            if at_start {
+                if b == key[matched] {
+                    matched += 1;
+                    if matched == key.len() {
+                        after_key = true;
+                    }
+                } else {
+                    at_start = false;
+                    if b == b'\n' {
+                        at_start = true;
+                    }
+                }
+                continue;
+            }
+            if b == b'\n' {
+                at_start = true;
+                matched = 0;
+            }
+        }
+    }
 }
 
 /// How many bytes this process may still take: up to `limit`, and so that a tenth of all that it can have stays free. Under a limit on its address space (`ulimit -v`), a quarter of what
@@ -403,6 +454,23 @@ mod tests {
     fn an_address_space_limit_is_read_in_bytes() {
         let text = b"Max address space         1073741824            1073741824            bytes\n";
         assert_eq!(kib_after(text, b"Max address space"), Some(1_073_741_824));
+    }
+
+    #[test]
+    fn a_number_is_found_after_a_long_line_and_across_the_read_buffer() {
+        let groups = "1000000001,".repeat(500);
+        let text = format!("Name:\tantt\nGroups:\t{groups}\nVmRSS:\t   1234 kB\n");
+        assert_eq!(kib_after_in(text.as_bytes(), b"VmRSS:"), Some(1234));
+        // the key itself split over two reads
+        let mut split = vec![b'x'; 4093];
+        split.extend_from_slice(b"\nVmRSS: 77 kB\n");
+        assert_eq!(kib_after_in(split.as_slice(), b"VmRSS:"), Some(77));
+        assert_eq!(kib_after_in(&b"Groups:\t1 2 3\n"[..], b"VmRSS:"), None);
+        assert_eq!(kib_after_in(&b"VmRSS: kB"[..], b"VmRSS:"), None);
+        assert_eq!(
+            kib_after_in(&b"VmRSS: 99999999999999999999999 kB"[..], b"VmRSS:"),
+            None
+        );
     }
 
     #[test]
