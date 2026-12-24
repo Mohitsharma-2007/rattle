@@ -42,8 +42,9 @@ export function connect(host, url, {retry = 1000} = {}) {
         seq = frame.seq;
         if (frame.tree !== undefined) host.replaceChildren(build(host.ownerDocument, frame.tree, childSpace(host)));
         else for (const change of frame.patches) apply(host, change);
-        // A refused edit can leave the model unchanged with no patches.
-        if (edited && host.contains(edited) && !queue.some(queued => queued.target === edited)) syncField(edited);
+        // A refused edit can leave the model unchanged with no patches, so restore
+        // the field unless a newer input for it is still waiting to be sent.
+        if (edited && host.contains(edited) && !queue.some(queued => queued.type === "input" && queued.target === edited)) syncField(edited);
         edited = null;
         waiting = false;
         next();

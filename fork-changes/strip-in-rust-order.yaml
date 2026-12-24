@@ -1,0 +1,6 @@
+# Copyright 2026 Open Rattle contributors
+# SPDX-License-Identifier: Apache-2.0
+
+files:
+  - {"path": "rattle/library/core/src/lang/rust/slices.rt", "change": "edited", "why": "`strip_prefix` and `strip_suffix` of a slice call the `eq` of the slice's elements, as Rust does"}
+  - {"path": "rattle/tests/library/slice_blocks/BUILD.bazel", "change": "edited", "why": "List the test `operands`"}

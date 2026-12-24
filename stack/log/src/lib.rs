@@ -27,7 +27,7 @@
 //! `Secret` value are written as `[hidden]`, and nothing else is hidden
 //! (see `field`); a level below the minimum writes nothing and never
 //! computes its fields; a number that a JSON reader would round (more than
-//! 2^53) is written as a string; a `Sink` takes whole lines from many
+//! 2^53 - 1) is written as a string; a `Sink` takes whole lines from many
 //! threads and never mixes them; a write that fails (disk full, closed pipe,
 //! a writer that panics) never reaches the caller, counts the line in
 //! `Sink::lost`, and the next line starts on a fresh line, so a cut line is

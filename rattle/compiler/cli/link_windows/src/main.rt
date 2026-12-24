@@ -34,7 +34,7 @@ fn main() -> ExitCode {
 #[unconfined]
 fn run(words: &[String]) -> Result<(), String> {
     let arguments = Arguments::parse(words)?;
-    if !matches!(arguments.step, Step::Link) || !arguments.is_windows {
+    if !matches!(arguments.step, Step::Link) || !arguments.platform.is_windows() {
         return Err(String::from(
             "error: this program does one step, `link --unproved --target x86_64-windows`",
         ));

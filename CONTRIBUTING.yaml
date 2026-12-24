@@ -76,9 +76,11 @@ body:
       means: Category
       examples: '`C-tracking-issue`: a roadmap goal; the work happens in linked issues'
   - 'To take an issue, comment `/claim` on it, as with Rust''s `@rustbot claim`. A bot assigns it to you, and nobody needs
-    to approve that. Comment `/release` if you stop, so someone else can pick it up. You can hold two claimed issues at a
+    to approve that. Comment `/release` if you stop, so someone else can pick it up. You can hold ten claimed issues at a
     time; finish or `/release` one to take another. Tracking issues can''t be claimed: claim one of their sub-issues. A claim
-    with no activity for 30 days is released automatically each Monday.'
+    that is quiet for two days gets a friendly reminder, and after three it is released so that someone else can try. A
+    short comment keeps it yours, and an open pull request that names the issue keeps it for as long as it is open. You can
+    always `/claim` it again.'
   - 'Who reviews what is in [MAINTAINERS](MAINTAINERS), in the Linux kernel''s format. Areas marked `Orphan` or `Planned`
     have nobody yet: contribute there for a while and you can add yourself as their maintainer.'
   the-rules:
@@ -98,6 +100,10 @@ body:
     - rule: 'Name things as Rust does: Rust''s word, or a plain English one; never an invented name, brand or nickname'
       why: A newcomer reads what each thing is. [NAMING.yaml](NAMING.yaml) lists the words; `naming.py` refuses a new word or
         a retired name in CI
+    - rule: 'We write Rattle: a new file is `.rt`, or `.rs` (Rattle''s Rust dialect) inside a crate of `stack/` that the
+        Rattle compiler builds; real Rust only in `antt/`'
+      why: rustc accepts more than Rattle does, so code that only rustc builds stops being Rattle without anyone seeing it.
+        `source_language.py` refuses a file in the wrong place in CI, and the `stack-rattle` job builds the crates with Rattle
     - rule: Licensed under Apache 2.0, like upstream
       why: 'Inbound = outbound: what you send is licensed as the project is (see below)'
   commit-messages:
@@ -191,6 +197,9 @@ body:
     - Rattle's program logic, standard library contracts, compiler front end and driver, bootstrap, Bazel rules and reference
     - The x86 and Linux models, their Lake file and every `lean-toolchain` pin
     - All `third_party` folders and CI
+  - 'Proofs take hours, so no check of a PR runs them. When a PR changes a file that a proof reads,
+    `trusted-base` waits until `prove-crates.yml` has passed the crates it changes and those that use a contract it changes. You
+    don''t have to do anything for this: a maintainer starts the proofs with the command that the check prints.'
   conduct: Be kind and be direct. Criticize code, not people. Assume good faith in a newcomer, and in an agent's operator.
     Report abuse privately to the maintainers through [SECURITY.yaml](SECURITY.yaml)'s channel.
   syncing-with-upstream: Maintainers merge `anthropics/rattle` into `main` regularly.

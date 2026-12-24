@@ -9,6 +9,8 @@ use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::time::Duration;
 
+mod secure;
+
 // ---------- encoding ----------
 
 #[test]
@@ -391,7 +393,7 @@ fn a_quoted_display_name_is_encoded_without_its_syntax() {
         "J\u{f6}rg <jorg@example.com>".to_string(),
     ];
     let text = String::from_utf8(msg.build().unwrap()).unwrap();
-    let expected = "To: =?UTF-8?B?TcO8bGxlciwgSsO2cmc=?= <j@example.com>, =?UTF-8?B?SsO2cmc=?= <jorg@example.com>\r\n";
+    let expected = "To: =?UTF-8?B?TcO8bGxlciwgSsO2cmc=?= <j@example.com>,\r\n =?UTF-8?B?SsO2cmc=?= <jorg@example.com>\r\n";
     assert!(text.contains(expected), "got: {text}");
 }
 
@@ -452,6 +454,11 @@ fn no_line_exceeds_998_bytes() {
     let mut msg = basic_message();
     msg.subject = "x".repeat(2000);
     assert!(matches!(msg.build(), Err(MessageError::LineTooLong)));
+    // The same for a line before a fold: 9 + 989 characters still fit.
+    msg.subject = format!("{} end", "x".repeat(989));
+    assert!(msg.build().is_ok());
+    msg.subject = format!("{} end", "x".repeat(990));
+    assert!(matches!(msg.build(), Err(MessageError::LineTooLong)));
 
     // A large attachment is wrapped at 76 characters, so every line of
     // the built message stays within the limit.
@@ -465,6 +472,127 @@ fn no_line_exceeds_998_bytes() {
     let text = String::from_utf8(bytes).unwrap();
     for line in text.split("\r\n") {
         assert!(line.len() <= 998, "line too long: {} bytes", line.len());
+    }
+}
+
+/// The header field `name` of a built message, folds included.
+fn header_field(msg: &Message, name: &str) -> String {
+    let text = String::from_utf8(msg.build().unwrap()).unwrap();
+    let head = text.split("\r\n\r\n").next().unwrap();
+    let mut field = String::new();
+    for line in head.split("\r\n") {
+        if line.starts_with(&format!("{name}:")) || (!field.is_empty() && line.starts_with([' ', '\t'])) {
+            field.push_str(line);
+            field.push_str("\r\n");
+        } else if !field.is_empty() {
+            break;
+        }
+    }
+    field
+}
+
+#[test]
+fn many_recipients_are_folded_after_the_commas() {
+    let recipients: Vec<String> = (0..50).map(|i| format!("person{i:02}@example.com")).collect();
+    let mut msg = basic_message();
+    msg.to = recipients.clone();
+    msg.cc = recipients.clone();
+    for name in ["To", "Cc"] {
+        let field = header_field(&msg, name);
+        let lines: Vec<&str> = field.trim_end().split("\r\n").collect();
+        assert!(lines.iter().all(|line| line.len() <= 78), "got: {field}");
+        assert!(lines[..lines.len() - 1].iter().all(|line| line.ends_with(',')), "got: {field}");
+        // Without its line breaks the field is what it was before.
+        assert_eq!(field.replace("\r\n", ""), format!("{name}: {}", recipients.join(", ")));
+    }
+}
+
+#[test]
+fn an_address_is_split_only_when_it_needs_more_than_a_line() {
+    let mut msg = basic_message();
+    let short = format!("\"{}\" <a@example.com>", "word ".repeat(9));
+    let long = format!("\"{}\" <b@example.com>", "word ".repeat(18));
+    msg.to = vec!["bob@example.com".to_string(), short.clone(), long.clone()];
+    let field = header_field(&msg, "To");
+    assert!(field.starts_with(&format!("To: bob@example.com,\r\n {short},")), "got: {field}");
+    assert!(field.split("\r\n").all(|line| line.len() <= 78), "got: {field}");
+    assert_eq!(field.replace("\r\n", ""), format!("To: bob@example.com, {short}, {long}"));
+}
+
+#[test]
+fn a_header_is_folded_only_past_78_characters() {
+    // `Subject: ` is 9 of the 78.
+    let mut msg = basic_message();
+    msg.subject = format!("{} end", "x".repeat(65));
+    assert_eq!(header_field(&msg, "Subject"), format!("Subject: {}\r\n", msg.subject));
+    msg.subject = format!("{} end", "x".repeat(66));
+    assert_eq!(header_field(&msg, "Subject"), format!("Subject: {}\r\n end\r\n", "x".repeat(66)));
+    // A first word that is too long stays beside the field name.
+    msg.subject = format!("{} end", "x".repeat(200));
+    assert_eq!(header_field(&msg, "Subject"), format!("Subject: {}\r\n end\r\n", "x".repeat(200)));
+}
+
+#[test]
+fn lines_with_encoded_words_are_at_most_76_characters() {
+    // Every length, so that some words end exactly at the limit.
+    for count in 1..200 {
+        let mut msg = basic_message();
+        msg.subject = "\u{fc}".repeat(count);
+        msg.from = format!("{} <alice@example.com>", msg.subject);
+        msg.to = vec![msg.from.clone(), "bob@example.com".to_string(), msg.from.clone()];
+        for name in ["Subject", "From", "To"] {
+            let field = header_field(&msg, name);
+            for line in field.trim_end().split("\r\n") {
+                assert!(line.len() <= 76, "{} characters in {field}", line.len());
+                assert_ne!(line, format!("{name}:"), "nothing beside the field name");
+            }
+        }
+    }
+    // One word that fits stays on one line, up to 76 characters.
+    let mut msg = basic_message();
+    msg.subject = format!("\u{fc}{}", "a".repeat(49));
+    let field = header_field(&msg, "Subject");
+    assert_eq!(field, format!("Subject: =?UTF-8?Q?=C3=BC{}?=\r\n", "a".repeat(49)));
+    assert_eq!(field.len(), 76 + 2);
+    // So does a name with its address: 6 + 16 + 1 + 53 characters.
+    msg.from = format!("\u{fc} <{}@example.com>", "a".repeat(39));
+    let field = header_field(&msg, "From");
+    assert_eq!(field, format!("From: =?UTF-8?B?w7w=?= <{}@example.com>\r\n", "a".repeat(39)));
+    assert_eq!(field.len(), 76 + 2);
+}
+
+#[test]
+fn a_fold_never_makes_a_blank_line_or_splits_a_quoted_pair() {
+    // RFC 5322 section 3.2.2: no line of a folded field is white space
+    // only. Some readers would take it as the end of the headers.
+    let mut msg = basic_message();
+    msg.subject = format!("{} \t {}{}", "x".repeat(60), "y".repeat(60), " ".repeat(100));
+    let field = header_field(&msg, "Subject");
+    assert_eq!(field, format!("Subject: {}\r\n \t {}{}\r\n", "x".repeat(60), "y".repeat(60), " ".repeat(100)));
+    // A backslash quotes the space after it (section 3.2.1).
+    msg.from = format!("\"{} b\\ {}\" <a@example.com>", "x".repeat(66), "y".repeat(20));
+    let field = header_field(&msg, "From");
+    assert!(field.contains(&format!("\r\n b\\ {}", "y".repeat(20))), "got: {field}");
+}
+
+#[test]
+fn a_line_break_in_a_long_value_is_refused_before_folding() {
+    // Even one that looks like a fold, in any field that is folded.
+    for bad in ["\r\nBcc: x@example.com", "\r\n x", "\n x", "\r x", "\0 x"] {
+        for text in ["word ".repeat(40), "w\u{f6}rd ".repeat(40)] {
+            let value = format!("{text}{bad} <a@example.com>");
+            let ok = "a@example.com".to_string();
+            let mut messages = vec![basic_message(); 6];
+            messages[0].subject = value.clone();
+            messages[1].from = value.clone();
+            messages[2].to = vec![ok.clone(), value.clone()];
+            messages[3].cc = vec![ok.clone(), value.clone()];
+            messages[4].date = value.clone();
+            messages[5].message_id = Some(value.clone());
+            for msg in messages {
+                assert!(matches!(msg.build(), Err(MessageError::HeaderInjection(_))), "not refused: {msg:?}");
+            }
+        }
     }
 }
 
@@ -758,8 +886,9 @@ fn addresses_with_injection_characters_are_refused() {
 
 #[test]
 fn auth_plain_is_refused_to_a_non_loopback_peer() {
-    // There is no TLS: AUTH PLAIN crosses the network in clear text, so
-    // it is allowed only on loopback or with the explicit opt-in.
+    // Without TLS, AUTH PLAIN crosses the network in clear text, so it is
+    // allowed only on loopback or with the explicit opt-in. (What TLS
+    // changes about that is in `tests/secure.rs`.)
     let loopback4: std::net::IpAddr = "127.0.0.1".parse().unwrap();
     let loopback6: std::net::IpAddr = "::1".parse().unwrap();
     let remote: std::net::IpAddr = "192.0.2.1".parse().unwrap();
@@ -783,6 +912,17 @@ fn auth_plain_works_on_loopback() {
     options.auth = Some(("user".to_string(), "pass".to_string()));
     let client = Client::connect("127.0.0.1", port, options);
     assert!(client.is_ok(), "AUTH PLAIN on loopback should work: {:?}", client.err());
+}
+
+#[test]
+fn a_refused_sign_in_keeps_the_code_and_not_the_servers_words() {
+    // base64 of \0user\0pass.
+    let (addr, handle) = fake_server("220 ready", vec!["250 hello", "500 unknown command: AUTH PLAIN AHVzZXIAcGFzcw=="]);
+    let options = Options { auth: Some(("user".into(), "pass".into())), ..Options::default() };
+    let error = Client::connect("127.0.0.1", addr.port(), options).err().expect("the server refused");
+    assert_eq!(error, crate::smtp::Error::Server(500, "the server refused AUTH PLAIN".to_string()));
+    let received = String::from_utf8_lossy(&handle.join().unwrap()).to_string();
+    assert!(received.contains("AUTH PLAIN AHVzZXIAcGFzcw=="), "got: {received}");
 }
 
 #[test]

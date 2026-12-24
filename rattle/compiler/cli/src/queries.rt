@@ -5,7 +5,7 @@
 
 use crate::arguments::{TARGETS, parse_feature, parse_name, parse_target};
 use crate::explanations::EXPLANATIONS;
-use driver::{Configuration, Tests};
+use driver::{Configuration, Platform, Tests};
 
 /// The answer, if that is what the command line asks for. A later word may be an option's value.
 #[unconfined]
@@ -81,7 +81,7 @@ fn compiler_path() -> Result<String, String> {
 
 /// A line for each condition that holds in the crate's `.rs` files.
 fn conditions(options: &[String]) -> Result<String, String> {
-    let (mut krate, mut tests, mut is_windows) = ("", Tests::Erased, false);
+    let (mut krate, mut tests, mut platform) = ("", Tests::Erased, Platform::Linux);
     let (mut features, mut without_debug_assertions) = (Vec::new(), Vec::new());
     let mut words = options.iter();
     while let Some(word) = words.next() {
@@ -98,7 +98,7 @@ fn conditions(options: &[String]) -> Result<String, String> {
         match word.as_str() {
             "--crate-name" => krate = parse_name(value.as_str())?,
             "--feature" => features.push(parse_feature(value.as_str())?),
-            "--target" => is_windows = parse_target(value.as_str())?,
+            "--target" => platform = parse_target(value.as_str())?,
             _ => without_debug_assertions.push(parse_name(value.as_str())?),
         }
     }
@@ -112,7 +112,7 @@ fn conditions(options: &[String]) -> Result<String, String> {
             configuration.features.push(String::from(name));
         }
     }
-    configuration.is_windows = is_windows;
+    configuration.platform = platform;
     configuration.has_debug_assertions = !without_debug_assertions.contains(&krate);
 
     let mut text = String::new();

@@ -101,7 +101,7 @@ fn build_listed<'a>(
             // This compiles the built crates too, so the size of the source doesn't tell its work.
             pool.grow(most_threads, started);
             pool.set_brief(false);
-            if arguments.is_windows {
+            if arguments.platform.is_windows() {
                 link_optimized(arguments, listed, build, pool)?;
             } else {
                 whole::write_executable(arguments, &build.bodies, &build.positions, pool)?;
@@ -198,7 +198,7 @@ fn joined(objects: &[Object]) -> Object {
 #[never_panics]
 #[unconfined]
 fn note_unproved(arguments: &Arguments<'_>) -> Result<(), String> {
-    if arguments.is_windows {
+    if arguments.platform.is_windows() {
         return disk::note("this build checks no proof, and nothing models Windows, so nothing about this program is proved");
     }
     disk::note("this build checks no proof, so no theorem covers it")

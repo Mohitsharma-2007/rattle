@@ -312,7 +312,7 @@ pub(crate) fn answer(call: &Call, checks: &[crate::Check], state: &std::sync::Ar
             Outcome::Err(e) => ("err", e),
         };
         let mut response = Response::new(200).header("content-type", "application/json").expect("a valid field");
-        response.body = json::encode(&Value::Object(vec![(key.to_string(), value)])).into_bytes();
+        response.body = json::encode(&Value::Object(vec![(key.to_string(), value)].into())).into_bytes();
         return cx.apply(response);
     }
     let set = cx.status != 200;

@@ -298,7 +298,7 @@ pub(crate) fn unread(session: &Session, pool: &Pool) -> (Vec<resolve::Unread>, H
         resolve::Setup {
             loaded: session.loaded.as_ref().map(|it| &it.types),
             asked: &KeyFilter::none(),
-            is_windows: session.configuration.is_windows,
+            is_windows: session.configuration.platform.is_windows(),
         },
         pool,
         session.name.as_str(),
@@ -350,7 +350,7 @@ pub fn resolve_round(
         resolve::Setup {
             loaded: session.loaded.as_ref().map(|it| &it.types),
             asked: &session.asked,
-            is_windows: session.configuration.is_windows,
+            is_windows: session.configuration.platform.is_windows(),
         },
         pool,
         session.name.as_str(),

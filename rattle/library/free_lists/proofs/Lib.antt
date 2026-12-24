@@ -1,0 +1,31 @@
+-- Copyright 2026 Open Rattle contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+mod proofs {𝓁} where
+pub mod Answers
+pub mod Blocks
+pub mod Cell
+pub mod Derived
+pub mod Exchange
+pub mod Fresh
+pub mod Ledger
+pub mod Lists
+pub mod Methods
+pub mod Numbers
+pub mod Places
+pub mod Threads
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+pub from Rattle.free_lists.crate.proofs.Answers use
+    kind_of-overflow_sub-exponent-2, kind_of-returns, kind_of-returns-clause-unnamed-2,
+    room-returns, swap-replace-requires, swap-returns
+pub from Rattle.free_lists.crate.proofs.Threads {𝓁} use Blocks-threads-by_hand
+pub from Rattle.free_lists.crate.proofs.Ledger {𝓁} use BLOCKS-by_hand
+pub from Rattle.free_lists.crate.proofs.Methods {𝓁} use
+    impl-Allocator-for-FreeLists-allocate-by_hand, impl-Allocator-for-FreeLists-deallocate-by_hand
+pub from Rattle.free_lists.crate.proofs.Blocks {𝓁} use
+    impl-Blocks-give-by_hand, impl-Blocks-take-by_hand
+pub from Rattle.free_lists.crate.proofs.Lists {𝓁} use pop-by_hand, push-by_hand
+pub from Rattle.free_lists.crate.proofs.Derived {𝓁} use ListCell-impl-Drop-drop-by_hand
+pub from Rattle.free_lists.crate.proofs.Exchange {𝓁} use
+    exchange-by_hand, impl-ListCell-replace-by_hand
+pub from Rattle.free_lists.crate.proofs.Fresh {𝓁} use HOST-by_hand, fresh-by_hand

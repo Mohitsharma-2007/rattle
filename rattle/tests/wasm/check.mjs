@@ -124,7 +124,17 @@ function addresses() {
     copies("of 2^32 bytes and 8", BigInt(source), BigInt(source), END + 8n, "stops");
 }
 
+// The backend places each thread local once, and `std`'s allocator has its lists there. So no other thread may run in
+// this memory: the module makes it itself, isn't given one, and can't share it with a worker.
+function oneThread() {
+    check("imports", WebAssembly.Module.imports(module).length, 0);
+    const [first, second] = [start(), start()];
+    check("kind of memory", Object.prototype.toString.call(first.memory.buffer), "[object ArrayBuffer]");
+    check("a memory for each instance", first.memory.buffer === second.memory.buffer, false);
+}
+
 sameNumbers();
+oneThread();
 reports();
 addresses();
 console.log(`${checks} checks, ${failures} failed`);

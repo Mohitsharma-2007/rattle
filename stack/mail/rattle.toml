@@ -1,4 +1,0 @@
-[package]
-license = "Apache-2.0"
-description = "Sending e-mail: a message builder (RFC 5322, RFC 2045-2047) and a blocking SMTP client (RFC 5321), no TLS"
-repository = "https://github.com/openrattleorg/rattle"

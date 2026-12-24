@@ -8,3 +8,4 @@ pub mod AtomicWord
 pub mod Atomic
 pub mod Guarded
 pub mod PlainAtomic
+pub mod PointerCell

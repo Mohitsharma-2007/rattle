@@ -1,0 +1,15 @@
+# Features, files and services that were retired, and what replaced them.
+# Enforced by: check_project_yaml.py (shape); NAMING.yaml retires the old
+# names
+schema: retirement-v1
+document: RETIREMENT
+purpose: "Features, files and services that were retired, and what replaced them."
+enforced_by: "check_project_yaml.py (shape); NAMING.yaml retires the old names"
+row_shapes:
+  retired: [id, what, date, replaced_by]
+retired: []
+# retired row:
+# - id: kebab-case id
+#   what: what was retired
+#   date: YYYY-MM-DD
+#   replaced_by: what took its place

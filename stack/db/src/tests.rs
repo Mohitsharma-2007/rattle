@@ -283,6 +283,28 @@ fn overflow_and_division_by_zero_are_errors_not_numbers() {
     assert!(run(&mut t, "SELECT x FROM n WHERE 'yes'").is_err());
 }
 
+#[test]
+fn integer_literals_take_their_sign_and_the_boundaries_are_checked() {
+    let mut t = Tables::new();
+    run(&mut t, "CREATE TABLE n (x INTEGER)").unwrap();
+    run(&mut t, "INSERT INTO n VALUES (-9223372036854775808), (-1), (0), (9223372036854775807)").unwrap();
+    assert_eq!(
+        rows(&mut t, "SELECT x FROM n ORDER BY x"),
+        vec![vec![int(i64::MIN)], vec![int(-1)], vec![int(0)], vec![int(i64::MAX)]]
+    );
+    assert_eq!(rows(&mut t, "SELECT -9223372036854775808 FROM n LIMIT 1"), vec![vec![int(i64::MIN)]]);
+    assert_eq!(rows(&mut t, "SELECT 9223372036854775807 FROM n LIMIT 1"), vec![vec![int(i64::MAX)]]);
+    assert_eq!(rows(&mut t, "SELECT -9223372036854775807 - 1 FROM n LIMIT 1"), vec![vec![int(i64::MIN)]]);
+    for sql in [
+        "SELECT 9223372036854775808 FROM n",
+        "SELECT -9223372036854775809 FROM n",
+        "INSERT INTO n VALUES (9223372036854775808)",
+        "INSERT INTO n VALUES (-9223372036854775809)",
+    ] {
+        assert!(run(&mut t, sql).unwrap_err().contains("too large"), "{sql}");
+    }
+}
+
 // ---- atomic statements and transactions --------------------------------
 
 #[test]

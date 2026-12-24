@@ -203,7 +203,7 @@ impl Queue {
 
     fn ask(&self, mut fields: Vec<(String, Value)>) -> Value {
         fields.push(field("QueueUrl", text(&self.url)));
-        Value::Object(fields)
+        Value::Object(fields.into())
     }
 }
 

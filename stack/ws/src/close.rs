@@ -8,7 +8,8 @@
 //! other, so neither the decoder nor the encoder can have a 1005, a 1006, a
 //! 1015 or a number from outside the registry; a close body is empty, or a
 //! code and UTF-8 text, and a body of one byte is refused; every `Error`
-//! names the close code that the RFC gives for it.
+//! names the close code that the RFC gives for it; `Misuse`, the one error
+//! that is the caller's own, names 1011.
 
 /// A status code that may be in a close frame.
 ///
@@ -65,7 +66,8 @@ pub struct Close {
     pub reason: String,
 }
 
-/// What the peer did wrong, and the close code that RFC 6455 gives for it.
+/// What the peer did wrong (or, for `Misuse`, the caller), and the close
+/// code that RFC 6455 gives for it.
 /// The text is fixed, so it can go into the close frame that answers the
 /// fault without a byte of the peer's own data in it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -78,6 +80,12 @@ pub enum Error {
     BadUtf8(&'static str),
     /// A frame or a message over the limits: close code 1009 (section 10.4).
     TooBig(&'static str),
+    /// Not the peer's fault but the caller's: the two ways of reading
+    /// (`decode::Decoder::feed` and `feed_piece`) were mixed inside one
+    /// message. Close code 1011, an error of this endpoint. Unlike the
+    /// others it is not kept: nothing was read, and the right call still
+    /// works.
+    Misuse(&'static str),
 }
 
 impl Error {
@@ -87,13 +95,14 @@ impl Error {
             Error::Protocol(_) => CloseCode::PROTOCOL_ERROR,
             Error::BadUtf8(_) => CloseCode::INVALID_DATA,
             Error::TooBig(_) => CloseCode::TOO_BIG,
+            Error::Misuse(_) => CloseCode::INTERNAL_ERROR,
         }
     }
 
     /// What went wrong, in under 123 bytes, so it fits a close frame.
     pub fn reason(&self) -> &'static str {
         match self {
-            Error::Protocol(r) | Error::BadUtf8(r) | Error::TooBig(r) => r,
+            Error::Protocol(r) | Error::BadUtf8(r) | Error::TooBig(r) | Error::Misuse(r) => r,
         }
     }
 }

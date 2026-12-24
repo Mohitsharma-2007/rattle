@@ -536,15 +536,23 @@ export function mount(host, app, {hydrate, report, emit, log, work} = {}) {
     // One snippet per channel name; each answer reaches the app as the
     // custom event `name` on its root element. As with a message port, a
     // post waits until the snippet sets `onmessage`. `signal` aborts when the
-    // app stops or another snippet takes the name.
+    // app stops or on the next task after another snippet takes the name.
     const channels = new Map();
     function run(name, code) {
-        const answer = detail => {
-            if (live) host.firstElementChild?.dispatchEvent(new CustomEvent(name, {detail}));
-        };
         let receive = null;
         const waiting = [];
         const end = new AbortController();
+        const take = message => receive ? receive(message) : waiting.push(message);
+        const port = {take, end};
+        // `send` belongs only to the current snippet; its own completion may
+        // still be due when another run takes the name in the same event.
+        // Once the next task starts, a replaced port is aborted and can no
+        // longer answer at all.
+        const answer = (detail, own = false) => {
+            if (live && !port.end.signal.aborted && (own || channels.get(name) === port)) {
+                host.firstElementChild?.dispatchEvent(new CustomEvent(name, {detail}));
+            }
+        };
         const channel = {
             signal: end.signal,
             send: message => answer({message: message ?? null}),
@@ -558,15 +566,14 @@ export function mount(host, app, {hydrate, report, emit, log, work} = {}) {
                 while (receive && waiting.length) receive(waiting.shift());
             },
         };
-        const take = message => receive ? receive(message) : waiting.push(message);
-        const port = {take, end};
-        channels.get(name)?.end.abort();
+        const previous = channels.get(name);
+        if (previous) setTimeout(() => previous.end.abort(), 0);
         channels.set(name, port);
         // A later microtask, so the snippet never runs inside a dispatch.
         Promise.resolve()
             .then(() => new AsyncFunction("channel", code)(channel))
-            .then(result => answer({result: result ?? null}),
-                  error => answer({error: String(error?.message ?? error)}))
+            .then(result => answer({result: result ?? null}, true),
+                  error => answer({error: String(error?.message ?? error)}, true))
             .finally(() => {
                 if (channels.get(name) === port) channels.delete(name);
             });

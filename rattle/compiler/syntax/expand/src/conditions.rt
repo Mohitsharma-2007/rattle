@@ -4,6 +4,7 @@
 //! The conditions of `cfg`. The target fixes all but `test`, `debug_assertions` and the features.
 
 use crate::Error;
+use crate::platform::Platform;
 use crate::token::{Tokens, starts_word};
 use base::{ItemId, Name};
 use syntax::Kind;
@@ -40,8 +41,7 @@ pub struct Configuration {
     pub edition: u16,
     /// What `env!` finds: each name, with its value.
     pub variables: Vec<(String, String)>,
-    /// Whether the build is for Windows. Otherwise it is for Linux.
-    pub is_windows: bool,
+    pub platform: Platform,
     pub tests_below: Vec<TestBelow>,
 }
 
@@ -56,14 +56,17 @@ impl Configuration {
             has_lossy_casts: false,
             edition: Configuration::NEWEST_EDITION,
             variables: Vec::new(),
-            is_windows: false,
+            platform: Platform::Linux,
             tests_below: Vec::new(),
         }
     }
 
     /// The conditions that hold in a file that can have any, as `cfg` takes them, in order.
     pub fn settings(&self) -> Vec<String> {
-        let mut settings = vec![String::from(self.family())];
+        let mut settings = Vec::new();
+        if let Some(family) = self.platform.family() {
+            settings.push(String::from(family));
+        }
         if self.has_debug_assertions {
             settings.push(String::from("debug_assertions"));
         }
@@ -73,7 +76,7 @@ impl Configuration {
         for feature in &self.features {
             settings.push(format!("feature=\"{feature}\""));
         }
-        for values in [TARGET_VALUES, self.system_values()] {
+        for values in [TARGET_VALUES, self.platform.values()] {
             for &(name, value) in values {
                 settings.push(format!("{name}=\"{value}\""));
             }
@@ -97,16 +100,6 @@ impl Configuration {
             }
         }
         found
-    }
-
-    /// The one of `unix` and `windows` that holds.
-    fn family(&self) -> &'static str {
-        if self.is_windows { "windows" } else { "unix" }
-    }
-
-    /// Each name with a value that only the crates for this system have.
-    fn system_values(&self) -> &'static [(&'static str, &'static str)] {
-        if self.is_windows { WINDOWS_VALUES } else { LINUX_VALUES }
     }
 
     fn has_feature(&self, name: &str) -> bool {
@@ -183,7 +176,7 @@ impl Conditions<'_> {
             "test" => self.configuration.tests == Tests::Kept,
             "debug_assertions" => self.has_debug_assertions(),
             "true" => true,
-            "unix" | "windows" => self.configuration.family() == name,
+            "unix" | "windows" => self.configuration.platform.family() == Some(name),
             _ => false,
         })
     }
@@ -193,7 +186,6 @@ impl Conditions<'_> {
 const TARGET_VALUES: &[(&str, &str)] = &[
     ("panic", "abort"),
     ("target_abi", ""),
-    ("target_arch", "x86_64"),
     ("target_endian", "little"),
     ("target_env", ""),
     ("target_has_atomic", "16"),
@@ -204,24 +196,11 @@ const TARGET_VALUES: &[(&str, &str)] = &[
     ("target_pointer_width", "64"),
 ];
 
-const LINUX_VALUES: &[(&str, &str)] = &[
-    ("target_family", "unix"),
-    ("target_os", "linux"),
-    ("target_vendor", "unknown"),
-];
-
-/// `target_env` is empty here too: a program calls Windows itself, and no C library.
-const WINDOWS_VALUES: &[(&str, &str)] = &[
-    ("target_family", "windows"),
-    ("target_os", "windows"),
-    ("target_vendor", "pc"),
-];
-
 fn has_value(configuration: &Configuration, name: &str, value: &str) -> bool {
     if name == "feature" {
         return configuration.has_feature(value);
     }
-    for values in [TARGET_VALUES, configuration.system_values()] {
+    for values in [TARGET_VALUES, configuration.platform.values()] {
         for &(known, held) in values {
             if known == name && held == value {
                 return true;

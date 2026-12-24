@@ -16,8 +16,8 @@ source bootstrap/steps.sh
 exports=()
 for it in count run stops read copy; do exports+=("$it=wasm_cases::$it"); done
 writer=compiler/backend/wasm/dev:wasm_dev
-writes=$out/writer native=$out/native
-mkdir -p "$writes" "$native"
+writes=$out/writer native=$out/native web=$out/web
+mkdir -p "$writes" "$native" "$web"
 
 echo "The sources that are generated"
 [ -x build/cargo/release/antt ] ||
@@ -28,39 +28,35 @@ echo "The program that writes modules"
 compile "$compiler" "$writes" "$writer"
 link "$compiler" "$writes" wasm_dev
 
-echo "The crate and the library"
+echo "The crate and the library, each native and for WebAssembly"
+browser=wasm32-unknown-unknown
 compile "$compiler" "$native" library/std
-compile "$compiler" "$native" library/std bodies
-interfaces=() bodies=()
-for crate in $(crates library/std); do
-  file=$native/$(name "$crate")
-  interfaces+=(--interface "$file.interface" --codegen-interface "$file.codegen-interface")
-  bodies+=("$file.bodies")
-done
+TARGET=$browser compile "$compiler" "$web" library/std bodies
 
-# crate NAME ROOT KIND...: compiles the crate with this main file to each kind of output.
+# crate FOLDER NAME ROOT KIND [OPTION...]: compiles the crate with this main file, with the library in FOLDER.
 crate() {
-  local name=$1 root=$2 kind options
-  shift 2
-  options=(--edition "$name/2024" --lossy-casts "$name" "${interfaces[@]}" "$root")
-  for kind in "$@"; do
-    if [ "$kind" = object ]; then
-      step "$compiler" "$native" "tests/wasm:$name" object --baseline "${options[@]}"
-    else
-      step "$compiler" "$native" "tests/wasm:$name" "$kind" "${options[@]}"
-    fi
+  local folder=$1 name=$2 root=$3 kind=$4 below options=()
+  for below in $(crates library/std); do
+    below=$folder/$(name "$below")
+    options+=(--interface "$below.interface" --codegen-interface "$below.codegen-interface")
   done
+  step "$compiler" "$folder" "tests/wasm:$name" "$kind" "${@:5}" --edition "$name/2024" --lossy-casts "$name" \
+    "${options[@]}" "$root"
 }
-crate wasm_cases tests/wasm/src/main.rs object bodies
+crate "$native" wasm_cases tests/wasm/src/main.rs object --baseline
 link "$compiler" "$native" wasm_cases
 "$native/wasm_cases" > "$out/expected.txt"
-crate wasm_refused tests/wasm/refused/src/main.rs bodies
+TARGET=$browser crate "$web" wasm_cases tests/wasm/src/main.rs bodies
+TARGET=$browser crate "$web" wasm_refused tests/wasm/refused/src/main.rs bodies
+
+bodies=()
+for crate in $(TARGET=$browser crates library/std); do bodies+=("$web/$(name "$crate").bodies"); done
 
 # module OUT CRATE EXPORT...: writes the module of this crate.
 module() {
   local file=$1 name=$2
   shift 2
-  "$writes/wasm_dev" "$file" "$name::every" "$@" -- "${bodies[@]}" "$native/$name.bodies"
+  "$writes/wasm_dev" "$file" "$name::every" "$@" -- "${bodies[@]}" "$web/$name.bodies"
 }
 
 # refuses EXPECTED CRATE EXPORT...: the module isn't written, and the messages have every line of the file EXPECTED.

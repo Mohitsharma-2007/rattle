@@ -1,0 +1,226 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! A small allocator. Each thread keeps the blocks that it frees, and hands them out again.
+//!
+//! The room of a block is a power of two, and each thread has a list of free blocks for each. If that is empty, the
+//! block comes from `bump`. No block is split, joined with another, or given back to the host.
+
+#![total]
+#![targets("x86_64-linux", "x86_64-windows")]
+
+use bump::PerThread;
+use core::alloc::{AllocError, Allocator};
+use core::cell::UnsafeCell;
+use core::marker::Owns;
+use core::operations::{addr, load, store};
+
+/// Any thread may use it, and free any block. The block then stays with the thread that freed it.
+#[derive(Clone, Copy)]
+pub struct FreeLists;
+
+unsafe impl Allocator for FreeLists {
+    ghost heap = { λ _. specs.the_heap };
+    ghost Extra = { specs.Extra };
+
+    fn allocate(&self, size: usize, align: usize) -> Result<*mut u8, AllocError> {
+        let block = BLOCKS.take(size, align);
+        if unsafe { addr(block) } == 0 {
+            return Err(AllocError);
+        }
+        Ok(block)
+    }
+
+    unsafe fn deallocate(&self, block: *mut u8, size: usize, align: usize) {
+        unsafe { BLOCKS.give(block, size, align) }
+    }
+}
+
+struct Blocks {
+    /// No code uses this. Proofs file the record of live blocks under its address.
+    ledger: u8,
+}
+
+unsafe impl Owns for Blocks {
+    ghost Value = { Unit };
+    ghost decode = { λ _ _. tt };
+    ghost definition = { specs.blocks_definition };
+}
+
+unsafe impl Sync for Blocks {}
+
+static BLOCKS: Blocks = Blocks { ledger: 0 };
+
+/// These take `self` only so that a caller names the ledger.
+impl Blocks {
+    /// It gives null if the block is too large, or the host refuses memory.
+    fn take(&self, size: usize, align: usize) -> *mut u8
+        requires { specs.IsAlignment align }
+        ensures* { specs.maybe_block result size align }
+    {
+        if !is_served(size, align) {
+            return 0 as *mut u8;
+        }
+        let kind = kind_of(size, align);
+        unsafe {
+            let block = pop(kind);
+            if addr(block) != 0 { block } else { fresh(kind) }
+        }
+    }
+
+    unsafe fn give(&self, block: *mut u8, size: usize, align: usize)
+        requires* { specs.bytes_at block size }
+        requires* { specs.backing block size align }
+    {
+        unsafe { push(kind_of(size, align), block) }
+    }
+}
+
+// ---- Kinds
+//
+// The blocks of a kind can stand in for each other. Its number has the exponent of their room, and those that start at
+// a multiple of their room come after all the others.
+
+/// The least room of a block. The link to the next free one fits, and an alignment up to this needs no care.
+const LEAST: usize = 16;
+
+/// A block has less than 2 to this many bytes.
+const EXPONENTS: usize = 63;
+
+const KINDS: usize = 2 * EXPONENTS;
+
+/// The most room of a block.
+const MOST: usize = 1 << (EXPONENTS - 1);
+
+/// Whether there is a kind for such a block.
+fn is_served(size: usize, align: usize) -> bool
+    ensures { (result ≡ true) ↔ specs.IsServed size align }
+{
+    size <= MOST && align <= MOST
+}
+
+fn kind_of(size: usize, align: usize) -> usize
+    requires { specs.IsServed size align }
+    ensures { result ≡ specs.kind_of size align }
+    ensures { specs.IsKind result }
+{
+    let least = size.max(align).max(LEAST);
+    let exponent = 64 - (least - 1).leading_zeros() as usize;
+    if align > LEAST { EXPONENTS + exponent } else { exponent }
+}
+
+fn room(kind: usize) -> usize
+    requires { specs.IsKind kind }
+    ensures { result ≡ specs.room kind }
+{
+    1 << (kind % EXPONENTS)
+}
+
+fn alignment(kind: usize) -> usize
+    requires { specs.IsKind kind }
+    ensures { result ≡ specs.alignment kind }
+{
+    if kind < EXPONENTS { LEAST } else { room(kind) }
+}
+
+/// Where new blocks come from.
+static HOST: PerThread = PerThread;
+
+/// A new block, or null.
+fn fresh(kind: usize) -> *mut u8
+    requires { specs.IsKind kind }
+    ensures* { specs.maybe_whole kind result }
+{
+    match HOST.allocate(room(kind), alignment(kind)) {
+        Ok(block) => block,
+        Err(_) => 0 as *mut u8,
+    }
+}
+
+// ---- The lists
+
+/// It owns a list of free blocks of one kind, by the pointer to the first. Each starts with the pointer to the next, and
+/// the last one's is null.
+#[derive(Drop)]
+struct FreeBlocks(*mut u8);
+
+/// Its value is the kind's number.
+unsafe impl Owns for FreeBlocks {
+    ghost Value = { ℕ };
+    ghost decode = { λ _ model. specs.number_of model };
+    ghost definition = { specs.free_blocks Self-mir };
+}
+
+/// A list that its thread changes through a `&`. A `KeyedCell` can't stand here: a thread local starts as zeros, and
+/// only `core` can show what that type's zeros are.
+#[derive(Drop)]
+struct ListCell(UnsafeCell<*mut u8>);
+
+/// Its value is the kind's number, too.
+unsafe impl Owns for ListCell {
+    ghost Value = { ℕ };
+    ghost decode = { λ _ model. specs.number_of model };
+    ghost definition = { specs.list_cell Self-mir };
+}
+
+impl ListCell {
+    fn replace(&self, new: FreeBlocks) -> FreeBlocks
+        requires { new ≡ self.now }
+        ensures { result ≡ self.now }
+    {
+        let FreeBlocks(first) = new;
+        unsafe {
+            let place = &raw const self.0 as *mut *mut u8;
+            let old = load(place);
+            store(place, first);
+            FreeBlocks(old)
+        }
+    }
+}
+
+/// This thread's free blocks, by the number of their kind.
+#[thread_local]
+static LISTS: [ListCell; KINDS];
+
+/// Takes a free block off this thread's list. It gives null if there is none.
+fn pop(kind: usize) -> *mut u8
+    requires { specs.IsKind kind }
+    ensures* { specs.maybe_whole kind result }
+{
+    unsafe {
+        let first = exchange(kind, 0 as *mut u8);
+        if addr(first) != 0 {
+            exchange(kind, load(first as *const *mut u8));
+        }
+        first
+    }
+}
+
+unsafe fn push(kind: usize, block: *mut u8)
+    requires { specs.IsKind kind }
+    requires* { specs.whole_block kind block }
+{
+    unsafe {
+        store(block as *mut *mut u8, exchange(kind, 0 as *mut u8));
+        exchange(kind, block);
+    }
+}
+
+/// Puts one list in place of another.
+unsafe fn exchange(kind: usize, first: *mut u8) -> *mut u8
+    requires { specs.IsKind kind }
+    requires* { specs.some_blocks kind first }
+    ensures* { specs.some_blocks kind result }
+{
+    let FreeBlocks(old) = swap(unsafe { &LISTS }, kind, FreeBlocks(first));
+    old
+}
+
+fn swap(lists: &[ListCell; KINDS], kind: usize, new: FreeBlocks) -> FreeBlocks
+    requires { specs.IsKind kind }
+    requires { new ≡ kind }
+    requires { specs.AreNumbered 0 lists.now }
+    ensures { result ≡ kind }
+{
+    lists[kind].replace(new)
+}

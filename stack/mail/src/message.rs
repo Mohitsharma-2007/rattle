@@ -19,6 +19,9 @@
 //!   is encoded without its quotes and escaping backslashes;
 //! - A non-ASCII attachment `filename` is written as an extended
 //!   parameter (RFC 2231), an ASCII one as a quoted-string;
+//! - A message header longer than 78 characters, or 76 with
+//!   encoded-words, is folded at its white space (RFC 5322 section
+//!   2.2.3), after the injection check; a shorter one stays on one line;
 //! - No line of the output exceeds 998 bytes (RFC 5322 section 2.1.1);
 //!   a line that cannot fit is refused with `Error::LineTooLong`;
 //! - Text parts are quoted-printable (line breaks in the text become
@@ -38,6 +41,13 @@ use crate::encoding::{base64_wrapped, encoded_word, extended_value, quoted_print
 
 /// The longest line RFC 5322 section 2.1.1 allows, excluding CRLF.
 pub const MAX_LINE: usize = 998;
+
+/// The length past which a header line is folded, excluding CRLF: what
+/// RFC 5322 section 2.1.1 recommends.
+const FOLD: usize = 78;
+
+/// The same for a header with encoded-words (RFC 2047 section 2).
+const FOLD_ENCODED: usize = 76;
 
 /// One attachment: a file named `filename`, of type `content_type`
 /// (for example `application/pdf`), with its raw `data`.
@@ -127,7 +137,7 @@ impl Message {
                 check_header_value("To", to)?;
                 recipients.push(encode_address("To", to)?);
             }
-            push_line(&mut out, "To", &recipients.join(", "))?;
+            push_list(&mut out, "To", &recipients)?;
         }
         if !self.cc.is_empty() {
             let mut recipients = Vec::with_capacity(self.cc.len());
@@ -135,7 +145,7 @@ impl Message {
                 check_header_value("Cc", cc)?;
                 recipients.push(encode_address("Cc", cc)?);
             }
-            push_line(&mut out, "Cc", &recipients.join(", "))?;
+            push_list(&mut out, "Cc", &recipients)?;
         }
         check_header_value("Subject", &self.subject)?;
         push_line(&mut out, "Subject", &encoded_word(&self.subject))?;
@@ -302,13 +312,62 @@ fn check_line(line: &str) -> Result<(), Error> {
     Ok(())
 }
 
-/// Writes one header line, `name: value` with CRLF. The value must
-/// already have been checked for injection and encoded.
+/// Writes one header field, `name: value` with CRLF, folded when it is
+/// long. The value must already have been checked for injection and
+/// encoded.
 fn push_line(out: &mut String, name: &'static str, value: &str) -> Result<(), Error> {
-    let line = format!("{name}: {value}\r\n");
+    push_list(out, name, &[value.to_string()])
+}
+
+/// Writes one header field with `values` separated by commas. A field
+/// too long for one line is folded (RFC 5322 section 2.2.3): a CRLF goes
+/// before white space that is already there, so unfolding gives the same
+/// field. The break comes after a comma when the next value fits on a
+/// line of its own, and inside a value only when it does not.
+fn push_list(out: &mut String, name: &'static str, values: &[String]) -> Result<(), Error> {
+    let encoded = values.iter().any(|value| value.contains("=?"));
+    let limit = if encoded { FOLD_ENCODED } else { FOLD };
+    let mut line = format!("{name}:");
+    // The first word stays beside the name, whatever its length.
+    let mut can_fold = false;
+    for (i, value) in values.iter().enumerate() {
+        let comma = if i + 1 < values.len() { "," } else { "" };
+        let value = format!(" {value}{comma}");
+        let before = if i == 0 { line.len() } else { 0 };
+        let pieces = if before + value.len() <= limit { vec![value.as_str()] } else { words(&value) };
+        for piece in pieces {
+            // White space alone never gets its own line (section 3.2.2).
+            if can_fold && line.len() + piece.len() > limit && !piece.trim().is_empty() {
+                line.push_str("\r\n");
+                check_line(&line)?;
+                out.push_str(&line);
+                line.clear();
+            }
+            line.push_str(piece);
+            can_fold = true;
+        }
+    }
+    line.push_str("\r\n");
     check_line(&line)?;
     out.push_str(&line);
     Ok(())
+}
+
+/// Splits `value` before each run of spaces and tabs, where a header may
+/// be folded. A space after a backslash is not such a place: the two may
+/// be a quoted-pair (RFC 5322 section 3.2.1).
+fn words(value: &str) -> Vec<&str> {
+    let bytes = value.as_bytes();
+    let mut words = Vec::new();
+    let mut start = 0;
+    for i in 1..bytes.len() {
+        if matches!(bytes[i], b' ' | b'\t') && !matches!(bytes[i - 1], b' ' | b'\t' | b'\\') {
+            words.push(&value[start..i]);
+            start = i;
+        }
+    }
+    words.push(&value[start..]);
+    words
 }
 
 /// Encodes one address header value. In `Name <addr>`, only the display

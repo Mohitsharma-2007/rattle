@@ -255,6 +255,11 @@ impl<S: Read + Write + Timeouts> TlsStream<S> {
         self.conn.take_session()
     }
 
+    /// The certificate that the server presented for itself, as `ClientConnection::peer_certificate`.
+    pub fn peer_certificate(&self) -> Option<&[u8]> {
+        self.conn.peer_certificate()
+    }
+
     /// The failure or truncation that the last call gave as an error, if it was one: what to tell the user. A
     /// timeout and the other errors of the socket are not here.
     pub fn error(&self) -> Option<Error> {

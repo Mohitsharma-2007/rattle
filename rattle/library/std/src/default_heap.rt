@@ -1,0 +1,8 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! The allocator of a program that sets none, and what `std` asks of it. A target may have one of its own, in a file
+//! beside this one: `default_heap.wasm.rt`.
+
+pub use heap::Heap;
+pub(crate) use heap::{has_kept, release_kept, trim};

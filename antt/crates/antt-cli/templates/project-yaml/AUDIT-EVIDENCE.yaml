@@ -1,0 +1,16 @@
+# Receipts for audits that ran: which commit, what was checked, and the
+# result.
+# Enforced by: check_project_yaml.py (shape); AUDIT-LOCK.yaml cites one of
+# these receipts before a release
+schema: audit-evidence-v1
+document: AUDIT-EVIDENCE
+purpose: "Receipts for audits that ran: which commit, what was checked, and the result."
+enforced_by: "check_project_yaml.py (shape); AUDIT-LOCK.yaml cites one of these receipts before a release"
+row_shapes:
+  receipts: [id, commit, scope, result]
+receipts: []
+# receipts row:
+# - id: audit-YYYY-MM-DD
+#   commit: the commit audited
+#   scope: what was read
+#   result: pass or the findings it raised

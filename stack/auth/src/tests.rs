@@ -199,7 +199,7 @@ fn an_issued_token_carries_its_claims_iat_and_exp() {
             ("sub".into(), Value::String("42".into())),
             ("iat".into(), Value::Number(1000.0)),
             ("exp".into(), Value::Number(4600.0)),
-        ])
+        ].into())
     );
     let strict = Policy { leeway: 0, audience: None };
     assert!(token::verify(&keys, &jwt, 4599, &strict).is_ok());

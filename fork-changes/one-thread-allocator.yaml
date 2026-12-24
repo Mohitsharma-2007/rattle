@@ -1,0 +1,18 @@
+# Copyright 2026 Open Rattle contributors
+# SPDX-License-Identifier: Apache-2.0
+
+files:
+  - {"path": "rattle/bootstrap/steps.sh", "change": "edited", "why": "A step builds for the target in `TARGET`, with the dependencies that a crate has there (#20)"}
+  - {"path": "rattle/library/bump/proofs/Cell.antt", "change": "edited", "why": "Reads the cell through the shared lemma (#20)"}
+  - {"path": "rattle/library/bump/proofs/Chunks.antt", "change": "edited", "why": "Reads the cell through the shared lemma (#20)"}
+  - {"path": "rattle/library/bump/proofs/Derived.antt", "change": "edited", "why": "The type of the cell comes from the shared module (#20)"}
+  - {"path": "rattle/library/bump/specs/Lib.antt", "change": "edited", "why": "The top of the bump allocator is one use of the shared pointer cell (#20)"}
+  - {"path": "rattle/library/core/specs/Lemmas/Steps/ByHand.antt", "change": "edited", "why": "A truth value read as its number, for proofs by hand; the heap had its own copy (#20)"}
+  - {"path": "rattle/library/core/specs/Lemmas/Threads.antt", "change": "edited", "why": "Names the module about a cell of one thread that holds one pointer (#20)"}
+  - {"path": "rattle/library/core/specs/Threads.antt", "change": "edited", "why": "Names the module about a cell of one thread that holds one pointer (#20)"}
+  - {"path": "rattle/library/heap/proofs/Alloc/Extending.antt", "change": "edited", "why": "A truth value read as its number comes from the shared lemma (#20)"}
+  - {"path": "rattle/library/heap/proofs/Alloc/Functions.antt", "change": "edited", "why": "A truth value read as its number comes from the shared lemma (#20)"}
+  - {"path": "rattle/library/std/src/alloc.rt", "change": "edited", "why": "The default allocator is the target's (#20)"}
+  - {"path": "rattle/library/std/src/lib.rt", "change": "edited", "why": "The module that names the target's default allocator (#20)"}
+  - {"path": "rattle/library/std/src/thread.rt", "change": "edited", "why": "A thread that ends gives back what the target's allocator kept for it (#20)"}
+  - {"path": "rattle/library/std/src/vec/reusing.rt", "change": "edited", "why": "A vector asks the target's allocator whether it kept a block (#20)"}

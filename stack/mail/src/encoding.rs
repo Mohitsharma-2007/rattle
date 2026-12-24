@@ -22,7 +22,8 @@
 //! - `encoded_word` wraps non-ASCII text as `=?UTF-8?B?...?=` (base64)
 //!   or `=?UTF-8?Q?...?=` (quoted-printable, with `_` for space),
 //!   whichever is shorter; long text is split into several
-//!   encoded-words of at most 75 characters each (RFC 2047 section 2),
+//!   encoded-words of at most 67 characters each (RFC 2047 section 2
+//!   allows 75, but the header name needs room on the first line),
 //!   with the spaces of the text encoded inside a word so none is
 //!   lost; pure ASCII is left alone;
 //! - `extended_value` percent-encodes every byte that RFC 2231 does not
@@ -120,12 +121,14 @@ pub fn quoted_printable(data: &[u8]) -> String {
     out
 }
 
-/// The longest encoded-word, RFC 2047 section 2.
-pub const MAX_ENCODED_WORD: usize = 75;
+/// The longest encoded-word this crate writes. RFC 2047 section 2 allows
+/// 75, but also only 76 characters in a line that has one: with 67, the
+/// first word still fits beside `Subject: `.
+pub const MAX_ENCODED_WORD: usize = 67;
 
 /// An encoded-word (RFC 2047 section 2) for `text`: `=?UTF-8?B?...?=`
 /// (base64) or `=?UTF-8?Q?...?=` (quoted-printable, with `_` for space),
-/// whichever is shorter. Text too long for one word of 75 characters is
+/// whichever is shorter. Text too long for one word of 67 characters is
 /// split into several encoded-words joined by a single space; the
 /// spaces of `text` are encoded inside a word, so none is lost between
 /// words on display. Pure ASCII is returned unchanged.
@@ -172,7 +175,7 @@ fn encoded_len(text: &str) -> usize {
 }
 
 /// One encoded-word for `text`, which must be non-empty and short enough
-/// to fit in 75 characters: `=?UTF-8?B?...?=` or `=?UTF-8?Q?...?=`,
+/// to fit in 67 characters: `=?UTF-8?B?...?=` or `=?UTF-8?Q?...?=`,
 /// whichever is shorter. Unlike `encoded_word`, the text is always
 /// encoded, even when it is pure ASCII.
 fn encode_one(text: &str) -> String {

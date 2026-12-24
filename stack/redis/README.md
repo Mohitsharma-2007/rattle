@@ -32,7 +32,7 @@ db.expire("visits", 3600)?;
 | `expire` | `EXPIRE key seconds`: whether the expiry was set (the key exists) |
 | `resp::Parser` | The incremental parser for every RESP2 and RESP3 reply type, with limits on depth, element count, bulk size, line length and reply size |
 | `resp::command` | Writes a command as an array of bulk strings; no argument is ever concatenated into another |
-| `Error` | `Connect`, `Timeout`, `Io`, `Protocol`, `TooLarge`, `Server` (the server's error text), `BadRequest`, `Unusable` |
+| `Error` | `Connect`, `Timeout`, `Io`, `Protocol`, `TooLarge`, `Server` (the server's error text; for a refused start-up `AUTH` only its code), `BadRequest`, `Unusable` |
 
 ## The protocol
 

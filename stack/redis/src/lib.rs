@@ -117,6 +117,15 @@ fn failure(e: io::Error) -> Error {
     }
 }
 
+/// The error of a start-up `AUTH` that the server refused. Of the server's own
+/// words only the code stays (`WRONGPASS`): a server that does not know the
+/// command repeats what it was sent, and an error may be written to a log.
+fn refused_sign_in(error: Error) -> Error {
+    let Error::Server(text) = error else { return error };
+    let code = text.split(' ').next().filter(|word| !word.is_empty() && word.bytes().all(|b| b.is_ascii_uppercase()));
+    Error::Server(format!("{} the server refused AUTH", code.unwrap_or("ERR")))
+}
+
 /// Runs `look`, a lookup of a host's addresses, and waits for it only until
 /// `deadline`. The system's lookup cannot be given a time limit, so it runs
 /// in a thread of its own; one that is too slow is left to finish alone.
@@ -236,7 +245,7 @@ impl Connection {
         // `AUTH` first: a server with a password answers `NOAUTH` to a
         // `HELLO` that comes before it.
         if let Some(password) = &config.password {
-            conn.round_trip(&[b"AUTH", password.as_bytes()], deadline)?;
+            conn.round_trip(&[b"AUTH", password.as_bytes()], deadline).map_err(refused_sign_in)?;
         }
         if config.resp3 {
             conn.round_trip(&[b"HELLO", b"3"], deadline)?;

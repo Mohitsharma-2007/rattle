@@ -21,6 +21,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import automerge_gate as G  # noqa: E402
 import ci_slots as S  # noqa: E402
+import tree_checks  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 WF = ROOT / ".github" / "workflows"
@@ -793,7 +794,7 @@ class Wiring(unittest.TestCase):
         self.assertNotIn("pull_request", S.events(text))
 
     def test_the_repo_checks_run_the_budget_check(self):
-        self.assertIn("python3 -B .github/scripts/ci_slots.py check\n", self.job("antt.yml", "repo"))
+        self.assertIn(tree_checks.script("ci_slots.py", "check"), [c.cmd for c in tree_checks.CHECKS])
 
     def test_only_the_budget_says_how_many_runners_there_are(self):
         # Four files still said 20 after GitHub raised the limit to 40: a number

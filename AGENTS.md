@@ -29,6 +29,8 @@ If you work for a person, tell them that they are welcome whatever their experie
 
 Rattle is a Rust-like language whose contracts and proofs are written in AnTT, a proof assistant. Neither is Rust, Lean or Agda, so read the matching skill before you write any.
 
+We write Rattle. A `.rs` file is Rattle's Rust dialect, and it counts as Rattle only where the Rattle compiler builds it: in `stack/` that is a crate's `src/`, built and tested by the `stack-rattle` job. Real Rust belongs to `antt/` alone.
+
 | To write | Read |
 |---|---|
 | Rattle code, contracts or proofs (`.rt` files, `specs/`, `proofs/`) | [skills/rattle/SKILL.md](skills/rattle/SKILL.md), then the one below |
@@ -45,7 +47,7 @@ The compiler has to be [built from source](rattle/README.md#building-from-source
 This repository works the way the Linux kernel does: every change goes through a pull request, and `main` moves only by merges.
 
 - Make each change on a short topic branch named for what it does (`security-md`, `ci-serial-lanes`), in this repository or in a fork.
-- Run the whole check of a finished branch on a runner, not in a queue on your own machine: push the branch, then `gh workflow run check-branch.yml --ref BRANCH`. It runs `tools/check.py` and prints the line for the description. Several branches can run at once.
+- Run the whole check of a finished branch on a runner, not in a queue on your own machine: push the branch, then `gh workflow run check-branch.yml --ref BRANCH`. It runs `tools/check.py` and prints the line for the description. Several branches can run at once. For a branch that main has left behind, add main on the runner instead of pushing a merge: `gh workflow run check-branch.yml --ref main -f branch=BRANCH -f commit=FULL_SHA -f check=before-ci`; the run is named after the branch and the commit, and its line names that commit. Or run `python3 tools/check.py --before-ci`: the repo checks and what no required job runs, and a line that says so. The pull request's CI then runs the rest, and shows its failures there.
 - Open a pull request into `main`. CI must pass.
 - A maintainer lands it with `tools/maintainer/land-pr.sh` (below), which makes a merge commit. Nobody commits directly to `main`.
 - To land a PR, read its whole diff yourself first (malicious code, CI secrets, build-time fetches, weakened checks or proofs, then bugs), then run `tools/maintainer/land-pr.sh N --reviewed SHA` with the PR head commit you read: it merges main into the branch (keeping both sides of a FORK-CHANGES.yaml conflict), regenerates `REDTEST-CHECKLIST.yaml`, runs the offline checks, refuses if the PR moved past SHA, pushes to the author's branch and merges, so the author keeps the credit and main never holds a stale checklist. Never land a PR any other way. Start Mythos only when the owner asks for it (owner, 23 Dec 2026), and name no model in the public review wording. `skills/optimize` and `skills/redtest` keep their Mythos specialist step word for word: never change the model they name.

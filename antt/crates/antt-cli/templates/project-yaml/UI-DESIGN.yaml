@@ -1,0 +1,14 @@
+# The visual rules of the interface: colors, type, spacing and components.
+# Enforced by: check_project_yaml.py (shape); a style test that fails on a
+# color not listed here
+schema: ui-design-v1
+document: UI-DESIGN
+purpose: "The visual rules of the interface: colors, type, spacing and components."
+enforced_by: "check_project_yaml.py (shape); a style test that fails on a color not listed here"
+row_shapes:
+  tokens: [id, value, used_for]
+tokens: []
+# tokens row:
+# - id: token name
+#   value: the value
+#   used_for: where it applies

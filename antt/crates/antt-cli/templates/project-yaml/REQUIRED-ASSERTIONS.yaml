@@ -1,0 +1,14 @@
+# Assertions every change must keep, each with the test that checks it.
+# Enforced by: check_project_yaml.py (shape); a gate that fails when a listed
+# test is missing
+schema: required-assertions-v1
+document: REQUIRED-ASSERTIONS
+purpose: "Assertions every change must keep, each with the test that checks it."
+enforced_by: "check_project_yaml.py (shape); a gate that fails when a listed test is missing"
+row_shapes:
+  assertions: [id, assert, test]
+assertions: []
+# assertions row:
+# - id: kebab-case id
+#   assert: what must hold
+#   test: the test

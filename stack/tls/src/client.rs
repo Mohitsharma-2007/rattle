@@ -818,6 +818,13 @@ impl ClientConnection {
         })
     }
 
+    /// The certificate that the server presented for itself (DER, the first of its chain), once the handshake is
+    /// done: the verifier has taken it, and the server has shown that it holds its key. `None` before that. On a
+    /// resumed connection both happened in the handshake that began the session, and this is its certificate.
+    pub fn peer_certificate(&self) -> Option<&[u8]> {
+        if self.state == State::Connected { self.chain.first().map(|leaf| &leaf[..]) } else { None }
+    }
+
     /// The cipher suite of the connection, once the handshake is done.
     pub fn cipher_suite(&self) -> Option<Suite> {
         (self.state == State::Connected).then(|| self.layer.suite())
@@ -1306,7 +1313,6 @@ pub(crate) mod harness {
         (&mut session.ticket, &mut session.lifetime, &mut session.received)
     }
 
-    /// The key of a session, for a server of the tests that plays the one that issued it.
     /// When the session began, for a test to change as no caller can.
     pub(crate) fn session_first(session: &mut Session) -> &mut u64 {
         &mut session.first
@@ -1322,6 +1328,7 @@ pub(crate) mod harness {
         conn.resumption.is_some() || conn.kept.is_some()
     }
 
+    /// The key of a session, for a server of the tests that plays the one that issued it.
     pub(crate) fn session_psk(session: &Session) -> [u8; 32] {
         *session.psk.bytes()
     }

@@ -44,6 +44,8 @@ jobs:
       stack_controls: ${{ steps.diff.outputs.stack_controls }}
       stack_parts: ${{ steps.diff.outputs.stack_parts }}
       stack_browser: ${{ steps.diff.outputs.stack_browser }}
+      # The systems that stack/ is built and tested for with Rattle (.github/rattle-compiler.json).
+      stack_rattle: ${{ steps.rattle.outputs.stack_rattle }}
     steps:
       - name: A CI slot is free for this pusher (ci_slots.py)
         # All pull requests share about seven machines (.github/ci-budget.yaml).
@@ -122,11 +124,14 @@ jobs:
           fi
           {
             echo "antt=$(touches '^(antt/|\.github/workflows/antt\.yml$|\.github/scripts/(antt_std_check|first_proof)\.py$)')"
-            echo "stack=$(touches '^(stack/|\.github/workflows/antt\.yml$|\.github/scripts/stack_(scope|browser)\.py$)')"
+            echo "stack=$(touches '^(stack/|\.github/workflows/antt\.yml$|\.github/scripts/(stack_(scope|browser)|rattle_compiler)\.py$|\.github/rattle-compiler\.json$)')"
           } >> "$GITHUB_OUTPUT"
           # main runs every control; a pull request only those its change can break.
           all=; if [ "$EVENT" != pull_request ] && [ "$REF" = main ]; then all=--all; fi
           printf '%s\n' "$files" | python3 -B .github/scripts/stack_scope.py --base "$BASE" $all >> "$GITHUB_OUTPUT"
+      - id: rattle
+        name: The systems that stack/ is built for with Rattle (.github/rattle-compiler.json)
+        run: python3 -B .github/scripts/rattle_compiler.py matrix >> "$GITHUB_OUTPUT"
 
   # The landing gate (devloop --landing, over an hour) is landing.yml: here
   # it kept main's one run, and the bot's verdict on main, open for hours.
@@ -173,11 +178,11 @@ jobs:
     # no two jobs run the same part, and job-total is the number of parts.
     # One part for every 300 controls in scope: all of them on main, a pull
     # request only its crates' and their dependents' (.github/scripts/stack_scope.py).
-    # Nine parts hold a machine at once (.github/ci-budget.yaml), so one push
+    # Six parts hold a machine at once (.github/ci-budget.yaml), so one push
     # never takes every machine there is.
     strategy:
       fail-fast: false
-      max-parallel: 9
+      max-parallel: 6
       matrix:
         part: ${{ fromJSON(needs.changes.outputs.stack_parts) }}
     steps:
@@ -190,6 +195,11 @@ jobs:
         run: |
           rustc --version
           stack/test.sh
+      # stack/cargo-rattle is Python, not a crate, so test.sh and the controls
+      # leave it out. Tests that need a Rattle compiler skip themselves here.
+      - name: The tests of cargo rattle
+        if: strategy.job-index == 0
+        run: python3 -B -m unittest discover -s stack/cargo-rattle/tests
       # Each control plants one realistic bug in a copy of stack/ and must
       # make exactly its named test fail, so the tests above can't go blind.
       - name: Negative controls (each planted bug must be caught)
@@ -215,12 +225,20 @@ jobs:
 
   # rustc accepts more than Rattle does, so with its tests alone the stack
   # drifted away from the language it is written for.
+  # One part for each required row of .github/rattle-compiler.json: a system
+  # is added there, never as a copy of this job.
   stack-rattle:
-    name: stack library tests, built with Rattle
+    name: stack library tests, built with Rattle (${{ matrix.target.name }})
     needs: [changes, repo]
     if: ${{ !cancelled() && needs.changes.outputs.stack == 'true' && (github.event_name != 'pull_request' || needs.repo.result == 'success') }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.target.runner }}
     timeout-minutes: 25
+    strategy:
+      # One system that fails doesn't keep another from saying whether it passes.
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        target: ${{ fromJSON(needs.changes.outputs.stack_rattle) }}
     permissions:
       contents: read
       actions: read   # the compiler is an artifact of bootstrap.yml
@@ -228,10 +246,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # The pinned one for this machine. With none the step fails: rustc never stands in.
       - name: The Rattle compiler and its standard library
         env:
           GH_TOKEN: ${{ github.token }}
-        run: stack/rattle-compiler.sh "$RUNNER_TEMP/rattle"
+        run: python3 -B .github/scripts/rattle_compiler.py fetch "$RUNNER_TEMP/rattle"
       # Nothing is proved here. What cannot pass yet is listed in the script.
       - name: Build the stack with Rattle and run its tests
         env:
@@ -248,6 +267,9 @@ jobs:
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.result == 'success') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read   # rustc_uses.py asks how often the Rattle job passed on main
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -255,7 +277,7 @@ jobs:
           # needs the merge base with upstream, not the old blobs.
           fetch-depth: 0
           filter: blob:none
-      - name: actionlint
+      - name: Get actionlint
         env:
           VERSION: 1.7.12
           SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
@@ -263,81 +285,28 @@ jobs:
           f="actionlint_${VERSION}_linux_amd64.tar.gz"
           curl -fsSLO --retry 5 --retry-all-errors "https://github.com/rhysd/actionlint/releases/download/v${VERSION}/$f"
           echo "$SHA256  $f" | sha256sum -c -
-          tar xzf "$f" actionlint
-          ./actionlint -color
-      - name: Every tracked path can be checked out on Windows
-        run: python3 .github/scripts/windows_paths.py
-      - name: No test picks a port by dropping its listener (MISTAKES.yaml test-port-picked-then-dropped)
-        run: python3 -B .github/scripts/free_ports.py
-      - name: The reference semantics' copy of the compiler's types is up to date (MISTAKES.yaml reference-copy-stale)
-        run: bash rattle/reference/mounts/generate.sh --check
-      - name: Every file that Rattle's build files name is in the tree
-        run: python3 -B .github/scripts/rattle_refs.py
-      - name: The Windows model lists the functions that the compiler lets a program call
-        run: python3 -B win-model/win-user/docs/check_lists.py
-      - name: CODEOWNERS owners match MAINTAINERS
-        run: python3 -B .github/scripts/codeowners.py --check
-      - name: Names follow Rust, never invented ones (NAMING.yaml)
-        run: python3 -B .github/scripts/naming.py --check
-      - name: Every job has a time limit, every workflow a concurrency group
-        run: python3 -B .github/scripts/workflow_limits.py --check
-      - name: Every workflow is in the CI budget and keeps to its kind (.github/ci-budget.yaml)
-        run: python3 -B .github/scripts/ci_slots.py check
-      - name: The project YAML templates, their samples and antt's copy agree
-        run: python3 -B .github/scripts/project_yaml.py --check
-      - name: Each root YAML document is readable and in its shape, and every folder has an audit lane
-        run: python3 -B .github/scripts/root_yaml.py
-      - name: The page loads each stylesheet and script by its content hash
-        run: python3 -B .github/scripts/site_assets.py --check
-      - name: The page's FAQ markup matches its visible questions
-        run: python3 .github/scripts/site_faq.py
-      - name: The support grid in README and on the page matches site/support.json
-        run: python3 .github/scripts/support_matrix.py --check
-      - name: The shipped skills keep their Mythos review step
-        run: python3 .github/scripts/skill_models.py
-      - name: FUNCTIONALITY-CHECKLIST.yaml rows are honest and append-only
-        env:
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          tar xzf "$f" -C "$RUNNER_TEMP" actionlint
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+          rm "$f"
+      - name: Get upstream's main, which FORK-CHANGES.yaml is compared with
         run: |
-          if [ -n "$BASE" ] && git cat-file -e "$BASE^{commit}" 2>/dev/null; then
-            python3 -B .github/scripts/functionality_checklist.py --check --base "$BASE"
-          else
-            python3 -B .github/scripts/functionality_checklist.py --check
-          fi
-      - name: "One plan: PLAN.yaml orders the work, and nothing open is left on an issue this pull request closes"
+          for wait in 5 20 60 0; do
+            git fetch --quiet --filter=blob:none https://github.com/anthropics/rattle.git main:refs/upstream/main && break
+            [ "$wait" != 0 ] || exit 1
+            sleep "$wait"
+          done
+      # The list is in the script, which tools/check.py, the merge bot and land-pr.sh run too:
+      # a new quick check is a row there, never a step here.
+      - name: The quick checks of the whole tree (tree_checks.py)
         env:
+          GH_TOKEN: ${{ github.token }}   # only read, and only when rustc leaves the stack's build
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           PR_BODY: ${{ github.event.pull_request.body }}
-        run: python3 -B .github/scripts/plan.py --check
-      - name: Every relative Markdown link points at a file that exists
-        run: python3 .github/scripts/md_links.py
+        run: python3 -B .github/scripts/tree_checks.py --all --base "$BASE" --upstream refs/upstream/main
       - name: Unit tests for the repo-check scripts
         run: python3 -B -m unittest discover -s .github/scripts -p 'test_*.py'
       - name: Each planted CI-automation bug fails exactly its named tests
         run: python3 -B .github/scripts/ci_controls.py
-      - name: FORK-CHANGES.yaml lists every upstream file we change
-        run: |
-          for wait in 5 20 60 0; do
-            git fetch --quiet --filter=blob:none https://github.com/anthropics/rattle.git main && break
-            [ "$wait" != 0 ] || exit 1
-            sleep "$wait"
-          done
-          python3 .github/scripts/fork_changes.py FETCH_HEAD
-      - name: Every rule in the floor documents names a check that exists
-        run: python3 -B .github/scripts/floor_docs.py
-      - name: Every MISTAKES.yaml lesson has a guard that exists
-        env:
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
-        run: |
-          if [ -n "$BASE" ] && git cat-file -e "$BASE^{commit}" 2>/dev/null; then
-            python3 -B .github/scripts/mistakes.py --commits "$BASE..HEAD"
-          else
-            python3 -B .github/scripts/mistakes.py
-          fi
-      # It is one generated file: a stale copy only warns, on a pull request
-      # and on main, so it never turns main red and holds the auto-merge bot.
-      # land-pr.sh and the bot's checklist PR regenerate it.
-      - name: REDTEST-CHECKLIST.yaml matches the tree
-        run: python3 -B .github/scripts/redtest_checklist.py --check || echo "::warning::REDTEST-CHECKLIST.yaml is stale; land-pr.sh or the bot's checklist PR regenerates it"
 
   # The one check branch protection requires. It runs on every PR and fails
   # unless each job it needs passed or skipped itself on purpose, so adding a

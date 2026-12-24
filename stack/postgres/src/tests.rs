@@ -6,6 +6,7 @@
 //! (`stack/controls.py`) fails exactly one test.
 
 use crate::base64;
+use crate::binding::ChannelBinding;
 use crate::error::{Error, ServerError};
 use crate::exchange::{Exchange, Limits, Outcome};
 use crate::frontend;
@@ -164,7 +165,7 @@ const RFC_CLIENT_FINAL: &str = "c=biws,r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxF
 const RFC_SERVER_FINAL: &str = "v=6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95G4=";
 
 fn rfc_client() -> (Scram, String) {
-    Scram::start("user", RFC_NONCE)
+    Scram::start("user", RFC_NONCE, ChannelBinding::NoTls)
 }
 
 #[test]
@@ -178,8 +179,38 @@ fn scram_gives_the_messages_of_rfc_7677() {
 
 #[test]
 fn scram_escapes_the_user_name_and_postgres_sends_none() {
-    assert_eq!(Scram::start("a=b,c", "N").1, "n,,n=a=3Db=2Cc,r=N");
-    assert_eq!(Scram::start("", "N").1, "n,,n=,r=N");
+    assert_eq!(Scram::start("a=b,c", "N", ChannelBinding::NoTls).1, "n,,n=a=3Db=2Cc,r=N");
+    assert_eq!(Scram::start("", "N", ChannelBinding::NoTls).1, "n,,n=,r=N");
+}
+
+#[test]
+fn what_the_client_says_about_channel_binding_is_sent_twice_and_is_under_the_proof() {
+    // The exchange of RFC 7677 with another gs2 header, computed with Python's `hashlib` and `hmac` (the same
+    // script gives the RFC's own messages for `n,,`). The hash is SHA-256 of `a certificate`.
+    let nonce = "rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0";
+    let cases = [
+        (
+            ChannelBinding::NotOffered,
+            "y,,",
+            "eSws",
+            "FoqiHTtQEDE8lz1CdaEe3tK4mS+iMDTl77SPyDS53DY=",
+            "dI4KpiQJwBr1+V+K6U1dA6l6I4I9DUNXWND4pcpRU3U=",
+        ),
+        (
+            ChannelBinding::ServerEndPoint(sha256(b"a certificate").to_vec()),
+            "p=tls-server-end-point,,",
+            "cD10bHMtc2VydmVyLWVuZC1wb2ludCwsgazXYhQPppKhQoItL75NxvVLyqUB9oqzflru0Lr+TZk=",
+            "PENeW0ZRP0k2JAhJJzTQl6wCR49nsIUYgRfs2eOh/Rg=",
+            "jajuR8gMfQCRyUaioUEgzSfToF94H11QVgmHwaAozaI=",
+        ),
+    ];
+    for (binding, header, input, proof, signature) in cases {
+        let (scram, first) = Scram::start("user", RFC_NONCE, binding);
+        assert_eq!(first, format!("{header}n=user,r={RFC_NONCE}"));
+        let (awaiting, last) = scram.respond(RFC_SERVER_FIRST, b"pencil", 4096).unwrap();
+        assert_eq!(last, format!("c={input},r={nonce},p={proof}"));
+        awaiting.verify(&format!("v={signature}")).unwrap();
+    }
 }
 
 #[test]
@@ -984,17 +1015,28 @@ impl Peer {
         self.send(&out);
     }
 
-    /// The server half of SCRAM-SHA-256 for `password`; false if the proof was wrong.
+    /// The server half of SCRAM-SHA-256 for `password`, with no TLS; false if the proof was wrong.
     fn scram(&mut self, password: &str, forge_signature: bool) -> bool {
+        self.scram_with(MECHANISM, "n,,", &[], password, forge_signature)
+    }
+
+    /// An error that ends the sign-in, as PostgreSQL sends it.
+    fn refuse(&mut self, code: &str, message: &str) {
+        self.send(&frame(b'E', &error_body(&[(b'S', "FATAL"), (b'V', "FATAL"), (b'C', code), (b'M', message)])));
+    }
+
+    /// The server half of SCRAM for `password`: the client has to pick `mechanism` and send `header`. False if
+    /// what it bound the proof to is not `end_point`, or if the proof was wrong.
+    fn scram_with(&mut self, mechanism: &str, header: &str, end_point: &[u8], password: &str, forge_signature: bool) -> bool {
         let (ty, body) = self.msg();
         assert_eq!(ty, b'p');
         let name_end = body.iter().position(|&b| b == 0).unwrap();
-        assert_eq!(&body[..name_end], MECHANISM.as_bytes());
+        assert_eq!(&body[..name_end], mechanism.as_bytes());
         let len = i32::from_be_bytes([body[name_end + 1], body[name_end + 2], body[name_end + 3], body[name_end + 4]]) as usize;
         let first = String::from_utf8(body[name_end + 5..].to_vec()).unwrap();
         assert_eq!(len, first.len());
         let client_nonce = base64::encode(&[7u8; 18]);
-        assert_eq!(first, format!("n,,n=,r={client_nonce}"));
+        assert_eq!(first, format!("{header}n=,r={client_nonce}"));
         let salt = b"0123456789abcdef";
         let server_first = format!("r={client_nonce}SERVERnonce,s={},i=4096", base64::encode(salt));
         self.send(&auth(11, server_first.as_bytes()));
@@ -1002,7 +1044,11 @@ impl Peer {
         assert_eq!(ty, b'p');
         let last = String::from_utf8(last).unwrap();
         let (without_proof, proof) = last.split_once(",p=").unwrap();
-        assert_eq!(without_proof, format!("c=biws,r={client_nonce}SERVERnonce"));
+        let input = base64::encode(&[header.as_bytes(), end_point].concat());
+        if without_proof != format!("c={input},r={client_nonce}SERVERnonce") {
+            self.refuse("28000", "SCRAM channel binding check failed");
+            return false;
+        }
         let salted = pbkdf2_sha256(password.as_bytes(), salt, 4096);
         let stored = sha256(&hmac_sha256(&salted, b"Client Key"));
         let auth_message = format!("n=,r={client_nonce},{server_first},{without_proof}");
@@ -1012,8 +1058,7 @@ impl Peer {
             *k ^= s;
         }
         if !ct::eq(&sha256(&key), &stored) {
-            let fields = error_body(&[(b'S', "FATAL"), (b'V', "FATAL"), (b'C', "28P01"), (b'M', "password authentication failed for user \"alice\"")]);
-            self.send(&frame(b'E', &fields));
+            self.refuse("28P01", "password authentication failed for user \"alice\"");
             return false;
         }
         let mut server_signature = hmac_sha256(&hmac_sha256(&salted, b"Server Key"), auth_message.as_bytes());

@@ -1078,6 +1078,24 @@ fn a_password_is_sent_before_hello() {
 }
 
 #[test]
+fn a_refused_sign_in_keeps_the_code_and_not_the_servers_words() {
+    for (reply, kept) in [
+        ("ERR unknown command 'AUTH', with args beginning with: 'pencil' ", "ERR the server refused AUTH"),
+        ("WRONGPASS invalid username-password pair", "WRONGPASS the server refused AUTH"),
+        ("pencil is not a password", "ERR the server refused AUTH"),
+    ] {
+        let fake = Fake::start(move |p| {
+            assert_eq!(p.read_command(), vec![b"AUTH".to_vec(), b"pencil".to_vec()]);
+            p.send(&err(reply));
+        });
+        let error = Connection::connect(&fake.config().password("pencil"), &options()).err().expect("the server refused");
+        assert_eq!(error, Error::Server(kept.to_string()));
+        assert!(!format!("{error} {error:?}").contains("pencil"), "{error:?}");
+        fake.finish();
+    }
+}
+
+#[test]
 fn a_large_reply_in_many_pieces_is_read_once() {
     // Parsing from the first byte again for each piece would take some
     // hundred million steps here.

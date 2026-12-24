@@ -1,11 +1,7 @@
 """automerge_bot.py: boxes, notes, merges and the caps the search answer feeds."""
 import datetime as dt
-import os
-import shutil
 import subprocess
-import tempfile
 import unittest
-from pathlib import Path
 from unittest import mock
 
 import automerge_bot as B
@@ -61,42 +57,13 @@ class Boxes(unittest.TestCase):
 class MergedTree(unittest.TestCase):
     """broken_by_merge(): two changes that each pass alone and break a check of the tree together."""
 
-    def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name)
-        scripts = self.root / ".github" / "scripts"
-        scripts.mkdir(parents=True)
-        shutil.copy2(Path(B.__file__).parent / "md_links.py", scripts)
-        self.git("init", "-q", "-b", "main")
-        self.commit("a.md", "the plan\n")
-
-    def git(self, *args):
-        env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t",
-                   GIT_COMMITTER_EMAIL="t@t", GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull)
-        return subprocess.run(["git", *args], cwd=self.root, env=env, check=True, capture_output=True,
-                              text=True).stdout.strip()
-
-    def commit(self, path, text):
-        (self.root / path).write_text(text)
-        self.git("add", "-A")
-        self.git("commit", "-qm", "c")
-        return self.git("rev-parse", "HEAD")
-
-    def broken(self, head):
-        self.git("update-ref", "refs/remotes/origin/main", "main")
-        with mock.patch.object(B, "ROOT", self.root), mock.patch.object(B, "log"), \
-                mock.patch.object(B, "TREE_CHECKS", (("md_links.py",),)):
-            return B.broken_by_merge(head)
-
     def test_two_changes_that_only_break_together_are_held(self):
-        self.git("checkout", "-q", "-b", "topic")
-        head = self.commit("b.md", "see [the plan](a.md)\n")
-        self.git("checkout", "-q", "main")
-        self.assertIsNone(self.broken(head))
-        self.git("mv", "a.md", "plan.md")
-        self.commit("c.md", "moved\n")
-        self.assertEqual(self.broken(head), "md_links.py")
+        for passed in (True, False):
+            with mock.patch.object(B.tree_checks, "on_merge", return_value=(passed, "said")) as asked, \
+                    mock.patch.object(B, "log"):
+                self.assertEqual(B.broken_by_merge("HEAD"), not passed)
+            # As data: the pull request's own scripts never run here.
+            asked.assert_called_once_with("origin/main", "HEAD", B.ROOT)
         self.assertNotIn("merged-tree", B.G.TRANSIENT)  # its author is told
 
 

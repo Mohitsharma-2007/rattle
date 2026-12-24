@@ -102,6 +102,40 @@ fn a_third_table_joins_on_either_of_the_first_two() {
 }
 
 #[test]
+fn an_on_between_two_left_columns_does_not_look_up_by_key() {
+    let mut t = Tables::new();
+    run(&mut t, "CREATE TABLE a (x INTEGER, y INTEGER)").unwrap();
+    run(&mut t, "CREATE TABLE b (x INTEGER, y INTEGER)").unwrap();
+    run(&mut t, "CREATE TABLE c (z INTEGER)").unwrap();
+    run(&mut t, "INSERT INTO a VALUES (1, 1), (2, 3)").unwrap();
+    run(&mut t, "INSERT INTO b VALUES (1, 1), (1, 2), (2, 3)").unwrap();
+    run(&mut t, "INSERT INTO c VALUES (10), (20)").unwrap();
+    // Both columns of ON are on the left side, so the condition is checked
+    // pair by pair and no key lookup is made.
+    assert_eq!(
+        rows(&mut t, "SELECT a.x, a.y, b.x, b.y FROM a JOIN b ON a.x = a.y ORDER BY a.x, a.y, b.x, b.y"),
+        vec![
+            vec![int(1), int(1), int(1), int(1)],
+            vec![int(1), int(1), int(1), int(2)],
+            vec![int(1), int(1), int(2), int(3)],
+        ]
+    );
+    // The third table's ON names a column of each of the first two tables.
+    assert_eq!(
+        rows(
+            &mut t,
+            "SELECT a.x, a.y, b.x, b.y, c.z FROM a JOIN b ON a.x = b.x JOIN c ON a.y = b.y ORDER BY c.z, a.x, a.y, b.x, b.y"
+        ),
+        vec![
+            vec![int(1), int(1), int(1), int(1), int(10)],
+            vec![int(2), int(3), int(2), int(3), int(10)],
+            vec![int(1), int(1), int(1), int(1), int(20)],
+            vec![int(2), int(3), int(2), int(3), int(20)],
+        ]
+    );
+}
+
+#[test]
 fn names_are_checked_even_when_no_row_is_read() {
     let mut t = Tables::new();
     run(&mut t, "CREATE TABLE a (x INTEGER)").unwrap();

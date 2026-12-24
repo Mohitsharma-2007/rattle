@@ -25,13 +25,29 @@ class Templates(unittest.TestCase):
             self.assertTrue(doc.get("enforced_by"), path.name)
             self.assertEqual(doc.get("document"), path.stem, path.name)
 
-    def test_a_template_change_makes_the_rust_table_stale(self):
-        d = Path(tempfile.mkdtemp())
+    def test_a_template_change_makes_antts_copy_stale(self):
+        templates, crate = Path(tempfile.mkdtemp()), Path(tempfile.mkdtemp())
         for p in Y.TEMPLATES.glob("*.yaml"):
-            shutil.copy(p, d)
-        (d / "TODO.yaml").write_text((d / "TODO.yaml").read_text() + "# one more line\n")
-        rs = Y.RUST.read_text(encoding="utf-8")
-        self.assertNotEqual(Y.render(rs, d), rs)
+            shutil.copy(p, templates)
+            shutil.copy(p, crate)
+        todo = templates / "TODO.yaml"
+        todo.write_text(todo.read_text() + "# one more line\n")
+        self.assertNotEqual(Y.synced(templates, crate), [])
+        Y.write(templates, crate)
+        self.assertEqual(Y.synced(templates, crate), [])
+
+    def test_a_missing_copy_says_so(self):
+        templates = Path(tempfile.mkdtemp())
+        shutil.copy(Y.TEMPLATES / "TODO.yaml", templates)
+        crate = Path(tempfile.mkdtemp()) / "none"
+        self.assertEqual(Y.synced(templates, crate), [f"antt's copy is missing at {crate}"])
+
+    def test_a_file_in_antts_copy_that_is_no_template_is_reported(self):
+        templates, crate = Path(tempfile.mkdtemp()), Path(tempfile.mkdtemp())
+        shutil.copy(Y.TEMPLATES / "TODO.yaml", templates)
+        shutil.copy(Y.TEMPLATES / "TODO.yaml", crate)
+        (crate / "EXTRA.yaml").write_text("schema: extra\n")
+        self.assertEqual(Y.synced(templates, crate), ["EXTRA.yaml: in antt's copy, not a template"])
 
 
 class Checker(unittest.TestCase):

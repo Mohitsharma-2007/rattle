@@ -550,6 +550,33 @@ async function scripts_talk_both_ways(wasm) {
     host.remove();
 }
 
+// A snippet that a newer one replaced on its channel cannot dispatch its
+// late answer as if it belonged to the new one.
+async function a_replaced_snippet_cannot_dispatch(host) {
+    const memory = new WebAssembly.Memory({initial: 1});
+    const bytes = new Uint8Array(memory.buffer);
+    const put = value => new TextEncoder().encodeInto(JSON.stringify(value), bytes).written;
+    const stop = mount(host, {
+        memory,
+        ui_bytes: () => 0,
+        ui_start: () => put(["div", {"data-on-click": "go"}, []]),
+        ui_event: () => put([false, false, [], [], [
+            ["run", "late", "await new Promise(done => setTimeout(done, 10)); channel.send('old'); return 'old';"],
+            ["run", "late", "return 'new';"],
+        ]]),
+        ui_stop() {},
+    });
+    const root = host.firstElementChild;
+    const got = [];
+    root.addEventListener("late", event => got.push(event.detail));
+    root.click();
+    await new Promise(done => setTimeout(done, 30));
+    check(JSON.stringify(got) === JSON.stringify([{result: "new"}]),
+        "only the current snippet answered: " + JSON.stringify(got));
+    stop();
+    host.replaceChildren();
+}
+
 // What a component logs reaches the console once, source and message as
 // %s arguments, or the `log` option when the page gives one.
 function logs_reach_the_console(host, wasm) {

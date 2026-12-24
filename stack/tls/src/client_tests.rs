@@ -585,6 +585,25 @@ mod tests {
     }
 
     #[test]
+    fn the_servers_certificate_can_be_read_once_the_handshake_is_done_and_not_before() {
+        let mut c = client();
+        let mut s = ServerConnection::new(server_config(), Box::new(Scripted::new(40)));
+        assert_eq!(c.peer_certificate(), None);
+        pump(&mut c, &mut s, 1 << 20);
+        // The first of the chain, which has two; and still there after the end.
+        assert_eq!(c.peer_certificate(), Some(&leaf()[..]));
+        s.close();
+        pump(&mut c, &mut s, 1 << 20);
+        assert_eq!((c.status(), c.peer_certificate()), (Status::Closing, Some(&leaf()[..])));
+        // One that the verifier refused is not given.
+        let mut c = client_with(harness::config(Box::new(Pinned { leaf: vec![0x30, 0], key: key().verifying_key() })));
+        let mut s = ServerConnection::new(server_config(), Box::new(Scripted::new(40)));
+        s.receive(&c.output()).unwrap();
+        assert!(c.receive(&s.output()).is_err());
+        assert_eq!(c.peer_certificate(), None);
+    }
+
+    #[test]
     fn a_hello_without_a_share_gets_a_retry_request_from_the_server_and_the_second_hello_finishes() {
         let mut config = harness::config(pinned());
         config.ask_for_retry = true;

@@ -1,0 +1,138 @@
+-- Copyright 2026 Open Rattle contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Which kind a block is of, and what a block of that kind has room for.
+mod Numbers where
+from Prim.Native.Nat use log2, max, suc, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.free_lists.specs use
+    IsKind, IsServed, alignment, exponent_of, exponents, kind_of, least, least_room, most, room
+from RattleOwnership.Place.Alignments use IsAlignment
+from RattleSep.Places.Alignments use as_alignment, less_aligned
+from native.Bits use log2_self-le, lt-log2_self, two-pow-le-two-pow
+from native.Bool use ltb
+from native.Decide use dec_le, dec_lt
+from native.Nat use mod_self
+from std.Bool use cond, false, true
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- The exponent
+
+record IsExponent (n e : ℕ) : Type 0 where
+  pub at_least : 4 ≤ e
+  pub at_most : e ≤ 62
+  pub has_room : n ≤ 2 ^ e
+
+least_bounds : (size align : ℕ)
+    → size ≤ most
+    → align ≤ most
+    → (16 ≤ least size align) × (least size align ≤ most) × (size ≤ least size align) × (align ≤ least size align)
+least_bounds size align small low = (omega, omega, omega, omega)
+
+is_exponent : (size align : ℕ)
+    → size ≤ most
+    → align ≤ most
+    → IsExponent (least size align) (exponent_of size align)
+is_exponent size align small low =
+    let (above, below, _, _) = least_bounds size align small low in
+    let n = least size align - 1 in
+    let over : n < 2 ^ suc (log2 n) = lt-log2_self n in
+    let under : 2 ^ log2 n ≤ n = log2_self-le n omega in
+    record {
+      at_least =
+          elim (dec_le 4 (log2 n + 1)) [
+            | yes h ↦ h
+            | no h ↦ absurd (omega (over, two-pow-le-two-pow (suc (log2 n)) 3 omega))
+          ];
+      at_most =
+          elim (dec_le (log2 n + 1) 62) [
+            | yes h ↦ h
+            | no h ↦ absurd (omega (under, two-pow-le-two-pow 62 (log2 n) omega))
+          ];
+      has_room = omega (over, above);
+    }
+
+-- ---- The kind
+
+pub record Fits (size align kind : ℕ) : Type 0 where
+  pub is_kind : IsKind kind
+  pub size_fits : size ≤ room kind
+  pub align_fits : align ≤ alignment kind
+
+fits_as : (size align e kind : ℕ)
+    → IsExponent (least size align) e
+    → size ≤ least size align
+    → align ≤ least size align
+    → ((kind ≡ e) × (align ≤ least_room)) ⊎ (kind ≡ exponents + e)
+    → Fits size align kind
+fits_as size align e kind it size_below align_below way =
+    let same : kind % exponents ≡ e = elim way [
+      | inl (is, _) ↦ omega (is, it.at_most)
+      | inr is ↦ omega (is, it.at_most)
+    ] in
+    let same_room : room kind ≡ 2 ^ e = ap (λ n. 2 ^ n) same in
+    record {
+      is_kind = (elim way [
+        | inl (is, _) ↦ omega (is, it.at_most)
+        | inr is ↦ omega (is, it.at_most)
+      ], omega (same, it.at_least));
+      size_fits = omega (same_room, it.has_room, size_below);
+      align_fits = elim way [
+        | inl (is, low) ↦
+            let few : ltb kind exponents ≡ true = grind only (is, it.at_most) in
+            subst (λ b. align ≤ cond b least_room (room kind)) (sym few) low
+        | inr is ↦
+            let many : ltb kind exponents ≡ false = grind only is in
+            subst (λ b. align ≤ cond b least_room (room kind)) (sym many)
+              (omega (same_room, it.has_room, align_below))
+      ];
+    }
+
+pub kind_fits : (size align : ℕ)
+    → IsServed size align
+    → Fits size align (kind_of size align)
+kind_fits size align (small, low) =
+    let e = exponent_of size align in
+    let it = is_exponent size align small low in
+    let (_, _, size_below, align_below) = least_bounds size align small low in
+    fits_as size align e (kind_of size align) it size_below align_below
+      (elim (dec_lt least_room align) [
+        | yes high ↦
+            let is : ltb least_room align ≡ true = grind only high in
+            inr (ap (λ b. cond b (exponents + e) e) is)
+        | no not_high ↦
+            let is : ltb least_room align ≡ false = grind only not_high in
+            inl (ap (λ b. cond b (exponents + e) e) is, omega only not_high)
+      ])
+
+-- ---- Its room and alignment
+
+pub exponent_below : (kind : ℕ) → kind % exponents ≤ 62
+exponent_below kind = omega
+
+pub least_fits : (kind : ℕ) → IsKind kind → least_room ≤ room kind
+least_fits kind it = two-pow-le-two-pow 4 (kind % exponents) it.1
+
+pub room_bounded : (kind : ℕ) → room kind ≤ most
+room_bounded kind = two-pow-le-two-pow (kind % exponents) 62 (exponent_below kind)
+
+pub is_alignment : (kind : ℕ) → IsAlignment (alignment kind)
+is_alignment kind = either_way (ltb kind exponents)
+  where
+    either_way : (few : _) → IsAlignment (cond few least_room (room kind))
+    either_way true = record { exponent = 4; is = refl }
+    either_way false = record { exponent = kind % exponents; is = refl }
+
+pub least_aligned : (kind : ℕ) → IsKind kind → least_room ≤ alignment kind
+least_aligned kind it = either_way (ltb kind exponents)
+  where
+    either_way : (few : _) → least_room ≤ cond few least_room (room kind)
+    either_way true = omega
+    either_way false = least_fits kind it
+
+pub alignment_bounded : (kind : ℕ) → alignment kind ≤ most
+alignment_bounded kind = either_way (ltb kind exponents)
+  where
+    either_way : (few : _) → cond few least_room (room kind) ≤ most
+    either_way true = omega
+    either_way false = room_bounded kind

@@ -81,7 +81,7 @@ CRATES=(
   "secret-store:secret_store:json,datetime,crypto,tls,client,object_store,google_storage"
   "postgres:postgres:crypto,tls,x509"
   "redis:redis:"
-  "mail:mail:"
+  "mail:mail:crypto,tls,x509"
   "db:db:"
   "migrate:migrate:crypto,postgres,db"
   "auth:auth:http,json,crypto,session,no_panic"

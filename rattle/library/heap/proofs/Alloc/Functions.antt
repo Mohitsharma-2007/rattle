@@ -12,9 +12,9 @@ from Rattle.core.specs.Lemmas.Unsafe.Allocator.Numbers {𝓁} use
     all_ones, is_positive, rounded_down, usize_mask
 from Rattle.core.specs.Lemmas.Unsafe.Allocator.Static {𝓁} use after_self, with_self
 from Rattle.core.specs.Lemmas.Steps.ByHand {𝓁} use
-    and_scalar, asking_nothing, calls_down, finding, naming_latest_pointer, naming_pointer,
-    naming_size, nth_number, nth_pointer, only_starred, plain_part, rewriting_latest, scalars,
-    starred_part, starred_result, the_callee, typing_latest, with_plain
+    and_scalar, asking_nothing, bool_by_model, calls_down, finding, naming_latest_pointer,
+    naming_pointer, naming_size, nth_number, nth_pointer, only_starred, plain_part,
+    rewriting_latest, scalars, starred_part, starred_result, the_callee, typing_latest, with_plain
 from Rattle.core.specs.Lemmas.Steps.Calling {𝓁} use calling_at
 from Rattle.core.specs.Lemmas.Steps.Entering {𝓁} use entered, passed_on
 from Rattle.core.specs.Lemmas.Steps.Invoking use invoking
@@ -46,20 +46,18 @@ from RattleLanguage.Target use address_space
 from RattleLanguage.Value use Pointer, Value, no_provenance, ptr
 from RattleMemory.Memory use pages
 from RattleOwnership.Meaning {𝓁} use mean
-from RattleOwnership.Model use left_of, number_of
+from RattleOwnership.Model use left_of
 from RattleOwnership.Proofs.Lifetime use ⊑_static, ⊑_trans
-from RattleOwnership.References use scalar_model
 from RattleOwnership.Setting {𝓁} use
     Setting, the_base, the_declarations, the_lifetimes, the_machine, the_notes
-from RattleOwnership.Values use HasType, a_usize, bool_type, first_value, pointer_of
+from RattleOwnership.Values use a_usize, first_value, pointer_of
 from RattleSep.Obtaining use learn
 from RattleSep.Operations.Allocation {𝓁} use map_pages_rule
 from RattleSep.Places.Typing use is_bool, raw_pointer_typed
 from RattleSep.Statements.Accesses {𝓁} use storing
 from RattleSep.Statements.Copies {𝓁} use past_copies
 from RattleSep.Statements.Effects {𝓁} use maps_pages, performing
-from RattleSep.Statements.Scalars use
-    bool_of, space_at_least, typed_bool, usize_difference, usize_result
+from RattleSep.Statements.Scalars use space_at_least, usize_difference, usize_result
 from RattleSep.Statements.Steps {𝓁} use
     arriving, assigning, branching, computing, deciding, joining, receiving, returning, unchanging
 from RattleSep.Statements.Symbolic use directly
@@ -78,14 +76,10 @@ from RattleTypes.Observing use observed_possible
 from RattleTyping.Givens use use_among
 from native.Bool use eqb
 from native.Nat use mod-lt, mod_self
-from std.Bool use Bool, cond, false, true
+from std.Bool use true
 from std.List use [], ◌∷◌
 from std.Option use none, some
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
-
-bool_by_model : (b : Bool) → eqb (cond b 1 0) 1 ≡ b
-bool_by_model true = refl
-bool_by_model false = refl
 
 mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
   pub alloc-map_aligned-by_hand : goals.alloc-map_aligned
@@ -298,10 +292,6 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
 
   -- ---- Bytes
 
-  pub as_read : {v : Value} → HasType bool_type v → eqb (number_of (scalar_model v)) 1 ≡ bool_of v
-  as_read {v} typed =
-      ap (λ u. eqb (number_of (scalar_model u)) 1) (typed_bool typed) ∙ bool_by_model (bool_of v)
-
   pub alloc-impl-Heaps-allocate_slowly-by_hand : goals.alloc-impl-Heaps-allocate_slowly
   alloc-impl-Heaps-allocate_slowly-by_hand G B x uses met _ =
       implementing_listed src.alloc-impl-Heaps-allocate_slowly []
@@ -335,7 +325,7 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
           means ← learn [ "test" ] (plain_part G _ _ _)
           is_bool ← typing_latest refl
           is_large ← branching refl λ e. do
-            let is_small = means.1.lower.0 (as_read is_bool ∙ e)
+            let is_small = means.1.lower.0 (bool_by_model is_bool ∙ e)
             _ ←
                 calling_at directly
                   (to_release G B τ t suits goals.alloc-impl-Heaps-allocate_slowly-uses uses refl)
@@ -360,7 +350,7 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
                         refl))
           let backs = λ (p : Pointer).
               mapped_backing p size align positive not_empty
-                λ is_small. let e = sym (as_read is_bool) ∙ means.1.lower.1 is_small in grind
+                λ is_small. let e = sym (bool_by_model is_bool) ∙ means.1.lower.1 is_small in grind
           kept ←
               calling_at directly
                 (to_take G B τ t suits goals.alloc-impl-Heaps-allocate_slowly-uses uses refl size
@@ -432,7 +422,7 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
           is_bool ← typing_latest refl
           _ ← joining unchanging [] "_" do
             _ ← branching refl λ e. do
-              let large : max_block < size = means.1.lower (as_read is_bool ∙ e)
+              let large : max_block < size = means.1.lower (bool_by_model is_bool ∙ e)
               kept ←
                   calling_at directly (to_take_roomy G B τ t suits used uses refl size align aligned)
                     [] "kept" refl itself
@@ -517,7 +507,7 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
           is_bool ← typing_latest refl
           _ ← joining unchanging [] "_" do
             _ ← branching refl λ e. do
-              let is_small = means.1.lower.0 (as_read is_bool ∙ e)
+              let is_small = means.1.lower.0 (bool_by_model is_bool ∙ e)
               v ←
                   invoking τ t
                     (the_callee G B heap.allocate-contract (record {})
@@ -593,7 +583,7 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
           means ← learn [ "test" ] (plain_part G _ _ _)
           is_bool ← typing_latest refl
           _ ← branching refl λ e. do
-            let is_large : max_block < size = means.1.lower (as_read is_bool ∙ e)
+            let is_large : max_block < size = means.1.lower (bool_by_model is_bool ∙ e)
             _ ←
                 calling_at directly
                   (to_declining G B τ t suits goals.alloc-impl-Heaps-allocate_zeroed-uses uses refl size)
@@ -634,7 +624,7 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
           is_flag ← typing_latest refl
           _ ← joining unchanging [] "_" do
             _ ← branching refl λ e. do
-              let (not_empty, is_small) = tells.1.lower (as_read is_flag ∙ e)
+              let (not_empty, is_small) = tells.1.lower (bool_by_model is_flag ∙ e)
               let aligned = asked.1.0.lower
               v ←
                   invoking τ t
@@ -735,7 +725,7 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
           means ← learn [ "test" ] (plain_part G _ _ _)
           is_bool ← typing_latest refl
           is_large ← branching refl λ e. do
-            let is_small = means.1.lower.0 (as_read is_bool ∙ e)
+            let is_small = means.1.lower.0 (bool_by_model is_bool ∙ e)
             _ ←
                 invoking τ t
                   (the_callee G B heap.deallocate-contract (record {})
@@ -754,7 +744,7 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
             leaving [] refl (starred_result G _ _ _ Value.unit (λ _. tt) itself)
           have [ "block" ] [ "block" ] (
               allocated_mapped p size align not_empty
-                λ is_small. let e = sym (as_read is_bool) ∙ means.1.lower.1 is_small in grind)
+                λ is_small. let e = sym (bool_by_model is_bool) ∙ means.1.lower.1 is_small in grind)
           _ ←
               calling_at directly
                 (to_keep G B τ t suits goals.alloc-impl-Heaps-deallocate-uses uses refl p size)
