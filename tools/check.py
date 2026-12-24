@@ -67,6 +67,7 @@ def repo_steps(base, upstream):
     return [
         Step("workflow files (actionlint)", ["actionlint"], missing=lint),
         Step("paths Windows can check out", script("windows_paths.py")),
+        Step("no build output or huge file is tracked", script("tracked_binaries.py")),
         Step("test ports", script("free_ports.py")),
         Step("reference copy of the compiler's types", ["bash", "rattle/reference/mounts/generate.sh", "--check"],
              missing=None if new_enough_bash() else "generate.sh needs bash 4.4 (on macOS: brew install bash)"),

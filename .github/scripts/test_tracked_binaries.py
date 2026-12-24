@@ -11,7 +11,22 @@ from pathlib import Path
 import tracked_binaries as T
 
 HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
 BIG = T.EXECUTABLE + 1
+
+
+class Wired(unittest.TestCase):
+    """Every way a commit reaches main runs the guard: CI's repo checks and the landing."""
+
+    def test_the_repo_checks_run_it(self):
+        self.assertIn("run: python3 -B .github/scripts/tracked_binaries.py",
+                      (ROOT / ".github/workflows/antt.yml").read_text(encoding="utf-8"))
+        self.assertIn('script("tracked_binaries.py")', (ROOT / "tools/check.py").read_text(encoding="utf-8"))
+
+    def test_the_landing_runs_it_before_the_push(self):
+        text = (ROOT / "tools/maintainer/land-pr.sh").read_text(encoding="utf-8")
+        self.assertIn("python3 -B .github/scripts/tracked_binaries.py", text)
+        self.assertLess(text.index("tracked_binaries.py"), text.index("git push -q"))
 
 
 class Rule(unittest.TestCase):

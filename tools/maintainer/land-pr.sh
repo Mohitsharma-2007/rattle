@@ -121,6 +121,7 @@ if ! git diff --quiet REDTEST-CHECKLIST.yaml; then
 fi
 
 python3 -B .github/scripts/windows_paths.py >/dev/null
+python3 -B .github/scripts/tracked_binaries.py >/dev/null
 python3 -B .github/scripts/fork_changes.py refs/upstream/main
 python3 -B .github/scripts/md_links.py >/dev/null
 python3 -B .github/scripts/skill_models.py

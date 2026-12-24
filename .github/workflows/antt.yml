@@ -267,6 +267,8 @@ jobs:
           ./actionlint -color
       - name: Every tracked path can be checked out on Windows
         run: python3 .github/scripts/windows_paths.py
+      - name: No build output or huge file is tracked (MISTAKES.yaml build-output-committed)
+        run: python3 -B .github/scripts/tracked_binaries.py
       - name: No test picks a port by dropping its listener (MISTAKES.yaml test-port-picked-then-dropped)
         run: python3 -B .github/scripts/free_ports.py
       - name: The reference semantics' copy of the compiler's types is up to date (MISTAKES.yaml reference-copy-stale)

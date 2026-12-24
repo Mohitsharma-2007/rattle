@@ -41,6 +41,8 @@ enforcement:
   build-output-committed:
   - test:.github/scripts/test_tracked_binaries.py::test_a_staged_build_output_fails_and_is_named
   - test:.github/scripts/test_tracked_binaries.py::test_a_large_executable_is_refused
+  - test:.github/scripts/test_tracked_binaries.py::test_the_repo_checks_run_it
+  - test:.github/scripts/test_tracked_binaries.py::test_the_landing_runs_it_before_the_push
   - gate:.github/scripts/tracked_binaries.py
   case-blind-test-trees:
   - test:antt/crates/antt-elab/src/tests/the_walk/behind_a_row.rs::a_path_goes_down_behind_each_of_several_rows
@@ -419,8 +421,8 @@ lessons:
     guards: [.github/scripts/stack_browser.py, .github/scripts/stack_scope.py, stack job of antt.yml]
   build-output-committed:
     cause: '#1069 was committed with `git add -A` in a checkout where the macOS bootstrap had left build/rattle and build/libantt_facade.dylib, so main took about 110 MB of binaries; removing them does not shrink a clone, since the history keeps them (found 22 Dec 2026 while merging #998)'
-    prevention: tracked_binaries.py refuses, in the index, any ELF, Mach-O, PE or ar file over 64 KiB and any file over 8 MB; the pre-commit hook and the repo checks job both run it, and the macOS bootstrap's build/ folder is ignored
-    guards: [.github/scripts/tracked_binaries.py in the repo checks job and tools/hooks/pre-commit, .github/scripts/test_tracked_binaries.py]
+    prevention: tracked_binaries.py refuses, in the index, any ELF, Mach-O, PE or ar file over 64 KiB and any file over 8 MB; the pre-commit hook, the repo checks job and land-pr.sh all run it, and the macOS bootstrap's build/ folder is ignored
+    guards: [.github/scripts/tracked_binaries.py in the repo checks job and tools/hooks/pre-commit, tools/maintainer/land-pr.sh, .github/scripts/test_tracked_binaries.py]
   case-blind-test-trees:
     cause: Test trees wrote src/R.antt beside src/r.antt and src/D/K/lib.antt beside the folder text Lib.antt, and a file name that is not UTF-8; macOS's APFS ignores case and refuses such names, so three antt-elab tests failed there only (#447)
     prevention: Give the files of one test tree names that differ by more than case, and where a test is about a name the system cannot hold, assert the system's refusal there instead
