@@ -273,6 +273,7 @@ mod tests {
         assert_eq!((world.full.load(Ordering::SeqCst), world.again.load(Ordering::SeqCst)), (1, 1));
         // the connection remembers the certificates of the session's first handshake
         assert_eq!(client_harness::chain(&client), server_harness::chain());
+        assert_eq!(client.peer_certificate(), Some(&server_harness::chain()[0][..]));
         // the keys are new ones
         assert_ne!(client_harness::secrets(&client).unwrap(), first_secrets);
 
