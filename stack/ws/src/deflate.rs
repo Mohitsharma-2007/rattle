@@ -36,8 +36,8 @@
 //! With no context takeover each message is a stream of its own, so each
 //! compressed message that is read gets a new `compress::Decoder`: 32 KiB
 //! of window and about 2 KiB of tables, allocated when the first frame's
-//! header is read and freed with the message. Nothing else is held for a
-//! message, whatever it expands to.
+//! header is read and freed with the message. The compressed bytes are
+//! held nowhere, whatever the message expands to.
 //!
 //! Never absorbs: the socket, the handshake itself (`handshake`), or the
 //! frames (`decode`, `encode`). Those call into this module for the
@@ -326,8 +326,9 @@ impl Inflate {
     /// Takes all of `input`, or what it can until `output` is full, and
     /// returns how many bytes it took and how many it wrote. If it wrote
     /// less than `output` holds, nothing waits inside; else call it again,
-    /// with no input if there is none. An error is given as soon as it is
-    /// found: the bytes this call decoded before it are lost with it.
+    /// with no input if there is none. As `compress` does, it gives an
+    /// error only when the bytes decoded before it have been written, so by
+    /// a later call than the one that wrote them: see `kept`.
     pub(crate) fn feed(&mut self, input: &[u8], output: &mut [u8]) -> Result<(usize, usize), compress::Error> {
         if self.decoder.is_done() {
             // After the final block: one zero octet, once, and nothing else.
@@ -340,12 +341,15 @@ impl Inflate {
                 _ => Err(compress::Error::Trailing),
             };
         }
-        let (used, written) = self.decoder.feed(input, output)?;
-        // `compress` keeps an error behind the bytes before it. Ask now.
-        if written > 0 {
-            self.decoder.feed(&[], &mut [])?;
-        }
-        Ok((used, written))
+        self.decoder.feed(input, output)
+    }
+
+    /// The error that waits behind the bytes that `feed` wrote, if there is
+    /// one and no more bytes wait before it. To be asked for when those
+    /// bytes have been looked at, so that a fault of the stream is found by
+    /// the call that read it, and after a fault in the bytes before it.
+    pub(crate) fn kept(&mut self) -> Result<(), compress::Error> {
+        self.decoder.feed(&[], &mut []).map(|_| ())
     }
 
     /// The payload has ended, and `feed` has said that nothing waits:
@@ -355,13 +359,13 @@ impl Inflate {
             return Ok(());
         }
         // With no room for output, bytes that the tail makes wait inside,
-        // and then the stream is not between blocks.
-        let (used, _) = self.decoder.feed(&TAIL, &mut [])?;
-        if used == TAIL.len() && self.decoder.between_blocks() {
-            Ok(())
-        } else {
-            Err(compress::Error::Truncated)
+        // and then the stream is not between blocks; nor is it if the tail
+        // was not all taken, or ended the stream.
+        self.decoder.feed(&TAIL, &mut [])?;
+        if !self.decoder.between_blocks() {
+            return Err(compress::Error::Truncated);
         }
+        Ok(())
     }
 }
 

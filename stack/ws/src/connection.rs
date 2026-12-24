@@ -22,8 +22,8 @@
 //! A message may be read in pieces: `receive_piece` and `answer_part` are
 //! `receive` and `answer` for that way, with the same states and the same
 //! answers owed. **The pieces are not a message until one with `last` has
-//! come** (`decode::Piece`); `decode` has the rules, and what is not done
-//! for a compressed message.
+//! come** (`decode::Piece`); `decode` has the rules, for a compressed
+//! message too.
 
 use crate::close::{CloseCode, Error};
 use crate::decode::{Decoder, Event, Limits, Part, PieceLimits, Role};
@@ -59,7 +59,7 @@ impl Connection {
     /// A server's end for a connection that negotiated `permessage-deflate`
     /// (RFC 7692): RSV1 is accepted and compressed messages are decompressed
     /// on the way in, and data messages are compressed on the way out. The
-    /// `max_message` limit applies after decompression.
+    /// `max_message` limit counts decompressed bytes.
     pub fn server_deflate(limits: Limits) -> Connection {
         Connection {
             decoder: Decoder::new_deflate(Role::Server, limits),

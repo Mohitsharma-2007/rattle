@@ -37,14 +37,16 @@
 //!   nothing to the output that `max_message` counts;
 //! - text is checked as UTF-8 on the decompressed bytes, as they come;
 //! - the payload must be whole (see `deflate::Inflate`): one that is cut
-//!   short, lacks its end or has bytes after its last block is a protocol
-//!   error at the message's last frame, and gives no message.
+//!   short or lacks its end is a protocol error at the message's last
+//!   frame, one with bytes after its last block when they come, and
+//!   neither gives a message.
 //!
 //! # A message in pieces
 //!
 //! **Bytes that `feed_piece` gave are not a message until a piece with
 //! `last` has come: a fault found later (bad UTF-8, a message over its
-//! limit, a broken frame, the peer's close, the end of the stream) comes
+//! limit, a broken frame, a compressed stream that breaks or is not whole,
+//! the peer's close, the end of the stream) comes
 //! after the caller has had the pieces before it, and what was done with
 //! them has to be undone.** A caller that cannot undo reads with `feed`.
 //!
@@ -138,7 +140,8 @@ pub struct PieceLimits {
     /// The most bytes in one message, all its fragments together. For a
     /// compressed message these are its bytes after decompression, counted
     /// as they are inflated: the message is refused when they pass this,
-    /// before its end.
+    /// before its end. (Where `usize` is 32 bits, a compressed message is
+    /// refused at 4 GiB at the latest.)
     pub max_message: u64,
 }
 
@@ -460,6 +463,12 @@ impl Decoder {
             self.skipping = true;
             self.message = Vec::new();
             (self.inflater, self.more) = (None, false);
+            // The text of a compressed message was checked as it was
+            // inflated, and no more of it is: a character that was cut is
+            // not waited for.
+            if self.compressed {
+                self.utf8 = Utf8::new();
+            }
         }
     }
 
@@ -710,12 +719,10 @@ impl Decoder {
     /// message in pieces is as many as a piece has room for: none while
     /// inflated bytes wait.
     fn inflate(&mut self, chunk: &[u8], key: [u8; 4], done: usize) -> Result<usize, Error> {
-        let mut block = [0u8; 4096];
-        let n = if self.more { 0 } else { chunk.len().min(block.len()) };
-        for (i, byte) in chunk[..n].iter().enumerate() {
-            block[i] = byte ^ key[(done + i) % 4];
-        }
-        self.pump(&block[..n])
+        // What waits goes first: nothing is unmasked to be left untaken.
+        let n = if self.more { 0 } else { chunk.len().min(4096) };
+        let block: Vec<u8> = chunk[..n].iter().enumerate().map(|(i, byte)| byte ^ key[(done + i) % 4]).collect();
+        self.pump(&block)
     }
 
     /// Runs the inflater over `bytes` of the payload, into `message`. Text
@@ -729,7 +736,10 @@ impl Decoder {
         let mut taken = 0;
         loop {
             let len = self.message.len();
-            let room = cap.saturating_sub(len).min(PIECE);
+            // Room for what these bytes are likely to make, and for a piece
+            // when more than that has come.
+            let likely = if self.more { PIECE } else { (bytes.len() - taken).saturating_mul(4).clamp(64, PIECE) };
+            let room = cap.saturating_sub(len).min(likely);
             if room == 0 {
                 self.more = true;
                 return Ok(taken);
@@ -740,6 +750,11 @@ impl Decoder {
             self.message.truncate(len + written);
             if text && !self.message[len..].iter().all(|&byte| self.utf8.push(byte)) {
                 return Err(Error::BadUtf8("invalid UTF-8 in a text message"));
+            }
+            // A fault of the stream comes after the bytes before it, in
+            // whatever call they were written: so however the input is cut.
+            if written > 0 {
+                inflater.kept().map_err(refused)?;
             }
             self.more = written == room;
             if !self.more && taken == bytes.len() {
@@ -779,6 +794,7 @@ impl Decoder {
             Opcode::Close => {
                 let close = parse_close(&self.control)?;
                 self.control = Vec::new();
+                self.inflater = None;
                 self.phase = Phase::Closed;
                 Ok(Some(Found::Close(close, self.given && !self.skipping)))
             }
@@ -787,6 +803,10 @@ impl Decoder {
                 // A compressed message is one only if its stream is whole.
                 if let Some(mut inflater) = self.inflater.take() {
                     inflater.end().map_err(refused)?;
+                    // The room that was made for more is given back.
+                    if self.message.capacity() > 2 * self.message.len() + 64 {
+                        self.message.shrink_to_fit();
+                    }
                 }
                 // The message ends here, for either way: what is still held
                 // of it is its last piece, or all of it.

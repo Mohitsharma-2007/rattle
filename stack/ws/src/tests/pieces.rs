@@ -771,6 +771,10 @@ fn every_cut_of_a_compressed_stream_gives_the_bytes_that_whole_messages_have() {
             assert!(seen.longest <= max_piece.max(4), "a piece of {} bytes with max_piece {max_piece}", seen.longest);
         }
     }
+    // Whole messages are inflated as they arrive too: at every cut the same.
+    for chunks in cuts(&stream) {
+        assert_eq!(whole(Decoder::new_deflate(Role::Server, limits), &chunks), (events.clone(), None), "first chunk {}", chunks[0].len());
+    }
 }
 
 /// Four mebibytes of one letter, compressed: a payload that expands more
@@ -861,7 +865,9 @@ fn a_whole_message_that_expands_is_refused_when_it_passes_the_limit_too() {
     let (_, payload) = bomb();
     let first = client(RSV1 | BINARY_MORE, &payload[..payload.len() / 2]);
     let limit = 1 << 16;
-    let mut decoder = Decoder::new_deflate(Role::Server, Limits { max_frame: 1 << 20, max_message: limit });
+    // The limits for pieces are open: they are not a whole message's.
+    let open = PieceLimits { max_piece: 1000, max_frame: u64::MAX, max_message: u64::MAX };
+    let mut decoder = Decoder::new_deflate(Role::Server, Limits { max_frame: 1 << 20, max_message: limit }).with_pieces(open);
     let mut rest = &first[..];
     let error = loop {
         match decoder.feed(rest) {
@@ -895,7 +901,7 @@ fn the_limits_of_a_compressed_message_in_pieces_hold_exactly() {
     // `max_frame` is on a frame, and on the compressed bytes of all the frames.
     let seen = with(payload.len() - 1, data.len());
     assert_eq!((seen.events, seen.error), (vec![], Some(Error::TooBig("a compressed message over the limit"))));
-    assert!(seen.open.len() < data.len(), "refused at the header of the second frame");
+    assert!(!seen.open.is_empty() && seen.open.len() < data.len(), "refused at the second frame, after pieces of the first");
     assert_eq!(with(mid - 1, data.len()).error, Some(Error::TooBig("a frame over the limit")));
     // Read whole, the same bytes are held to the connection's limits.
     assert_eq!(whole(Decoder::new_deflate(Role::Server, small), &[&stream]).1, Some(Error::TooBig("a frame over the limit")));
@@ -1008,6 +1014,14 @@ fn a_stream_that_breaks_is_refused_at_the_byte_that_breaks_it() {
         assert_eq!(in_pieces(deflated(64, limits), &chunks).error, Some(NOT_INFLATED), "first chunk {}", chunks[0].len());
         assert_eq!(whole(Decoder::new_deflate(Role::Server, limits), &chunks).1, Some(NOT_INFLATED));
     }
+    // A bad byte of text before the place where the stream breaks is the
+    // fault that is named, in whatever call the two are read.
+    let frame = client(RSV1 | TEXT, &[&stored(b"\xFF", false)[..], &[0x06]].concat());
+    for chunks in cuts(&frame) {
+        let error = Some(Error::BadUtf8("invalid UTF-8 in a text message"));
+        assert_eq!(in_pieces(deflated(64, limits), &chunks).error, error, "first chunk {}", chunks[0].len());
+        assert_eq!(whole(Decoder::new_deflate(Role::Server, limits), &chunks).1, error);
+    }
 }
 
 #[test]
@@ -1062,12 +1076,29 @@ fn the_rest_of_a_compressed_message_is_skipped_without_inflating_it() {
     let (used, _) = decoder.feed_piece(&over).unwrap();
     decoder.skip_message();
     assert_eq!(decoder.feed_piece(&over[used..]), Err(Error::TooBig("a frame over the limit")));
+    // Skipped where a piece cut a character of compressed text: the rest of
+    // the character is not waited for.
+    let euros = "\u{20ac}".repeat(100);
+    let stream = [client(RSV1 | TEXT, &deflate::compress(euros.as_bytes())), next.clone()].concat();
+    let mut decoder = deflated(4, limits);
+    let (used, part) = decoder.feed_piece(&stream).unwrap();
+    assert_eq!(part, Some(Part::Piece(Piece::Text { text: "\u{20ac}".into(), last: false })));
+    decoder.skip_message();
+    let seen = in_pieces(decoder, &[&stream[used..]]);
+    assert_eq!((seen.events, seen.error), (vec![text("next")], None));
     // Skipped when only its first byte was read: no stream is begun for it.
     let garbage = [client(RSV1 | BINARY, b"\x06 not a stream"), next.clone()].concat();
     let mut decoder = deflated(1000, limits);
     assert_eq!(decoder.feed_piece(&garbage[..1]), Ok((1, None)));
     decoder.skip_message();
     assert_eq!(decoder.feed_piece(&garbage[1..]), Ok((garbage.len() - 1, Some(Part::Piece(Piece::Text { text: "next".into(), last: true })))));
+    // The compressed bytes of a skipped message still count.
+    let tight = Limits { max_frame: mid + 10, max_message: 8 << 20 };
+    let over = [client(RSV1 | BINARY_MORE, &payload[..mid]), client(MORE, &[0; 11])].concat();
+    let mut decoder = deflated(1000, tight);
+    let (used, _) = decoder.feed_piece(&over).unwrap();
+    decoder.skip_message();
+    assert_eq!(decoder.feed_piece(&over[used..]), Err(Error::TooBig("a compressed message over the limit")));
     // Not skipped, the broken stream is a fault.
     assert_eq!(in_pieces(deflated(1000, limits), &[&broken]).error, Some(NOT_INFLATED));
 }

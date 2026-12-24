@@ -27,7 +27,7 @@
 //! `close` does that by itself. A read of the stream that fails, with a
 //! timeout too, leaves everything as it was, so the same call can be made
 //! again; the socket never holds more than one piece and one read of the
-//! stream.
+//! stream, and for a compressed message its inflater (`decode`).
 
 use crate::close::{CloseCode, Error};
 use crate::connection::{Connection, State};
