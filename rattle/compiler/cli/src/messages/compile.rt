@@ -188,6 +188,8 @@ fn syntax_error(error: syntax::Error) -> String {
         Error::UnclosedBrace => "this brace is never closed",
         Error::UnendedItem => "this item has no `;` or braces at its end",
         Error::UnknownCharacter => "no token starts with this character",
+        Error::NonAsciiCharacter =>
+            "no token starts with this character; identifiers can only use ASCII letters, digits and `_`",
         Error::ForbiddenCharacter => "a source file can't hold this character",
 
         Error::TooLong => "this is too long once its macros are expanded",
@@ -198,6 +200,8 @@ fn syntax_error(error: syntax::Error) -> String {
         Error::Unsupported(Feature::Keyword) => "this keyword isn't supported yet",
         Error::Unsupported(Feature::RawName) =>
             "`r#` can't come before this word; it is for keywords such as `type`",
+        Error::Unsupported(Feature::RawLifetime) =>
+            "a lifetime can't have `r#` in a `.rt` file; write `'a` for `'r#a`",
     })
 }
 

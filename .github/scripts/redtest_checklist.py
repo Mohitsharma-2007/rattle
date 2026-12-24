@@ -165,6 +165,14 @@ CHECKS = [
         "control": "automatic: model_checks.py plants one wrong rule in each model and requires its build to fail in another file; win-model's plant.py changes recorded traces in 15 ways",
     },
     {
+        "id": "processor-models-on-hardware",
+        "label": "the Lean models of x86-64 and ARM64 allow what a real processor does, for the instructions and states that the comparison runs; not their AnTT copies",
+        "owners": ["arm64-model", "x86-model"],
+        "entry": "python3 -B .github/scripts/model_hardware.py x86, and arm64 (CI workflow: model-hardware, when a model or the comparison changes)",
+        "environment": "linux_host",
+        "control": "automatic: model_hardware.py plants one wrong rule in each model and requires the comparison to find it",
+    },
+    {
         "id": "windows-model-functions",
         "label": "the Windows model has every function that the compiler lets a program call, or says why not, and its Lean and AnTT tables agree",
         "owners": ["win-model"],

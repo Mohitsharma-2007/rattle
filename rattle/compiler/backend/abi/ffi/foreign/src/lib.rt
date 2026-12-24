@@ -14,6 +14,7 @@ mod c;
 mod crossing;
 mod rust;
 mod shims;
+pub mod windows;
 
 ghost {
   from Rattle.types.types use

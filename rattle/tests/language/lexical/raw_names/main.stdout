@@ -2,4 +2,6 @@ struct { type: 1, match: Some(2) } 1 2   1|
 enum as { dyn: 1 } try(2)
 1 7 5
 5 r#override raw
+Contract { ghost: 1, requires: 2, ensures: 3 } 1 2 3 true
+6 7
 1

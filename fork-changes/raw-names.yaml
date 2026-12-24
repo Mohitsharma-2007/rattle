@@ -1,0 +1,26 @@
+# Copyright 2026 Open Rattle contributors
+# SPDX-License-Identifier: Apache-2.0
+
+files:
+  - {"path": "rattle/compiler/cli/src/messages/compile.rt", "change": "edited", "why": "syntax: name the real reason for more items in a body and for other scripts (anthropics/rattle#331)"}
+  - {"path": "rattle/compiler/syntax/specs/Grammar/Items.antt", "change": "edited", "why": "syntax: name the real reason for more items in a body and for other scripts (anthropics/rattle#331)"}
+  - {"path": "rattle/compiler/syntax/specs/Internal/Tests.antt", "change": "edited", "why": "syntax: name the real reason for more items in a body and for other scripts (anthropics/rattle#331)"}
+  - {"path": "rattle/compiler/syntax/src/error.rt", "change": "edited", "why": "syntax: name the real reason for more items in a body and for other scripts (anthropics/rattle#331)"}
+  - {"path": "rattle/compiler/syntax/src/parser/items.rt", "change": "edited", "why": "syntax: name the real reason for more items in a body and for other scripts (anthropics/rattle#331)"}
+  - {"path": "rattle/compiler/syntax/src/view/blocks.rt", "change": "edited", "why": "syntax: name the real reason for more items in a body and for other scripts (anthropics/rattle#331)"}
+  - {"path": "rattle/compiler/syntax/tests/src/errors.rt", "change": "edited", "why": "syntax: name the real reason for more items in a body and for other scripts (anthropics/rattle#331)"}
+  - {"path": "rattle/compiler/syntax/tests/src/expressions.rt", "change": "edited", "why": "syntax: a range with no end takes no operator, so test that as an error"}
+  - {"path": "rattle/compiler/syntax/tests/src/items.rt", "change": "edited", "why": "syntax: name the real reason for more items in a body and for other scripts (anthropics/rattle#331)"}
+  - {"path": "rattle/docs/REFERENCE.md", "change": "edited", "why": "syntax: name the real reason for more items in a body and for other scripts (anthropics/rattle#331)"}
+  - {"path": "rattle/third_party/rust/compiler/syntax/specs/Grammar/Expressions.antt", "change": "edited", "why": "syntax: name the real reason for more items in a body and for other scripts (anthropics/rattle#331)"}
+  - {"path": "rattle/compiler/cli/src/messages/compile.rt", "change": "edited", "why": "syntax: a `.rs` file reads `r#a` as `a` and a raw lifetime as the plain one, by one rule"}
+  - {"path": "rattle/compiler/syntax/expand/src/rs_text.rt", "change": "edited", "why": "syntax: a `.rs` file reads `r#a` as `a` and a raw lifetime as the plain one, by one rule"}
+  - {"path": "rattle/compiler/syntax/expand/tests/src/eased_words.rt", "change": "edited", "why": "syntax: a `.rs` file reads `r#a` as `a` and a raw lifetime as the plain one, by one rule"}
+  - {"path": "rattle/compiler/syntax/src/error.rt", "change": "edited", "why": "syntax: a `.rs` file reads `r#a` as `a` and a raw lifetime as the plain one, by one rule"}
+  - {"path": "rattle/compiler/syntax/src/scan.rt", "change": "edited", "why": "syntax: a `.rs` file reads `r#a` as `a` and a raw lifetime as the plain one, by one rule"}
+  - {"path": "rattle/compiler/syntax/tests/src/errors.rt", "change": "edited", "why": "syntax: a `.rs` file reads `r#a` as `a` and a raw lifetime as the plain one, by one rule"}
+  - {"path": "rattle/docs/THREAT_MODEL_DETAILS.md", "change": "edited", "why": "syntax: a `.rs` file reads `r#a` as `a` and a raw lifetime as the plain one, by one rule"}
+  - {"path": "rattle/tests/dialect/README.md", "change": "edited", "why": "syntax: a `.rs` file reads `r#a` as `a` and a raw lifetime as the plain one, by one rule"}
+  - {"path": "rattle/tests/language/lexical/raw_names/main.rt", "change": "edited", "why": "syntax: a `.rs` file reads `r#a` as `a` and a raw lifetime as the plain one, by one rule"}
+  - {"path": "rattle/tests/language/lexical/raw_names/main.stdout", "change": "edited", "why": "syntax: a `.rs` file reads `r#a` as `a` and a raw lifetime as the plain one, by one rule"}
+  - {"path": "rattle/third_party/rust/compiler/syntax/specs/Tokens.antt", "change": "edited", "why": "syntax: a `.rs` file reads `r#a` as `a` and a raw lifetime as the plain one, by one rule"}

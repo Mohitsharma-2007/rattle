@@ -17,7 +17,7 @@ from std.Path use ◌≡◌
 -- The calls that a session may make.
 abbrev pub names : List String
 names = [ "openat", "read", "write", "close", "fstat", "fsync", "fdatasync", "ftruncate", "lseek",
-  "pread64", "pwrite64", "getdents64" ]
+  "pread64", "pwrite64", "getdents64", "unlinkat", "renameat2", "newfstatat", "mkdirat" ]
 
 abbrev pub place_among : List String → String → ℕ
 place_among [] _ = 0

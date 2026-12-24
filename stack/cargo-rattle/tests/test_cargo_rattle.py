@@ -462,6 +462,65 @@ class AddPathTests(unittest.TestCase):
                 self.add("--path", "../tiny", code=1)
                 self.assertEqual((self.program / "Rattle.json").read_text(encoding="utf-8"), text)
 
+    def members(self, **packages):
+        """A workspace in which `program` is a member beside these: {name: its `packages`}."""
+        for name, listed in dict(packages, program={}).items():
+            (self.root / name).mkdir(exist_ok=True)
+            (self.root / name / "Rattle.json").write_text(json.dumps({"packages": listed}), encoding="utf-8")
+        (self.root / "Rattle.json").write_text(json.dumps(
+            {"workspace": {"members": ["program", *packages]}}), encoding="utf-8")
+
+    def locked(self):
+        with _cwd(self.root):
+            return run_cargo_rattle("lock", "--offline")
+
+    def test_a_second_version_in_a_workspace_is_refused_and_names_the_member(self):
+        self.package("newer", "0.2.0", name="tiny")
+        url = "https://example.com/tiny-0.1.0.zip"
+        for listed, words in (({"version": "0.1.1", "path": "../tiny"}, 'the member "one" has tiny 0.1.1 from tiny'),
+                              ({"version": "0.2.0", "url": url, "sha256": "0" * 64},
+                               'the member "one" has tiny 0.2.0 from ' + url)):
+            with self.subTest(listed=listed):
+                self.members(one={"tiny": listed})
+                before = (self.program / "Rattle.json").read_bytes()
+                out = self.add("--path", "../newer", code=1)
+                self.assertIn(words, out)
+                self.assertEqual((self.program / "Rattle.json").read_bytes(), before)
+
+    def test_a_second_member_may_use_the_same_folder(self):
+        self.members(one={"tiny": {"version": "0.1.1", "path": "../program/../tiny"}}, two={})
+        out = self.add("--path", "../tiny")
+        self.assertIn("added tiny 0.1.1 (../tiny)", out)
+        self.assertNotIn("one", out)
+        code, _, err = self.locked()
+        self.assertEqual(code, 0, err)
+
+    def test_a_new_version_of_a_shared_folder_goes_into_one_member_after_the_other(self):
+        self.members(one={"tiny": {"version": "0.1.0", "path": "../tiny"}})
+        out = self.add("--path", "../tiny")
+        self.assertIn('the member "one" still has tiny 0.1.0 from tiny: add this folder there too', out)
+        self.follows("one", "../tiny")
+
+    def follows(self, member, folder):
+        """The last member that has another entry takes the folder too, and the workspace locks."""
+        self.assertEqual(self.locked()[0], 1)
+        with _cwd(self.root / member):
+            code, out, err = run_cargo_rattle("add", "--path", folder)
+        self.assertEqual(code, 0, err)
+        self.assertNotIn("still has", out)
+        code, _, err = self.locked()
+        self.assertEqual(code, 0, err)
+
+    def test_a_package_that_two_members_share_is_replaced_in_one_after_the_other(self):
+        self.package("fork", "0.1.2", name="tiny")
+        shared = {"tiny": {"version": "0.1.1", "path": "../tiny"}}
+        self.members(one=shared)
+        (self.program / "Rattle.json").write_text(json.dumps({"packages": shared}), encoding="utf-8")
+        self.assertEqual(self.locked()[0], 0)
+        out = self.add("--path", "../fork")
+        self.assertIn('the member "one" still has tiny 0.1.1 from tiny: add this folder there too', out)
+        self.follows("one", "../fork")
+
     def test_one_of_url_and_path(self):
         self.assertIn("one of the two", self.add(code=1))
         self.assertIn("one of the two", self.add("file:///x.zip", "--path", "../tiny", code=1))
@@ -517,6 +576,21 @@ class ProofStatusTests(unittest.TestCase):
             rows = json.loads(out)
             self.assertEqual(rows[0]["package"], "demo")
             self.assertTrue(rows[0]["proved"])
+
+    def test_proof_status_json_output_takes_a_toml_date(self):
+        # TOML has dates and times, and a receipt may hold them, even in a list:
+        # `checked = 2026-12-19`. The table prints them; JSON has to show them too.
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "rattle.toml").write_text(
+                '[package]\nname = "demo"\nproved = true\n'
+                '\n[proof]\nchecked = 2026-12-19\ntimes = [10:30:00]\n', encoding="utf-8")
+            with _cwd(root):
+                code, out, err = run_cargo_rattle("proof-status", "--json")
+            self.assertEqual(code, 0, err)
+            proof = json.loads(out)[0]["proof"]
+            self.assertEqual(proof["checked"], "2026-12-19")
+            self.assertEqual(proof["times"], ["10:30:00"])
 
     def test_proof_status_prints_on_a_cp1252_pipe(self):
         # A Windows pipe encodes in cp1252, which has no check mark: the table

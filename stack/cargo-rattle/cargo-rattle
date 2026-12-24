@@ -192,12 +192,13 @@ _IN_SOURCES = "a build reads only the files of the project: put what it leads to
 
 
 def read_json(path):
+    """What a JSON file holds, for a caller that says itself what is wrong with it."""
     with open(path, "rb") as f:
         return json.load(f)
 
 
-def _manifest_json(path):
-    """The JSON object at PATH, or die with the file and what is wrong."""
+def _json_object(path):
+    """The JSON object at PATH, as every manifest is, or die with the file and what is wrong."""
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as e:
@@ -231,7 +232,7 @@ def package_manifest(folder):
     folder = Path(folder)
     bt = folder / MANIFEST
     if bt.exists():
-        return _manifest_json(bt), False
+        return _json_object(bt), False
     rt = folder / "rattle.toml"
     if not rt.exists():
         die("no %s and no rattle.toml in %s — write a %s (a package: its name, version and "
@@ -360,12 +361,21 @@ def cmd_pack(args):
     print("  upload it to a release, then: cargo rattle add <its-url>")
 
 
+def read_program():
+    """(./Rattle.json, what it holds, with an object `packages`) for `add`, or die. A file that
+    is not there yet holds nothing."""
+    prog = Path.cwd() / PROGRAM_MANIFEST
+    program = _json_object(prog) if prog.exists() else {}
+    if type(program.setdefault("packages", {})) is not dict:
+        die("`packages` of %s has to be an object" % prog)
+    return prog, program
+
+
 def write_program_entry(name, entry):
     """Put `entry` into the `packages` of ./Rattle.json under `name`, as `add` does."""
-    prog = Path.cwd() / PROGRAM_MANIFEST
-    prog_manifest = read_json(prog) if prog.exists() else {"packages": {}}
-    prog_manifest.setdefault("packages", {})[name] = entry
-    write_own(prog, prog.parent, json.dumps(prog_manifest, indent=2) + "\n")
+    prog, program = read_program()
+    program["packages"][name] = entry
+    write_own(prog, prog.parent, json.dumps(program, indent=2) + "\n")
 
 
 def add_from_index(args):
@@ -409,17 +419,12 @@ def add_from_index(args):
           "the build checks the archive against this sha256" % PROGRAM_MANIFEST)
 
 
-def refuse_add_at_workspace_root():
+def refuse_add_here():
     """`add` writes `packages` into the manifest here, and a workspace root holds only
-    `workspace`: refuse before the package is resolved or the manifest is changed."""
-    prog = Path.cwd() / PROGRAM_MANIFEST
-    if not prog.is_file():
-        return
-    try:
-        data = read_json(prog)
-    except (OSError, ValueError):
-        return  # the command that reads it reports what is wrong with it
-    if type(data) is dict and "workspace" in data:
+    `workspace`: refuse that, and a manifest that cannot take an entry, before the package is
+    fetched or the manifest is changed."""
+    prog, program = read_program()
+    if "workspace" in program:
         die("%s is a workspace root: run `cargo rattle add` in a member folder" % prog)
 
 
@@ -431,7 +436,7 @@ def cmd_add_any(args):
         die("add takes --git URL or --path DIR, and one of the two")
     if args.git is None and (args.url is None) == (args.path is None):
         die("add takes the archive's URL, or --path DIR for a folder, and one of the two")
-    refuse_add_at_workspace_root()
+    refuse_add_here()
     if args.git is not None:
         return add_from_git(args)
     if args.path is not None:
@@ -457,10 +462,7 @@ def add_folder(given):
         die("%s is the folder of the program itself" % folder)
     if not file.is_file():
         die("%s has no %s, which a build reads from a package's folder" % (folder, MANIFEST))
-    try:
-        manifest = read_json(file)
-    except (OSError, ValueError) as e:
-        die("%s is not valid JSON: %s" % (file, e))
+    manifest = _json_object(file)
     name = _text_field(manifest, "name", file)
     version = _text_field(manifest, "version", file)
     if not _NAME_OK.match(name):
@@ -475,20 +477,15 @@ def add_folder(given):
         die("%s is on another drive than %s, and an entry holds a relative path"
             % (folder, here))
 
-    prog = here / PROGRAM_MANIFEST
-    try:
-        program = read_json(prog) if prog.exists() else {}
-    except (OSError, ValueError) as e:
-        die("%s is not valid JSON: %s" % (prog, e))
-    if type(program) is not dict or type(program.setdefault("packages", {})) is not dict:
-        die("%s has to be a JSON object, and its `packages` too" % prog)
+    prog, program = read_program()
     old = program["packages"].get(name)
     new = {"version": version, "path": path}
     if old == new:
         print("cargo rattle: %s %s is %s already" % (name, version, path))
         return
+    behind = _others_in_workspace(here, folder, name, new, old is not None)
     program["packages"][name] = new
-    write_own(prog, here, json.dumps(program, indent=2) + "\n")
+    write_own(prog, prog.parent, json.dumps(program, indent=2) + "\n")
     print("cargo rattle: added %s %s (%s)" % (name, version, path))
     if type(old) is dict:
         print("  it replaces %s %s (%s) for every package that uses it"
@@ -498,7 +495,30 @@ def add_folder(given):
         elif "git" in old:
             print("  to go back: cargo rattle add --git %s --rev %s %s"
                   % (old["git"], old.get("commit"), name))
+    for member, listed in behind:
+        print("  the member %s still has %s %s: add this folder there too, since a workspace has "
+              "one version of each package" % (q(member.path), name, _describe(listed)))
     print("  a build reads the folder as it is: there is no sha256 to check")
+
+
+def _others_in_workspace(here, folder, name, new, replaces):
+    """[(member, its entry)] of the other members of the workspace whose entry for the package
+    `name` is not the same as `new`, the one for `folder`. Die if one takes it from another place,
+    unless `new` replaces an entry: members that share a package can only change it in turn."""
+    found = locate(here)
+    if found is None:
+        return []
+    ws, current = found
+    entries = [(m, _member_packages(ws, m).get(name)) for m in ws.members if m is not current]
+    new = dict(new, path=Path(os.path.relpath(folder, ws.root)).as_posix())
+    behind = [(m, listed) for m, listed in entries if listed not in (None, new)]
+    clashes = [(m, listed) for m, listed in behind if listed.get("path") != new["path"]]
+    if clashes and not replaces:
+        die("%s, and a workspace has one version of each package, so %s %s cannot be added here: "
+            "change theirs first. Nothing was changed" % (", and ".join(
+                "the member %s has %s %s" % (q(m.path), name, _describe(listed))
+                for m, listed in clashes), name, _describe(new)))
+    return behind
 
 
 def cmd_add(args):
@@ -536,11 +556,7 @@ def cmd_add(args):
     if problem:
         die("the manifest inside names %s %s, and %s" % (q(name), q(version), problem))
 
-    prog = Path.cwd() / PROGRAM_MANIFEST
-    prog_manifest = read_json(prog) if prog.exists() else {"packages": {}}
-    prog_manifest.setdefault("packages", {})[name] = {
-        "version": version, "url": url, "sha256": digest}
-    write_own(prog, prog.parent, json.dumps(prog_manifest, indent=2) + "\n")
+    write_program_entry(name, {"version": version, "url": url, "sha256": digest})
     print("cargo rattle: added %s %s" % (name, version))
     print("  sha256: %s" % digest)
     print("  wrote the entry into %s; Bazel fetches the archive and checks the"
@@ -574,7 +590,8 @@ def _removal_manifest(args):
 
 def cmd_remove(args):
     """Take packages out of `packages` and `requires`, or change nothing at all. An entry
-    that another listed package needs stays, since a build would stop without it."""
+    that another listed package needs stays, since a build would stop without it, and so does
+    one that another member of the workspace needs and does not list: they have one lock."""
     path, ws = _removal_manifest(args)
     data = _json_object(path)
     packages, requires = data.get("packages", {}), data.get("requires", {})
@@ -594,25 +611,36 @@ def cmd_remove(args):
     old = _read_lock(lock_folder(path.parent) / LOCK_FILE)
     known = {p["name"]: p for p in old["packages"]} if old else None
     graph = _lock_from_graph(read_graph(path.parent, archives), known, False)[0]
-    needs = {p["name"]: p["requires"] for p in graph["packages"] if p["name"] in packages}
+    needs = {p["name"]: p["requires"] for p in graph["packages"]}
+    others = [m for m in ws.members if m.manifest_path != path] if ws else []
+    elsewhere = {n for m in others for n in m.data.get("packages", {})}  # listed there too
+
+    def users(name):
+        """What still needs the entry `name` of this manifest when the entries `gone` are out."""
+        found = sorted(p for p in packages if p not in gone and p != name
+                       and name in (needs.get(p) or {}))
+        for member in others if name not in elsewhere else ():
+            if name in (member.data.get("requires") or {}):
+                found.append("the member %s" % q(member.path))
+            found += ["%s (which the member %s lists)" % (p, q(member.path))
+                      for p in sorted(member.data.get("packages", {}))
+                      if (p not in packages or p in gone) and name in (needs.get(p) or {})]
+        return found
 
     # An entry stays while a package that stays needs it. Keeping one can keep another.
     gone = {n for n in names if n in packages}
     while True:
-        kept = {n for n in gone if any(n in (needs.get(p) or {}) for p in packages
-                                       if p not in gone)}
+        kept = {n for n in gone if users(n)}
         if not kept:
             break
         gone -= kept
-    users = {n: sorted(p for p in packages if p not in gone and p != n
-                       and n in (needs.get(p) or {})) for n in names}
     # Only `requires` can lose a name that is still needed; with no such line there is
     # nothing to take away.
     stuck = [n for n in names if n not in gone and n not in requires]
     if stuck:
-        die("other packages still need %d of these; remove them too, or keep it. Nothing "
+        die("%d of these are still needed; remove what needs them too, or keep them. Nothing "
             "was changed:\n%s" % (len(stuck), "\n".join(
-                "  %s is required by %s" % (n, ", ".join(users[n])) for n in stuck)))
+                "  %s is required by %s" % (n, ", ".join(users(n))) for n in stuck)))
 
     lines = []
     for name in names:
@@ -621,19 +649,19 @@ def cmd_remove(args):
         lines.append("cargo rattle: removing %s from %s"
                      % (name, " and ".join("`%s`" % k for k in where)))
         if name in packages and name not in gone:
-            lines.append("  it stays in `packages`: %s requires it" % ", ".join(users[name]))
+            lines.append("  it stays in `packages`: %s requires it" % ", ".join(users(name)))
     for name in gone:
         del packages[name]
     for name in names:
         requires.pop(name, None)
-    unknown = sorted(p for p in packages if needs.get(p) is None)
+    freed = {d for n in gone for d in (needs.get(n) or {}) if d in packages}
+    unknown = sorted(p for p in set(packages) | (elsewhere if (gone | freed) - elsewhere else set())
+                     if needs.get(p) is None)
     if gone and unknown:
         lines.append("cargo rattle: warning: what %s requires is not known here, so it may "
                      "still need what was removed; --archives or `cargo rattle lock` can tell"
                      % ", ".join(unknown))
-    freed = {d for n in gone for d in (needs.get(n) or {}) if d in packages}
-    unused = sorted(d for d in freed if d not in requires
-                    and not any(d in (needs.get(p) or {}) for p in packages))
+    unused = sorted(d for d in freed if d not in requires and not users(d))
     if unused and not unknown:
         lines.append("cargo rattle: note: no listed package requires %s any more; if you do "
                      "not use it either, remove it too" % ", ".join(unused))
@@ -673,7 +701,9 @@ def cmd_proof_status(args):
     rows = [(name, proved, proof)]
     if args.json:
         out = [{"package": n, "proved": p, "proof": pr} for n, p, pr in rows]
-        print(json.dumps(out, indent=2))
+        # TOML reads a bare date or time as one, and a receipt may hold one: the
+        # table prints it, so JSON shows the same text instead of failing.
+        print(json.dumps(out, indent=2, default=str))
         return
     marks = {True: "✓ proved", False: "✗ unproved"}
     try:  # a Windows pipe is often cp1252, which has no check mark
@@ -734,10 +764,20 @@ def _read_root_manifest(folder):
         die("%s is not a folder" % folder)
     path = folder / MANIFEST
     if path.exists():
-        return _manifest_json(path), path
+        return _json_object(path), path
     if (folder / "rattle.toml").exists():
         return package_manifest(folder)[0], folder / "rattle.toml"
     die("no %s and no rattle.toml in %s" % (MANIFEST, folder))
+
+
+def _manifest_requires(manifest, where):
+    """`requires` of a manifest, as an object of version texts, or die."""
+    requires = manifest.get("requires")
+    if requires is not None and (
+            type(requires) is not dict
+            or any(type(v) is not str for v in requires.values())):
+        die("`requires` of %s has to be an object of version texts" % where)
+    return requires
 
 
 def _package_info(manifest, where):
@@ -746,11 +786,7 @@ def _package_info(manifest, where):
     if type(name) is not str or type(version) is not str:
         die("%s needs a name and a version, both text" % where)
     crates = manifest.get("crates", {})
-    requires = manifest.get("requires")
-    if requires is not None and (
-            type(requires) is not dict
-            or any(type(v) is not str for v in requires.values())):
-        die("`requires` of %s has to be an object of version texts" % where)
+    requires = _manifest_requires(manifest, where)
     return {"name": name, "version": version,
             "crates": sorted(crates) if type(crates) is dict else [],
             "rattle": manifest.get("rattle"), "requires": requires}
@@ -780,7 +816,8 @@ def _entry_problem(name, version):
 
 
 def _load_dependency(name, entry, base, archives, problems):
-    """One entry of the program's `packages`, with its own manifest if it is here."""
+    """One entry of the program's `packages`, with its own manifest if it is here. `archives`:
+    folders that may hold NAME-VERSION.zip, the first one that does counts."""
     if type(entry) is not dict or type(entry.get("version")) is not str:
         die("the entry for %r in `packages` needs a `version` text" % name)
     info = {"name": name, "version": entry["version"], "source": None,
@@ -807,10 +844,9 @@ def _load_dependency(name, entry, base, archives, problems):
             candidate = None
         elif url.startswith("file:///"):
             candidate = Path(urllib.request.url2pathname(urllib.parse.urlparse(url).path))
-        elif archives is not None:
-            candidate = archives / ("%s-%s.zip" % (name, entry["version"]))
         else:
-            candidate = None
+            file = "%s-%s.zip" % (name, entry["version"])
+            candidate = next((a / file for a in archives if (a / file).is_file()), None)
         if candidate is not None and candidate.is_file():
             manifest, status, note = _archive_manifest(candidate, entry["sha256"])
             info.update(status=status, local_path=candidate.resolve().as_posix()
@@ -878,16 +914,6 @@ class Workspace:
     def __init__(self, root, members, default, excluded):
         self.root, self.members = root, members
         self.default, self.excluded = default, excluded
-
-
-def _json_object(path):
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as e:
-        die("%s is not valid JSON: %s" % (path, e))
-    if type(data) is not dict:
-        die("%s is not a JSON object" % path)
-    return data
 
 
 def _member_pattern(text, key, where):
@@ -1054,28 +1080,35 @@ def _describe(entry):
     return "%s from %s" % (entry.get("version", "?"), _entry_where(entry))
 
 
+def _member_packages(ws, member):
+    """The `packages` of one member, with each `path` made relative to the root, or die."""
+    listed = member.data.get("packages", {})
+    if type(listed) is not dict:
+        die("`packages` of %s has to be an object" % member.manifest_path)
+    found = {}
+    for name in sorted(listed):
+        entry = listed[name]
+        if type(entry) is not dict or type(entry.get("version")) is not str:
+            die("the entry for %r in `packages` of %s needs a `version` text"
+                % (name, member.manifest_path))
+        entry = found[name] = dict(entry)
+        if "path" in entry:
+            try:
+                entry["path"] = Path(os.path.relpath(
+                    (member.folder / str(entry["path"])).resolve(), ws.root)).as_posix()
+            except ValueError:
+                die("the `path` of %s in %s is on another drive than the workspace"
+                    % (name, member.manifest_path))
+    return found
+
+
 def workspace_packages(ws):
     """The `packages` of all members as one object, with each `path` made relative to the
     root. A package that two members list differently is an error, with every such package
     named."""
     merged, first, clashes = {}, {}, []
     for member in ws.members:
-        listed = member.data.get("packages", {})
-        if type(listed) is not dict:
-            die("`packages` of %s has to be an object" % member.manifest_path)
-        for name in sorted(listed):
-            entry = listed[name]
-            if type(entry) is not dict or type(entry.get("version")) is not str:
-                die("the entry for %r in `packages` of %s needs a `version` text"
-                    % (name, member.manifest_path))
-            entry = dict(entry)
-            if "path" in entry:
-                try:
-                    entry["path"] = Path(os.path.relpath(
-                        (member.folder / str(entry["path"])).resolve(), ws.root)).as_posix()
-                except ValueError:
-                    die("the `path` of %s in %s is on another drive than the workspace"
-                        % (name, member.manifest_path))
+        for name, entry in _member_packages(ws, member).items():
             if name not in merged:
                 merged[name], first[name] = entry, member
             elif merged[name] != entry:
@@ -1211,10 +1244,12 @@ def _direct_edges(data, package, names, loaded, where):
     die("`requires` of %s has to be an object of version texts" % where)
 
 
-def read_graph(folder, archives=None):
+def read_graph(folder, *archives):
     """The package in FOLDER, and every package of its `packages`, as a dictionary
-    that `metadata` prints. Reads only local files. In a workspace, the graph of all of
-    its members (see `_workspace_graph`)."""
+    that `metadata` prints. Reads only local files, archives also from the folders
+    `archives` (None is none). In a workspace, the graph of all of its members (see
+    `_workspace_graph`)."""
+    archives = [a for a in archives if a is not None]
     found = locate(folder or ".")
     if found is not None:
         return _workspace_graph(found[0], found[1], archives)
@@ -1492,7 +1527,7 @@ def _fresh_lock(folder, archives, offline, fetch, known, comparing=False):
                  ).write_bytes(body)
                 staged = True
             if staged:
-                graph = read_graph(folder, Path(tmp))
+                graph = read_graph(folder, archives, Path(tmp))
     problems += ["%s: %s" % (p["package"], p["message"]) for p in graph["problems"]]
     lock, unknown = _lock_from_graph(graph, known, comparing)
     for name in unknown:
@@ -1835,6 +1870,10 @@ def add_from_git(args):
         die("the manifest in %s names %s %s, and %s" % (args.git, q(name), q(version), problem))
     if len(data) > MOST_BYTES:
         die("the package is %d bytes; a package can have %d" % (len(data), MOST_BYTES))
+    # The archive's manifest is a stranger's file, and the entry below is written before
+    # the note is printed: refuse a `requires` that the note cannot read, as `_package_info`
+    # does, so that nothing is written for a package that this command cannot describe.
+    requires = _manifest_requires(manifest, args.git)
     entry = {"version": version, "git": args.git, "commit": commit}
     if folder:
         entry["folder"] = folder
@@ -1842,8 +1881,8 @@ def add_from_git(args):
     write_program_entry(name, entry)
     print("cargo rattle: added %s %s (%s)" % (name, version, _git_label(entry)))
     print("  sha256: %s" % entry["sha256"])
-    if manifest.get("requires"):
-        print("  note: it requires %s" % ", ".join("%s %s" % kv for kv in sorted(manifest["requires"].items())))
+    if requires:
+        print("  note: it requires %s" % ", ".join("%s %s" % kv for kv in sorted(requires.items())))
     print("  wrote the entry into %s; `cargo rattle build` fetches it. Bazel fetches nothing from "
           "git: for a build with Bazel, `cargo rattle vendor` copies it into the project" % PROGRAM_MANIFEST)
 
@@ -3530,8 +3569,8 @@ def _test_packages(args):
         folders = [package] if package else []
     kept = []
     for folder in folders:
-        manifest = read_json(folder / MANIFEST)
-        if type(manifest) is dict and "crates" in manifest and (folder / "tests").is_dir():
+        manifest = _json_object(folder / MANIFEST)
+        if "crates" in manifest and (folder / "tests").is_dir():
             kept.append(folder)
     return kept
 
@@ -4005,8 +4044,7 @@ def package_root(start):
 
 def doc_crates(package):
     """(name, root file, direct dependencies) of each library crate of a package, by name."""
-    manifest = read_json(package / MANIFEST)
-    crates = manifest.get("crates") if type(manifest) is dict else None
+    crates = _json_object(package / MANIFEST).get("crates")
     if type(crates) is not dict:
         return []
     found = []
@@ -6236,12 +6274,7 @@ def target_root(project, args):
 
 def load_project(args):
     file = find_manifest(getattr(args, "manifest_path", None))
-    try:
-        manifest = json.loads(file.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as e:
-        die("%s is not readable: %s" % (file, e))
-    if type(manifest) is not dict:
-        die("%s is not a JSON object" % file)
+    manifest = _json_object(file)
     name, version = manifest.get("name"), manifest.get("version")
     if "crates" not in manifest:
         die("%s has no `crates`: it is a program's list of packages, which Bazel builds, and "
@@ -6436,6 +6469,15 @@ class Build:
     def own_deps(self, crate):
         return [d for d in crate.deps if d in self.project.crates]
 
+    def listed(self, name, root):
+        """A crate as `rattle build` reads it: its name, its root and the crates that it may name."""
+        crate = self.project.crates[name]
+        return "%s=%s" % (name, ",".join([root] + self.visible(crate) + self.own_deps(crate)))
+
+    def threads(self):
+        jobs = getattr(self.args, "jobs", None)
+        return ["--threads", str(jobs)] if jobs else []
+
     def show(self, command):
         if self.verbose:
             print("     Running `%s`" % " ".join(command), file=sys.stderr)
@@ -6460,6 +6502,12 @@ class Build:
 
     def path(self, path):
         return _rel(path, self.project.folder)
+
+    def place(self, path):
+        """`path` as text for a key: from the root of the workspace, if there is one, so that a crate
+        has one key whichever member it is built for."""
+        workspace = self.project.workspace
+        return _rel(path, workspace.root if workspace is not None else self.project.folder)
 
     def made(self, *names):
         """The path of a file that a build writes below `out`: never through a link."""
@@ -6493,10 +6541,14 @@ class Build:
         if made is not None:
             write_own(self.key_file(name), self.root, made)
 
-    def key(self, order, extra):
+    def key(self, order, commands, text=""):
+        """What a step is made from: the compiler, the sources of the crates `order` and which of them
+        may name which, the step's own commands, their paths named by `place`, and the `text` of a
+        source that this command wrote. Not `--threads`, which changes no output of the compiler."""
         h = hashlib.sha256()
+        crates = [self.listed(name, self.place(self.project.crates[name].root)) for name in order]
         for part in (self.compiler.identity(), self.profile, source_digest(self.project, order),
-                     json.dumps(extra)):
+                     json.dumps([crates, commands, text])):
             h.update(part.encode("utf-8") + b"\0")
         return h.hexdigest()
 
@@ -6509,28 +6561,15 @@ class Build:
         suffix = ".exe" if self.compiler.windows else ""
         final = self.made(*crate.output[:-1], crate.output[-1] + suffix)
         part = self.made(".%s.part%s" % (crate.name, suffix))
-        key = self.key(order, ["program", crate.name, self.path(crate.root)])
+        key = self.key(order, self.program_command(crate, order, part, self.place))
         if self.is_fresh(crate.name, key, [final]):
             return final
         final.parent.mkdir(parents=True, exist_ok=True)
-        libraries = self.libraries()
-        command = [str(self.compiler.exe), "build", "--unproved"]
-        if self.compiler.windows:
-            command += ["--baseline"] + self.target_flags()
-        elif self.release:
-            command += ["-O3"]
-        if getattr(self.args, "jobs", None):
-            command += ["--threads", str(self.args.jobs)]
-        command += ["--crate-name", crate.name, "--output", self.path(part),
-                    "--library-crates", ",".join(libraries)]
-        command += ["%s=%s" % (lib, self.compiler.std / (lib + ".rti")) for lib in libraries]
         for name in order:
-            member = self.project.crates[name]
-            root = self.path(member.root)
+            root = self.path(self.project.crates[name].root)
             if "," in root:
                 die("the path %s has a comma, which the compiler reads as the end of a name" % root)
-            command.append("%s=%s" % (name, ",".join([root] + self.visible(member)
-                                                     + self.own_deps(member))))
+        command = self.program_command(crate, order, part, self.path) + self.threads()
         self.announce(order)
         foreign = self.known_foreign(crate, key)
         try:
@@ -6559,6 +6598,19 @@ class Build:
                 part.unlink()  # a stopped or failed build leaves no half of a program
         self.remember(crate.name, key, [final])
         return final
+
+    def program_command(self, crate, order, part, path):
+        """The command that builds a program, with each path of the project as `path` names it."""
+        command = [str(self.compiler.exe), "build", "--unproved"]
+        if self.compiler.windows:
+            command += ["--baseline"] + self.target_flags()
+        elif self.release:
+            command += ["-O3"]
+        libraries = self.libraries()
+        command += ["--crate-name", crate.name, "--output", path(part),
+                    "--library-crates", ",".join(libraries)]
+        command += ["%s=%s" % (lib, self.compiler.std / (lib + ".rti")) for lib in libraries]
+        return command + [self.listed(name, path(self.project.crates[name].root)) for name in order]
 
     # a program that calls the C library
     def foreign_marker(self, crate):
@@ -6608,9 +6660,7 @@ class Build:
             print("error: %s is missing from the compiler package" % missing[0], file=sys.stderr)
             return False
         exe = str(self.compiler.exe)
-        common = ["--library-crates", ",".join(libs), "--crate-name", name]
-        if getattr(self.args, "jobs", None):
-            common += ["--threads", str(self.args.jobs)]
+        common = ["--library-crates", ",".join(libs), "--crate-name", name] + self.threads()
         imports = self.made(".%s.imports.o" % name)
         image = self.made(".%s.image" % name)
         try:
@@ -6641,55 +6691,63 @@ class Build:
             crate = self.project.crates[name]
             below = [n for n in crate_order(self.project, [name]) if n != name]
             if not self.library(crate, name, crate.root, {n: n for n in below}, self.own_deps(crate),
-                                [] if upto == "bodies" else [".rto"], self.key(below + [name], [upto, "steps"])):
+                                [] if upto == "bodies" else [".rto"]):
                 self.fail(crate)
                 return False
         return True
 
-    def interfaces(self, stems):
+    def interfaces(self, stems, path):
         """The options that name the interfaces of the standard library and of the files `stems`."""
         found = [str(self.compiler.std / lib) for lib in _STD_NEEDED if lib in self.libraries()]
-        found += [self.path(self.out / stem) for stem in stems]
+        found += [path(self.out / stem) for stem in stems]
         return [part for file in found
                 for part in ("--interface", file + ".rti", "--codegen-interface", file + ".rtc")]
 
-    def library(self, crate, stem, root, below, direct, objects, key, tests=()):
+    def library(self, crate, stem, root, below, direct, objects, tests=(), text=""):
         """The steps for one crate, into files named `stem`. "below": {crate: its files' stem} of
         the crates below it, "direct": those that it names, "objects": the extension of its machine
-        code, if that is wanted, "tests": `--tests` to keep its tests."""
+        code, if that is wanted, "tests": `--tests` to keep its tests, "text": see `key`."""
         self.out.mkdir(parents=True, exist_ok=True)
-        libs = self.libraries()
-        std = self.compiler.std
         outs = {ext: self.made(stem + ext) for ext in [".rti", ".rtc", ".rtb", ".rtg"] + objects}
+
+        def commands(path):
+            return self.library_commands(crate, root, below, direct, objects, tests, outs, path)
+        own = [crate.name] if crate.name in self.project.crates else []
+        key = self.key(list(below) + own, commands(self.place), text)
         if self.is_fresh(stem, key, list(outs.values())):
             return True
-        if crate.name in self.project.crates:
-            self.announce([crate.name])
-        common = ["--library-crates", ",".join(libs), "--crate-name", crate.name] + self.target_flags()
-        interfaces = self.interfaces([below[dep] for dep in direct])
-        root = self.path(root)
-        exe = str(self.compiler.exe)
-        commands = [
-            [exe, "interface"] + common + list(tests) + ["--output", self.path(outs[".rti"]),
-                                                         "--codegen-output", self.path(outs[".rtc"])]
-            + interfaces + [root],
-            [exe, "bodies"] + common + list(tests) + ["--output", self.path(outs[".rtb"]),
-                                                      "--export-output", self.path(outs[".rtg"])]
-            + interfaces + [root]]
-        if objects and self.compiler.windows:
-            # the baseline generator, the only one for Windows, takes the crate's source
-            commands.append([exe, "object", "--baseline"] + common
-                            + ["--output", self.path(outs[objects[0]])] + interfaces + [root])
-        elif objects:
-            exports = [str(std / (lib + ".rtg")) for lib in libs]
-            exports += [self.path(self.out / (n + ".rtg")) for n in below.values()]
-            commands.append([exe, "object"] + common + (["-O3"] if self.release else [])
-                            + ["--output", self.path(outs[objects[0]]), self.path(outs[".rtb"])] + exports)
-        for command in commands:
+        if own:
+            self.announce(own)
+        for command in commands(self.path):
             if not self.compile(command):
                 return False
         self.remember(stem, key, list(outs.values()))
         return True
+
+    def library_commands(self, crate, root, below, direct, objects, tests, outs, path):
+        """The commands of `library`, with each path of the project as `path` names it."""
+        libs = self.libraries()
+        common = ["--library-crates", ",".join(libs), "--crate-name", crate.name] + self.target_flags()
+        interfaces = self.interfaces([below[dep] for dep in direct], path)
+        root = path(root)
+        exe = str(self.compiler.exe)
+        commands = [
+            [exe, "interface"] + common + list(tests) + ["--output", path(outs[".rti"]),
+                                                         "--codegen-output", path(outs[".rtc"])]
+            + interfaces + [root],
+            [exe, "bodies"] + common + list(tests) + ["--output", path(outs[".rtb"]),
+                                                      "--export-output", path(outs[".rtg"])]
+            + interfaces + [root]]
+        if objects and self.compiler.windows:
+            # the baseline generator, the only one for Windows, takes the crate's source
+            commands.append([exe, "object", "--baseline"] + common
+                            + ["--output", path(outs[objects[0]])] + interfaces + [root])
+        elif objects:
+            exports = [str(self.compiler.std / (lib + ".rtg")) for lib in libs]
+            exports += [path(self.out / (n + ".rtg")) for n in below.values()]
+            commands.append([exe, "object"] + common + (["-O3"] if self.release else [])
+                            + ["--output", path(outs[objects[0]]), path(outs[".rtb"])] + exports)
+        return commands
 
     # the tests of one crate, without Bazel: no verdict covers them
     def list_tests(self, crate):
@@ -6703,7 +6761,8 @@ class Build:
         libs = self.libraries()
         command = [str(self.compiler.exe), "test-list", "--library-crates", ",".join(libs),
                    "--crate-name", crate.name, "--output", self.path(out)]
-        status, shown, err = self.run(command + self.interfaces(self.own_deps(crate)) + [self.path(crate.root)])
+        status, shown, err = self.run(command + self.interfaces(self.own_deps(crate), self.path)
+                                       + [self.path(crate.root)])
         if status != 0 and err.strip() == "error: `%s` has no tests" % crate.name:
             return []
         self.show_output(shown, err)
@@ -6718,8 +6777,7 @@ class Build:
         for name in [n for n in crate_order(self.project, [crate.name]) if n != crate.name]:
             dep = self.project.crates[name]
             under = {n: n for n in crate_order(self.project, [name]) if n != name}
-            if not self.library(dep, name, dep.root, under, self.own_deps(dep), [".rts"],
-                                self.key(list(under) + [name], ["below tests"])):
+            if not self.library(dep, name, dep.root, under, self.own_deps(dep), [".rts"]):
                 self.fail(dep)
                 return False
         return True
@@ -6731,7 +6789,7 @@ class Build:
         order = crate_order(self.project, [crate.name])
         stems = {n: n for n in order if n != crate.name}
         if not self.library(crate, crate.name + ".tests", crate.root, stems, self.own_deps(crate), [".rts"],
-                            self.key(order, ["tests"]), ["--tests"]):
+                            ["--tests"]):
             self.fail(crate)
             return None
         stems[crate.name] = crate.name + ".tests"
@@ -6742,30 +6800,28 @@ class Build:
                                 "\n    let _end = ::%s::%s::End;" % (crate.name, _COVER_MODULE)
                                 if crate.name in self.marked else "")
         write_own(source, self.root, text)
-        key = self.key(order, ["run", kind, text])
         runner = Crate(_TEST_CRATE, source, self.out, "bin", [], crate.package)
         program = self.made(stem)
-        if not self.library(runner, stem, source, stems, [crate.name], [".rts"], key):
+        if not self.library(runner, stem, source, stems, [crate.name], [".rts"], text=text):
             return None
+        key = self.key(order, self.tests_command(crate, stems, stem, program, self.place), text)
         if self.is_fresh(stem + ".program", key, [program]):
             return program
-        libs = self.libraries()
-        command = [str(self.compiler.exe), "build", "--unproved"] + (["-O3"] if self.release else [])
-        if getattr(self.args, "jobs", None):
-            command += ["--threads", str(self.args.jobs)]
-        command += ["--crate-name", _TEST_CRATE, "--output", self.path(program), "--library-crates", ",".join(libs)]
-        command += ["%s=%s" % (lib, self.compiler.std / (lib + ".rti")) for lib in libs]
-        for name in order:
-            member = self.project.crates[name]
-            command.append("%s=%s" % (name, ",".join([self.path(self.out / (stems[name] + ".rti"))]
-                                                     + self.visible(member) + self.own_deps(member))))
-        command.append("%s=%s" % (_TEST_CRATE, ",".join([self.path(self.out / (stem + ".rti"))]
-                                                        + [l for l in _STD_NEEDED if l in libs] + [crate.name])))
-        if not self.compile(command):
+        if not self.compile(self.tests_command(crate, stems, stem, program, self.path) + self.threads()):
             self.fail(crate)
             return None
         self.remember(stem + ".program", key, [program])
         return program
+
+    def tests_command(self, crate, stems, stem, program, path):
+        """The command that links the program of `build_tests`, with each path as `path` names it."""
+        libs = self.libraries()
+        command = [str(self.compiler.exe), "build", "--unproved"] + (["-O3"] if self.release else [])
+        command += ["--crate-name", _TEST_CRATE, "--output", path(program), "--library-crates", ",".join(libs)]
+        command += ["%s=%s" % (lib, self.compiler.std / (lib + ".rti")) for lib in libs]
+        command += [self.listed(name, path(self.out / (made + ".rti"))) for name, made in stems.items()]
+        return command + ["%s=%s" % (_TEST_CRATE, ",".join(
+            [path(self.out / (stem + ".rti"))] + [lib for lib in _STD_NEEDED if lib in libs] + [crate.name]))]
 
     def announce(self, names):
         """`Compiling` for each package that has a crate in `names`, once."""

@@ -1,0 +1,61 @@
+-- Copyright 2026 Open Rattle contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The statics and the thread local.
+mod invariants {𝓁} where
+from Prim.Native.Nat use suc, zero, ℕ
+use Rattle.bump.types {𝓁} as bump_types
+use Rattle.core.types {𝓁} as core_types
+use Rattle.free_lists.crate.src
+from Rattle.free_lists.specs use Extra, kinds
+use Rattle.free_lists.types {𝓁} as types
+from RattleDescriptions.Crate {𝓁} use StaticItem
+from RattleDescriptions.ThreadLocal {𝓁} use ThreadLocalItem
+from RattleIntegers.Integer use pos
+from RattleLanguage.Options use repeat
+from RattleLanguage.Syntax use u8
+from RattleLanguage.Types use array_of, instance_of, to_args
+from RattleLanguage.Value use Value, aggregate, no_provenance, no_values, ptr, to_values
+from RattleOwnership.Model use Model, listed, nil, number
+from RattleOwnership.Name {𝓁} use concrete_of
+from RattleOwnership.References use variant
+from RattleOwnership.Slice {𝓁} use Array
+from RattleOwnership.Values use raw_pointer_type
+from std.List use List, [], ◌∷◌
+from std.Option use some
+
+abbrev pub BLOCKS : StaticItem
+BLOCKS = record {
+  mir = src.BLOCKS;
+  type = λ _. Extra;
+  model = nil;
+  value = some λ _. aggregate (concrete_of Extra) 0 (to_values [ Value.int u8 (pos 0) ]);
+}
+
+abbrev pub HOST : StaticItem
+HOST = record {
+  mir = src.HOST;
+  type = λ _. bump_types.PerThread-name;
+  model = variant 0 [];
+  value = some λ _. aggregate (concrete_of (bump_types.PerThread-name)) 0 no_values;
+}
+
+-- The models of so many lists, from this kind on.
+abbrev pub empty_lists : (kind count : ℕ) → List Model
+empty_lists _ zero = []
+empty_lists kind (suc count) = number kind ∷ empty_lists (suc kind) count
+
+abbrev pub empty_list : Value
+empty_list =
+    let cell = instance_of core_types.cell-UnsafeCell-head.id (to_args [ raw_pointer_type ]) in
+    let null = ptr (record { address = 0; provenance = no_provenance }) in
+    aggregate (concrete_of (types.ListCell-name)) 0 (to_values [ aggregate cell 0 (to_values [ null ]) ])
+
+abbrev pub LISTS : ThreadLocalItem
+LISTS = record {
+  type = λ _. Array types.ListCell-name kinds;
+  model = listed (empty_lists 0 kinds);
+  value = λ _.
+      aggregate (array_of (concrete_of (types.ListCell-name)) kinds) 0
+        (to_values (repeat kinds empty_list));
+}

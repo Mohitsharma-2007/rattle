@@ -1,0 +1,42 @@
+# A scheduled job that is red gets one issue, written again while it stays red
+# and closed when it is green (.github/scripts/nightly.py watch, #1593). Each
+# workflow that the clock starts once a day or less often is listed here:
+# nobody waits for those, so nobody saw one fail. It has no pull_request
+# trigger and checks out main only.
+name: nightly
+
+on:
+  workflow_run:
+    workflows: [CodeQL, bootstrap, ci-report, crypto-proofs, install, pages, plan-drift, release-stale-claims, slow-kernel, upstream-sync, windows-packages, windows-tests]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  watch:
+    name: one issue while a scheduled job is red
+    # The list above holds names, and most runs of those workflows are a pull
+    # request's: they end here on no machine.
+    if: github.event.workflow_run.event == 'schedule' && github.repository == 'openrattleorg/rattle'
+    # On the job, so a run the `if` drops takes no waiting place. One at a time
+    # for each workflow, or two could each open an issue.
+    concurrency:
+      group: nightly-${{ github.event.workflow_run.name }}
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+      - name: Open, write or close its issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_OF: ${{ github.event.workflow_run.path }}
+        run: python3 -B .github/scripts/nightly.py watch "${RUN_OF##*/}"

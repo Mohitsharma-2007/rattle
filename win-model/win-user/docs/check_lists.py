@@ -18,6 +18,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent.parent
 BACKEND = HERE.parent.parent / "rattle/compiler/backend/windows/src"
+KNOWN = HERE.parent.parent / "rattle/compiler/backend/abi/ffi/foreign/src/windows/known_imports.rt"
 DLLS = {
     "kernel32.dll": "kernel32", "api-ms-win-core-synch-l1-2-0.dll": "synch", "ws2_32.dll": "ws2_32",
     "iphlpapi.dll": "iphlpapi", "bcryptprimitives.dll": "bcryptprimitives",
@@ -52,7 +53,7 @@ def quoted(text, start):
 
 
 def reachable():
-    known = quoted(read(BACKEND / "known_imports.rt"), "pub const KNOWN_IMPORTS")
+    known = quoted(read(KNOWN), "pub const KNOWN_IMPORTS")
     found = {name: DLLS[dll] for dll, name in zip(known[::2], known[1::2])}
     routines = read(BACKEND / "routines.rt")
     for start, dll in (("pub const IMPORTS", "kernel32"), ("pub const SYNCH_IMPORTS", "synch")):

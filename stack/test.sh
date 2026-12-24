@@ -11,6 +11,9 @@
 # With names, only they and the crates they use are built (the full run
 # checks the others).
 #
+# A failure does not end the run: it goes on with every crate that does not
+# use a library that failed to build, lists what failed at the end, and exits 1.
+#
 # controls.py tests one planted change at a time, and uses three variables to
 # rebuild only what the change can reach:
 #   STACK_BUILD_ONLY=1   build every library and run no tests (the clean build)
@@ -112,17 +115,22 @@ for crate in "$@"; do
   exit 2
 done
 
+failures=()
+fail() {
+  failures+=("$1")
+}
+
 # The grammar that the proof of stack/http uses must be the one of rattle/examples/http (http/specs.py).
 if [ -f http/specs.py ] && [ -d ../rattle/examples/http ] && command -v python3 > /dev/null; then
-  python3 -B http/specs.py
+  python3 -B http/specs.py || fail "http: http/specs.py failed"
 fi
 
 # The example release workflow of app does what app/README.md says (app/release_test.py).
 # Only in a whole run: the controls, which name crates, never change it.
 if [ $# -eq 0 ] && [ -z "${STACK_BUILD_ONLY:-}" ] && [ -f app/release_test.py ] && command -v python3 > /dev/null; then
-  python3 -B app/release_test.py
+  python3 -B app/release_test.py || fail "app: app/release_test.py failed"
   # And those that deploy do what cloud/README.md says.
-  python3 -B cloud/deploy_test.py
+  python3 -B cloud/deploy_test.py || fail "cloud: cloud/deploy_test.py failed"
 fi
 
 out=${STACK_OUT:-$(mktemp -d)}
@@ -138,11 +146,20 @@ for ((i = ${#CRATES[@]} - 1; i >= 0; i--)); do
   fi
 done
 rebuilt=" "
+# The crates, by name, that have no library, so nothing that uses them can be built.
+missing=" "
 for spec in "${CRATES[@]}"; do
   IFS=: read -r folder name deps <<< "$spec"
   if [ $# -gt 0 ] && [[ $needed != *" $name "* ]]; then
     continue
   fi
+  for dep in ${deps//,/ }; do
+    if [[ $missing == *" $dep "* ]]; then
+      fail "$folder: not built: needs $dep"
+      missing+="$name "
+      continue 2
+    fi
+  done
   externs=()
   stale=
   # Without STACK_REUSE every library is built; with it, only those the change reaches.
@@ -169,25 +186,36 @@ for spec in "${CRATES[@]}"; do
   if [ "$name" = crypto ] && [ -z "${STACK_RUSTFLAGS:-}" ]; then
     flags+=(-C opt-level=1 -C debug-assertions=on)
   fi
-  if [ -n "$stale" ]; then
-    rustc "${flags[@]}" --crate-type rlib --crate-name "$name" "$folder/src/lib.rs" -o "$out/lib$name.rlib"
-  else
+  if [ -z "$stale" ]; then
     ln -sf "$STACK_REUSE/lib$name.rlib" "$out/lib$name.rlib"
+  elif ! rustc "${flags[@]}" --crate-type rlib --crate-name "$name" "$folder/src/lib.rs" -o "$out/lib$name.rlib"; then
+    fail "$folder: the library does not build"
+    missing+="$name "
+    continue
   fi
   if [ -n "${STACK_BUILD_ONLY:-}" ]; then
     :
   elif [ $# -eq 0 ] || [[ $want == *" $folder "* ]]; then
-    rustc "${flags[@]}" --test --crate-name "$name" "$folder/src/lib.rs" -o "$out/$name-tests"
-    echo "== $folder"
-    "$out/$name-tests" -q
+    if rustc "${flags[@]}" --test --crate-name "$name" "$folder/src/lib.rs" -o "$out/$name-tests"; then
+      echo "== $folder"
+      "$out/$name-tests" -q || fail "$folder: the tests fail"
+    else
+      fail "$folder: the tests do not build"
+    fi
   fi
   # The grammar's proofs have to be about the request heads that the tests use (http/README.md).
   # controls.py tests a copy of this folder alone, which has no grammar beside it.
   if [ "$folder" = http ] && [ -d ../rattle/examples/http ]; then
-    python3 -B http/heads.py
+    python3 -B http/heads.py || fail "http: http/heads.py failed"
   fi
   # A crate with a src/main.rs is also a program: build it, linked to its library.
   if [ -n "$stale" ] && [ -f "$folder/src/main.rs" ]; then
-    rustc "${flags[@]}" --extern "$name=$out/lib$name.rlib" --crate-type bin --crate-name "$name" "$folder/src/main.rs" -o "$out/$name"
+    rustc "${flags[@]}" --extern "$name=$out/lib$name.rlib" --crate-type bin --crate-name "$name" "$folder/src/main.rs" -o "$out/$name" ||
+      fail "$folder: the program does not build"
   fi
 done
+if [ ${#failures[@]} -gt 0 ]; then
+  echo "test.sh: failures" >&2
+  printf '  %s\n' "${failures[@]}" >&2
+  exit 1
+fi

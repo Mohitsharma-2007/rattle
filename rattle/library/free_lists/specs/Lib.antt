@@ -1,0 +1,148 @@
+-- Copyright 2026 Open Rattle contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The kinds of blocks, and what the allocator's types own.
+pub mod Allows
+from Prim.Native.Nat use log2, max, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+use Rattle.free_lists.types as types
+from Rattle.core.specs.Threads.PointerCell use pointer_cell
+from Rattle.core.specs.Unsafe.Allocator.Static use Backing, ledger_type, static_heap
+from Rattle.core.specs.Unsafe.Allocator.Words use HeapModel
+pub from Rattle.core.specs.Unsafe.Memory use bytes_at
+from Rattle.core.specs.Unsafe.Span use IsSpan
+from RattleAssertions.Shares use whole
+from RattleLanguage.Syntax use StaticId
+from RattleLanguage.Types use Concrete, Declarations
+from RattleLanguage.Value use Pointer, Value, aggregate, ptr, to_values
+from RattleOwnership.Formula use Definition, Formula, fborrow, feither, fhere, fpoints, ◌⋆◌
+from RattleOwnership.Formula.Binders use fgiven, fsome, ftruth
+from RattleOwnership.Formula.Forms use ffalse
+from RattleOwnership.Model use Model
+pub from RattleOwnership.Model use number_of
+from RattleOwnership.Name use Name
+pub from RattleOwnership.Place.Alignments use IsAlignment
+from RattleOwnership.Values use
+    IsPlace, field_pointer, first_value, pointer_of, raw_pointer_type, type_size, values_in
+from RattleSpecs.Threads use fthread_cell
+from RattleTriples.Locations use offset_by
+from native.Bool use ltb
+from std.Bool use cond
+from std.List use List, [], ◌∷◌
+from std.Option use none
+from std.Path use ◌≡◌
+
+-- ---- Kinds
+
+abbrev pub least_room : ℕ
+least_room = 16
+
+abbrev pub exponents : ℕ
+exponents = 63
+
+abbrev pub kinds : ℕ
+kinds = 126
+
+abbrev pub most : ℕ
+most = 2 ^ 62
+
+abbrev pub IsServed : (size align : ℕ) → Type 0
+IsServed size align = (size ≤ most) × (align ≤ most)
+
+abbrev pub least : (size align : ℕ) → ℕ
+least size align = max (max size align) least_room
+
+abbrev pub exponent_of : (size align : ℕ) → ℕ
+exponent_of size align = log2 (least size align - 1) + 1
+
+abbrev pub kind_of : (size align : ℕ) → ℕ
+kind_of size align =
+    cond (ltb least_room align) (exponents + exponent_of size align) (exponent_of size align)
+
+-- Even the least room has an exponent of 4.
+abbrev pub IsKind : ℕ → Type 0
+IsKind kind = (kind < kinds) × (4 ≤ kind % exponents)
+
+abbrev pub room : (kind : ℕ) → ℕ
+room kind = 2 ^ (kind % exponents)
+
+abbrev pub alignment : (kind : ℕ) → ℕ
+alignment kind = cond (ltb kind exponents) least_room (room kind)
+
+-- The lists stand in the order of their kinds.
+abbrev pub AreNumbered : (first : ℕ) → List ℕ → Type 0
+AreNumbered _ [] = Unit {0}
+AreNumbered kind (list ∷ lists) = (list ≡ kind) × AreNumbered (suc kind) lists
+
+-- ---- Blocks
+
+mod _ ⦃D : Declarations⦄ where
+  abbrev pub IsBlock : (kind : ℕ) → Pointer → Type 0
+  IsBlock kind p = IsKind kind × IsSpan p (room kind) (alignment kind)
+
+  -- The bytes of the pointer to the next free block.
+  abbrev pub link : ℕ
+  link = type_size raw_pointer_type
+
+-- A `FreeBlocks` of the list that starts here.
+abbrev pub holding : Concrete → Pointer → Value
+holding self p = aggregate self 0 (to_values [ ptr p ])
+
+mod _ {𝓁} ⦃D : Declarations⦄ where
+  abbrev pub whole_block : (kind : ℕ) → Pointer → Formula {𝓁}
+  whole_block kind p = fgiven (IsBlock kind p) (bytes_at p (room kind))
+
+  abbrev pub maybe_whole : (kind : ℕ) → Pointer → Formula {𝓁}
+  maybe_whole kind p = feither (ftruth (p.address ≡ 0)) (whole_block kind p)
+
+  -- A list of so many free blocks, by the pointer to the first.
+  abbrev pub blocks_from : (kind count : ℕ) → Pointer → Formula {𝓁}
+  blocks_from _ zero p = ftruth (p.address ≡ 0)
+  blocks_from kind (suc count) p = fgiven (IsBlock kind p) (
+      fsome Pointer λ next.
+        fpoints raw_pointer_type whole p (ptr next)
+        ⋆ bytes_at (offset_by p link) (room kind - link)
+        ⋆ blocks_from kind count next)
+
+  abbrev pub some_blocks : (kind : ℕ) → Pointer → Formula {𝓁}
+  some_blocks kind p = fsome ℕ λ count. blocks_from kind count p
+
+  -- Nothing reads one through a `&`.
+  abbrev pub free_blocks : (self : Concrete) → Definition {𝓁}
+  free_blocks self = record {
+    owned = λ kind value.
+        fsome ((p : Pointer) × (holding self p ≡ value)) λ z. some_blocks (number_of kind) z.0;
+    lent = λ _ _ _. ffalse;
+    pinned = none;
+  }
+
+  -- The first of a list lies in a cell, and the list belongs to it.
+  abbrev pub list_of : Model → Pointer → Formula {𝓁}
+  list_of kind = some_blocks (number_of kind)
+
+  abbrev pub list_cell : (Self : Concrete) → Definition {𝓁}
+  list_cell = pointer_cell list_of
+
+  -- ---- The ledger
+
+  -- The rest of the block, which its user doesn't know of.
+  abbrev pub backing : Backing {𝓁}
+  backing p size align =
+      let kind = kind_of size align in
+      fgiven (IsServed size align × IsBlock kind p) (bytes_at (offset_by p size) (room kind - size))
+
+  abbrev pub maybe_block : Pointer → (size align : ℕ) → Formula {𝓁}
+  maybe_block p size align =
+      feither (ftruth (p.address ≡ 0))
+        (fgiven (IsSpan p size align) (bytes_at p size ⋆ backing p size align))
+
+abbrev pub blocks_static : StaticId
+blocks_static = types.BLOCKS-id
+
+abbrev pub the_heap : HeapModel
+the_heap = static_heap blocks_static
+
+abbrev pub Extra {𝓁} : Name {𝓁}
+Extra = types.Blocks-name
+
+abbrev pub blocks_definition {𝓁} : ⦃D : Declarations⦄ → Definition {𝓁}
+blocks_definition = ledger_type blocks_static backing

@@ -4971,19 +4971,20 @@ fn info(
         ExitCode::from(2)
     };
     let stretch = a_stretch(spec);
-    // (the colon of a drive letter, as in `C:\dir\f.antt`, is part of the file)
+    // (a colon in a folder name before `/`, or of a drive letter as in `C:\dir\f.antt`, is part of the file)
     let from = stretch.map_or(spec, |(from, _)| from);
-    let (drive, named) = from.split_at(drive_len(from));
+    let prefix_len = from.rfind('/').map_or_else(|| drive_len(from), |i| i + 1);
+    let (prefix, named) = from.split_at(prefix_len);
     let mut parts = named.rsplitn(3, ':');
     let (col, line, file) = match (parts.next(), parts.next(), parts.next()) {
         (Some(c), Some(l), Some(f)) => match (l.parse::<usize>(), c.parse::<usize>()) {
-            (Ok(l), Ok(c)) => (c, l, format!("{drive}{f}")),
+            (Ok(l), Ok(c)) => (c, l, format!("{prefix}{f}")),
             _ => return malformed(),
         },
         // (no colon: a file)
         (Some(f), None, None) if stretch.is_none() => {
             return info_of_file(
-                &format!("{drive}{f}"),
+                &format!("{prefix}{f}"),
                 json,
                 no_cache,
                 step_limit,

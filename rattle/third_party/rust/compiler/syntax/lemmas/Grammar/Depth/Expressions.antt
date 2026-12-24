@@ -44,7 +44,8 @@ pub optional_operand :
     (lowest : ℕ) (structs : Bool) → Tame Start.nests (M.optional_operand lowest structs)
 unfolding M.optional_operand
 optional_operand lowest structs =
-    at_expression_end or non (holds structs) and at OpenBrace ⇒ absent ∣ binary lowest structs
+    at_expression_end or M.at_infix_only or non (holds structs) and at OpenBrace ⇒ absent
+    ∣ binary lowest structs
 
 pub range : (start : Mark) (structs : Bool) → Tame Start.reads (M.range start structs)
 unfolding M.range

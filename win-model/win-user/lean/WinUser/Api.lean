@@ -2,7 +2,7 @@
 -- SPDX-License-Identifier: Apache-2.0
 
 /-! The functions of Windows that a Rattle program can reach. The list is closed: it is
-`KNOWN_IMPORTS` of `rattle/compiler/backend/windows/src/known_imports.rt` (what `std` declares) and
+`KNOWN_IMPORTS` of `rattle/compiler/backend/abi/ffi/foreign/src/windows/known_imports.rt` (what `std` declares) and
 the two lists of `routines.rt` (what the runtime calls). `../docs/check_imports.py` compares them. -/
 
 namespace WinUser

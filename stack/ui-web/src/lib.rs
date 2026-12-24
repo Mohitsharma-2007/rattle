@@ -28,9 +28,11 @@ pub mod stream;
 mod touch;
 mod typed;
 pub mod vibrate;
+pub mod window;
 pub mod workers;
 
 pub use languages::languages;
+pub use window::{environment, report};
 
 /// The browser host, `ui.js`: it mounts an app and draws its frames. A
 /// server that sends the page serves this text as `/ui.js`.
@@ -367,6 +369,7 @@ pub extern "C" fn ui_log() -> usize {
 pub extern "C" fn ui_stop() {
     hydration::SEED.set(Vec::new());
     languages::clear();
+    window::clear();
     emit::take();
     console::take();
     devtools::detach_all();

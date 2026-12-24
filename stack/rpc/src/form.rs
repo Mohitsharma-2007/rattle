@@ -276,7 +276,9 @@ fn back(cx: &Context<'_>) -> String {
         _ => "",
     };
     let path = path.split('#').next().unwrap_or("");
-    if path.starts_with('/') && !path.starts_with("//") { path.to_string() } else { "/".to_string() }
+    // A backslash is not a URI character (RFC 3986 section 2.3) and a client reads it as a slash,
+    // so `/\evil.test` would go to another host: only a plain path of this host goes back.
+    if path.starts_with('/') && !path.starts_with("//") && !path.contains('\\') { path.to_string() } else { "/".to_string() }
 }
 
 pub(crate) type FormRun = Box<dyn Fn(&mut Context<'_>, Form) -> Outcome + Send + Sync>;

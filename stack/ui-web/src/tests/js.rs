@@ -19,6 +19,27 @@ fn only_dotted_identifiers_name_a_function() {
 }
 
 #[test]
+fn no_name_can_run_argument_text_as_code() {
+    for bad in [
+        "eval",
+        "Function",
+        "setTimeout",
+        "setInterval",
+        "window.eval",
+        "globalThis.Function",
+        "window.setTimeout",
+        "globalThis.setInterval",
+    ] {
+        assert!(!is_function_name(bad), "{bad:?}");
+        assert_eq!(
+            call_snippet(bad, &[Value::String("alert(1)".into())]),
+            Err(CallError::BadName(bad.into())),
+            "{bad:?}"
+        );
+    }
+}
+
+#[test]
 fn a_call_runs_on_its_owner_with_json_arguments() {
     let snippet = call_snippet("document.getElementById", &[Value::String("x".into())]).unwrap();
     assert_eq!(snippet, "const owner = globalThis.document;\nreturn await owner[\"getElementById\"](...[\"x\"]);");

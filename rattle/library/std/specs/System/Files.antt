@@ -3,7 +3,10 @@
 
 -- An open file is a session: its `openat`, the calls on the descriptor that it gave, and its `close`.
 --
--- A call by path is a session too. It may have any paths and flags, so a claim has to check those.
+-- A call by path may have a session of its own. A claim has to check its paths and flags.
+--
+-- A session may also begin with a start, which is no system call. Then a thread that has no `io` clauses can
+-- own all of its calls: those of a standard stream, or calls by path.
 --
 -- Nothing here assumes that descriptors are unique. `Lemmas/Numbers` shows that if they are, the numbers alone say
 -- which file a call is on.
@@ -22,8 +25,11 @@ from std.List use List, [], ◌∷◌
 from std.Path use ◌≡◌
 
 pub data Stage : Type 0 where
-  -- Session 0 and each stream's session have calls on standard input, output and error, or on no file.
+  -- Session 0 has calls on standard input, output and error, or on no file.
   standard : Stage
+  -- A nonzero session that began with a start has those too, and calls by path. A standard stream and a
+  -- PathSession have the same start. Their methods say which calls each can make. Session 0 has no start.
+  started : Stage
   unopened : Stage
   open_as : (descriptor : ℕ) → Stage
   -- It failed to open, it was closed, or it was one call by path. Linux frees the descriptor even if `close` fails.
@@ -76,7 +82,7 @@ is_standard call =
     || (not (is_named "openat" call.request.name) && is_no_file (naming call))
 
 abbrev pub as_a_stream : (is_start : Bool) (arguments : List ℕ) → Stage
-as_a_stream true [] = standard
+as_a_stream true [] = started
 as_a_stream _ _ = misused
 
 -- A call by path takes its directories and then its flags or its mode. Only the working directory is allowed.
@@ -89,8 +95,19 @@ abbrev pub without_opening : Naming → (is_start : Bool) (arguments : List ℕ)
 without_opening by_path _ arguments = cond (are_here arguments) over misused
 without_opening _ starts arguments = as_a_stream starts arguments
 
+abbrev pub is_here : Naming → (arguments : List ℕ) → Bool
+is_here by_path arguments = are_here arguments
+is_here _ _ = false
+
+-- What a session that began with a start may go on to: session 0's calls, and calls by path.
+abbrev pub may_follow_start : Exchange → Bool
+may_follow_start call =
+    is_standard call
+    || (not (is_named "openat" call.request.name) && is_here (naming call) call.request.arguments)
+
 abbrev pub next_stage : Stage → Exchange → Stage
 next_stage standard call = cond (is_standard call) standard misused
+next_stage started call = cond (may_follow_start call) started misused
 next_stage unopened call =
     cond (is_named "openat" call.request.name)
       (elim call.result [ pos descriptor ↦ open_as descriptor | _ ↦ over ])
@@ -116,6 +133,7 @@ stage_in session = stage_from (first_stage session)
 
 abbrev pub may_go_on : Stage → Bool
 may_go_on standard = true
+may_go_on started = true
 may_go_on unopened = true
 may_go_on (open_as _) = true
 may_go_on _ = false

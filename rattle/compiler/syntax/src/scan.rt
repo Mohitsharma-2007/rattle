@@ -128,14 +128,11 @@ fn has_raw_prefix(text: &[u8]) -> bool
     byte_at(text, 0) == b'r' && byte_at(text, 1) == b'#' && is_word(byte_at(text, 2))
 }
 
-fn may_be_raw(kind: TokenKind) -> bool
+pub(crate) fn may_be_raw(kind: TokenKind) -> bool
     ensures { result ≡ may_be_raw kind }
 {
     use TokenKind::*;
-    !matches!(
-        kind,
-        Identifier | Underscore | Crate | SelfType | SelfValue | Super | Ensures | Ghost | Requires
-    )
+    !matches!(kind, Identifier | Underscore | Crate | SelfType | SelfValue | Super)
 }
 
 /// A number's digits, fraction and exponent, and then the rest of its last word.

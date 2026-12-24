@@ -62,6 +62,7 @@ allowances = [
   ("matcher::Claim::impl-Clone::clone", no_more),
   ("matcher::History::impl-Drop::drop", fallible_allocations),
   ("matcher::Way::impl-Clone::clone", no_more),
+  ("platform::Platform::impl-Clone::clone", no_more),
   ("program::Place::impl-Clone::clone", no_more),
   ("program::Program::impl-Drop::drop", fallible_allocations),
   ("program::Step::impl-Clone::clone", no_more),

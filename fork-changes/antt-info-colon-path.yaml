@@ -1,0 +1,6 @@
+# Copyright 2026 Open Rattle contributors
+# SPDX-License-Identifier: Apache-2.0
+
+files:
+  - {"path": "antt/crates/antt-cli/src/lib.rs", "change": "edited", "why": "`antt info FILE` keeps colons in parent folder names on Unix"}
+  - {"path": "antt/crates/antt/tests/cli_info_fillings.rs", "change": "edited", "why": "Test `antt info` on Unix paths with colons in parent folder names"}

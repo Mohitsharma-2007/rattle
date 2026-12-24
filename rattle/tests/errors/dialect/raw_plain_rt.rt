@@ -1,0 +1,13 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! A name has one spelling in a `.rt` file, so `r#` goes only before a keyword.
+
+fn plain() {
+    let r#other = 1;
+}
+
+fn of_contracts() {
+    let r#ghost = 1;
+    let _ = r#ghost;
+}

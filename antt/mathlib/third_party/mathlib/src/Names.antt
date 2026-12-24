@@ -196,7 +196,7 @@ pub mod ComposableArrows
 pub mod Composition
 pub mod Computable
 pub mod Computation
-pub mod Con
+pub mod Con_
 pub mod ConcaveOn
 pub mod Concrete
 pub mod ConcreteCategory

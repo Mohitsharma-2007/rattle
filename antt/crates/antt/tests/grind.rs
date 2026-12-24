@@ -2061,8 +2061,8 @@ same s h = grind_qf
     assert_eq!(err["matter"]["code"], "grind-goal-fails");
     let at = &err["matter"]["found"]["at"];
     let rows = at["values"].as_array().unwrap();
-    assert_eq!(rows.len(), 12);
-    assert!(at["more"].as_u64().unwrap() > 0);
+    // (the report has every value, and the words below name the first twelve)
+    assert_eq!(rows.len(), 16);
     let text = |part: &serde_json::Value| {
         let i = part["term"].as_u64().unwrap() as usize;
         err["terms"][i]["text"].as_str().unwrap()
@@ -2077,6 +2077,12 @@ same s h = grind_qf
     }
     let message = err["message"].as_str().unwrap();
     assert!(message.contains("`s.enabled` = `false`"), "{message}");
+    assert_eq!(message.matches("` = `").count(), 12, "{message}");
+    let left = rows.len() - 12 + at["more"].as_u64().unwrap() as usize;
+    assert!(
+        message.contains(&format!("and {left} more terms")),
+        "{message}"
+    );
 }
 
 #[test]

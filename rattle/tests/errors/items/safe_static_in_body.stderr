@@ -1,0 +1,7 @@
+error: this kind of item can't have that modifier, visibility or derive
+ --> safe_static_in_body.rt:7:5
+  |
+7 |     safe static S: u8 = 0;
+  |     ^^^^^^^^^^^^^^^^^^^^^^
+
+found 1 error

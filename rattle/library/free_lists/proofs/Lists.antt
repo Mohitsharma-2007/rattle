@@ -1,0 +1,149 @@
+-- Copyright 2026 Open Rattle contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+-- A block off a list, and onto one.
+from RattleGenerated.Prelude use ThisTarget
+mod Lists {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc
+from Rattle.core.specs.Lemmas.Steps.ByHand {𝓁} use
+    and_scalar, calls_down, naming_latest_pointer, naming_pointer, naming_size, nth_number,
+    nth_pointer, only_starred, scalars, starred_part, starred_result, the_callee
+from Rattle.core.specs.Lemmas.Steps.Entering {𝓁} use entered, passed_on
+from Rattle.core.specs.Lemmas.Steps.Invoking use invoking
+from Rattle.core.specs.Lemmas.Steps.Listed {𝓁} use implementing_listed
+use Rattle.core.specs.Lemmas.Written
+from Rattle.core.specs.Lemmas.Written use asked_possible
+use Rattle.free_lists.crate.contracts {𝓁} as private
+use Rattle.free_lists.crate.goals {𝓁} as goals
+from Rattle.free_lists.crate.proofs.Places {𝓁} use
+    first_block, no_blocks, null, whole_in, whole_out
+use Rattle.free_lists.crate.src
+from Rattle.free_lists.specs use some_blocks
+from RattleAssertions.Assertion {𝓁} use Resources
+from RattleContracts.Steps {𝓁, 𝓁} use leaving
+from RattleLanguage.Value use Value, ptr
+from RattleOwnership.Meaning {𝓁} use mean
+from RattleOwnership.Proofs.Lifetime use ⊑_static
+from RattleOwnership.Setting {𝓁} use
+    Setting, the_base, the_declarations, the_lifetimes, the_machine, the_notes
+from RattleOwnership.Values use a_usize, pointer_of
+from RattleSep.Obtaining use learn
+from RattleSep.Statements.Accesses {𝓁} use loading, storing
+from RattleSep.Statements.Copies {𝓁} use past_copies
+from RattleSep.Statements.Steps {𝓁} use assigning, branching, returning
+from RattleSpecs.Contract {𝓁} use the_logic
+from RattleSpecs.Proofs.SepAssertion {𝓁} use itself, ◌⨾◌
+from RattleSpecs.Proofs.SepDerived {𝓁} use on_left, on_right
+from RattleSpecs.Proofs.SepObtaining use obtain
+from RattleSpecs.Proofs.SepQuantifiers use choosing, give
+from RattleSpecs.Proofs.SepScript {𝓁} use have, ◌>>=◌, ◌>>◌
+from RattleStatements.Proofs.Calls {𝓁} use known_by
+from RattleStatements.Use {𝓁} use calls_function
+from RattleTyping.Givens {𝓁} use use_among
+from std.List use [], ◌∷◌
+from std.Option use none
+from std.Path use refl, ◌≡◌
+
+mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
+  pub pop-by_hand : goals.pop
+  pop-by_hand G B x uses _ _ =
+      let used = goals.pop-uses in
+      let has = use_among G B.callees used uses in
+      implementing_listed src.pop [] private.pop-contract none B x
+        (known_by G B.callees used uses) refl refl
+        λ allocates g τ t _ suits. do
+          let instance allocating = allocates
+          let instance calm = entered B t suits
+          let kind = nth_number g.0.models 0
+          have [ "pre" ] [ "arguments", "requires", "_" ] itself
+          _ ← naming_size _ _ G 0 "arguments" refl
+          asked ← learn [ "requires" ] (asked_possible _)
+          past_copies refl
+          v ←
+              invoking τ t
+                (the_callee G B private.exchange-contract (record {})
+                  (has (calls_function private.exchange-contract) refl) (tt, tt))
+                (scalars [ a_usize kind, ptr null ]) [] "list" refl ⊑_static
+                (passed_on B t _ suits) (calls_down B 1)
+                (no_blocks kind
+                  ⨾ only_starred (and_scalar G _ (a_usize kind) (and_scalar G _ (ptr null) itself))
+                      λ _. Written.asking_fallibly refl B.wanted asked.1.0)
+          let p = pointer_of v
+          naming_latest_pointer refl λ h. h
+          have [ "list" ] [ "list" ] (starred_part _ _ (λ q. mean (some_blocks kind q)) v)
+          past_copies refl
+          assigning refl
+          assigning refl
+          is_empty ← branching refl λ is_full. do
+            let full : ¬ (p.address ≡ 0) = grind only is_full
+            count ← obtain "list" itself
+            z ← obtain "list" (first_block kind count p full)
+            is_block ← obtain "list" itself
+            have [ "list" ] [ "link", "bytes", "list" ] itself
+            past_copies refl
+            loading _ _ "link" refl itself
+            _ ←
+                invoking τ t
+                  (the_callee G B private.exchange-contract (record {})
+                    (has (calls_function private.exchange-contract) refl) (tt, tt))
+                  (scalars [ a_usize kind, ptr z.1 ]) [ "list" ] "_" refl ⊑_static
+                  (passed_on B t _ suits) (calls_down B 1)
+                  (choosing _ z.0 itself
+                      ⨾ only_starred (and_scalar G _ (a_usize kind) (and_scalar G _ (ptr z.1) itself))
+                          λ _. Written.asking_fallibly refl B.wanted asked.1.0)
+            past_copies refl
+            returning refl
+            leaving [ "link", "bytes" ] refl
+                (starred_result G _ _ _ (ptr p) (λ _. tt)
+                  (whole_in kind p _ is_block ⨾ give is_block ⨾ on_right _))
+          let is_null : p.address ≡ 0 = grind only is_empty
+          past_copies refl
+          returning refl
+          leaving [] refl (starred_result G _ _ _ (ptr p) (λ _. tt) (give is_null ⨾ on_left _))
+
+  pub push-by_hand : goals.push
+  push-by_hand G B x uses _ _ =
+      let used = goals.push-uses in
+      let has = use_among G B.callees used uses in
+      implementing_listed src.push [] private.push-contract none B x
+        (known_by G B.callees used uses) refl refl
+        λ allocates g τ t _ suits. do
+          let instance allocating = allocates
+          let instance calm = entered B t suits
+          let kind = nth_number g.0.models 0
+          let p = nth_pointer g.0.values 1
+          have [ "pre" ] [ "arguments", "requires", "block" ] itself
+          naming_pointer 1 refl λ h. h
+          _ ← naming_size _ _ G 0 "arguments" refl
+          asked ← learn [ "requires" ] (asked_possible _)
+          is_block ← obtain "block" itself
+          have [ "block" ] [ "room", "bytes" ] (whole_out kind p is_block)
+          past_copies refl
+          v ←
+              invoking τ t
+                (the_callee G B private.exchange-contract (record {})
+                  (has (calls_function private.exchange-contract) refl) (tt, tt))
+                (scalars [ a_usize kind, ptr null ]) [] "list" refl ⊑_static
+                (passed_on B t _ suits) (calls_down B 1)
+                (no_blocks kind
+                  ⨾ only_starred (and_scalar G _ (a_usize kind) (and_scalar G _ (ptr null) itself))
+                      λ _. Written.asking_fallibly refl B.wanted asked.1.0)
+          let next = pointer_of v
+          naming_latest_pointer refl λ h. h
+          have [ "list" ] [ "list" ] (starred_part _ _ (λ q. mean (some_blocks kind q)) v)
+          storing "room" refl itself
+          assigning refl
+          count ← obtain "list" itself
+          _ ←
+              invoking τ t
+                (the_callee G B private.exchange-contract (record {})
+                  (has (calls_function private.exchange-contract) refl) (tt, tt))
+                (scalars [ a_usize kind, ptr p ]) [ "room", "bytes", "list" ] "_" refl ⊑_static
+                (passed_on B t _ suits) (calls_down B 1)
+                (choosing _ next itself
+                  ⨾ give is_block
+                  ⨾ choosing _ (suc count) itself
+                  ⨾ only_starred (and_scalar G _ (a_usize kind) (and_scalar G _ (ptr p) itself))
+                      λ _. Written.asking_fallibly refl B.wanted asked.1.0)
+          returning refl
+          leaving [] refl (starred_result G _ _ _ Value.unit (λ _. tt) itself)

@@ -5,9 +5,9 @@
 ghost { from Rattle.syntax.specs.Input use size };
 ghost {
   from Rattle.syntax.specs.Internal.Productions use
-    after_primary, after_primary_up_to, binary, binary_end, borrow, cast_end, condition, expression,
-    expression_list, expressions_up_to, member, method_arguments, no_suffix, operator,
-    operators_up_to, optional_operand, range, range_end, suffix, unary
+    after_primary, after_primary_up_to, at_infix_only, binary, binary_end, borrow, cast_end,
+    condition, expression, expression_list, expressions_up_to, member, method_arguments, no_suffix,
+    operator, operators_up_to, optional_operand, range, range_end, suffix, unary
 };
 ghost {
   from Rattle.syntax.specs.Internal.State use
@@ -161,7 +161,7 @@ pub(super) fn optional_operand(parser: &mut Parser<'_>, lowest: u8, structs: boo
     requires { 0 < lowest }
     ensures { Begins (optional_operand lowest structs) (rank 12) parser.old parser.new }
 {
-    if at_expression_end(parser) || (!structs && parser.at(OpenBrace)) {
+    if at_expression_end(parser) || at_infix_only(parser) || (!structs && parser.at(OpenBrace)) {
         parser.absent()
     } else {
         parser.later(&[Task::Binary(lowest, structs)])
@@ -177,6 +177,25 @@ pub(super) fn optional_expression(parser: &mut Parser<'_>, sign: TokenKind)
     } else {
         parser.absent()
     }
+}
+
+/// A token that goes after an expression and can't start one, as the `.` of `|| .. .clone()`
+/// or the `==` of `x = 1.. == ()`. As in rustc, a range, a `return` or a `break` ends before it.
+fn at_infix_only(parser: &Parser<'_>) -> bool
+    ensures { result ≡ passes at_infix_only parser.now }
+{
+    parser.at(Dot)
+        || parser.at(Question)
+        || at_operator(parser, 1)
+            && !(parser.at(Minus)
+                || parser.at(Star)
+                || parser.at(And)
+                || parser.at(AndAnd)
+                || parser.at(Or)
+                || parser.at(OrOr)
+                || parser.at(Lt)
+                || parser.at(Shl)
+                || at_range(parser))
 }
 
 fn at_expression_end(parser: &Parser<'_>) -> bool

@@ -6,7 +6,7 @@
 -- More about std.Quot's set quotient (HoTT Book §6.10; cubical Agda's HITs.SetQuotients): induction and lifting over several
 -- quotients, functions between quotients, effectiveness, and the split and kernel quotients.
 from std.Equiv use Iso, iso_to_equiv, ◌≃◌
-from std.HLevel use prop→set, Π_prop, Π_set, Σ_prop_path, Σ_set, set→path_p_prop, →_prop
+from std.HLevel use prop→set, set→path_p_prop, Π_prop, Π_set, Σ_prop_path, Σ_set, →_prop
 from std.Logic use Dec-prop, Equivalence
 from std.Path use PathP, ap, fun_ext, sym, ◌∙◌, ◌≡◌
 from std.Quot use Quot, Quot-set, eq, ind, lift, mk, rec, sound, ◌/◌
@@ -34,27 +34,24 @@ mod _ {ℓ ℓ' ℓ'' κ κ' κ'' μ} {α : Type ℓ} {β : Type ℓ'} {γ : Typ
 -- the propositional family of dependent paths (set→path_p_prop), and computes at a class by the inner recursion.
 mod _ {ℓ ℓ' κ κ' μ} {α : Type ℓ} {β : Type ℓ'} {r : α → α → Type κ} {s : β → β → Type κ'}
     {δ : Quot r → Quot s → Type μ} (δSet : (q₁ : Quot r) (q₂ : Quot s) → IsSet (δ q₁ q₂)) where
-  abbrev pub rec₂ :
-      (f : (a : α) (b : β) → δ (mk a) (mk b))
+  abbrev pub rec₂ : (f : (a : α) (b : β) → δ (mk a) (mk b))
       → ((a b : α) (p : r a b) (c : β) → PathP (λ i. δ (sound p i) (mk c)) (f a c) (f b c))
       → ((a : α) (b₁ b₂ : β) (p : s b₁ b₂) → PathP (λ i. δ (mk a) (sound p i)) (f a b₁) (f a b₂))
       → (q₁ : Quot r) (q₂ : Quot s) → δ q₁ q₂
   rec₂ f hr hs =
-      rec {r = r} {motive = λ q₁. (q₂ : Quot s) → δ q₁ q₂}
-        (λ q₁. Π_set (λ q₂. δSet q₁ q₂))
-        inner
-        (λ a₁ a₂ p i q₂. coh a₁ a₂ p q₂ i)
+      rec {r = r} {motive = λ q₁. (q₂ : Quot s) → δ q₁ q₂} (λ q₁. Π_set λ q₂. δSet q₁ q₂) inner
+        λ a₁ a₂ p i q₂. coh a₁ a₂ p q₂ i
     where
-      inner : (a : α) → (q₂ : Quot s) → δ (mk a) q₂
+      inner : (a : α) (q₂ : Quot s) → δ (mk a) q₂
       inner a = rec {r = s} {motive = δ (mk a)} (λ q₂. δSet (mk a) q₂) (f a) (hs a)
 
       coh : (a₁ a₂ : α) (p : r a₁ a₂) (q₂ : Quot s)
           → PathP (λ i. δ (sound p i) q₂) (inner a₁ q₂) (inner a₂ q₂)
       coh a₁ a₂ p =
           ind {β = λ q₂. PathP (λ i. δ (sound p i) q₂) (inner a₁ q₂) (inner a₂ q₂)}
-            (λ q₂. set→path_p_prop (λ i. δ (sound p i) q₂) (δSet (mk a₂) q₂)
-                     (inner a₁ q₂) (inner a₂ q₂))
-            (λ b. hr a₁ a₂ p b)
+            (λ q₂.
+              set→path_p_prop (λ i. δ (sound p i) q₂) (δSet (mk a₂) q₂) (inner a₁ q₂) (inner a₂ q₂))
+            λ b. hr a₁ a₂ p b
 
 -- Mathlib/Data/Quot.lean:114 Quot.lift₂ (f : α → β → γ) (hr : ∀ a b₁ b₂, s b₁ b₂ → f a b₁ = f a b₂) (hs : ∀ a₁ a₂ b, r a₁ a₂ → f a₁ b = f a₂ b) (q₁) (q₂):
 -- it is enough to respect each relation with the other argument held. mathlib's term: the outer lift is into the function type

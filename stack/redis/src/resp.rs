@@ -259,25 +259,26 @@ fn parse_int(text: &[u8], what: &'static str) -> Result<i64, Error> {
 }
 
 /// Parses one value, or the header of one aggregate, at the start of
-/// `bytes`. `budget` is how many more values the reply may hold.
-fn parse_token(bytes: &[u8], limits: &Limits, budget: usize) -> Result<Parsed, Error> {
+/// `bytes`. `budget` is how many more values the reply may hold, and `depth`
+/// how many aggregates are already open.
+fn parse_token(bytes: &[u8], limits: &Limits, budget: usize, depth: usize) -> Result<Parsed, Error> {
     let Some(&ty) = bytes.first() else { return Ok(Parsed::NeedMore) };
     match ty {
         b'+' => simple_string(bytes, limits),
         b'-' => simple_error(bytes, limits),
         b':' => integer(bytes, limits),
         b'$' => bulk_string(bytes, limits),
-        b'*' => aggregate(bytes, limits, Kind::Array, budget),
+        b'*' => aggregate(bytes, limits, Kind::Array, budget, depth),
         b'_' => null(bytes, limits),
         b'#' => boolean(bytes, limits),
         b',' => double(bytes, limits),
         b'(' => big_number(bytes, limits),
         b'=' => verbatim_string(bytes, limits),
-        b'%' => aggregate(bytes, limits, Kind::Map, budget),
-        b'~' => aggregate(bytes, limits, Kind::Set, budget),
-        b'>' => aggregate(bytes, limits, Kind::Push, budget),
+        b'%' => aggregate(bytes, limits, Kind::Map, budget, depth),
+        b'~' => aggregate(bytes, limits, Kind::Set, budget, depth),
+        b'>' => aggregate(bytes, limits, Kind::Push, budget, depth),
         b'!' => blob_error(bytes, limits),
-        b'|' => aggregate(bytes, limits, Kind::Attribute, budget),
+        b'|' => aggregate(bytes, limits, Kind::Attribute, budget, depth),
         _ => Err(Error::Protocol("an unknown reply type")),
     }
 }
@@ -352,7 +353,12 @@ fn aggregate_count(bytes: &[u8], limits: &Limits, what: &'static str, budget: us
 }
 
 /// The header of an aggregate, or the whole value when it holds nothing.
-fn aggregate(bytes: &[u8], limits: &Limits, kind: Kind, budget: usize) -> Result<Parsed, Error> {
+fn aggregate(bytes: &[u8], limits: &Limits, kind: Kind, budget: usize, depth: usize) -> Result<Parsed, Error> {
+    // The limit is how many aggregates may be open at once: a header at the
+    // limit would open one level too many, even when it holds nothing.
+    if depth >= limits.max_depth {
+        return Err(Error::TooLarge("the nesting depth of a reply"));
+    }
     let (what, negative, per_count) = match kind {
         Kind::Array => ("an array count is not a decimal number", "", 1),
         Kind::Map => ("a map count is not a decimal number", "a negative map count", 2),
@@ -536,7 +542,7 @@ impl Parser {
             if depth > 0 {
                 budget = budget.checked_sub(1).ok_or(Error::TooLarge("too many elements in a reply"))?;
             }
-            let mut value = match parse_token(&self.buf[self.start + self.read..], &self.limits, budget)? {
+            let mut value = match parse_token(&self.buf[self.start + self.read..], &self.limits, budget, depth)? {
                 Parsed::NeedMore => {
                     // The bytes still buffered all belong to this one reply.
                     // If they already pass the limit, the finished one

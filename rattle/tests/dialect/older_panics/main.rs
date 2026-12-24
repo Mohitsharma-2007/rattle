@@ -2,14 +2,18 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Before 2021, a `panic!` with one argument gives that value itself to the hook, even a string with
-//! braces. Each case runs in a process of its own, since a panic may end it.
+//! braces. Each case runs on a thread of its own, and its hook never returns, since the panic would then end
+//! the program.
 
-use std::env;
 use std::panic;
 use std::panic as stop;
-use std::process::{self, Command};
+use std::sync::Barrier;
+use std::thread;
 
 const CASES: u32 = 20;
+
+/// The main thread and the hook of the case that runs meet here once the hook has printed.
+static SAID: Barrier = Barrier::new(2);
 
 macro_rules! fail {
     ($message:expr) => {
@@ -56,7 +60,10 @@ fn run(case: u32) {
 }
 
 fn main() {
-    if let Some(case) = env::args().nth(1) {
+    println!("{}", half(8));
+    for case in 0..CASES + 1 {
+        print!("{}: ", case);
+        // A panic takes the hook out, so each case sets it again.
         panic::set_hook(Box::new(|info| {
             let payload = info.payload();
             if let Some(text) = payload.downcast_ref::<&'static str>() {
@@ -68,17 +75,12 @@ fn main() {
             } else {
                 println!("the code {:?}", payload.downcast_ref::<Code>());
             }
-            process::exit(0);
+            SAID.wait();
+            loop {
+                thread::park();
+            }
         }));
-        run(case.parse().unwrap());
-        return;
-    }
-
-    println!("{}", half(8));
-    let program = env::current_exe().unwrap();
-    for case in 0..CASES + 1 {
-        let output = Command::new(&program).arg(case.to_string()).output();
-        let output = output.unwrap();
-        print!("{}: {}", case, String::from_utf8_lossy(&output.stdout));
+        thread::spawn(move || run(case));
+        SAID.wait();
     }
 }

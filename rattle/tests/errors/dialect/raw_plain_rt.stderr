@@ -1,0 +1,7 @@
+error: `r#` can't come before this word; it is for keywords such as `type`
+ --> raw_plain_rt.rt:7:10
+  |
+7 |     let r#other = 1;
+  |          ^
+
+found 1 error

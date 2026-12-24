@@ -1,10 +1,10 @@
 //! Text encodings for e-mail: base64 (RFC 4648), quoted-printable
-//! (RFC 2045 section 6.7) and encoded-words (RFC 2047). Pure functions,
-//! no I/O.
+//! (RFC 2045 section 6.7), encoded-words (RFC 2047) and extended
+//! parameter values (RFC 2231). Pure functions, no I/O.
 //!
-//! Owns: `base64`, `base64_wrapped`, `quoted_printable`, `encoded_word`.
-//! Never absorbs: the message structure around them (`message`), the SMTP
-//! conversation (`smtp`).
+//! Owns: `base64`, `base64_wrapped`, `quoted_printable`, `encoded_word`,
+//! `extended_value`. Never absorbs: the message structure around them
+//! (`message`), the SMTP conversation (`smtp`).
 //!
 //! The properties kept, tested in `tests.rs`:
 //! - `base64` produces the RFC 4648 alphabet with `=` padding, and its
@@ -22,9 +22,12 @@
 //! - `encoded_word` wraps non-ASCII text as `=?UTF-8?B?...?=` (base64)
 //!   or `=?UTF-8?Q?...?=` (quoted-printable, with `_` for space),
 //!   whichever is shorter; long text is split into several
-//!   encoded-words of at most 75 characters each (RFC 2047 section 2),
+//!   encoded-words of at most 67 characters each (RFC 2047 section 2
+//!   allows 75, but the header name needs room on the first line),
 //!   with the spaces of the text encoded inside a word so none is
-//!   lost; pure ASCII is left alone.
+//!   lost; pure ASCII is left alone;
+//! - `extended_value` percent-encodes every byte that RFC 2231 does not
+//!   allow as it is in an extended parameter value.
 
 const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
@@ -118,12 +121,14 @@ pub fn quoted_printable(data: &[u8]) -> String {
     out
 }
 
-/// The longest encoded-word, RFC 2047 section 2.
-pub const MAX_ENCODED_WORD: usize = 75;
+/// The longest encoded-word this crate writes. RFC 2047 section 2 allows
+/// 75, but also only 76 characters in a line that has one: with 67, the
+/// first word still fits beside `Subject: `.
+pub const MAX_ENCODED_WORD: usize = 67;
 
 /// An encoded-word (RFC 2047 section 2) for `text`: `=?UTF-8?B?...?=`
 /// (base64) or `=?UTF-8?Q?...?=` (quoted-printable, with `_` for space),
-/// whichever is shorter. Text too long for one word of 75 characters is
+/// whichever is shorter. Text too long for one word of 67 characters is
 /// split into several encoded-words joined by a single space; the
 /// spaces of `text` are encoded inside a word, so none is lost between
 /// words on display. Pure ASCII is returned unchanged.
@@ -170,7 +175,7 @@ fn encoded_len(text: &str) -> usize {
 }
 
 /// One encoded-word for `text`, which must be non-empty and short enough
-/// to fit in 75 characters: `=?UTF-8?B?...?=` or `=?UTF-8?Q?...?=`,
+/// to fit in 67 characters: `=?UTF-8?B?...?=` or `=?UTF-8?Q?...?=`,
 /// whichever is shorter. Unlike `encoded_word`, the text is always
 /// encoded, even when it is pure ASCII.
 fn encode_one(text: &str) -> String {
@@ -187,4 +192,20 @@ fn encode_one(text: &str) -> String {
     }
     let q = format!("=?UTF-8?Q?{q_body}?=");
     if b64.len() <= q.len() { b64 } else { q }
+}
+
+/// `text` as the value of an extended MIME parameter (RFC 2231 section
+/// 4), the one after `name*=`: the charset, an empty language, and the
+/// UTF-8 bytes, percent-encoded unless they are an `attribute-char`
+/// (section 7).
+pub fn extended_value(text: &str) -> String {
+    let mut out = String::from("utf-8''");
+    for &b in text.as_bytes() {
+        if b.is_ascii_alphanumeric() || b"!#$&+-.^_`{|}~".contains(&b) {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
 }

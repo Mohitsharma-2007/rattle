@@ -2,6 +2,9 @@ schema: mistakes
 document: MISTAKES
 # key -> the checks that fail if the mistake returns (test:PATH::NAME, gate:PATH, lint:PATH, workflow:PATH::STEP, RT-/OPT- id)
 enforcement:
+  a-run-on-a-mac-kept-a-test-slot:
+  - test:.github/scripts/test_ci_slots.py::test_a_run_with_only_mac_jobs_left_takes_no_slot
+  - test:.github/scripts/test_ci_slots.py::test_the_pump_fills_the_slot_of_a_run_with_only_a_mac_left
   a-workflow-failed-every-run-unseen:
   - test:.github/scripts/test_ci_slots.py::test_a_workflow_that_failed_every_time_is_named
   - test:.github/scripts/test_ci_slots.py::test_each_issue_is_greeted_in_its_own_line_by_a_step_of_ours
@@ -104,7 +107,7 @@ enforcement:
   executable-edit-read-as-mode-change:
   - test:.github/scripts/test_automerge_gate.py::test_editing_an_executable_that_stays_executable_merges
   finished-work-waits-for-one-machine:
-  - workflow:.github/workflows/check-branch.yml::The whole check
+  - workflow:.github/workflows/check-branch.yml::The check
   - test:.github/scripts/test_check_branch.py::test_a_branch_gets_the_whole_check_on_a_runner
   - test:.github/scripts/test_check_branch.py::test_a_stall_is_told_within_two_hours
   - test:.github/scripts/test_check_branch.py::test_the_rules_for_maintainers_say_where_to_check
@@ -112,7 +115,8 @@ enforcement:
   - gate:tools/hooks/pre-push
   - workflow:.github/workflows/landing.yml::Gate
   fork-changes-row-missing:
-  - workflow:.github/workflows/antt.yml::FORK-CHANGES.yaml lists every upstream file we change
+  - gate:.github/scripts/fork_changes.py
+  - workflow:.github/workflows/antt.yml::The quick checks of the whole tree (tree_checks.py)
   - gate:tools/hooks/pre-push
   fork-row-rewritten-by-every-pull-request:
   - test:.github/scripts/test_fork_changes.py::test_a_reason_said_twice_for_one_file_is_refused
@@ -128,6 +132,11 @@ enforcement:
   generated-file-held-file-counts:
   - test:.github/scripts/test_redtest_checklist.py::test_a_new_file_in_an_existing_module_changes_nothing
   - test:.github/scripts/test_redtest_checklist.py::test_the_committed_file_holds_no_file_count
+  green-apart-red-together:
+  - gate:.github/scripts/tree_checks.py
+  - test:.github/scripts/test_land_pr.py::test_main_that_moved_while_the_checks_ran_is_checked_with_the_pull_request
+  - test:.github/scripts/test_tree_checks.py::test_two_changes_that_are_green_apart_fail_together
+  - test:.github/scripts/test_tree_checks.py::test_the_callers_run_the_list_and_keep_none_of_their_own
   guard-is-a-file-that-exists:
   - gate:.github/scripts/mistakes.py
   - test:.github/scripts/test_mistakes.py::test_a_workflow_ref_names_a_step_or_a_job_that_is_there
@@ -137,11 +146,11 @@ enforcement:
   invented-name:
   - lint:.github/scripts/naming.py
   - test:.github/scripts/test_naming.py::test_an_invented_crate_folder_is_refused
-  - workflow:.github/workflows/antt.yml::Names follow Rust, never invented ones (NAMING.yaml)
+  - workflow:.github/workflows/antt.yml::The quick checks of the whole tree (tree_checks.py)
   job-without-time-limit:
   - lint:.github/scripts/workflow_limits.py
   - test:.github/scripts/test_workflow_limits.py::test_a_job_without_a_timeout_is_refused
-  - workflow:.github/workflows/antt.yml::Every job has a time limit, every workflow a concurrency group
+  - workflow:.github/workflows/antt.yml::The quick checks of the whole tree (tree_checks.py)
   key-in-repo:
   - workflow:.github/workflows/trusted-base.yml::No key, token or key file in any commit of the PR
   - gate:tools/hooks/pre-commit
@@ -149,7 +158,7 @@ enforcement:
   key-scan-skipped-behind-a-red-gate:
   - lint:.github/scripts/workflow_limits.py
   - test:.github/scripts/test_workflow_limits.py::test_a_gate_that_an_earlier_failure_skips_is_refused
-  - workflow:.github/workflows/antt.yml::Every job has a time limit, every workflow a concurrency group
+  - workflow:.github/workflows/antt.yml::The quick checks of the whole tree (tree_checks.py)
   land-pr-ran-pr-scripts-before-sha-check:
   - test:.github/scripts/test_land_pr.py::test_reviewed_head_is_checked_before_any_pr_code_runs
   landed-over-a-request-for-changes:
@@ -260,7 +269,7 @@ enforcement:
   reference-copy-stale:
   - test:.github/scripts/test_reference_mounts.py::test_a_new_parser_case_without_its_copy_is_refused
   - gate:rattle/reference/mounts/generate.sh
-  - workflow:.github/workflows/antt.yml::The reference semantics' copy of the compiler's types is up to date (MISTAKES.yaml reference-copy-stale)
+  - workflow:.github/workflows/antt.yml::The quick checks of the whole tree (tree_checks.py)
   refused-rerun-holds-the-line:
   - test:.github/scripts/test_ci_slots.py::test_a_run_github_refuses_to_start_takes_no_slot
   - test:.github/scripts/test_ci_slots.py::test_a_pull_request_with_conflicts_takes_no_slot
@@ -313,7 +322,7 @@ enforcement:
   - test:.github/scripts/test_ci_queue.py::test_a_file_moved_out_of_a_crate_still_counts_there
   - gate:.github/scripts/stack_scope.py
   stale-tree-commit-drops-files:
-  - workflow:.github/workflows/antt.yml::Every relative Markdown link points at a file that exists
+  - workflow:.github/workflows/antt.yml::The quick checks of the whole tree (tree_checks.py)
   - gate:.github/scripts/md_links.py
   - gate:.github/scripts/support_matrix.py
   stalled-merging-unnoticed:
@@ -344,11 +353,15 @@ enforcement:
   - gate:.github/scripts/free_ports.py
   - test:.github/scripts/test_free_ports.py::test_a_port_from_a_dropped_listener_is_refused
   - test:.github/scripts/test_free_ports.py::test_the_tree_has_none
-  - workflow:.github/workflows/antt.yml::No test picks a port by dropping its listener (MISTAKES.yaml test-port-picked-then-dropped)
+  - workflow:.github/workflows/antt.yml::The quick checks of the whole tree (tree_checks.py)
   test-writes-down-what-the-code-did:
   - test:stack/db/src/tests.rs::select_orders_limits_offsets_and_counts
   - test:stack/db/src/having_tests.rs::count_star_picked_alone_makes_having_legal_without_group_by
   - gate:stack/controls.py
+  tests-that-no-job-runs:
+  - test:.github/scripts/test_check.py::test_every_folder_of_python_tests_in_stack_has_a_step
+  - test:.github/scripts/test_check.py::test_ci_runs_what_check_runs
+  - workflow:.github/workflows/antt.yml::The tests of cargo rattle
   three-dot-diff-hides-merge-result:
   - test:.github/scripts/test_automerge_gate.py::test_a_revert_hidden_by_two_merge_bases_is_seen
   - test:.github/scripts/test_trusted_base.py::test_a_revert_hidden_by_two_merge_bases_is_seen
@@ -369,16 +382,21 @@ enforcement:
   - test:.github/scripts/test_flaky_tests.py::test_a_tight_elapsed_bound_is_refused
   - test:.github/scripts/test_flaky_tests.py::test_the_tree_has_none
   windows-reserved-path:
-  - workflow:.github/workflows/antt.yml::Every tracked path can be checked out on Windows
+  - lint:.github/scripts/windows_paths.py
+  - workflow:.github/workflows/antt.yml::The quick checks of the whole tree (tree_checks.py)
   - gate:tools/hooks/pre-commit
   workflow-group-not-stopped:
   - gate:tools/hooks/pre-push
   - test:.github/scripts/test_pr_closed.py::test_each_group_is_stopped
   workflow-lint-only-in-ci:
-  - workflow:.github/workflows/antt.yml::actionlint
+  - workflow:.github/workflows/antt.yml::The quick checks of the whole tree (tree_checks.py)
   - gate:tools/hooks/pre-commit
 # key -> cause, prevention, guards; a fix commit adds or cites one with a Mistake: KEY trailer
 lessons:
+  a-run-on-a-mac-kept-a-test-slot:
+    cause: 'A run gave its test slot back while its last job waited for a Mac and took it again when the Mac started, and it kept the slot while only ci-ok was left; so on 24 Dec 2026 three runs that held no Linux machine took three of the four slots, and 15 runs waited'
+    prevention: 'A run takes a slot only while a job other than ci-ok that runs on no Mac is unfinished; the admit step, the pump and the cancelling of the sweep all count with in_the_way of ci_slots.py, which reads the labels of the jobs'
+    guards: [.github/scripts/test_ci_slots.py and its planted bugs in ci_controls.py in the repo checks job]
   a-workflow-failed-every-run-unseen:
     cause: The greeting for a first issue failed on every run for days (52 failed and 48 cancelled of the last 100, none passed, read 23 Dec 2026). The action it used wanted a second message the workflow never gave, and all issues shared one waiting line so a newer issue cancelled the older one's run. Nobody saw it, because a run started by an issue or a schedule shows on no pull request and nothing counted them
     prevention: A run that no pull request shows needs its own alarm; the daily usage report now opens one issue naming each workflow that failed three or more times in a day outside pull requests without passing once, and closes it when that stops. The greeting is a plain step of ours with one line per issue
@@ -421,8 +439,8 @@ lessons:
     guards: [.github/scripts/stack_browser.py, .github/scripts/stack_scope.py, stack job of antt.yml]
   build-output-committed:
     cause: '#1069 was committed with `git add -A` in a checkout where the macOS bootstrap had left build/rattle and build/libantt_facade.dylib, so main took about 110 MB of binaries; removing them does not shrink a clone, since the history keeps them (found 22 Dec 2026 while merging #998)'
-    prevention: tracked_binaries.py refuses, in the index, any ELF, Mach-O, PE or ar file over 64 KiB and any file over 8 MB; the pre-commit hook, the repo checks job and land-pr.sh all run it, and the macOS bootstrap's build/ folder is ignored
-    guards: [.github/scripts/tracked_binaries.py in the repo checks job and tools/hooks/pre-commit, tools/maintainer/land-pr.sh, .github/scripts/test_tracked_binaries.py]
+    prevention: tracked_binaries.py refuses, in the index, any ELF, Mach-O, PE or ar file over 64 KiB and any file over 8 MB; the pre-commit hook runs it and tree_checks.py lists it for the repo checks job, land-pr.sh and the merge bot, and the macOS bootstrap's build/ folder is ignored
+    guards: [.github/scripts/tracked_binaries.py in tree_checks.py and tools/hooks/pre-commit, tools/maintainer/land-pr.sh, .github/scripts/test_tracked_binaries.py]
   case-blind-test-trees:
     cause: Test trees wrote src/R.antt beside src/r.antt and src/D/K/lib.antt beside the folder text Lib.antt, and a file name that is not UTF-8; macOS's APFS ignores case and refuses such names, so three antt-elab tests failed there only (#447)
     prevention: Give the files of one test tree names that differ by more than case, and where a test is about a name the system cannot hold, assert the system's refusal there instead
@@ -519,6 +537,10 @@ lessons:
     cause: 'REDTEST-CHECKLIST.yaml is generated and held the number of tracked files, of files in each class, harness and module; every pull request that added one file changed those lines, so 31 of 76 open pull requests conflicted in this file at once, 287 commits in three days only regenerated it, and main''s own copy was stale between landings (measured 22 Dec 2026)'
     prevention: 'A generated file that is committed holds only what a reviewer must see change: here the modules and which checks cover them. Anything that changes with every added file is printed on request (redtest_checklist.py --inventory), never committed'
     guards: [test_redtest_checklist.py Stable tests in the repo checks job]
+  green-apart-red-together:
+    cause: 'The checks of a pull request run on its merge with main as main was then. #1583 brought a check of the root YAML documents and #1608, checked before that landed, a line that the new check refuses: both were green and main was red. The merge bot, the landing script and the workflow each had their own list of quick checks, and none of the first two held the new one (24 Dec 2026)'
+    prevention: tree_checks.py holds the one list of the quick checks. The workflow, tools/check.py, the merge bot and land-pr.sh all run it, and the last two run it on the tree that the merge makes, with main as it is right before the merge call
+    guards: [.github/scripts/test_land_pr.py Landing tests, .github/scripts/test_tree_checks.py, .github/scripts/ci_controls.py]
   guard-is-a-file-that-exists:
     cause: A lesson could name a workflow file as its guard, and the check passed as long as the file existed; two lessons had nothing else, and two named antt.yml though their step had moved to landing.yml
     prevention: A workflow guard names its step or job (workflow:PATH::NAME), and mistakes.py refuses a name that is not there
@@ -731,6 +753,10 @@ lessons:
     cause: stack/db applied LIMIT and OFFSET to the rows count(*) counted, so SELECT count(*) ... LIMIT 2 over three rows gave 2; two tests asserted that 2, taken from what the code returned, and so held the fault in place (24 Dec 2026)
     prevention: Take the value a test expects from the rule (here SQL, where LIMIT applies to the rows a query returns), never from a run of the code under test; write the rule beside the assertion and add the edge that tells the two readings apart (LIMIT 0 returns no row)
     guards: [stack/db/src/tests.rs select_orders_limits_offsets_and_counts, two planted bugs for LIMIT and OFFSET in stack/controls.py]
+  tests-that-no-job-runs:
+    cause: stack/cargo-rattle grew to over 500 Python tests while the stack job of the pull request ran only the Rust crates, so a green pull request said nothing about them and only tools/check.py ran them (found 22 Dec 2026)
+    prevention: A folder of tests lands with the CI step that runs it; tools/check.py names for each step the CI job that runs the same command, and a test compares the two, so --before-ci can leave out only what CI runs
+    guards: [.github/scripts/test_check.py in the repo checks job, the cargo rattle step of the stack job in antt.yml]
   three-dot-diff-hides-merge-result:
     cause: The auto-merge gate, trusted-base and the antt path filter judged a PR by a three-dot diff, which reads from one merge base; with two (a criss-cross history) a merge commit could revert a trusted file that the real merge changes yet the diff never shows
     prevention: Judge what the merge itself makes (git merge-tree --write-tree, then a two-dot diff from the base to that tree) and treat a conflict as unreadable, never a three-dot diff

@@ -1,0 +1,7 @@
+error: `main`, an `async fn` and a trait's method can't be `extern "C"`
+ --> async_extern_in_body.rt:7:25
+  |
+7 |     async extern "C" fn h() {}
+  |                         ^
+
+found 1 error

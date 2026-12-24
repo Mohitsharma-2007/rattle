@@ -164,9 +164,13 @@
       if (tr.className !== cls) tr.className = cls;
     });
     // A sentence that holds only while we are the first row carries, in
-    // data-unless-first, the wording to fall back to when the rows say otherwise.
+    // data-unless-first, the wording to fall back to when the rows say
+    // otherwise. Its first-place wording is kept in data-if-first the first
+    // time it is seen, so a later table that puts us first again restores it.
     for (const node of doc.querySelectorAll("[data-unless-first]")) {
-      if (rows[0].name !== OURS) put(node, node.getAttribute("data-unless-first"));
+      let first = node.getAttribute("data-if-first");
+      if (first === null) node.setAttribute("data-if-first", (first = node.textContent));
+      put(node, rows[0].name === OURS ? first : node.getAttribute("data-unless-first"));
     }
   };
 

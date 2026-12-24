@@ -150,20 +150,16 @@ jobs:
           set -o pipefail
           bash rattle/tests/unproved/run.sh rattle/build/rattle "$RUNNER_TEMP/unproved" | tee unproved.txt
           { echo; echo "rattle/tests/unproved: $(tail -n 1 unproved.txt)."; } >> "$GITHUB_STEP_SUMMARY"
-      # The program that writes a module reads what the compiler wrote, so both have to be of the same sources.
+      # The program that writes a module reads what the compiler wrote, so both have to be of the same sources, as here.
+      # antt, which writes some of them, is built for a target that the pinned toolchain does not come with.
       - name: Run the WebAssembly cases
-        if: ${{ !cancelled() && steps.compiler_state.outcome == 'success' && steps.compiler_state.outputs.cold != 'true' }}
-        env:
-          EXACT: ${{ steps.compiler.outputs.cache-hit }}
+        if: ${{ !cancelled() && steps.compiler.outcome == 'success' }}
         run: |
           set -o pipefail
-          if [ "$EXACT" != true ]; then
-            { echo; echo "rattle/tests/wasm: not run, since it needs a compiler of these sources."; } >> "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
+          (cd antt && { rustup show active-toolchain || rustup toolchain install; } && rustup target add x86_64-unknown-linux-musl)
           bash rattle/tests/wasm/run.sh rattle/build/rattle "$RUNNER_TEMP/wasm" | tee wasm.txt
           { echo; echo "rattle/tests/wasm: $(tail -n 1 wasm.txt)."; } >> "$GITHUB_STEP_SUMMARY"
-      # Its other tests use a stand-in for the compiler (tools/check.py). A test that is skipped fails this step.
+      # Its other tests use a stand-in for the compiler (the stack job of antt.yml). A test that is skipped fails this step.
       - name: Test cargo rattle with this compiler
         if: ${{ !cancelled() && steps.compiler.outcome == 'success' }}
         run: |

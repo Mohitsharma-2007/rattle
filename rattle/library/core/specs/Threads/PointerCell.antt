@@ -1,0 +1,31 @@
+-- Copyright 2026 Anthropic PBC
+-- Copyright 2026 Open Rattle contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+-- What a struct means whose only field is an `UnsafeCell<*mut u8>` that one thread uses.
+mod PointerCell {𝓁} where
+from RattleAssertions.Shares use whole
+from RattleLanguage.Types use Concrete, Declarations
+from RattleLanguage.Value use Pointer, ptr
+from RattleOwnership.Formula {𝓁} use Definition, Formula, fborrow, fhere, fpoints, ◌⋆◌
+from RattleOwnership.Formula.Binders use fgiven, fsome
+from RattleOwnership.Model use Model
+from RattleOwnership.Values use
+    IsPlace, field_pointer, first_value, pointer_of, raw_pointer_type, values_in
+from RattleSpecs.Threads use fthread_cell
+from std.Option use none
+
+-- `held` is what comes with the pointer.
+mod _ ⦃D : Declarations⦄ (held : Model → Pointer → Formula) where
+  abbrev pub cell_at : Model → (cell : Pointer) → Formula
+  cell_at m cell = fsome Pointer λ p. fpoints raw_pointer_type whole cell (ptr p) ⋆ held m p
+
+  -- A `&` reaches the content through this thread's cells.
+  abbrev pub pointer_cell : (Self : Concrete) → Definition
+  pointer_cell Self = record {
+    owned = λ m v. held m (pointer_of (first_value (values_in (first_value (values_in v)))));
+    lent = λ κ m l. fhere λ home.
+        fgiven (IsPlace Self l)
+          (fthread_cell home l.address (fborrow κ (cell_at m (field_pointer Self 0 0 l))));
+    pinned = none;
+  }

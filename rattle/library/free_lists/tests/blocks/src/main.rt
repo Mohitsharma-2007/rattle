@@ -1,0 +1,89 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! A freed block is handed out again, to the thread that freed it and only if it suits. No two live blocks overlap.
+
+use core::alloc::Allocator;
+use free_lists::FreeLists;
+use std::thread;
+
+fn take(size: usize, align: usize) -> *mut u8 {
+    let block = FreeLists.allocate(size, align).unwrap();
+    assert!(block as usize % align == 0);
+    block
+}
+
+fn give(block: *mut u8, size: usize, align: usize) {
+    unsafe { FreeLists.deallocate(block, size, align) };
+}
+
+fn main() {
+    // The last block that was freed comes first, for any size with the same room.
+    let (first, second) = (take(33, 8), take(64, 8));
+    assert!(first != second);
+    give(first, 33, 8);
+    give(second, 64, 8);
+    assert!(take(50, 1) == second);
+    assert!(take(40, 16) == first);
+    give(first, 40, 16);
+
+    // Another room or a larger alignment gets another block, and an aligned block comes back as one.
+    let (smaller, larger, aligned) = (take(32, 8), take(65, 8), take(64, 64));
+    assert!(smaller != first && larger != first && aligned != first);
+    give(aligned, 64, 64);
+    assert!(take(64, 16) == first);
+    assert!(take(1, 64) == aligned);
+
+    // An empty block has an address of its own, and a size that no block has is refused.
+    let (empty, other) = (take(0, 1), take(0, 1));
+    assert!(empty != other);
+    give(empty, 0, 1);
+    assert!(take(16, 16) == empty);
+    assert!(FreeLists.allocate(usize::MAX, 1).is_err());
+    assert!(FreeLists.allocate((1 << 62) + 1, 1).is_err());
+
+    // A block may be freed on another thread, and then stays there.
+    let sent = take(3000, 8) as usize;
+    let (there, here) = thread::join(
+        move || {
+            give(sent as *mut u8, 3000, 8);
+            take(3000, 8) as usize
+        },
+        || take(3000, 8) as usize,
+    );
+    assert!(there == sent && here != sent);
+
+    keep_and_free();
+
+    // Memory is used again: this asks for more than any host has.
+    for _ in 0..1 << 22 {
+        let block = take(1 << 26, 8);
+        unsafe { *block = 1 };
+        give(block, 1 << 26, 8);
+    }
+}
+
+/// Fills each block with a byte of its own, and checks it before the block is freed.
+fn keep_and_free() {
+    let mut live: Vec<(*mut u8, usize, usize)> = Vec::new();
+    let mut state = 1usize;
+    for round in 0..20000usize {
+        state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        let random = state >> 33;
+        if live.len() < 100 || random % 2 == 0 {
+            let (size, align) = (random / 2 % 700, 1 << (random / 1400 % 9));
+            let block = take(size, align);
+            let mark = round % 256;
+            for at in 0..size {
+                unsafe { *block.add(at) = mark as u8 };
+            }
+            live.push((block, size, align + (mark << 32)));
+        } else {
+            let (block, size, rest) = live.swap_remove(random / 2 % live.len());
+            for at in 0..size {
+                assert!(unsafe { *block.add(at) } == (rest >> 32) as u8);
+            }
+            give(block, size, rest % (1 << 32));
+        }
+    }
+}

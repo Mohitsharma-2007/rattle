@@ -1,0 +1,27 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! A page loads every byte of its module, and the module has one thread. So it gets the smaller allocator, which has no
+//! caches for other threads and keeps nothing that it could give back.
+//!
+//! `FreeLists` keeps its lists in a thread local, so it is sound with any number of threads that each have their own. The
+//! backend for WebAssembly places each thread local once in a module, which is right only with one thread. That holds:
+//!
+//! - **A module can't start a thread.** A program that could reach the start of one isn't compiled.
+//! - **No other thread runs in its memory.** The module makes that memory itself, and it isn't shared. Two workers that
+//!   load the same module have a memory each.
+//! - **No target has threads for WebAssembly.** `wasm32-wasip1-threads` is an unknown target, and no option turns on
+//!   atomics or a shared memory.
+//!
+//! `tests/wasm` and the driver's tests check all three. Whoever adds threads has to give each its own thread locals first.
+
+pub use free_lists::FreeLists as Heap;
+
+/// Whether a freed block of this size is known to be there. The lists don't say.
+pub(crate) fn has_kept(_size: usize) -> bool {
+    false
+}
+
+pub(crate) fn release_kept() {}
+
+pub(crate) fn trim() {}

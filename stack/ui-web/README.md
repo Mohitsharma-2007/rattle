@@ -100,6 +100,7 @@ python3 -B stack/ui-web/test_lazy.py
 python3 -B stack/ui-web/test_work.py
 python3 -B stack/ui-web/test_motion.py
 python3 -B stack/ui-web/test_print.py
+python3 -B stack/ui-web/test_theme.py
 ```
 
 The [native tests](src/tests.rs) check both frame shapes, dispatch and teardown.
@@ -168,6 +169,37 @@ When the user changes the list while the app runs, its root element gets a
 [The languages example](examples/languages.rs) does both. A page that starts
 from server HTML should keep the locale the server chose, in its snapshot,
 so that both render the same text. The list is empty outside a browser.
+
+## Follow the window's size, dark mode and less motion
+
+`ui_web::environment()` gives the window's size in CSS pixels, its color
+scheme and whether the user asked for less motion, and `ui_web::report`
+passes them to a `ui_state::window::Window`
+([`ui-state`](../ui-state/README.md)), which wakes only the readers of what
+changed:
+
+```rust
+fn first() -> State {
+    let mut window = Window::new(Size { width: 0.0, height: 0.0 });
+    ui_web::report(&mut window); // the first frame is already right
+    let dark = window.watch(Query::all([Condition::ColorScheme(ColorScheme::Dark)]));
+    window.read_query(dark, 1);
+    State { window, dark }
+}
+// in `view`, on the app's root element: data-on-window-change="changed"
+// in `on_event`:
+"changed" => ui_web::report(&mut state.window),
+```
+
+The host hands the size, color scheme and motion preference over before
+`ui_start` or `ui_hydrate`, so the first frame already follows them. When the
+window resizes or either media query changes while the app runs, its root
+element gets a `window-change` event: listen with `data-on-window-change`,
+report again and read again each query whose reader woke. A woken reader is
+not subscribed until it reads again. `environment()` is `None` outside a
+browser and on a page that sent nothing valid. [The theme example](examples/theme.rs)
+follows all three. `test_theme.py` checks in Chrome or Chromium that dark and
+light, less motion and resizing change the app and its styles while it runs.
 
 ## Run JavaScript and talk to it
 

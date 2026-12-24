@@ -1,0 +1,19 @@
+# Copyright 2026 Open Rattle contributors
+# SPDX-License-Identifier: Apache-2.0
+
+files:
+  - {"path": "rattle/compiler/cli/rattle/src/build.rt", "change": "edited", "why": "The build asks its target's `Platform` whether it is Windows (#20)"}
+  - {"path": "rattle/compiler/cli/rattle/src/build/crates.rt", "change": "edited", "why": "A crate says which `Platform` it is built for (#20)"}
+  - {"path": "rattle/compiler/cli/rattle/src/build/jobs.rt", "change": "edited", "why": "A build's session is told the `Platform` (#20)"}
+  - {"path": "rattle/compiler/cli/rattle/src/config.rt", "change": "edited", "why": "The workers ask the `Platform` whether it is Windows (#20)"}
+  - {"path": "rattle/compiler/cli/src/arguments.rt", "change": "edited", "why": "`--target wasm32-unknown-unknown`, and the steps that refuse it (#20)"}
+  - {"path": "rattle/compiler/cli/src/steps.rt", "change": "edited", "why": "A step's session is told the `Platform` (#20)"}
+  - {"path": "rattle/compiler/driver/src/lib.rt", "change": "edited", "why": "It gives out `Platform`, what a session compiles for (#20)"}
+  - {"path": "rattle/compiler/driver/src/modules.rt", "change": "edited", "why": "For WebAssembly, `NAME.wasm.rt` takes the place of `NAME.rt`; `set_platform` tells the files and the conditions (#20)"}
+  - {"path": "rattle/compiler/driver/src/modules/again.rt", "change": "edited", "why": "A file that comes or goes is looked for under the target's `Platform` (#20)"}
+  - {"path": "rattle/compiler/driver/src/outputs.rt", "change": "edited", "why": "The claimed target comes from the `Platform` (#20)"}
+  - {"path": "rattle/compiler/driver/src/scope.rt", "change": "edited", "why": "The scope is told the target by the `Platform` (#20)"}
+  - {"path": "rattle/compiler/syntax/expand/src/conditions.rt", "change": "edited", "why": "A target's values come from its `Platform`, so WebAssembly has its own (#20)"}
+  - {"path": "rattle/compiler/syntax/expand/src/lib.rt", "change": "edited", "why": "Declare the module `platform` and give out `Platform` (#20)"}
+  - {"path": "rattle/compiler/syntax/expand/specs/Allows.antt", "change": "edited", "why": "The derived `clone` of `Platform` (#20)"}
+  - {"path": "rattle/docs/REFERENCE.md", "change": "edited", "why": "`--target wasm32-unknown-unknown` and `NAME.wasm.rt` (#20)"}

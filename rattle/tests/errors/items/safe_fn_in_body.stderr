@@ -1,0 +1,7 @@
+error: this kind of item can't have that modifier, visibility or derive
+ --> safe_fn_in_body.rt:7:5
+  |
+7 |     safe fn g() {}
+  |     ^^^^^^^^^^^^^^
+
+found 1 error

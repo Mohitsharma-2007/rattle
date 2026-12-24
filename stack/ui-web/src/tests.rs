@@ -379,6 +379,7 @@ mod share;
 mod stream;
 mod typed;
 mod vibrate;
+mod window;
 mod workers;
 
 struct Chatty;

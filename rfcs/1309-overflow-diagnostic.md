@@ -1,10 +1,25 @@
 - Start date: 2026-12-22
 - RFC PR: [#1309](https://github.com/openrattleorg/rattle/pull/1309)
 - Tracking issue: [#126](https://github.com/openrattleorg/rattle/issues/126)
+- Status: not going ahead in the runtime. See the [decision on #126](https://github.com/openrattleorg/rattle/issues/126) of 2026-12-23.
 
 # Summary
 
-Propose a generic `fatal runtime error: overflow\n` diagnostic at the shared `Runtime::Overflow` entry, before its existing `int3; ud2` breakpoint. This RFC proposes a candidate design and proof gates. It does not implement or close the bug. VarunChopra261's proposal on [#126](https://github.com/openrattleorg/rattle/issues/126) and the discussion in [anthropics/rattle#68](https://github.com/anthropics/rattle/issues/68) motivated this draft.
+Keep the silent `int3; ud2`. The launcher can explain a `SIGTRAP` after the program stops, without changing the runtime, the trace or the filter. If the program printed no panic message, `cargo rattle run`, `test` and `bench` can suggest a stack, heap or other runtime limit. A program's own `breakpoint()` can raise the same signal.
+
+## Why the write can prevent the trap
+
+Consider one thread. It overflows, ignores `SIGPIPE` successfully and issues `pwritev2` on descriptor 2. Choose `may_hang` to return true for every request and a world that never answers this write. In `Executable.antt`, `will_reply` exempts calls that size the stack, not this write. The model gives `RWF_NOWAIT` no special return rule. The same example works with flags 8 or 0.
+
+The thread can stay at `await_reply` forever. This execution is fair under `Closed-Fair` in `Properties.antt` because a blocked thread need not take a step. It never reaches `int3`. Allowing a short or failed write does not help when the call never returns.
+
+In `Guarantee.antt`, `apart_from_reports` adds the assumption that a report returns only for claims with `may_panic` set. Overflow is allowed even when `may_panic` is false. For example, `the_heap_need_not_be_full` in `Endings.antt` proves that such a claim permits a heap overflow. Assuming the diagnostic returns would add a condition to every termination guarantee. A new RFC can revisit the runtime if the model gains a call proved to return.
+
+## Original proposal
+
+The rest of this RFC records the proposal that failed the progress check. It does not describe a change to the runtime.
+
+The proposal was a generic `fatal runtime error: overflow\n` diagnostic at the shared `Runtime::Overflow` entry, before its existing `int3; ud2` breakpoint. This RFC proposes a candidate design and proof gates. It does not implement or close the bug. VarunChopra261's proposal on [#126](https://github.com/openrattleorg/rattle/issues/126) and the discussion in [anthropics/rattle#68](https://github.com/anthropics/rattle/issues/68) motivated this draft.
 
 # Motivation
 
@@ -95,7 +110,7 @@ This RFC changes no trusted file and establishes no soundness result. Any implem
 - Keep the silent trap. This avoids new I/O and proof obligations but leaves users without a generic overflow diagnostic.
 - Report only stack overflow. This is out of scope because `Runtime::Overflow` is shared by other failure paths.
 - Use the flags-0 report form. It writes to a regular file, but on a full pipe or a terminal it can wait forever, which loses the trap.
-- Use the flags-8 `RWF_NOWAIT` form always. It never waits, but it loses the message on a terminal and on a regular file, where many people read it. This is a candidate for evaluation, not an accepted solution.
+- Use the flags-8 `RWF_NOWAIT` form always. It did not wait in the probe, but the model does not guarantee a reply. The terminal and the regular file both lost the message.
 - Poll descriptor 2 for writability with a zero timeout, then write with flags 0 only if it is ready. It keeps the message on more descriptors, but a ready descriptor may still block, since readiness says a write of some size can proceed, not that this one won't wait, and it adds a third syscall and its own proof.
 - Write with flags 8, and if that fails with `EOPNOTSUPP`, write with flags 0. It reaches terminals and files, but that fallback may block, so it takes the trap's risk back.
 
@@ -103,7 +118,7 @@ This RFC changes no trusted file and establishes no soundness result. Any implem
 
 The design starts from VarunChopra261's proposal on Open Rattle #126 and the upstream discussion in anthropics/rattle#68. Those discussions motivate the generic fatal message and best-effort output. They do not prove syscall progress or trace refinement.
 
-# Unresolved questions
+# Questions at the time of the proposal
 
 - Which form do we accept, given that flags 8 loses the message on a terminal and a regular file, and flags 0 may hang on a full pipe?
 - Can the Linux 6.18 model prove that the chosen form reaches the trap without adding an assumption?
@@ -116,3 +131,4 @@ The design starts from VarunChopra261's proposal on Open Rattle #126 and the ups
 - 2026-12-22: review fix. `runtime:runtime_test` is a proof-only `theorem_test`, so the plan now separates proof coverage from executable regressions.
 - 2026-12-22: answered review points. Added the SIGTRAP and status 133 today, the 30-byte message, the RFC PR link, the filters meant, a per-descriptor probe, the extra alternatives, and fixed the nested backticks. The terminal and full-pipe results narrow the choice, so they moved into the open questions.
 - 2026-12-22: review fix. The message is 30 bytes, not 31. The terminal row with flags 0 says the probe's own alarm ended it, not `SIGPIPE`. The argument table uses plain code marks.
+- 2026-12-24: recorded the decision on #126, the fair execution that never reaches the trap and why `may_panic = false` matters.

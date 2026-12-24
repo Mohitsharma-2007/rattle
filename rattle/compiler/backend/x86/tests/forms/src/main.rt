@@ -1,0 +1,11 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Prints what `forms.tsv` has to be.
+
+#![targets("x86_64-linux")]
+#![dialect(Rust)]
+
+fn main() {
+    print!("{}", x86_forms::all());
+}

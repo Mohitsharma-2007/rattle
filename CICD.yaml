@@ -5,10 +5,10 @@ enforcement:
   every-job-has-a-time-limit:
   - lint:.github/scripts/workflow_limits.py
   - test:.github/scripts/test_workflow_limits.py::test_a_job_without_a_timeout_is_refused
-  - workflow:.github/workflows/antt.yml::Every job has a time limit, every workflow a concurrency group
+  - workflow:.github/workflows/antt.yml::The quick checks of the whole tree (tree_checks.py)
   every-workflow-has-a-concurrency-group:
   - test:.github/scripts/test_workflow_limits.py::test_a_workflow_without_concurrency_is_refused
-  - workflow:.github/workflows/antt.yml::Every job has a time limit, every workflow a concurrency group
+  - workflow:.github/workflows/antt.yml::The quick checks of the whole tree (tree_checks.py)
   code-scanning-is-a-repo-workflow:
   - lint:.github/scripts/workflow_limits.py
   - test:.github/scripts/test_workflow_limits.py::test_codeql_on_pull_requests_is_refused
@@ -22,6 +22,13 @@ enforcement:
   - workflow:.github/workflows/antt.yml::Unit tests for the repo-check scripts
   merge-only-the-reviewed-head:
   - test:.github/scripts/test_land_pr.py::test_reviewed_head_is_checked_before_any_pr_code_runs
+  the-quick-checks-have-one-list:
+  - gate:.github/scripts/tree_checks.py
+  - test:.github/scripts/test_tree_checks.py::test_the_callers_run_the_list_and_keep_none_of_their_own
+  - test:.github/scripts/test_land_pr.py::test_main_that_moved_while_the_checks_ran_is_checked_with_the_pull_request
+  what-is-left-to-ci-runs-in-ci:
+  - test:.github/scripts/test_check.py::test_ci_runs_what_check_runs
+  - test:.github/scripts/test_check.py::test_before_ci_runs_what_no_job_of_ci_runs
   a-standing-request-holds-every-merge:
   - gate:.github/scripts/review_hold.py
   - gate:.github/scripts/trusted_base.py
@@ -40,7 +47,7 @@ enforcement:
   - lint:.github/scripts/ci_slots.py
   - test:.github/scripts/test_ci_slots.py::test_a_workflow_that_is_not_in_the_budget_is_refused
   - test:.github/scripts/test_ci_slots.py::test_the_tree_keeps_to_its_budget
-  - workflow:.github/workflows/antt.yml::Every workflow is in the CI budget and keeps to its kind (.github/ci-budget.yaml)
+  - workflow:.github/workflows/antt.yml::The quick checks of the whole tree (tree_checks.py)
   a-cached-compiler-is-named-by-its-sources:
   - gate:.github/scripts/compiler_key.py
   - test:.github/scripts/test_compiler_key.py::test_every_compiler_in_the_cache_has_this_key
@@ -77,6 +84,15 @@ enforcement:
   stalled-merging-raises-an-alarm:
   - test:.github/scripts/test_ci_slots.py::test_green_pull_requests_and_no_merge_is_a_stall
   - workflow:.github/workflows/ci-sweep.yml::Open an issue when green pull requests wait and nothing merges
+  a-red-scheduled-job-has-one-issue:
+  - gate:.github/scripts/nightly.py
+  - test:.github/scripts/test_nightly.py::test_red_days_have_one_issue_and_no_comment
+  - test:.github/scripts/test_nightly.py::test_a_cancelled_run_opens_nothing_and_closes_nothing
+  - test:.github/scripts/test_nightly.py::test_every_workflow_that_runs_by_the_clock_is_watched
+  - workflow:.github/workflows/nightly.yml::Open, write or close its issue
+  a-long-daily-job-runs-only-for-something-new:
+  - test:.github/scripts/test_nightly.py::test_a_commit_that_passed_is_not_run_again
+  - test:.github/scripts/test_nightly.py::test_a_long_daily_job_asks_whether_it_is_needed
   outside-projects-are-built-before-a-release:
   - gate:.github/scripts/outside_projects.py
   - test:.github/scripts/test_outside_projects.py::test_worse_holds_the_release
@@ -89,6 +105,8 @@ body:
   closed-prs-stop-their-runs: Runs for a closed pull request are cancelled; the head of an open one never is.
   repo-check-scripts-are-tested: The repo-check scripts have unit tests, and each planted bug in ci_controls.py fails exactly its named tests.
   merge-only-the-reviewed-head: A maintainer lands a pull request at the commit they reviewed, after the full check list passes.
+  the-quick-checks-have-one-list: Every quick check of the whole tree is a row of tree_checks.py, which the workflow, tools/check.py, the merge bot and land-pr.sh run; the last two run it on the tree the merge makes with main as it is right before the merge.
+  what-is-left-to-ci-runs-in-ci: tools/check.py --before-ci leaves out a step only when a job that ci-ok needs runs the same command for the same change; a step that no such job runs stays in, and so does the merge with main.
   a-standing-request-holds-every-merge: A request for changes from the owner, a core maintainer or a maintainer holds the pull request, for every way of merging and for every author, until that reviewer approves, or until 7 days after a new review request another core maintainer who did not write the change approves the exact head and answers each blocking point; that approval outlives only a merge of the base branch that no hand touched, which the script proves by making the merge of each changed file again; a new commit, the author's word, silence and a dismissal by the author's side never end it.
   an-approval-of-the-exact-head-lets-the-bot-merge: The merge bot merges a pull request that asks for a person's look once a core maintainer with no commit in it approved its newest commit; no approval answers a red check, an objection, an open conversation or a missing proof run.
   every-workflow-is-in-the-ci-budget: Every workflow has a kind in .github/ci-budget.yaml; a job over long_minutes lives only in a long workflow, and every matrix sets max-parallel.
@@ -100,4 +118,6 @@ body:
   main-is-red-only-on-a-real-failure: Main is red when a job failed or ran out of time, never because a machine did not come or a run was cancelled.
   limits-are-twice-the-slowest-run: A required job's time limit is at least twice its slowest run; the daily report opens an issue for one that is not.
   stalled-merging-raises-an-alarm: Green pull requests waiting stall_hours with no merge open one issue, which closes at the next merge.
+  a-red-scheduled-job-has-one-issue: A workflow that the clock starts once a day or less often has one issue while its newest scheduled run on main is red; it is written again after each run and closed by a green one, and a cancelled run changes nothing.
+  a-long-daily-job-runs-only-for-something-new: A daily job over light_minutes does not run on the commit its last scheduled run passed on; a red commit is always tried again.
   outside-projects-are-built-before-a-release: Before a release, outside-projects.yml builds the public projects of .github/outside-projects.json with the last compiler and the new one, without a secret. One that is worse holds the release until its looked_at line says why it may go on.

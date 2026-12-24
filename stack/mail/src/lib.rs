@@ -1,5 +1,6 @@
 //! `mail`: sending e-mail, in plain Rust. A message builder (RFC 5322,
-//! with MIME per RFC 2045-2047) and a blocking SMTP client (RFC 5321).
+//! with MIME per RFC 2045-2047 and RFC 2231) and a blocking SMTP client
+//! (RFC 5321).
 //!
 //! Owns: `message` (building the bytes of a message: headers, text and
 //! HTML parts, attachments), `encoding` (base64, quoted-printable,
@@ -22,9 +23,11 @@
 //! - An SMTP address with CR, LF, spaces or angle brackets is refused
 //!   (command injection);
 //! - Non-ASCII header values are written as encoded-words (RFC 2047,
-//!   each at most 75 characters); in an address, a non-ASCII addr-spec
-//!   is refused (RFC 2047 section 5 forbids an encoded-word there);
-//! - No line of a built message exceeds 998 bytes (RFC 5322);
+//!   each at most 67 characters); in an address, a non-ASCII addr-spec
+//!   is refused (RFC 2047 section 5 forbids an encoded-word there), and
+//!   a non-ASCII attachment filename is percent-encoded (RFC 2231);
+//! - Long message headers are folded, and no line of a built message
+//!   exceeds 998 bytes (RFC 5322);
 //! - Text is quoted-printable, attachments are base64 wrapped at 76
 //!   characters (RFC 2045);
 //! - `AUTH PLAIN` is refused to a non-loopback peer unless explicitly

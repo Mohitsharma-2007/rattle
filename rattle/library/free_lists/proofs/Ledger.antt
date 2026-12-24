@@ -1,0 +1,82 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The ledger of live blocks.
+from RattleGenerated.Prelude use ThisTarget
+mod Ledger {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ
+use Rattle.free_lists.contracts {𝓁} as contracts
+use Rattle.free_lists.crate.goals {𝓁} as goals
+use Rattle.free_lists.crate.invariants {𝓁} as invariants
+use Rattle.free_lists.mir
+from Rattle.free_lists.specs use Extra, blocks_definition, blocks_static, backing
+use Rattle.free_lists.types {𝓁} as types
+from Rattle.core.specs.Lemmas.Unsafe.Allocator.Static {𝓁} use HasLedger, ledger_starts
+from Rattle.core.specs.Lemmas.Steps.Wrappers {𝓁} use without_parameters
+from RattleAssertions.Assertion {𝓁} use Resources
+from RattleContracts.Threads.Start {𝓁} use HasStatic
+from RattleDescriptions.Crate {𝓁} use as_described
+from RattleDescriptions.Derived {𝓁} use arguments_of
+from RattleDescriptions.Use {𝓁} use Basics, Use, UsesHold, marker_rule, mir_type
+from RattleGenerated.Linking {𝓁} use static_use
+from RattleLanguage.Types use no_args
+from RattleOwnership.Model use nil
+from RattleOwnership.Name {𝓁} use concrete_of
+from RattleOwnership.Setting {𝓁} use
+    Setting, the_base, the_declarations, the_lifetimes, the_machine, the_notes
+from RattleSep.Places.Offsets {𝓁} use first_field
+from RattleSep.Places.Typing use declared_variants
+from RattleSpecs.Contract {𝓁} use the_logic
+from RattleSpecs.Marking {𝓁} use always
+from RattleSpecs.Proofs.SepAssertion {𝓁} use itself
+from RattleTyping.Givens use find_use, key_of_use, use_among
+from std.List use List
+from std.Option use Option, some
+from std.Path use refl, ◌≡◌
+
+abbrev pub blocks_layout : Use
+blocks_layout = mir_type types.Blocks-head.id mir.Blocks
+
+abbrev pub blocks_markers : Use
+blocks_markers = marker_rule types.Blocks-head.id always
+
+mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
+  abbrev pub HasBlocks : Type (𝓁 + 2)
+  HasBlocks =
+      HasLedger blocks_static backing (concrete_of Extra) types.Blocks-head.id (arguments_of Extra)
+
+  -- In these two, the equation is `refl`.
+  pub blocks_used : (G : Basics) (callees : ℕ) (uses : List Use)
+      → UsesHold G callees uses
+      → ◌≡◌ {A = Option Use × Option Use × Option Use}
+          (find_use (key_of_use contracts.Blocks-ownership) uses,
+            find_use (key_of_use blocks_layout) uses, find_use (key_of_use blocks_markers) uses)
+          (some contracts.Blocks-ownership, some blocks_layout, some blocks_markers)
+      → HasBlocks
+  blocks_used G callees uses hold e = record {
+    means =
+        without_parameters types.Blocks-head (λ _. blocks_definition)
+          (use_among G callees uses hold contracts.Blocks-ownership λ i. (e i).0);
+    fields =
+        declared_variants (use_among G callees uses hold blocks_layout λ i. (e i).1).lower no_args
+          refl;
+    can_own = λ _ _ _. itself;
+    is_send = λ i.
+        ((use_among G callees uses hold blocks_markers λ j. (e j).2).as_item (concrete_of Extra)
+          (arguments_of Extra) i).is_send;
+  }
+
+  pub blocks_listed : (G : Basics) (callees : ℕ) (uses : List Use)
+      → UsesHold G callees uses
+      → let it = static_use (as_described invariants.BLOCKS) in
+        find_use (key_of_use it) uses ≡ some it
+        → HasStatic ⦃G = G.runtime.globals⦄ blocks_static Extra nil
+  blocks_listed G callees uses hold e = record {
+    listed = (use_among G callees uses hold (static_use (as_described invariants.BLOCKS)) e).found;
+  }
+
+  pub BLOCKS-by_hand : goals.BLOCKS
+  BLOCKS-by_hand G callees uses =
+      let it = blocks_used G callees goals.BLOCKS-uses uses refl in
+      let is_declared = use_among G callees goals.BLOCKS-uses uses blocks_layout refl in
+      ledger_starts it (λ laid. first_field laid it.fields is_declared.lower refl) _
