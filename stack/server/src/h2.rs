@@ -545,8 +545,13 @@ pub fn request_of(headers: impl IntoIterator<Item = (Vec<u8>, Vec<u8>)>) -> Resu
             _ => fields.push((name, value)),
         }
     }
-    // `CONNECT` has no `:scheme` or `:path` (section 8.5): it is turned away before they are asked for.
+    // `CONNECT` has no `:scheme` or `:path`, and its `:authority` is the host and port (section 8.5). A malformed
+    // one is a stream error, not the answer that a well-formed one gets.
     if method.as_deref() == Some("CONNECT") {
+        let Some(authority) = authority.as_deref() else { return Err(Bad::Malformed) };
+        if scheme.is_some() || path.is_some() || !is_host_value(authority.as_bytes()) {
+            return Err(Bad::Malformed);
+        }
         return Err(Bad::Answer(Response::text(501, "CONNECT is not supported")));
     }
     let (Some(method), Some(_scheme), Some(path)) = (method, scheme, path) else { return Err(Bad::Malformed) };

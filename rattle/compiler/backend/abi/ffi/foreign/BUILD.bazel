@@ -26,3 +26,9 @@ theorem_test(
     size = "small",
     crate = ":foreign",
 )
+
+# The closed list of Windows functions, which a script of `//compiler/backend/windows` checks and writes.
+exports_files(
+    ["src/windows/known_imports.rt"],
+    visibility = ["//compiler/backend/windows:__pkg__"],
+)

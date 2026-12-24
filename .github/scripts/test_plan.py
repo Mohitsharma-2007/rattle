@@ -9,6 +9,7 @@ from tempfile import TemporaryDirectory
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import plan  # noqa: E402
+import tree_checks  # noqa: E402
 
 PLAN = """schema: plan
 goals:
@@ -113,7 +114,7 @@ class Plan(unittest.TestCase):
 
     def test_the_real_plan_is_in_the_pull_request_check_and_the_daily_one(self):
         root = plan.ROOT / ".github/workflows"
-        self.assertIn("plan.py --check\n", (root / "antt.yml").read_text())
+        self.assertIn(tree_checks.script("plan.py", "--check"), [c.cmd for c in tree_checks.CHECKS])
         self.assertIn("PR_BODY: ${{ github.event.pull_request.body }}", (root / "antt.yml").read_text())
         self.assertIn("plan.py --check --issues", (root / "plan-drift.yml").read_text())
 

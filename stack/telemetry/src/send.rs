@@ -88,6 +88,9 @@ impl Worker {
                 Sent::Taken(refused) => return dropped.add(refused.min(count)),
                 Sent::Later(asked) if left > 0 && !self.queue.closing() => {
                     self.queue.pause(asked.unwrap_or(wait).min(MAX_WAIT));
+                    if self.queue.closing() {
+                        break;
+                    }
                     wait *= 2;
                 }
                 _ => break,

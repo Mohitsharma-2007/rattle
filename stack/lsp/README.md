@@ -92,8 +92,8 @@ program, so they belong in your own settings and not in a project's.
 ### VS Code
 
 [editor/](editor) is an extension without dependencies. It gives `.rt` files
-highlighting, and starts the program for errors, hover, go to definition and
-completion. It is not published anywhere; start the editor with it:
+highlighting, and starts the program for errors, hover, go to definition,
+find references and completion. To try the unpublished extension, run:
 
 ```
 code --extensionDevelopmentPath=/path/to/rattle/stack/lsp/editor /path/to/project
@@ -112,6 +112,9 @@ highlighting. The command **Rattle language server: Restart** starts the program
 again after you have built it, and its messages are in the output **Rattle
 language server**. With more than one folder in a window, the first is the
 workspace. A contract's AnTT gets a few colors only.
+
+The Outline view shows the declarations in the open file, with fields under
+their type and methods under their `impl`. Select a name to jump to it.
 
 ### Editors that take a command
 

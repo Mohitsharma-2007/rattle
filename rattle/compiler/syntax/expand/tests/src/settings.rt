@@ -3,7 +3,7 @@
 
 //! What a build says holds is what `cfg` finds to hold.
 
-use expansion::{Conditions, Configuration, Tests, erase_in_file};
+use expansion::{Conditions, Configuration, Platform, Tests, erase_in_file};
 use syntax::Input;
 
 fn holds(configuration: &Configuration, condition: &str) -> bool {
@@ -43,19 +43,27 @@ fn a_setting_that_is_off_is_left_out() {
 #[test]
 fn the_target_decides_which_system_holds() {
     let mut configuration = Configuration::without_features(Tests::Erased);
-    let linux = ["unix", "target_os=\"linux\"", "target_family=\"unix\"", "target_vendor=\"unknown\""];
+    let linux = ["unix", "target_os=\"linux\"", "target_family=\"unix\"", "target_arch=\"x86_64\""];
     let windows = ["windows", "target_os=\"windows\"", "target_family=\"windows\"", "target_vendor=\"pc\""];
-    for (is_windows, on, off) in [(false, linux, windows), (true, windows, linux)] {
-        configuration.is_windows = is_windows;
+    let web = ["target_os=\"unknown\"", "target_family=\"wasm\"", "target_arch=\"wasm32\""];
+    let all: [(Platform, &[&str], &[&str]); 4] = [
+        (Platform::Linux, &linux, &windows),
+        (Platform::Linux, &linux, &web),
+        (Platform::Windows, &windows, &web),
+        (Platform::Web, &web, &["unix", "windows", "target_os=\"linux\"", "target_arch=\"x86_64\""]),
+    ];
+    for (platform, on, off) in all {
+        configuration.platform = platform;
         let settings = configuration.settings();
         for setting in &settings {
             assert!(holds(&configuration, setting.as_str()));
         }
-        for setting in on {
+        assert!(settings.contains(&String::from("target_pointer_width=\"64\"")));
+        for &setting in on {
             assert!(holds(&configuration, setting));
             assert!(settings.contains(&String::from(setting)));
         }
-        for setting in off {
+        for &setting in off {
             assert!(!holds(&configuration, setting));
             assert!(!settings.contains(&String::from(setting)));
         }

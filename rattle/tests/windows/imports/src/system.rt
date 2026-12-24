@@ -3,7 +3,8 @@
 
 // `extern "system"` is the platform's own convention, and for Windows that is Microsoft's, as `extern "win64"`. The
 // functions come from the closed list, and a pointer to one is a `win64` pointer. This crate is compiled with
-// `--target x86_64-windows`, which `"system"` depends on.
+// `--target x86_64-windows`, which `"system"` depends on. The library of the `link` is the one that has them.
+#[link(name = "kernel32")]
 unsafe extern "system" {
     safe fn GetLastError() -> u32;
     safe fn SetLastError(code: u32);

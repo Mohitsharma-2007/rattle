@@ -192,6 +192,11 @@ pub enum ForeignError {
     InvalidMarker,
     CannotCross,
     Variadic,
+    LibraryOfImage,
+    UnknownLibrary,
+    /// It has the name of the one that has the function.
+    OtherLibrary(&'static str),
+    UnlistedImport,
 }
 
 /// In an impl's header or name.
@@ -231,6 +236,7 @@ pub enum Feature {
     DynAtTwoLifetimes,
     RequiredResult,
     ForeignStatic,
+    Link,
     UnionField,
     FunctionAbi,
     ImplImportInBody,
@@ -418,7 +424,7 @@ impl Error {
             Error::Unavailable | Error::Awaits(_) =>
                 "this depends on itself, or on an item that has an error",
             Error::Level(error) => error.message(),
-            Error::Foreign(error) => error.message(),
+            Error::Foreign(error) => return error.message(),
             Error::Impl(error) => error.message(),
             Error::Macro(error) => error.message(),
             Error::Reached(limit) => limit.message(),
@@ -493,8 +499,8 @@ impl LevelError {
 }
 
 impl ForeignError {
-    fn message(self) -> &'static str {
-        match self {
+    fn message(self) -> String {
+        String::from(match self {
             ForeignError::SafeExtern =>
                 "what an `extern \"C\"`, `extern \"system\"`, `extern \"win64\"` or `extern \"Rattle\"` block declares is assumed, so it must be `unsafe`",
             ForeignError::MissingRustPath =>
@@ -533,7 +539,18 @@ impl ForeignError {
             ForeignError::CannotCross => "foreign code can't take or return this type",
             ForeignError::Variadic =>
                 "`...` can end only the parameters of an import in an `unsafe extern \"C\"` or `\"win64\"` block, after another parameter, and the import can't be `safe`",
-        }
+            ForeignError::LibraryOfImage =>
+                "a `link` names a library of Windows, so it goes on a block of `extern \"win64\"`, or of `\"system\"` for Windows; any other import is found in the `--image`",
+            ForeignError::UnknownLibrary =>
+                "a program can't import from this library of Windows; a `link` names one as `name = \"kernel32\"`, and a block for the DLL of `--image` has no `link`",
+            ForeignError::OtherLibrary(library) => {
+                return format!(
+                    "this function is in `{library}`, not in the library that its block's `link` names"
+                );
+            }
+            ForeignError::UnlistedImport =>
+                "this isn't in the list of Windows functions that a program may import; a block for the DLL of `--image` has no `link`",
+        })
     }
 }
 
@@ -596,6 +613,8 @@ impl Feature {
                 "a required method that is `async` or returns `impl Trait`, with a const parameter or a bound that mentions its trait's parameters",
             Feature::FunctionAbi => "an `extern fn` whose ABI isn't \"C\", \"system\" or \"win64\"",
             Feature::ForeignStatic => "statics in `extern` blocks other than `extern \"C\"`",
+            Feature::Link =>
+                "a `link` that says more than a library's `name` and the `kind` \"dylib\" or \"raw-dylib\"",
             Feature::UnionField =>
                 "a union with no fields, a ghost or pinned field, or fields of different types whose sizes aren't all known here",
             Feature::MutableStatic => "a `#[thread_local]` `static mut`",

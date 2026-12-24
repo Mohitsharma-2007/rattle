@@ -73,6 +73,7 @@
 //! to the listener's own address (loopback for 0.0.0.0 and ::). That fails
 //! only when nothing can connect there, and `Report::woken` says so. A full
 //! connection limit does not matter, the stop is checked before the limit.
+//! (The async mode needs no such connection, its tasks are woken.)
 //!
 //! A `Transport` is what `Server<T>` leaves open: how a socket becomes the stream that requests are read from
 //! (`Plain` is the socket itself; the `https` crate has TLS). `Transport::accept` runs on the connection's own
@@ -191,7 +192,8 @@ pub struct Report {
     /// Connections that were still open at the deadline and were cut off.
     pub cut_off: usize,
     /// The accept loop ended. False only when `stop` could not connect to the
-    /// listener, so the loop waits for the next connection from anyone.
+    /// listener, so the loop waits for the next connection from anyone. (The
+    /// async mode needs no connection: its accept tasks are woken.)
     pub woken: bool,
 }
 
@@ -251,7 +253,7 @@ struct Shared {
     refused: AtomicU64,
     state: Mutex<State>,
     changed: Condvar,
-    /// Where `stop` connects to wake `accept`.
+    /// Where `stop` connects to wake the `accept` of the thread mode.
     wake: Vec<SocketAddr>,
     /// The accept tasks of the async mode (`serve_async`), which `stop` wakes without a connection.
     #[cfg(any(unix, windows))]
@@ -817,19 +819,26 @@ impl Stopper {
         }
         // The async mode has no thread that looks at the flag every `IDLE_TICK`: its tasks are woken to look now.
         #[cfg(any(unix, windows))]
-        {
+        let nudged = {
             for conn in &state.conns {
                 if let Handle::Task(gate) = &conn.handle {
                     gate.nudge();
                 }
             }
-            for gate in shared.acceptors.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).iter() {
+            let acceptors = shared.acceptors.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            for gate in acceptors.iter() {
                 gate.nudge();
             }
-        }
+            !acceptors.is_empty()
+        };
+        #[cfg(not(any(unix, windows)))]
+        let nudged = false;
         let accepting = state.accepting;
         drop(state);
-        let reached = accepting && shared.wake.iter().any(|address| TcpStream::connect_timeout(address, WAKE_TIMEOUT).is_ok());
+        // An accept task that was woken needs no connection. (By now its listener may be closed, and Windows takes two
+        // seconds to refuse a connection.)
+        let connect = || shared.wake.iter().any(|address| TcpStream::connect_timeout(address, WAKE_TIMEOUT).is_ok());
+        let reached = accepting && (nudged || connect());
         // Not reached can also mean that a client came first: it ended the
         // loop, and the listener is closed. The loop says so in a moment.
         let patience = Instant::now() + WAKE_TIMEOUT;

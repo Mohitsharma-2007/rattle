@@ -77,6 +77,7 @@ Two builds of one program can need very different amounts of stack. In a test th
 - **Addresses have 64 bits, and the memory's have 32.** Each access is checked in 64 bits, with its whole length. One that doesn't fit stops the program, and never wraps to another address. This layout isn't that of WASI Preview 1, whose pointers have 32 bits.
 - **What it can't write is an error,** which names the function, the reason and the functions that lead to it. No module is written then. A module has one thread and imports nothing, so it can't start another thread or call the system.
 - **Exports take and give numbers.** A `usize` is a number of 32 bits for JavaScript, and is checked. A `u64` is a `BigInt`.
+- **The default allocator is a small one,** [`free_lists`](../../library/free_lists), when `std` is built for `wasm32-unknown-unknown`. With one thread, nothing needs `heap`'s caches. [Its file in `std`](../../library/std/src/default_heap.wasm.rt) says why there is only one.
 - **The browser has to know vectors of 128 bits.**
 - **A panic's message stays readable.** What the program writes to standard error is kept in the module's memory, up to the last 4096 bytes. The export `report` gives its address, and `report_bytes` its length, which the page may set to 0. What it writes to standard output is lost.
 

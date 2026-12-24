@@ -1,4 +1,5 @@
-//! A message builder for e-mail (RFC 5322, with MIME per RFC 2045-2047).
+//! A message builder for e-mail (RFC 5322, with MIME per RFC 2045-2047
+//! and RFC 2231).
 //! Pure code, no I/O: it writes the bytes of a message; sending them is
 //! `smtp`.
 //!
@@ -16,6 +17,11 @@
 //!   (`Error::NonAsciiAddrSpec`), because an encoded-word must not
 //!   appear in an addr-spec (RFC 2047 section 5). A quoted display name
 //!   is encoded without its quotes and escaping backslashes;
+//! - A non-ASCII attachment `filename` is written as an extended
+//!   parameter (RFC 2231), an ASCII one as a quoted-string;
+//! - A message header longer than 78 characters, or 76 with
+//!   encoded-words, is folded at its white space (RFC 5322 section
+//!   2.2.3), after the injection check; a shorter one stays on one line;
 //! - No line of the output exceeds 998 bytes (RFC 5322 section 2.1.1);
 //!   a line that cannot fit is refused with `Error::LineTooLong`;
 //! - Text parts are quoted-printable (line breaks in the text become
@@ -31,10 +37,17 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
-use crate::encoding::{base64_wrapped, encoded_word, quoted_printable};
+use crate::encoding::{base64_wrapped, encoded_word, extended_value, quoted_printable};
 
 /// The longest line RFC 5322 section 2.1.1 allows, excluding CRLF.
 pub const MAX_LINE: usize = 998;
+
+/// The length past which a header line is folded, excluding CRLF: what
+/// RFC 5322 section 2.1.1 recommends.
+const FOLD: usize = 78;
+
+/// The same for a header with encoded-words (RFC 2047 section 2).
+const FOLD_ENCODED: usize = 76;
 
 /// One attachment: a file named `filename`, of type `content_type`
 /// (for example `application/pdf`), with its raw `data`.
@@ -106,8 +119,8 @@ impl Message {
     /// Writes the message as RFC 5322 bytes, with CRLF line endings.
     pub fn build(&self) -> Result<Vec<u8>, Error> {
         // The attachment fields are written into MIME headers inside
-        // quoted strings or as an unquoted token; check them before
-        // anything is written.
+        // quoted strings, as extended values or as an unquoted token;
+        // check them before anything is written.
         for attachment in &self.attachments {
             check_attachment_field("attachment filename", &attachment.filename, false)?;
             check_attachment_field("attachment content type", &attachment.content_type, true)?;
@@ -124,7 +137,7 @@ impl Message {
                 check_header_value("To", to)?;
                 recipients.push(encode_address("To", to)?);
             }
-            push_line(&mut out, "To", &recipients.join(", "))?;
+            push_list(&mut out, "To", &recipients)?;
         }
         if !self.cc.is_empty() {
             let mut recipients = Vec::with_capacity(self.cc.len());
@@ -132,7 +145,7 @@ impl Message {
                 check_header_value("Cc", cc)?;
                 recipients.push(encode_address("Cc", cc)?);
             }
-            push_line(&mut out, "Cc", &recipients.join(", "))?;
+            push_list(&mut out, "Cc", &recipients)?;
         }
         check_header_value("Subject", &self.subject)?;
         push_line(&mut out, "Subject", &encoded_word(&self.subject))?;
@@ -216,13 +229,12 @@ impl Message {
             body.push_str("\r\n");
             // Then each attachment as base64, wrapped at 76 characters.
             for attachment in &self.attachments {
-                let filename = escape_quoted(&attachment.filename);
                 body.push_str(&format!("--{boundary}\r\n"));
-                let line = format!("Content-Type: {}; name=\"{filename}\"\r\n", attachment.content_type);
+                let line = format!("Content-Type: {}; {}\r\n", attachment.content_type, parameter("name", &attachment.filename));
                 check_line(&line)?;
                 body.push_str(&line);
                 body.push_str("Content-Transfer-Encoding: base64\r\n");
-                let line = format!("Content-Disposition: attachment; filename=\"{filename}\"\r\n");
+                let line = format!("Content-Disposition: attachment; {}\r\n", parameter("filename", &attachment.filename));
                 check_line(&line)?;
                 body.push_str(&line);
                 body.push_str("\r\n");
@@ -268,6 +280,16 @@ fn check_attachment_field(name: &'static str, value: &str, unquoted: bool) -> Re
     Ok(())
 }
 
+/// One MIME parameter: `name="value"`, or `name*=utf-8''value` with the
+/// value percent-encoded when it is not ASCII (RFC 2231 section 4).
+fn parameter(name: &str, value: &str) -> String {
+    if value.is_ascii() {
+        format!("{name}=\"{}\"", escape_quoted(value))
+    } else {
+        format!("{name}*={}", extended_value(value))
+    }
+}
+
 /// Escapes `"` and `\` for a MIME quoted-string, so a filename cannot
 /// break out of its quotes.
 fn escape_quoted(value: &str) -> String {
@@ -290,13 +312,62 @@ fn check_line(line: &str) -> Result<(), Error> {
     Ok(())
 }
 
-/// Writes one header line, `name: value` with CRLF. The value must
-/// already have been checked for injection and encoded.
+/// Writes one header field, `name: value` with CRLF, folded when it is
+/// long. The value must already have been checked for injection and
+/// encoded.
 fn push_line(out: &mut String, name: &'static str, value: &str) -> Result<(), Error> {
-    let line = format!("{name}: {value}\r\n");
+    push_list(out, name, &[value.to_string()])
+}
+
+/// Writes one header field with `values` separated by commas. A field
+/// too long for one line is folded (RFC 5322 section 2.2.3): a CRLF goes
+/// before white space that is already there, so unfolding gives the same
+/// field. The break comes after a comma when the next value fits on a
+/// line of its own, and inside a value only when it does not.
+fn push_list(out: &mut String, name: &'static str, values: &[String]) -> Result<(), Error> {
+    let encoded = values.iter().any(|value| value.contains("=?"));
+    let limit = if encoded { FOLD_ENCODED } else { FOLD };
+    let mut line = format!("{name}:");
+    // The first word stays beside the name, whatever its length.
+    let mut can_fold = false;
+    for (i, value) in values.iter().enumerate() {
+        let comma = if i + 1 < values.len() { "," } else { "" };
+        let value = format!(" {value}{comma}");
+        let before = if i == 0 { line.len() } else { 0 };
+        let pieces = if before + value.len() <= limit { vec![value.as_str()] } else { words(&value) };
+        for piece in pieces {
+            // White space alone never gets its own line (section 3.2.2).
+            if can_fold && line.len() + piece.len() > limit && !piece.trim().is_empty() {
+                line.push_str("\r\n");
+                check_line(&line)?;
+                out.push_str(&line);
+                line.clear();
+            }
+            line.push_str(piece);
+            can_fold = true;
+        }
+    }
+    line.push_str("\r\n");
     check_line(&line)?;
     out.push_str(&line);
     Ok(())
+}
+
+/// Splits `value` before each run of spaces and tabs, where a header may
+/// be folded. A space after a backslash is not such a place: the two may
+/// be a quoted-pair (RFC 5322 section 3.2.1).
+fn words(value: &str) -> Vec<&str> {
+    let bytes = value.as_bytes();
+    let mut words = Vec::new();
+    let mut start = 0;
+    for i in 1..bytes.len() {
+        if matches!(bytes[i], b' ' | b'\t') && !matches!(bytes[i - 1], b' ' | b'\t' | b'\\') {
+            words.push(&value[start..i]);
+            start = i;
+        }
+    }
+    words.push(&value[start..]);
+    words
 }
 
 /// Encodes one address header value. In `Name <addr>`, only the display

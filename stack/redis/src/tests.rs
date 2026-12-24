@@ -249,6 +249,32 @@ fn the_depth_limit_is_enforced() {
 }
 
 #[test]
+fn the_depth_limit_counts_an_aggregate_before_it_opens() {
+    // The limit is how many aggregates may be open at once: at the limit a
+    // scalar still parses, but no aggregate header does, not even one that
+    // holds nothing.
+    let no_aggregate = Limits { max_depth: 0, ..Limits::default() };
+    let result = parse_all(b":1\r\n", no_aggregate);
+    assert!(result.is_ok(), "{result:?}");
+    for bytes in [b"*0\r\n".to_vec(), b"%0\r\n".to_vec(), b"~0\r\n".to_vec(), b">0\r\n".to_vec(), b"|0\r\n:1\r\n".to_vec()] {
+        let result = parse_all(&bytes, no_aggregate);
+        assert!(matches!(result, Err(Error::TooLarge(_))), "{bytes:?}: {result:?}");
+    }
+
+    // One aggregate may be open: an empty array is fine, an aggregate
+    // inside it is refused whatever it holds.
+    let one = Limits { max_depth: 1, ..Limits::default() };
+    let result = parse_all(b"*0\r\n", one);
+    assert!(result.is_ok(), "{result:?}");
+    let result = parse_all(b"*1\r\n:1\r\n", one);
+    assert!(result.is_ok(), "{result:?}");
+    let result = parse_all(b"*1\r\n*0\r\n", one);
+    assert!(matches!(result, Err(Error::TooLarge(_))), "{result:?}");
+    let result = parse_all(b"*1\r\n%0\r\n", one);
+    assert!(matches!(result, Err(Error::TooLarge(_))), "{result:?}");
+}
+
+#[test]
 fn the_element_count_limit_is_enforced() {
     let limits = Limits { max_elements: 2, ..Limits::default() };
     let too_many = array(&[integer(1), integer(2), integer(3)]);

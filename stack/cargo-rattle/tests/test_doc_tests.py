@@ -290,6 +290,16 @@ class Collect(unittest.TestCase):
         write(self.package, {"Rattle.json": MANIFEST, "src/main.rt": "/// ```\n/// 1\n/// ```\nfn main() {}\n"})
         self.assertEqual(cargo_rattle.collect_doc_tests(self.package), {})
 
+    def test_a_broken_manifest_is_named(self):
+        (self.package / "tests").mkdir(parents=True)
+        for text, words in (("{", "Rattle.json is not valid JSON"), ("[1]", "Rattle.json is not a JSON object")):
+            write(self.package, {"Rattle.json": text})
+            for argv in (["test"], ["test", "--doc"]):
+                with self.subTest(text=text, argv=argv), _cwd(self.package):
+                    code, _, err = run_cargo_rattle(*argv)
+                    self.assertEqual(code, 1)
+                    self.assertIn(words, err)
+
 
 # The stand-in for `rattle build ... --output OUT ... app=EXAMPLE,...`. The example's text says
 # what happens: `COMPILE_ERROR` fails the build, `PANIC` makes a program that ends with the status

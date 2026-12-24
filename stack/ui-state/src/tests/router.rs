@@ -1,4 +1,4 @@
-use crate::router::{BadLink, History, Location, ParamError, Params, Route, Scroll, href};
+use crate::router::{BadLink, History, Location, ParamError, Params, Route, Scroll, href, path_text};
 use std::num::NonZeroU32;
 use ui::element::Element;
 
@@ -80,6 +80,12 @@ fn bad_paths_do_not_match_and_parameters_decode_once() {
         "/tags/%C3%28",
         "/tags/%2E.",
         "/tags/raw\\slash",
+        "/tags/%5C..%5Csecret",
+        "/tags/a%5Cb",
+        "/tags/%00",
+        "/tags/%0A",
+        "/tags/%0D%0A",
+        "/tags/%7F",
     ] {
         assert_eq!(
             Location::<Page>::parse(path),
@@ -101,6 +107,19 @@ fn bad_paths_do_not_match_and_parameters_decode_once() {
             anchor: Some("step?x=%2f".into()),
         })
     );
+    // Controls are refused even when escaped, in paths and fragments.
+    for raw in ["%00", "%0A", "%0D%0A", "%1f", "%7f", "a%0Ab"] {
+        assert_eq!(path_text(raw), None, "{raw:?}");
+    }
+    assert_eq!(path_text("a%20b"), Some("a b".into()));
+    for value in ["%00", "%0A", "%0D%0A", "%7F"] {
+        let fragment = format!("/search#{value}");
+        assert_eq!(
+            Location::<Page>::try_parse(&fragment),
+            Err(ParamError::Fragment),
+            "{fragment:?}"
+        );
+    }
 }
 
 #[test]
@@ -122,6 +141,60 @@ fn typed_query_and_fragment_round_trip_special_characters() {
     history.push(Page::Home).unwrap();
     assert!(history.back());
     assert_eq!(history.current(), &Location::parse(&link));
+}
+
+#[test]
+fn a_multiline_or_tab_query_value_round_trips_through_href() {
+    for value in [
+        "first line\r\nsecond\tline",
+        "a\tb",
+        "a\nb",
+        "a\r\nb",
+        "\t\r\n",
+        "雪\r\n+",
+    ] {
+        let search = Page::Search {
+            q: Some(value.into()),
+            page: None,
+            anchor: None,
+        };
+        let link = href(&search).unwrap();
+        assert!(!link.chars().any(|c| c.is_ascii_control()), "{link:?}");
+        assert_eq!(
+            Location::<Page>::parse(&link),
+            Location::Page(Page::Search {
+                q: Some(value.into()),
+                page: None,
+                anchor: None,
+            })
+        );
+        assert_eq!(Location::<Page>::try_parse(&link), Ok(Location::Page(search)));
+    }
+    assert_eq!(
+        href(&Page::Search {
+            q: Some("first line\r\nsecond\tline".into()),
+            page: None,
+            anchor: None,
+        })
+        .unwrap(),
+        "/search?q=first%20line%0D%0Asecond%09line"
+    );
+    // A GET form hands over the same escapes without building an href.
+    for (escaped, value) in [
+        ("a%09b", "a\tb"),
+        ("a%0Ab", "a\nb"),
+        ("a%0D%0Ab", "a\r\nb"),
+        ("%09%0A%0D", "\t\n\r"),
+    ] {
+        assert_eq!(
+            Location::<Page>::parse(&format!("/search?q={escaped}")),
+            Location::Page(Page::Search {
+                q: Some(value.into()),
+                page: None,
+                anchor: None,
+            })
+        );
+    }
 }
 
 #[test]
@@ -170,6 +243,15 @@ fn bad_query_values_report_the_field() {
         Location::<Page>::try_parse("/search?q=ok#%ff"),
         Err(ParamError::Fragment)
     );
+    // Other controls are refused in a decoded query value, and the field is named.
+    for value in ["%00", "%08", "%0B", "%0C", "%1B", "%1F", "%7F"] {
+        let url = format!("/search?q={value}");
+        assert_eq!(
+            Location::<Page>::try_parse(&url),
+            Err(ParamError::Query("q".into())),
+            "{url:?}"
+        );
+    }
     // Only routes that read the fields validate them.
     assert_eq!(
         Location::<Page>::try_parse("/unknown?page=abc#%ff"),

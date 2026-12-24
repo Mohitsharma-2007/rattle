@@ -160,8 +160,7 @@ def admit_main(env=os.environ, api=None) -> int:
         ok, why = admit(int(env["GITHUB_RUN_ID"]), env.get("GITHUB_ACTOR", "?"), core,
                         runs["workflow_runs"], limits)
         if not ok:
-            def jobs_of(run_id):
-                return api(f"repos/{env['GH_REPO']}/actions/runs/{run_id}/jobs?per_page=100")["jobs"]
+            jobs_of = jobs_reader(api, env["GH_REPO"])
             ok, why = admit(int(env["GITHUB_RUN_ID"]), env.get("GITHUB_ACTOR", "?"), core,
                             in_the_way(runs["workflow_runs"], jobs_of), limits)
     except Exception as e:  # noqa: BLE001  a slot check that cannot read never blocks a run
@@ -235,18 +234,29 @@ def why_stopped(jobs: list[dict]) -> str:
     return "no-machine" if cancelled and not failed else "real"
 
 
-def only_waits_for_a_mac(jobs: list[dict]) -> bool:
-    """All that is left of the run is a job in GitHub's line for a Mac: it uses
-    none of our Linux machines, however long GitHub has no Mac."""
-    left = [j for j in jobs if j.get("status") != "completed" and j.get("name") != "ci-ok"]
-    return bool(left) and all(j.get("status") == "queued" and any(x.startswith("macos") for x in j.get("labels") or [])
+def jobs_reader(api, repo: str):
+    """The function that reads the jobs of a run's newest attempt, each run once.
+    A read that fails gives no jobs, so that run counts like any other."""
+    @functools.cache
+    def jobs_of(run_id):
+        return (api(f"repos/{repo}/actions/runs/{run_id}/jobs?per_page=100", check=False) or {}).get("jobs", [])
+    return jobs_of
+
+
+def takes_no_slot(jobs: list[dict]) -> bool:
+    """All that is left of the run is Mac jobs, waiting or running, and `ci-ok`.
+    Macs are not among our `slots`, and ci-ok, which starts after every other
+    job, holds a machine for seconds. A job's labels say what it runs on."""
+    left = [j for j in jobs if j.get("status") != "completed"]
+    return bool(left) and all(j.get("name") == "ci-ok" or any(x.startswith("macos") for x in j.get("labels") or [])
                               for j in left)
 
 
 def in_the_way(runs: list[dict], jobs_of) -> list[dict]:
-    """The runs without those that only wait for a Mac, which take no slot."""
+    """The runs that count against pr_runs, contributor_runs and author_runs:
+    admit, the pump and the sweep's cancelling all count these."""
     return [r for r in runs if not (is_active(r) and r.get("event") == "pull_request"
-                                    and only_waits_for_a_mac(jobs_of(r["id"])))]
+                                    and takes_no_slot(jobs_of(r["id"])))]
 
 
 def box_open(repo: str, number: int) -> bool:
@@ -427,10 +437,7 @@ def pump(repo: str, dry_run: bool, now: dt.datetime | None = None, api=None) -> 
         if not dry_run:
             api(path, "-X", "POST", *fields, check=False)
 
-    @functools.cache
-    def jobs_of(run_id):
-        return (api(f"repos/{repo}/actions/runs/{run_id}/jobs?per_page=100", check=False) or {}).get("jobs", [])
-
+    jobs_of = jobs_reader(api, repo)
     cands = waiting(prs, tests, limits)
     if len(cands) > limits["max_job_reads"]:
         turn = int(now.timestamp() // 600) % len(cands)
@@ -457,7 +464,6 @@ def pump(repo: str, dry_run: bool, now: dt.datetime | None = None, api=None) -> 
         why = why_stopped(jobs_of(run["id"]))
         return box_open(repo, number_of[run["id"]]) if why == "box" else why != "real"
 
-    # A run that only waits for a Mac let the next one in (admit), so it counts here no more than there.
     going = in_the_way(tests, jobs_of)
 
     @functools.cache
@@ -480,8 +486,8 @@ def pump(repo: str, dry_run: bool, now: dt.datetime | None = None, api=None) -> 
         post(f"repos/{repo}/actions/runs/{run['id']}/cancel")
 
     starts = fair(cands, going, core_shas, limits, may_start, limits["max_job_reads"], start)
-    log(f"pump: {sum(map(is_active, tests))} test run(s) going, {len(cands)} ended without a verdict or failed, "
-        f"started {len(starts)}")
+    log(f"pump: {sum(map(is_active, tests))} test run(s) going, {sum(map(is_active, going))} of them in a slot, "
+        f"{len(cands)} ended without a verdict or failed, started {len(starts)}")
     for c in lanes(prs, tests, long_runs, len(cands) > len(starts), limits):
         log(f"pump: starting the long job of #{c['pr']} ({c['who']}), run {c['run']['id']}")
         post(f"repos/{repo}/actions/runs/{c['run']['id']}/rerun")
@@ -616,13 +622,17 @@ def usage(rows: list[tuple[dict, list[dict]]], limits: dict, total_runs: int) ->
 def broken(runs: list[dict], limits: dict) -> list[tuple[str, str, int]]:
     """Workflows that failed every time they ran, by the event that started them.
 
-    A pull request's run fails when the change is wrong, so those say nothing
-    about the workflow. A run on a schedule, an issue, a push or by hand has
-    only the workflow itself to blame: failing each time, with not one run
-    that passed, means it is broken and nobody is looking."""
+    A pull request's run fails when the change is wrong, and so does a run of
+    any other branch, pushed or started by hand: a trial is there to fail until
+    the change is right. Those say nothing about the workflow. A run of main,
+    on a schedule, an issue, a push or by hand, has only the workflow or main
+    itself to blame: failing each time, with not one run that passed, means it
+    is broken and nobody is looking."""
     counts: dict[tuple[str, str], collections.Counter] = {}
     for run in runs:
         if run.get("event") in ("pull_request", "pull_request_target", "dynamic"):
+            continue
+        if run.get("head_branch") != "main":
             continue
         key = (str(run.get("path") or run.get("name")), str(run.get("event")))
         counts.setdefault(key, collections.Counter())[run.get("conclusion")] += 1
@@ -633,19 +643,19 @@ def broken(runs: list[dict], limits: dict) -> list[tuple[str, str, int]]:
 def broken_text(found: list[tuple[str, str, int]]) -> str | None:
     if not found:
         return None
-    return ("In the last 24 hours each of these failed every time it ran, and not once passed:\n\n"
+    return ("In the last 24 hours each of these failed every time it ran on main, and not once passed:\n\n"
             + "\n".join(f"- `{path}` on `{event}`: {n} failed runs" for path, event, n in found)
             + "\n\nOpen one failed run of each, fix the cause, and this issue closes itself with the next report.")
 
 
 def always_failing(repo: str, since: str, limits: dict, api) -> list[tuple[str, str, int]]:
-    """broken(), fed with the failed runs since then and, for each workflow
+    """broken(), fed with main's failed runs since then and, for each workflow
     they name, one run that passed if there is one. The day's first thousand
     runs are nearly all pull requests' on a busy day, so the failed ones are
     asked for by themselves."""
     failed = []
     for page in range(1, 4):
-        got = (api(f"repos/{repo}/actions/runs?status=failure&created=%3E%3D{since}&per_page=100&page={page}",
+        got = (api(f"repos/{repo}/actions/runs?status=failure&branch=main&created=%3E%3D{since}&per_page=100&page={page}",
                    check=False) or {}).get("workflow_runs", [])
         failed += got
         if len(got) < 100:
@@ -654,8 +664,24 @@ def always_failing(repo: str, since: str, limits: dict, api) -> list[tuple[str, 
     for path, event, _ in broken(failed, limits):
         name = path.rsplit("/", 1)[-1]
         passed += (api(f"repos/{repo}/actions/workflows/{name}/runs?status=success&event={event}"
-                       f"&created=%3E%3D{since}&per_page=1", check=False) or {}).get("workflow_runs", [])
+                       f"&branch=main&created=%3E%3D{since}&per_page=1", check=False) or {}).get("workflow_runs", [])
     return broken(failed + passed, limits)
+
+
+def job_limits(text: str) -> list[tuple[str, str, int]]:
+    """(the name as written, a pattern for the names GitHub shows, the time limit) of each job that has one."""
+    out = []
+    for job, block in job_blocks(text).items():
+        shown, limit = job_key(block, "name") or job, job_minutes(block)
+        if limit is not None:
+            out.append((shown, ".*".join(map(re.escape, re.split(r"\$\{\{.*?\}\}", shown))), limit))
+    return out
+
+
+def ended_by_limit(text: str, jobs: list[dict]) -> bool:
+    """Whether one of a run's jobs used all of its time limit. text: the run's workflow file."""
+    return any(re.fullmatch(pattern, job.get("name") or "") and minutes(job)[0] >= limit
+               for _, pattern, limit in job_limits(text) for job in jobs)
 
 
 def near_limit(rows: list[tuple[dict, list[dict]]], texts: dict[str, str], limits: dict) -> list[tuple[str, str, float, int]]:
@@ -665,14 +691,12 @@ def near_limit(rows: list[tuple[dict, list[dict]]], texts: dict[str, str], limit
     a required check goes red with nothing wrong. rows: (run, its jobs);
     texts: workflow file -> its text. A failed run may have stopped early, so
     only runs that passed count, and those the limit itself ended."""
-    rules = [(name, job_key(block, "name") or job, job_minutes(block))
-             for name, text in texts.items() for job, block in job_blocks(text).items()]
+    rules = [(name, *rule) for name, text in texts.items() for rule in job_limits(text)]
     slowest: dict[tuple[str, str, int], float] = {}
     for run, jobs in rows:
-        for name, shown, limit in rules:
-            if limit is None or str(run.get("path", "")).rsplit("/", 1)[-1] != name:
+        for name, shown, pattern, limit in rules:
+            if str(run.get("path", "")).rsplit("/", 1)[-1] != name:
                 continue
-            pattern = ".*".join(map(re.escape, re.split(r"\$\{\{.*?\}\}", shown)))
             took = [minutes(j)[0] for j in jobs if re.fullmatch(pattern, j.get("name") or "")
                     and (j.get("conclusion") == "success" or minutes(j)[0] >= limit)]
             slowest[name, shown, limit] = max([slowest.get((name, shown, limit), 0.0), *took])

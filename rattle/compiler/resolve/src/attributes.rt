@@ -28,6 +28,7 @@ fn check_known(attribute: Attribute<'_>) -> Outcome<()> {
         | "kernel"
         | "lang"
         | "linear"
+        | "link"
         | "link_name"
         | "macro_derive"
         | "macro_export"
@@ -149,7 +150,7 @@ pub(crate) fn check_on_item(attribute: Attribute<'_>, kind: Kind, derives: bool)
         "must_use" => matches!(kind, Kind::Function | Kind::Type | Kind::Trait),
         "default_in_dyn" => kind == Kind::Trait,
         "derived" | "long_tuples" => return check_mark(attribute, kind == Kind::Impl),
-        "default" | "link_name" | "rust_name" | "rust_path" => false,
+        "default" | "link" | "link_name" | "rust_name" | "rust_path" => false,
         "kernel" | "track_caller" => return check_mark(attribute, kind == Kind::Function),
         "never_panics" | "partial" | "total" | "unconfined" => {
             return check_mark(attribute, kind == Kind::Function || derives);
@@ -258,6 +259,36 @@ pub(crate) fn string<'s>(attributes: Attributes<'s>, name: &str) -> Outcome<Opti
         return Ok(Some(text));
     }
     Err((attribute.name().span(), Error::MalformedAttribute))
+}
+
+/// The library that `#[link(name = "library")]` names. It may add `kind = "dylib"` or `"raw-dylib"`,
+/// which both mean a DLL. Any other `link` asks for what Rattle's link doesn't do.
+pub(crate) fn linked_library<'s>(attribute: Attribute<'s>) -> Outcome<&'s str> {
+    let span = attribute.name().span();
+    if attribute.value().is_some() {
+        return Err((span, Error::MalformedAttribute));
+    }
+
+    let (mut library, mut has_kind) = (None, false);
+    for index in 0..attribute.arguments().len() {
+        let ExprKind::Assign {
+            op: None,
+            place,
+            value,
+        } = attribute.arguments().element(index).kind()
+        else {
+            return Err((span, Error::MalformedAttribute));
+        };
+        let text = string_in(value).ok_or((span, Error::MalformedAttribute))?;
+        if is_word(place, "name") && library.is_none() {
+            library = Some(text);
+        } else if is_word(place, "kind") && !has_kind && matches!(text, "dylib" | "raw-dylib") {
+            has_kind = true;
+        } else {
+            return Err((span, Error::Unsupported(Feature::Link)));
+        }
+    }
+    library.ok_or((span, Error::MalformedAttribute))
 }
 
 pub(crate) fn string_in(value: Expr<'_>) -> Option<&str> {

@@ -273,7 +273,7 @@ raw_string text =
 
 -- Raw names, such as `r#type`
 
--- A name has one spelling, so only a word that is a keyword in every file may have the prefix.
+-- A name has one spelling, so only a word that is a keyword in some file may have the prefix.
 unfoldable pub may_be_raw : TokenKind → Bool
 may_be_raw Identifier = false
 may_be_raw Underscore = false
@@ -281,9 +281,6 @@ may_be_raw Crate = false
 may_be_raw SelfType = false
 may_be_raw SelfValue = false
 may_be_raw Super = false
-may_be_raw Ensures = false
-may_be_raw Ghost = false
-may_be_raw Requires = false
 may_be_raw _ = true
 
 abbrev pub has_raw_prefix : Text → Bool

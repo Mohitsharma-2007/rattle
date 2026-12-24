@@ -1,0 +1,10 @@
+# Copyright 2026 Open Rattle contributors
+# SPDX-License-Identifier: Apache-2.0
+
+files:
+  - {"path": "antt/crates/antt-elab/tests/handed_over_as_data.rs", "change": "edited", "why": "the test expects a segment as its refusal writes it, with control characters escaped"}
+  - {"path": "antt/crates/antt/tests/grind.rs", "change": "edited", "why": "the test expects every value in the report and the first twelve in the words"}
+  - {"path": "antt/kernels/proved/miri-checked", "change": "edited", "why": "written by a Miri run over the kernel's present sources"}
+  - {"path": "antt/lib/src/SetTrunc.antt", "change": "edited", "why": "layout, by antt fmt"}
+  - {"path": "antt/third_party/mathlib/lib/src/Quot/Lemmas.antt", "change": "edited", "why": "layout, by antt fmt"}
+  - {"path": "antt/third_party/redtt/lib/src/Path.antt", "change": "edited", "why": "layout, by antt fmt"}

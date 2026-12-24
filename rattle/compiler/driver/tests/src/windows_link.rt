@@ -14,7 +14,7 @@ fn words(all: &[&str]) -> Vec<String> {
 /// Whether the command line is for Windows, or the message that refuses it.
 fn is_windows(all: &[String]) -> Result<bool, String> {
     match Arguments::parse(all) {
-        Ok(arguments) => Ok(arguments.is_windows),
+        Ok(arguments) => Ok(arguments.platform.is_windows()),
         Err(message) => Err(message),
     }
 }

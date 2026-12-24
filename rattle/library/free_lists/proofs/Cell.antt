@@ -1,0 +1,73 @@
+-- Copyright 2026 Open Rattle contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Owning a `ListCell`, and looking at one through a `&`.
+mod Cell {𝓁} where
+from Prim.Native.Nat use suc, zero, ℕ
+use Rattle.free_lists.mir
+from Rattle.free_lists.specs use blocks_from, list_cell, list_of, some_blocks
+use Rattle.free_lists.types {𝓁} as types
+use Rattle.core.mir as core_mir
+from Rattle.core.specs.Lemmas.Steps.Wrappers {𝓁} use Means
+from Rattle.core.specs.Lemmas.Threads.Cells {𝓁} use lent_longer
+from Rattle.core.specs.Lemmas.Threads.PointerCell {𝓁} use look_pointer
+from Rattle.core.specs.Threads.PointerCell {𝓁} use cell_at
+use Rattle.core.types {𝓁} as core_types
+from RattleAssertions.Assertion {𝓁} use Resources, ◌∗◌, ◌⊢◌
+from RattleDescriptions.Derived {𝓁} use arguments_of
+from RattleLanguage.Types use Concrete, no_args
+from RattleLanguage.Value use Pointer
+from RattleOwnership.Alive {𝓁} use alive
+from RattleOwnership.Formula {𝓁} use Formula
+from RattleOwnership.Lifetime use Lifetime, ◌⊑◌
+from RattleOwnership.Meaning {𝓁} use defining, mean, shared
+from RattleOwnership.Model use Model, number_of
+from RattleOwnership.Name {𝓁} use Name, concrete_of
+from RattleOwnership.Setting {𝓁} use
+    Setting, the_base, the_declarations, the_lifetimes, the_machine, the_notes
+from RattleOwnership.Stored.World {𝓁} use ◌⇛◌
+from RattleOwnership.Tokens use Token
+from RattleOwnership.Values use field_pointer
+from RattleSep.Places.Typing use declared_variants
+from RattleSpecs.Proofs.SepAssertion {𝓁} use itself, mono, ◌⨾◌
+from RattleSpecs.Proofs.SepQuantifiers use choosing, for_each, give
+from std.List use [], ◌∷◌
+from std.Option use some
+from std.Path use refl, ◌≡◌
+
+abbrev pub ListCell : Name
+ListCell = types.ListCell-name
+
+abbrev pub ListType : Concrete
+ListType = concrete_of ListCell
+
+mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
+  abbrev pub content : Model → Pointer → Formula
+  content m l = cell_at list_of m (field_pointer ListType 0 0 l)
+
+  abbrev pub IsList : (arguments : Name) → Type (𝓁 + 1)
+  IsList a = Means types.ListCell-head.id a (list_cell ListType)
+
+  blocks_defining : (kind count : ℕ) (p : Pointer)
+      → mean (blocks_from kind count p) ⊢ defining (blocks_from kind count p)
+  blocks_defining _ zero _ = itself
+  blocks_defining kind (suc count) p =
+      for_each λ it. for_each λ next.
+        mono itself (mono itself (blocks_defining kind count next)) ⨾ choosing _ next itself ⨾ give it
+
+  -- Nothing that free blocks own waits for a step.
+  pub some_defining : (kind : ℕ) (p : Pointer)
+      → mean (some_blocks kind p) ⊢ defining (some_blocks kind p)
+  some_defining kind p = for_each λ count. blocks_defining kind count p ⨾ choosing _ count itself
+
+  pub list_defining : (m : Model) (p : Pointer) → mean (list_of m p) ⊢ defining (list_of m p)
+  list_defining m = some_defining (number_of m)
+
+  pub look_cell : IsList (arguments_of ListCell)
+      → S.declarations.types types.ListCell-head.id ≡ some mir.ListCell
+      → S.declarations.types core_types.cell-UnsafeCell-head.id ≡ some core_mir.cell-UnsafeCell
+      → {κ : Lifetime} (τ : Token) (m : Model) (l : Pointer)
+      → τ.lifetime ⊑ κ
+      → shared ListCell κ m l ∗ alive τ ⇛ lent_longer (list_cell ListType) κ m l ∗ alive τ
+  look_cell it has_list =
+      look_pointer ListType list_of list_defining it (declared_variants has_list no_args refl)

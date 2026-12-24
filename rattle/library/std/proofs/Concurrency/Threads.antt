@@ -59,6 +59,12 @@ io-session-StdinSession-threads-by_hand D K a =
     let token = in_token {K = K} in
     (search (by_shape, token) depth 20, hlevel by_shape, search (by_shape, token) depth 20)
 
+pub fs-session-PathSession-threads-by_hand : goals.fs-session-PathSession-threads
+fs-session-PathSession-threads-by_hand D K a =
+    let instance declarations = D in
+    let token = in_token {K = K} in
+    (search (by_shape, token) depth 20, hlevel by_shape, search (by_shape, token) depth 20)
+
 pub io-vectored-IoSlice-threads-by_hand : goals.io-vectored-IoSlice-threads
 io-vectored-IoSlice-threads-by_hand D K a =
     let instance declarations = D in

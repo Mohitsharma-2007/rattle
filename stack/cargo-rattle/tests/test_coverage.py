@@ -496,6 +496,38 @@ class Tests(Base):
         code, out, _ = self.coverage(folder)
         self.assertEqual((code, self.fake.steps()), (0, ["test-list"]), out)
 
+    def test_another_text_of_the_runner_is_built_again_and_other_threads_are_not(self):
+        folder = self.app()
+        self.coverage(folder, "-j", "2")
+        for build in self.fake.commands("build"):
+            self.assertEqual(build[build.index("--threads") + 1], "2")
+        self.fake.calls.clear()
+        self.coverage(folder, "-j", "3")
+        self.assertEqual(self.fake.steps(), ["test-list"])
+        with mock.patch.object(cargo_rattle, "_TEST_PROGRAM", cargo_rattle._TEST_PROGRAM + "// newer\n"):
+            self.coverage(folder)
+        self.assertEqual(self.fake.steps(), ["test-list"] * 2 + ["interface", "bodies", "object", "build"] * 2)
+
+    def test_a_dependency_that_goes_builds_the_tests_again(self):
+        folder = self.two_crates()
+        write(folder / "src/main.rt", "fn main() {\n    a();\n}\n")
+        self.lists = {"app": "a1 app::tests::one\n"}
+        self.runs = {"plain": self.case(a1="exit 50")}
+        for user, again in (("app", []), ("app_b", ["app_b"])):
+            self.fake.calls.clear()
+            self.assertEqual(self.coverage(folder, "--bin", "app")[0], 0)
+            self.fake.calls.clear()
+            self.assertEqual(self.coverage(folder, "--bin", "app")[0], 0)
+            self.assertEqual(self.fake.steps(), ["test-list"])
+            manifest = json.loads((folder / "Rattle.json").read_text(encoding="utf-8"))
+            manifest["crates"][user]["deps"].remove("app_a")
+            write(folder / "Rattle.json", json.dumps(manifest))
+            self.fake.calls.clear()
+            self.assertEqual(self.coverage(folder, "--bin", "app")[0], 0)
+            built = [c[c.index("--crate-name") + 1] for c in self.fake.commands("bodies")]
+            self.assertEqual(built, again + ["app", "rattle_coverage_tests"])
+            self.assertEqual(len(self.fake.commands("build")), 1)
+
     def test_words_choose_tests_and_the_second_program_is_built_only_when_needed(self):
         folder = self.app()
         code, out, err = self.coverage(folder, "--", "one", "four")

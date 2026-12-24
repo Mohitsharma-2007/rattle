@@ -4,7 +4,8 @@
 //! Finding a crate's files. The module `a::b` is in `a/b.rt`, `a/b.rs` or `a/b/mod.rs`, beside the root,
 //! unless a `#[path]` says otherwise.
 //!
-//! For Windows, a file `a/b.windows.rt` stands in for `a/b.rt`, if it is there. See [`file_for`].
+//! For Windows, a file `a/b.windows.rt` stands in for `a/b.rt`, if it is there, and for WebAssembly a file
+//! `a/b.wasm.rt`. See [`file_for`].
 //!
 //! The files are read before any macro runs. So a `mod name;` in a macro's text is *uncertain*, as is all
 //! below it. Its file is read if it can be, and counts only if an expansion declares it. Where a macro
@@ -17,8 +18,8 @@ mod included;
 mod paths;
 pub(crate) mod rs_files;
 
-use crate::Session;
 use crate::error::Error;
+use crate::{Platform, Session};
 pub use again::Change;
 use base::{ItemId, SourceFile, Span};
 use expansion::{Conditions, Configuration, ErasedFile};
@@ -344,10 +345,9 @@ impl Session {
         self.configuration.variables = variables;
     }
 
-    /// Makes the crate one for Windows, so that `cfg(windows)` holds in its `.rs` files, and [`file_for`] prefers
-    /// a `.windows.rt` file. Call this before the first [`Self::load`].
-    pub fn set_windows(&mut self, is_windows: bool) {
-        self.configuration.is_windows = is_windows;
+    /// `cfg` then holds in `.rs` files as it does for this platform, and [`file_for`] prefers its files. Call this before the first [`Self::load`].
+    pub fn set_platform(&mut self, platform: Platform) {
+        self.configuration.platform = platform;
     }
 
     /// Reads the root and every file that it leads to. An error comes with its file's path, and leaves
@@ -371,7 +371,7 @@ impl Session {
             is_certain: true,
         }];
         let (old, configuration) = (contents_by_id(&self.modules), self.configuration.clone());
-        let is_windows = configuration.is_windows;
+        let platform = configuration.platform;
         let (mut loaded, mut edited, mut ids) = (Vec::new(), Vec::new(), HashSet::new());
         let (mut declared, mut wanted, asked) = (Declared::new(), 1usize, &self.asked_modules);
 
@@ -414,7 +414,7 @@ impl Session {
             next.clear();
             for child in pool.map(
                 &children,
-                |child| excused(child.is_certain, locate(files, child, is_windows)),
+                |child| excused(child.is_certain, locate(files, child, platform)),
             ) {
                 next.extend(child?);
             }
@@ -502,11 +502,11 @@ fn excused<T>(
 fn locate<F: Files>(
     files: &F,
     child: &Child,
-    is_windows: bool,
+    platform: Platform,
 ) -> Result<Place, (String, LoadError)> {
     let path = match &child.file {
         Some(path) => path.clone(),
-        None => file_for(files, child.folder.as_str(), is_windows)?,
+        None => file_for(files, child.folder.as_str(), platform)?,
     };
     // A macro could lose a module's contracts, just as it could those in its arguments.
     if (child.route != Route::ByName || !child.is_certain) && path.as_str().ends_with(".rt") {
@@ -544,21 +544,21 @@ fn file_in<F: Files>(files: &F, folder: &str) -> Result<String, (String, LoadErr
     }
 }
 
-/// The file of a submodule. For Windows it is `NAME.windows.rt` if that is there, in place of `NAME.rt`, and
-/// otherwise [`file_in`]'s. Nothing else changes: the submodules of either file are in the folder `NAME/`, and a
-/// `NAME.rs` or `NAME/mod.rs` beside `NAME.windows.rt` is a second file, as it is beside `NAME.rt`. A `#[path]`
-/// and the crate's root file never come here. No module's `.rt` file can be spelled like a `.windows.rt` one:
-/// a module's name is an identifier, which has no `.`.
+/// The file of a submodule. It is the platform's twin, such as `NAME.windows.rt`, if that is there, in place of
+/// `NAME.rt`, and otherwise [`file_in`]'s. Nothing else changes: the submodules of either file are in the folder
+/// `NAME/`, and a `NAME.rs` or `NAME/mod.rs` beside the twin is a second file, as it is beside `NAME.rt`. A
+/// `#[path]` and the crate's root file never come here. No module's `.rt` file can be spelled like a twin: a
+/// module's name is an identifier, which has no `.`.
 fn file_for<F: Files>(
     files: &F,
     folder: &str,
-    is_windows: bool,
+    platform: Platform,
 ) -> Result<String, (String, LoadError)> {
     let chosen = file_in(files, folder)?;
-    if !is_windows {
+    let Some(suffix) = platform.twin_suffix() else {
         return Ok(chosen);
-    }
-    let twin = format!("{folder}.windows.rt");
+    };
+    let twin = format!("{folder}.{suffix}.rt");
     if !exists(files, &twin)? {
         return Ok(chosen);
     }

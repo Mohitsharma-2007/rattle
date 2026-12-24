@@ -32,9 +32,11 @@ scripts:
   mistakes.py: Fails a MISTAKES.yaml lesson whose guard does not exist.
   model_declaration.py: Fails an AI disclosure that does not name the harness and the exact model.
   model_checks.py: Builds the Lean models of ARM64, PTX and Windows and needs a wrong rule planted in each to fail (models.yml).
+  model_hardware.py: Runs single instructions on this processor and on the Lean model of it, and needs a wrong rule planted in the model to be found (model-hardware.yml).
   naming.py: Enforces NAMING.yaml (Rust or plain names only).
   outside_projects.py: Builds public projects with the last compiler and the new one before a release, and holds it when one is worse (outside-projects.yml).
   plan.py: Fails a second order of work, and an open row, goal or chore left on a closed issue.
+  nightly.py: Keeps one issue for each scheduled workflow while its newest run on main is red, and tells a long daily job whether main has a commit it has not passed on (nightly.yml).
   no_secrets.py: Refuses a change that adds a key, token or key file.
   platform_lanes.py: Decides whether a pull request builds the Linux arm64 and Windows lanes (main always does).
   pr_box.py: Holds a pull request, and every long CI job, until its description has the line tools/check.py prints.
@@ -51,9 +53,11 @@ scripts:
   source_build.py: Says which compilers a bootstrap.yml run holds, and finds the passed run that built a commit's from source (last-compiler.yml, outside_projects.py).
   stack_browser.py: Runs the browser tests of stack/ that it is given in headless Chrome, then one planted bug that they must catch.
   stack_scope.py: Picks the stack crates whose negative controls a pull request runs, on how many parts, and its browser tests (main runs all).
+  stale_claims.py: Reminds the holder of a quiet claim, then frees it for somebody else (release-stale-claims.yml).
   support_matrix.py: Renders the support grid into the site as text and into the README as drawings.
   table_svg.py: Draws one table as an SVG that shrinks with the page (support_matrix.py uses it).
   tracked_binaries.py: Refuses an executable build output or a file over 8 MB in the index.
+  tree_checks.py: Holds the one list of the quick checks of the whole tree, and runs it on a checkout or on the tree that a merge would make.
   trusted_base.py: Fails a trusted-base change with no soundness section, and any pull request that a request for changes still holds.
   windows_paths.py: Refuses paths Git for Windows cannot check out.
   workflow_limits.py: Fails a workflow job with no time limit, a workflow with no concurrency group, and a missing codeql.yml or one that runs on pull requests, and a gate in trusted-base.yml that an earlier gate's failure would skip.

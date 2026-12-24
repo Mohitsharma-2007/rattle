@@ -37,7 +37,8 @@ The events delivered are those `ui-web` delivers: click, input, submit and keydo
 
 ```sh
 stack/test.sh ui-live
+node stack/ui-live/test_live.mjs
 python3 -B stack/ui-live/test.py
 ```
 
-The tests drive a counter over a real socket, drop it, reconnect and check the view. The second command runs `live.js` in headless Chrome (set `CHROME` if needed) against a real server, [examples/form.rs](examples/form.rs): its checkboxes reach the server as checked or not, a refused edit goes back to the server's view, and drafts typed while an event is in flight are kept. CI does not run it yet.
+The first command builds the crates and runs their tests: a counter over a real socket, dropped and reconnected. The second runs `live.js` under node with a fake connection, fake timers and a fake page: a dropped connection reconnects, `stop()` cancels a retry that waits or that already fired, a refused input restores the server view unless a newer input is waiting, and a queued keydown does not hold that restoration back; it is not run by `stack/test.sh` or CI. The third runs `live.js` in headless Chrome (set `CHROME` if needed) against a real server, [examples/form.rs](examples/form.rs): its checkboxes reach the server as checked or not, a refused edit goes back to the server's view, and drafts typed while an event is in flight are kept. CI does not run the browser test yet.

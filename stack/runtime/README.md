@@ -7,7 +7,7 @@ An async runtime in plain Rust: a single-thread executor with spawned tasks, tim
 | `executor` | `block_on`, `spawn`, `yield_now`, `JoinHandle`, `JoinError` | `block_on(future)` runs it and every task it spawns on this thread; `handle.await`, `abort()`, `is_finished()` |
 | `future` | `join`, `join_all`, `select`, `select_all`, `Either` | Wait for all futures or for the first to finish; `select` and `select_all` drop the losing futures where they wait |
 | `time` | `sleep`, `sleep_until`, `timeout`, `Elapsed` | `timeout(d, future).await` gives `Err(Elapsed)` and drops the future where it waits |
-| `net` | `TcpListener`, `TcpStream` | `bind`, `accept`, `connect`, `read`, `read_exact`, `read_to_end`, `write`, `write_all`, `shutdown`; `from_std` takes a socket that `std` made (a listener, or a clone of one) and makes it non-blocking, and `TcpStream::into_std` gives it back, blocking again, for code that blocks |
+| `net` | `TcpListener`, `TcpStream` | `bind`, `accept`, `connect`, `read`, `read_exact`, `read_to_end`, `write`, `write_all`, `shutdown`; `from_std` takes a socket that `std` made and makes it non-blocking, and `TcpStream::into_std` gives it back, blocking again, for code that blocks. A clone of a `TcpListener` is the same handle, for loops on several threads that share one listener (not `std`'s `try_clone`: on Windows a second handle can make a non-blocking `accept` wait for ever) |
 
 ```rust
 use runtime::{block_on, spawn, timeout, net::TcpListener};

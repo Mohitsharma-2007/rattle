@@ -82,8 +82,13 @@ pub fn pending() -> usize {
     current("net::pending", |core| core.reactor.borrow().len())
 }
 
+/// A listening socket. A clone is the same handle, for a program whose threads all take connections from one
+/// socket; the socket is closed when the last clone is dropped. It is not a second handle to the socket as
+/// `try_clone` of `std` makes one: on Windows an `accept` through one handle can block for ever when another takes
+/// the connection first, although both are non-blocking.
+#[derive(Clone)]
 pub struct TcpListener {
-    inner: std::net::TcpListener,
+    inner: Arc<std::net::TcpListener>,
 }
 
 impl TcpListener {
@@ -91,23 +96,26 @@ impl TcpListener {
     pub fn bind(address: impl ToSocketAddrs) -> io::Result<TcpListener> {
         let inner = std::net::TcpListener::bind(address)?;
         inner.set_nonblocking(true)?;
-        Ok(TcpListener { inner })
+        Ok(TcpListener { inner: Arc::new(inner) })
     }
 
-    /// Takes a listener that `std` made (or a clone of one, which shares its
-    /// socket) and makes it non-blocking.
+    /// Takes a listener that `std` made and makes it non-blocking.
     pub fn from_std(inner: std::net::TcpListener) -> io::Result<TcpListener> {
         inner.set_nonblocking(true)?;
-        Ok(TcpListener { inner })
+        Ok(TcpListener { inner: Arc::new(inner) })
     }
 
     pub fn local_addr(&self) -> io::Result<SocketAddr> {
         self.inner.local_addr()
     }
 
+    pub(crate) fn handle(&self) -> Raw {
+        raw(&*self.inner)
+    }
+
     /// The next connection, once one arrives.
     pub async fn accept(&self) -> io::Result<(TcpStream, SocketAddr)> {
-        let (stream, peer) = retry(raw(&self.inner), Interest::Read, || self.inner.accept()).await?;
+        let (stream, peer) = retry(self.handle(), Interest::Read, || self.inner.accept()).await?;
         stream.set_nonblocking(true)?;
         Ok((TcpStream { inner: stream }, peer))
     }

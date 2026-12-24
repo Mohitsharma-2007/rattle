@@ -143,8 +143,10 @@ only its baseline generator and refuses `-O3`, so `--release` stops there before
 is one `rattle build --unproved` of the program and the crates below it; the standard library is not
 compiled again. The output is written under a temporary name and moved into place, so a build that is
 stopped leaves no half of a program, and a build that fails leaves the old one. A build whose sources
-(every file below each crate's `src/`), compiler, standard library and options are the ones of the last
-build is not run again: the second `cargo rattle run` prints no `Compiling`. This counts only for what
+(every file below each crate's `src/`), compiler, standard library, options and `deps` are the ones of the last
+build is not run again: the second `cargo rattle run` prints no `Compiling`. What counts is the whole
+command line of the compiler, but for `-j`, which changes no output. So a crate that loses a dependency
+is built again, and refused if its source still names it, as in an empty `target`. This counts only for what
 your own builds made and nobody changed since: each record in `target` is sealed with a key that the
 first build puts in `~/.rattle/build-key`, so a `target` that came with a project, or from another
 computer, is built again. Where that key cannot be kept, every build runs. The compiler's own
@@ -291,7 +293,10 @@ whole graph: a package has one entry, whoever uses it. So there is no `[patch]` 
 folder needs its own `Rattle.json`, with `name`, `version` and `crates`, and the entry holds the
 path from the program's folder. A fork is replaced the same way: clone it and give its folder.
 The version is the folder's, and `cargo rattle tree` shows the graph with it. Do not commit such
-an entry unless the folder is in the repository too.
+an entry unless the folder is in the repository too. In a workspace, which has one version of each
+package, a folder is refused for a package that is new in this member while another member takes it
+from somewhere else. Members that share a package replace it in turn: the command names those that
+still have the old entry.
 
 ## Publishing to the index
 
@@ -373,7 +378,9 @@ cargo rattle: wrote Rattle.json
   what you use yourself, and Bazel stops the build when a required package is not listed. So
   `remove ascii` is refused while `http` requires it, and `remove http ascii` is not. When
   `ascii` is in your `requires` too, that line goes and the entry stays, as Cargo keeps such
-  a package in `Cargo.lock`.
+  a package in `Cargo.lock`. The same holds for what another member of the workspace needs, since
+  all members have one lock: `remove -p one tiny` is refused while the member `two`, or a package that
+  it lists, requires `tiny`, unless `two` lists `tiny` itself.
 - **What a package requires** comes from its own manifest when that is on this machine (a
   `path`, a `file:///` archive, or one in `--archives`), and else from `Rattle.lock.json`.
   When neither knows, the command removes what you named and warns that it could not check.

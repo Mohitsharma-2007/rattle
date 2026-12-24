@@ -17,7 +17,6 @@
 //!
 //! No theorem covers this module: this crate is not proved (see `lib.rt`).
 
-use crate::known_imports::KNOWN_IMPORTS;
 use crate::routines;
 use assembler::Instruction::{JumpIndirect, Mov};
 use assembler::Register::Rax;
@@ -25,6 +24,7 @@ use assembler::RelativeOp::LoadAddress;
 use assembler::Source::Mem;
 use assembler::{Address, Assembler};
 use base::{ItemId, Name};
+use foreign::windows::{KNOWN_IMPORTS, library_of};
 use foreign::{Abi, Crossing, Role};
 use object::{Code, Contents, Declaration, Definition, Marker, Object, Symbol};
 use std::collections::HashSet;
@@ -235,7 +235,7 @@ pub fn c_imports(objects: &[Object]) -> HashSet<String> {
 pub fn is_windows_name(name: &str) -> bool {
     routines::IMPORTS.contains(&name)
         || routines::SYNCH_IMPORTS.contains(&name)
-        || KNOWN_IMPORTS.iter().any(|(_, function)| *function == name)
+        || library_of(name).is_some()
 }
 
 /// The DLLs of Windows that a program can import from: the runtime's and those of the closed list. A DLL of
@@ -273,7 +273,7 @@ pub fn slots(lists: &Lists) -> usize {
 /// The table for a program that imports these functions. A name that is not in the closed list is the error.
 pub fn plan(used: &[Name]) -> Result<Lists, Name> {
     for name in used {
-        if !KNOWN_IMPORTS.iter().any(|(_, function)| *function == name.as_str()) {
+        if library_of(name.as_str()).is_none() {
             return Err(name.clone());
         }
     }

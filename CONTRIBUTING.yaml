@@ -76,9 +76,11 @@ body:
       means: Category
       examples: '`C-tracking-issue`: a roadmap goal; the work happens in linked issues'
   - 'To take an issue, comment `/claim` on it, as with Rust''s `@rustbot claim`. A bot assigns it to you, and nobody needs
-    to approve that. Comment `/release` if you stop, so someone else can pick it up. You can hold two claimed issues at a
+    to approve that. Comment `/release` if you stop, so someone else can pick it up. You can hold ten claimed issues at a
     time; finish or `/release` one to take another. Tracking issues can''t be claimed: claim one of their sub-issues. A claim
-    with no activity for 30 days is released automatically each Monday.'
+    that is quiet for two days gets a friendly reminder, and after three it is released so that someone else can try. A
+    short comment keeps it yours, and an open pull request that names the issue keeps it for as long as it is open. You can
+    always `/claim` it again.'
   - 'Who reviews what is in [MAINTAINERS](MAINTAINERS), in the Linux kernel''s format. Areas marked `Orphan` or `Planned`
     have nobody yet: contribute there for a while and you can add yourself as their maintainer.'
   the-rules:

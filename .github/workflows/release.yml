@@ -1,0 +1,504 @@
+# Makes a draft release of the compiler from a tag (#1371). Publishing it is
+# the owner's decision: this workflow stops at the draft.
+#
+#     git tag v0.1.0 <a commit of main> && git push origin v0.1.0
+#     gh workflow run release.yml --ref v0.1.0
+#
+# It is started by hand on the tag, not by the push of the tag: in this
+# repository only main starts runs on a push (test_ci_queue.py). Running on
+# the tag means the workflow, the scripts and the sources are all the tag's.
+#
+# Only sign can read the release key.
+#
+#   package  gets the compiler built at this commit, records its SHA-256
+#            before running it and uploads the package and SHA256SUMS.
+#   trial    downloads that upload on a fresh runner and records the hash
+#            of the archive it is about to test. It signs with a temporary
+#            key, installs and runs hello world. Both jobs can only read.
+#   macos    runs AnTT's release checks on a Mac.
+#   outside  compares this compiler with an earlier one on public projects.
+#   sign     waits for all four checks and the owner's approval, then downloads the same upload
+#            by ID. It checks the tested archive's hash, the compiler
+#            against the original build and cargo-rattle against the tag.
+#            It signs SHA256SUMS, installs the signed files with the tag's
+#            install.sh, and uploads the three files to a draft release.
+#            It never runs the contents of the package.
+#
+# What the owner sets up once, in this order (tools/install/README.md, "Making
+# a release", names each setting):
+#   - the environment `release`, which MUST be limited to tags v* and MUST
+#     require the owner's approval before it holds the secret;
+#   - an ed25519 key with no passphrase, which this workflow could not type,
+#     made in a folder outside any checkout:
+#     `ssh-keygen -t ed25519 -N "" -C openrattle-release -f release`;
+#   - its public half as RELEASE_KEY in tools/install/install.sh, by a pull request;
+#   - last, its private half as the secret RELEASE_SIGNING_KEY of that
+#     environment, never of the repository.
+# The sign job refuses to sign when the secret is missing, or when its public
+# half is not the one in install.sh. A tag whose install.sh has no key yet is
+# refused by the package job, before the owner is asked for anything.
+#
+# The environment's two limits keep the key safe; the checks in this file do
+# not. A run uses the workflow files of its own branch or tag, so anyone who
+# may push a branch can change this file there, take out its checks or print
+# the secret, or add another workflow that names the environment, and start
+# it. GitHub applies the environment's limits before a job that names it
+# starts, and no workflow file can change them. The tag limit refuses every
+# such job on a branch. On a tag it refuses nothing, and a tag v* can sit on
+# any commit, so the approval decides each run: the owner approves only after
+# seeing that the run is on the tag they pushed and at the commit they tagged,
+# and that package, trial, macos and outside passed. Approval comes before the first
+# step of the sign job. A secret stored before both limits are set can be
+# read by a run on any branch until they are.
+#
+# The limits say which run may have the key. What that run executes while it
+# has the key matters too. Anything running in a job with a secret can read
+# it. The compiler, Bazel and the installed package run in jobs without
+# that secret. The sign job runs the runner's tools, the tag's verifier
+# and install.sh. It never executes the files it downloads.
+#
+# The compiler is the artifact rattle-<commit> of a run of bootstrap.yml at
+# this very commit, never an entry of the Actions cache. A cache entry is
+# found by its name; a run on a tag looks among that tag's own entries before
+# main's; anyone who may push a tag can put an entry there; and an entry is
+# never replaced. So a cache can hold a compiler that nobody built from these
+# sources. The cache key names the inputs but gives no record of an upload
+# from the two independent source builds.
+#
+# Use a scheduled or manual run of this commit's bootstrap.yml. A pull
+# request run can be listed at its head commit while running the workflow
+# as merged into a different base. Require success on the first attempt,
+# before any re-run could reuse a stage 1 upload from a previous attempt.
+# The build job records its upload's ID and SHA-256 in a step name. Later
+# jobs run test programs and can replace a file under the same artifact
+# name. They cannot change the build job's completed step. Download by
+# that ID and verify the zip against that digest before using it.
+name: release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  package:
+    name: make the package
+    if: github.repository == 'openrattleorg/rattle'
+    runs-on: ubuntu-24.04
+    # install.yml's first package build took 66 seconds (December 2026).
+    # Allow for the compiler download and a cold Bazel cache.
+    timeout-minutes: 15
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      source_run: ${{ steps.source.outputs.run }}
+      compiler_sha256: ${{ steps.inputs.outputs.compiler_sha256 }}
+    permissions:
+      contents: read
+      # To find bootstrap.yml's run at this commit and download its artifact.
+      actions: read
+    env:
+      TAG: ${{ github.ref_name }}
+    steps:
+      # The checks of the ref below (a tag v*, still this commit, a commit of
+      # main) tell someone who started the run on the wrong ref what is wrong.
+      # They do not guard the key: the environment's limits do (the top of
+      # this file).
+      - name: The run is on a tag like v0.1.0
+        run: |
+          [[ $GITHUB_REF =~ ^refs/tags/v[0-9][0-9A-Za-z.+-]*$ ]] ||
+            { echo "::error::run this on a tag like v0.1.0, not on $GITHUB_REF (tools/install/README.md, Making a release, has the command)"; exit 1; }
+      # The commit the run was started at, not the tag by its name: a tag can
+      # be moved.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: The tag is still this commit, and a commit of main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          [ "$(git rev-parse HEAD)" = "$GITHUB_SHA" ]
+          tagged=$(gh api "repos/$GH_REPO/commits/tags/$TAG" --jq .sha)
+          [ "$tagged" = "$GITHUB_SHA" ] ||
+            { echo "::error::$TAG now names $tagged, not $GITHUB_SHA, the commit this run was started at. Start a new run"; exit 1; }
+          status=$(gh api "repos/$GH_REPO/compare/main...$GITHUB_SHA" --jq .status)
+          case $status in
+            identical|behind) echo "$TAG is $GITHUB_SHA, on main" ;;
+            *) echo "::error::$TAG ($GITHUB_SHA) is not a commit of main (compare: $status)"; exit 1 ;;
+          esac
+      # Here, before anything is built and before the owner is asked: the
+      # sign job refuses a tag whose install.sh has no key, and by then the
+      # approval is spent and the tag has to move.
+      - name: install.sh at this commit holds the release key
+        run: |
+          [ -n "$(sed -n "s/^RELEASE_KEY='\(.*\)'$/\1/p" tools/install/install.sh)" ] ||
+            { echo "::error::tools/install/install.sh at $TAG has no key on its RELEASE_KEY line. The owner sets it by a pull request (tools/install/README.md, Making a release), and the tag must be of a commit that has it"; exit 1; }
+      - name: The compiler needs a CPU with AVX2, as rattle/README.md says
+        run: grep -q avx2 /proc/cpuinfo || { echo "::error::this runner lacks the AVX2 rattle/README.md requires"; exit 1; }
+      - uses: bazelbuild/setup-bazelisk@b39c379c82683a5f25d34f0d062761f62693e0b2 # v3.0.0
+      - name: Take the compiler that bootstrap.yml built at this commit
+        id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -o pipefail
+          fail() { echo "::error::$*"; exit 1; }
+          again="Start bootstrap.yml on $TAG with from=source (tools/install/README.md, Making a release), wait for it to pass, then run this workflow again."
+          api=repos/$GH_REPO/actions
+          # Filter on the server before paging. A re-run can reuse artifacts
+          # from an earlier attempt, including the input to stage 2.
+          runs=$(for event in workflow_dispatch schedule; do
+            gh api --paginate "$api/workflows/bootstrap.yml/runs?head_sha=$GITHUB_SHA&event=$event&status=success&per_page=100" \
+              --jq ".workflow_runs[] | select(.head_sha == \"$GITHUB_SHA\" and .event == \"$event\" and .conclusion == \"success\" and .run_attempt == 1) | .id" || exit 1
+          done) || fail "Could not list runs of bootstrap.yml at $GITHUB_SHA. Retry this workflow."
+          # A manual run with from=last can succeed without building anything.
+          # The jobs API lists a called workflow as "caller / job". Match
+          # just the two names for that build, before and after #1624.
+          # A source build with a bad record must stop here.
+          ordered=$(sort -nru <<< "$runs")
+          run=
+          pattern='^Compiler artifact ([0-9]+) ([0-9a-f]{64})$'
+          while IFS= read -r candidate; do
+            [ -n "$candidate" ] || continue
+            [[ $candidate =~ ^[0-9]+$ ]] || fail "Invalid bootstrap.yml run ID."
+            record=$(gh api --paginate "$api/runs/$candidate/attempts/1/jobs?per_page=100" \
+              --jq '.jobs[] | select(.conclusion == "success") |
+                if .name == "with the last compiler" or .name == "with the last compiler / compiler" then "last"
+                elif .name == "stages 2 to 5" then
+                  [.steps[] | select(.conclusion == "success" and (.name | startswith("Compiler artifact "))) | .name]
+                  | if length == 1 then .[0] else "invalid" end
+                else empty end') ||
+              fail "Could not read the jobs of bootstrap.yml run $candidate. Retry this workflow."
+            [ "$record" != last ] || continue
+            [[ $record =~ $pattern ]] ||
+              fail "Expected one compiler artifact ID and SHA-256 from stages 2 to 5 in run $candidate. $again"
+            id=${BASH_REMATCH[1]}
+            digest=${BASH_REMATCH[2]}
+            run=$candidate
+            break
+          done <<< "$ordered"
+          [ -n "$run" ] ||
+            fail "No scheduled or manual bootstrap.yml run passed on its first attempt from source at $GITHUB_SHA. If one is still running, wait for it. Otherwise: $again"
+
+          # The same name can refer to a different upload later in the run.
+          name=rattle-$GITHUB_SHA
+          listed=$(gh api --paginate "$api/runs/$run/artifacts?per_page=100" \
+            --jq ".artifacts[] | select(.name == \"$name\") | \"\(.id) \(.expired)\"") ||
+            fail "Could not list the artifacts of bootstrap.yml run $run. Retry this workflow."
+          case $listed in
+            "$id false") ;;
+            "$id true") fail "Artifact $id ($name) of run $run has expired. $again" ;;
+            "") fail "Run $run has no artifact $name. The requested retention is 90 days. $again" ;;
+            *) fail "Run $run does not have exactly one $name with the build job's ID $id. Check its uploads before starting another run." ;;
+          esac
+
+          zip=$RUNNER_TEMP/compiler.zip
+          gh api "$api/artifacts/$id/zip" > "$zip" ||
+            fail "Could not download artifact $id of bootstrap.yml run $run. Retry this workflow."
+          [ "$(sha256sum "$zip" | cut -d' ' -f1)" = "$digest" ] ||
+            fail "Artifact $id of run $run does not match the SHA-256 recorded by the build job."
+          [ "$(unzip -Z1 "$zip")" = rattle ] ||
+            fail "Artifact $id of run $run must contain just the file rattle."
+          unzip -p "$zip" rattle > "$RUNNER_TEMP/rattle"
+          mkdir -p rattle/build
+          install -m 755 "$RUNNER_TEMP/rattle" rattle/build/rattle
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+          sum=$(sha256sum rattle/build/rattle | cut -d' ' -f1)
+          echo "Compiler from [bootstrap.yml run $run]($GITHUB_SERVER_URL/$GH_REPO/actions/runs/$run), artifact $id (zip SHA-256 \`$digest\`). Compiler SHA-256 \`$sum\`." >> "$GITHUB_STEP_SUMMARY"
+      - name: Record the compiler digest before the build
+        id: inputs
+        run: |
+          sum=$(sha256sum rattle/build/rattle)
+          echo "compiler_sha256=${sum%% *}" >> "$GITHUB_OUTPUT"
+      - name: Make the package
+        env:
+          BAZEL_FLAGS: --jobs=3 --local_resources=memory=HOST_RAM*.5
+        run: tools/install/package.sh "$RUNNER_TEMP/release" "$TAG"
+      # The two files, with no signature: the sign job makes the only one that
+      # is published.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: upload
+        with:
+          name: release-package
+          path: |
+            ${{ runner.temp }}/release/rattle-x86_64-linux.tar.gz
+            ${{ runner.temp }}/release/SHA256SUMS
+          if-no-files-found: error
+          # GitHub ends a run after 35 days, its wait for the approval included.
+          retention-days: 35
+          compression-level: 0
+
+  trial:
+    name: install the uploaded package and run hello world
+    needs: package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      tested_sha256: ${{ steps.tested.outputs.tested_sha256 }}
+    env:
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: tools/install
+          persist-credentials: false
+      # Both consumers must ask for exactly one upload. An empty ID would
+      # ask download-artifact for every artifact in the run.
+      - &identity
+        name: Check the package upload ID
+        env:
+          ID: ${{ needs.package.outputs.artifact_id }}
+        run: |
+          [[ $ID =~ ^[1-9][0-9]*$ ]] || { echo "::error::missing or invalid package artifact ID"; exit 1; }
+      - &download
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.package.outputs.artifact_id }}
+          digest-mismatch: error
+          merge-multiple: true
+          path: ${{ runner.temp }}/artifact
+      # The package job ran what was built, so what it hands over is trusted
+      # no further than that: it must be the two files and nothing else, and
+      # they are copied to a folder that this job makes. A folder named .git
+      # beside them, or a SHA256SUMS.sig that is there already, would
+      # otherwise be read by the tools that run below. The key is not in this
+      # step.
+      - &files
+        name: Take the two files of the package job, and nothing else
+        run: |
+          from=$RUNNER_TEMP/artifact
+          ls -lAbR "$from"
+          # One x for each thing in the folder, at any depth and whatever its
+          # name holds. Two things, and the two below are plain files: then
+          # there is nothing else.
+          count=$(find "$from" -mindepth 1 -printf x | wc -c)
+          [ "$count" = 2 ] ||
+            { echo "::error::the artifact release-package must hold rattle-x86_64-linux.tar.gz and SHA256SUMS and nothing else (the list is above)"; exit 1; }
+          mkdir "$RUNNER_TEMP/release"
+          for file in rattle-x86_64-linux.tar.gz SHA256SUMS; do
+            { [ -f "$from/$file" ] && [ ! -L "$from/$file" ]; } ||
+              { echo "::error::$file of the artifact release-package is missing or is not a plain file (the list is above)"; exit 1; }
+            cp "$from/$file" "$RUNNER_TEMP/release/$file"
+          done
+      - name: Record the package digest before running anything from it
+        id: tested
+        run: |
+          cd "$RUNNER_TEMP/release"
+          sum=$(sha256sum rattle-x86_64-linux.tar.gz)
+          printf '%s\n' "$sum" | cmp - SHA256SUMS
+          echo "tested_sha256=${sum%% *}" >> "$GITHUB_OUTPUT"
+          echo "Testing package SHA-256 \`${sum%% *}\`." >> "$GITHUB_STEP_SUMMARY"
+      # As install.yml's hello job does. The release key is not in this job,
+      # so a copy of the package is signed with a key made for this run, and a
+      # copy of install.sh takes that key in place of whatever its RELEASE_KEY
+      # line holds. A new home, as on a machine that never had Rattle.
+      - name: Try the package with a key made for this run, and build hello world
+        run: |
+          trial=$RUNNER_TEMP/trial
+          mkdir -p "$trial/release" "$trial/home"
+          cp "$RUNNER_TEMP/release/rattle-x86_64-linux.tar.gz" "$RUNNER_TEMP/release/SHA256SUMS" "$trial/release/"
+          ssh-keygen -q -t ed25519 -N "" -C release-trial -f "$trial/key"
+          ssh-keygen -q -Y sign -f "$trial/key" -n openrattle-release "$trial/release/SHA256SUMS"
+          key=$(cat "$trial/key.pub")
+          [ "$(grep -c '^RELEASE_KEY=' tools/install/install.sh)" = 1 ] ||
+            { echo "::error::tools/install/install.sh must have exactly one line that starts with RELEASE_KEY="; exit 1; }
+          sed "s|^RELEASE_KEY=.*$|RELEASE_KEY='$key'|" tools/install/install.sh > "$trial/install.sh"
+          grep -qxF "RELEASE_KEY='$key'" "$trial/install.sh" ||
+            { echo "::error::the copy of install.sh did not take this run's key"; exit 1; }
+          (cd "$trial/home" && HOME=$trial/home sh "$trial/install.sh" --version "$TAG" --base-url "file://$trial/release")
+          export PATH="$trial/home/.local/bin:$PATH"
+          [ "$(command -v rattle)" = "$trial/home/.local/bin/rattle" ]
+          HOME=$trial/home bash tools/install/hello.sh
+          echo "Installed the package with install.sh and a key made for this run, then built and ran hello world." >> "$GITHUB_STEP_SUMMARY"
+
+  macos:
+    needs: package
+    uses: ./.github/workflows/macos-build.yml
+    permissions:
+      contents: read
+
+  outside:
+    needs: package
+    uses: ./.github/workflows/outside-projects.yml
+    permissions:
+      actions: read
+      contents: read
+    with:
+      for_release: true
+      new: ${{ needs.package.outputs.source_run }}
+      compiler_sha256: ${{ needs.package.outputs.compiler_sha256 }}
+
+  sign:
+    name: sign the package and draft the release
+    needs: [package, trial, macos, outside]
+    if: github.repository == 'openrattleorg/rattle'
+    runs-on: ubuntu-24.04
+    # The wait for approval is not counted.
+    timeout-minutes: 10
+    environment: release
+    permissions:
+      # To make the draft release and upload to it.
+      contents: write
+    env:
+      TAG: ${{ github.ref_name }}
+    steps:
+      # The installer, the verifier and the source of the packaged script
+      # all come from this commit, independently of the package job.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: |
+            tools/install
+            stack/cargo-rattle
+          persist-credentials: false
+      - *identity
+      - *download
+      - *files
+      # Before the key is used: whatever would stop the draft stops the job
+      # here, with nothing signed. The key is not in this step either.
+      - name: The two files are this tag's package, and nothing stands in the way of its draft
+        env:
+          TESTED: ${{ needs.trial.outputs.tested_sha256 }}
+          COMPILER: ${{ needs.package.outputs.compiler_sha256 }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          cd "$RUNNER_TEMP/release"
+          # Each by itself, so that a command that fails stops the step. Inside
+          # one test, two that fail would compare nothing with nothing.
+          sum=$(sha256sum rattle-x86_64-linux.tar.gz)
+          printf '%s\n' "$sum" | cmp - SHA256SUMS ||
+            { echo "::error::SHA256SUMS of the package job is not the sum of its rattle-x86_64-linux.tar.gz"; exit 1; }
+          # Compare with the trial before even asking tar for VERSION.
+          [ "${sum%% *}" = "$TESTED" ] ||
+            { echo "::error::the archive does not match the tested package"; exit 1; }
+          # All of the package's VERSION goes into the draft's notes, and
+          # install.sh checks its first line only. So it must be the four
+          # lines that package.sh writes for this tag at this commit, and
+          # nothing more.
+          version=$(tar -xzOf rattle-x86_64-linux.tar.gz rattle-x86_64-linux/VERSION)
+          mapfile -t lines <<< "$version"
+          if [ "${#lines[@]}" != 4 ] || [ "${lines[0]}" != "$TAG" ] || [ "${lines[1]}" != "commit $GITHUB_SHA" ] ||
+              ! [[ ${lines[2]} =~ ^rattle\ sha256\ [0-9a-f]{64}$ ]] || [ "${lines[3]}" != "platform x86_64-linux" ]; then
+            echo "::error::the package's VERSION is not the four lines that package.sh writes for $TAG at $GITHUB_SHA"
+            exit 1
+          fi
+          python3 -I -B "$GITHUB_WORKSPACE/tools/install/verify_package.py" \
+            rattle-x86_64-linux.tar.gz "$COMPILER" "$GITHUB_WORKSPACE/stack/cargo-rattle/cargo-rattle" \
+            "$TESTED" "$TAG" "$GITHUB_SHA"
+          # The release is of the tag by its name, and the job has waited for
+          # its approval: the tag must still be the commit that was packaged.
+          tagged=$(gh api "repos/$GH_REPO/commits/tags/$TAG" --jq .sha)
+          [ "$tagged" = "$GITHUB_SHA" ] ||
+            { echo "::error::$TAG now names $tagged, not $GITHUB_SHA, the commit that was packaged. Nothing was signed"; exit 1; }
+          # A list, taken by itself: when it cannot be read the step stops
+          # here. `gh release view` fails the same way for "no release" and
+          # for "could not ask", and a second draft for one tag is possible.
+          existing=$(gh api --paginate "repos/$GH_REPO/releases?per_page=100" --jq ".[] | select(.tag_name == \"$TAG\") | .id")
+          if [ -n "$existing" ]; then
+            echo "::error::$TAG already has a release or a draft of one. Nothing was signed: delete that draft first, or tag the next version"
+            exit 1
+          fi
+          # install.sh, which checks the signed files below, refuses a machine
+          # without it.
+          grep -q avx2 /proc/cpuinfo || { echo "::error::this runner lacks AVX2, without which install.sh installs nothing"; exit 1; }
+      - name: Sign SHA256SUMS with the release key
+        env:
+          SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+        run: |
+          cd "$RUNNER_TEMP/release"
+          if [ -z "$SIGNING_KEY" ]; then
+            echo "::error::the environment release has no secret RELEASE_SIGNING_KEY; tools/install/README.md says how the owner makes it"
+            exit 1
+          fi
+          umask 077
+          key=$RUNNER_TEMP/signing-key
+          trap 'rm -f "$key"' EXIT
+          # Without carriage returns: a key pasted from a Windows editor has
+          # them, and ssh-keygen reads none of it.
+          printf '%s\n' "$SIGNING_KEY" | tr -d '\r' > "$key"
+          # The key in install.sh is the one users' copies check against.
+          written=$(sed -n "s/^RELEASE_KEY='\(.*\)'$/\1/p" "$GITHUB_WORKSPACE/tools/install/install.sh" | cut -d' ' -f1-2)
+          # By itself, not in a pipe: a key that cannot be read must stop the
+          # step here, with ssh-keygen's own words, not look like another key.
+          if ! ssh-keygen -y -f "$key" > "$RUNNER_TEMP/signing-key.pub" 2> "$RUNNER_TEMP/signing-key.log"; then
+            echo "::error::ssh-keygen cannot read RELEASE_SIGNING_KEY as a private key with no passphrase ($(head -n 1 "$RUNNER_TEMP/signing-key.log")). The secret must hold the whole file \`release\` that tools/install/README.md, Making a release, makes"
+            exit 1
+          fi
+          ours=$(cut -d' ' -f1-2 "$RUNNER_TEMP/signing-key.pub")
+          if [ -z "$written" ]; then
+            echo "::error::tools/install/install.sh at $TAG has no key on its RELEASE_KEY line. The owner sets it by a pull request (tools/install/README.md, Making a release), and the tag must be of a commit that has it"
+            exit 1
+          fi
+          if [ "$written" != "$ours" ]; then
+            echo "::error::RELEASE_SIGNING_KEY is not the key whose public half is RELEASE_KEY in tools/install/install.sh"
+            exit 1
+          fi
+          ssh-keygen -q -Y sign -f "$key" -n openrattle-release SHA256SUMS
+          [ -s SHA256SUMS.sig ] || { echo "::error::ssh-keygen wrote no SHA256SUMS.sig"; exit 1; }
+      # The tag's own install.sh, unchanged: what a user runs, checking what
+      # a user would check. It unpacks the package and links it, into a new
+      # home; nothing of the package is run.
+      - name: Install the signed files with install.sh
+        env:
+          COMPILER: ${{ needs.package.outputs.compiler_sha256 }}
+        run: |
+          home=$RUNNER_TEMP/home
+          mkdir "$home"
+          HOME=$home sh tools/install/install.sh --version "$TAG" --base-url "file://$RUNNER_TEMP/release"
+          # Compare what the system tar actually installed as well.
+          installed=$home/.rattle/rattle-x86_64-linux
+          sum=$(sha256sum "$installed/rattle")
+          [ "${sum%% *}" = "$COMPILER" ] ||
+            { echo "::error::installed compiler differs from the original build"; exit 1; }
+          cmp stack/cargo-rattle/cargo-rattle "$installed/cargo-rattle"
+      - name: Upload to a draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          # Once more, now that the signature exists: the draft is of the tag
+          # by its name.
+          tagged=$(gh api "repos/$GH_REPO/commits/tags/$TAG" --jq .sha)
+          [ "$tagged" = "$GITHUB_SHA" ] ||
+            { echo "::error::$TAG now names $tagged, not $GITHUB_SHA, the commit that was packaged and signed. Nothing was uploaded"; exit 1; }
+          release=$RUNNER_TEMP/release
+          # The four lines that the step before the signing checked.
+          version=$(tar -xzOf "$release/rattle-x86_64-linux.tar.gz" rattle-x86_64-linux/VERSION)
+          # install.sh is named by its commit, which cannot be moved as a tag can.
+          {
+            echo "A draft made by release.yml from $TAG, which is the commit $GITHUB_SHA. Install with:"
+            echo
+            echo '```sh'
+            echo "curl --proto '=https' --tlsv1.2 -sSf https://raw.githubusercontent.com/$GH_REPO/$GITHUB_SHA/tools/install/install.sh | sh -s -- --version $TAG"
+            echo '```'
+            echo
+            echo 'For automation, download the script to a new file with curl -o and run it only if curl succeeds. A shell given empty input can exit successfully.'
+            echo
+            echo "The compiler was bootstrapped from source by bootstrap.yml and is unverified: tools/install/README.md says what that means."
+            echo
+            echo '```'
+            echo "$version"
+            cat "$release/SHA256SUMS"
+            echo '```'
+          } > "$RUNNER_TEMP/notes.md"
+          # A tag with a - in it, such as v0.2.0-rc.1, is drafted as a
+          # pre-release: GitHub never marks one as the latest release, which
+          # is the one install.sh takes when no --version is given.
+          kind=()
+          case $TAG in *-*) kind=(--prerelease) ;; esac
+          # --repo, so that gh asks no git in the folder it runs in. --target,
+          # so that a tag deleted before the draft is published comes back at
+          # this commit: with no target GitHub makes it at the tip of main.
+          gh release create "$TAG" --repo "$GH_REPO" --draft --verify-tag --target "$GITHUB_SHA" "${kind[@]}" \
+            --title "Rattle $TAG" --notes-file "$RUNNER_TEMP/notes.md" \
+            "$release/rattle-x86_64-linux.tar.gz" "$release/SHA256SUMS" "$release/SHA256SUMS.sig"
+          echo "Drafted $TAG; publishing it is the owner's decision." >> "$GITHUB_STEP_SUMMARY"

@@ -917,9 +917,7 @@ impl Project {
         if let Err(e) = look_at(&file) {
             return Some(format!("cannot inspect {}: {e}", file.display()));
         }
-        let Some(meta) = seen else {
-            return None;
-        };
+        let meta = seen?;
         match meta {
             it if it.is_file() || it.is_symlink() && file.is_file() => None,
             it if it.is_symlink() => Some(format!(

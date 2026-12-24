@@ -48,9 +48,150 @@ def bitMask (n : Fin 2) (immr imms : Fin 64) : Option (BitVec 64) :=
   let rot := ((welem >>> r) ||| (welem <<< (e - r))) % 2 ^ e
   some (BitVec.ofNat 64 ((List.range (64 / e)).foldl (fun acc i => acc ||| (rot <<< (i * e))) 0))
 
+/-- The forms with `Rd`, `Rn` and `Rm` in which every other bit is fixed, by those bits. -/
+def threeRegisters : List (Nat × (Fin 32 → Fin 32 → Fin 32 → Instr)) := [
+  (0x9A000000, .adc),
+  (0xBA000000, .adcs),
+  (0xDA000000, .sbc),
+  (0xFA000000, .sbcs),
+  (0x9AC00800, .udiv),
+  (0x9AC00C00, .sdiv),
+  (0x9AC02000, .lslv),
+  (0x9AC02400, .lsrv),
+  (0x9AC02800, .asrv),
+  (0x9AC02C00, .rorv),
+  (0x1AC02C00, .rorvW),
+  (0x9BC07C00, .umulh),
+  (0x9B407C00, .smulh)]
+
+/-- The forms with `Rd` and `Rn` in which every other bit is fixed, by those bits. -/
+def twoRegisters : List (Nat × (Fin 32 → Fin 32 → Instr)) := [
+  (0xDAC00000, .rbit),
+  (0xDAC00C00, .rev),
+  (0xDAC01000, .clz),
+  (0x5AC00400, .rev16W),
+  (0x5AC00800, .revW),
+  (0x1E22C000, .fcvt true),
+  (0x1E624000, .fcvt false),
+  (0x9E670000, .fmovTo true),
+  (0x1E270000, .fmovTo false),
+  (0x9E660000, .fmovFrom true),
+  (0x1E260000, .fmovFrom false),
+  (0x0E205800, .cnt),
+  (0x0E31B800, .addv),
+  (0x0E013C00, .umov)]
+
+/-- The floating-point forms with `Rd`, `Rn` and `Rm`, by their bits but for the precision in [22]. -/
+def threeFloats : List (Nat × (Bool → Fin 32 → Fin 32 → Fin 32 → Instr)) := [
+  (0x1E202800, .fadd),
+  (0x1E203800, .fsub),
+  (0x1E200800, .fmul),
+  (0x1E201800, .fdiv),
+  (0x1E204800, .fmax),
+  (0x1E205800, .fmin),
+  (0x1E206800, .fmaxnm),
+  (0x1E207800, .fminnm)]
+
+/-- The floating-point forms with `Rd` and `Rn`, by their bits but for the precision in [22]. -/
+def twoFloats : List (Nat × (Bool → Fin 32 → Fin 32 → Instr)) := [
+  (0x1E20C000, .fabs),
+  (0x1E214000, .fneg),
+  (0x1E21C000, .fsqrt),
+  (0x1E244000, .frintn),
+  (0x1E24C000, .frintp),
+  (0x1E254000, .frintm),
+  (0x1E25C000, .frintz),
+  (0x1E264000, .frinta)]
+
+/-- The conversions between floating point and integers, by their bits but for the width of the integer
+in [31] and the precision in [22]. -/
+def conversions : List (Nat × (Bool → Bool → Fin 32 → Fin 32 → Instr)) := [
+  (0x1E380000, .fcvtzs),
+  (0x1E390000, .fcvtzu),
+  (0x1E220000, .scvtf),
+  (0x1E230000, .ucvtf)]
+
+/-- The atomic forms with `Rs`, `Rt` and `Rn`, by their bits but for the width in [31:30]. -/
+def atomics : List (Nat × (Fin 4 → Fin 32 → Fin 32 → Fin 32 → Instr)) := [
+  (0x38E00000, .ldaddal),
+  (0x38E01000, .ldclral),
+  (0x38E02000, .ldeoral),
+  (0x38E03000, .ldsetal),
+  (0x38E04000, .ldsmaxal),
+  (0x38E05000, .ldsminal),
+  (0x38E06000, .ldumaxal),
+  (0x38E07000, .lduminal),
+  (0x38E08000, .swpal),
+  (0x08E0FC00, .casal)]
+
+/-- The register number in the five bits from `lo`. -/
+def register (x lo : Nat) : Fin 32 := Fin.ofNat 32 (field x (lo + 4) lo)
+
+/-- Data processing with registers beyond the shifted and extended forms: the tables, bitfields,
+multiplication with a third operand, and the conditional selects. -/
+def decodeRegisters (x : Nat) : Option Instr :=
+  let f := field x
+  let rd := register x 0
+  let rn := register x 5
+  let rm := register x 16
+  if let some make := threeRegisters.lookup (x &&& 0xFFE0FC00) then some (make rd rn rm)
+  else if let some make := twoRegisters.lookup (x &&& 0xFFFFFC00) then some (make rd rn)
+  -- UBFM and SBFM, 64-bit, where N [22] is 1.
+  else if x &&& 0xFFC00000 == 0xD3400000 then
+    some (.ubfm rd rn (Fin.ofNat 64 (f 21 16)) (Fin.ofNat 64 (f 15 10)))
+  else if x &&& 0xFFC00000 == 0x93400000 then
+    some (.sbfm rd rn (Fin.ofNat 64 (f 21 16)) (Fin.ofNat 64 (f 15 10)))
+  else if x &&& 0xFFE08000 == 0x9B000000 then some (.madd rd rn rm (register x 10))
+  else if x &&& 0xFFE08000 == 0x9B008000 then some (.msub rd rn rm (register x 10))
+  else if x &&& 0xFFE00C00 == 0x9A800000 then some (.csel rd rn rm (Fin.ofNat 16 (f 15 12)))
+  else if x &&& 0xFFE00C00 == 0x9A800400 then some (.csinc rd rn rm (Fin.ofNat 16 (f 15 12)))
+  else none
+
+/-- Floating point in single and double precision. -/
+def decodeFloat (x : Nat) : Option Instr :=
+  let wide := x.testBit 31
+  let double := x.testBit 22
+  let rd := register x 0
+  let rn := register x 5
+  let rm := register x 16
+  if let some make := threeFloats.lookup (x &&& 0xFFA0FC00) then some (make double rd rn rm)
+  else if let some make := twoFloats.lookup (x &&& 0xFFBFFC00) then some (make double rd rn)
+  else if let some make := conversions.lookup (x &&& 0x7FBFFC00) then some (make wide double rd rn)
+  else if x &&& 0xFFA08000 == 0x1F000000 then some (.fmadd double rd rn rm (register x 10))
+  else if x &&& 0xFFA0FC1F == 0x1E202000 then some (.fcmp double rn rm)
+  else none
+
+/-- Loads and stores of one register with their width in [31:30]. The 64-bit forms with an unsigned
+offset are `ldr` and `str` in `decode`. -/
+def decodeSized (x : Nat) : Option Instr :=
+  let f := field x
+  let size : Fin 4 := Fin.ofNat 4 (f 31 30)
+  let rt := register x 0
+  let rn := register x 5
+  if let some make := atomics.lookup (x &&& 0x3FE0FC00) then some (make size (register x 16) rt rn)
+  else if x &&& 0x3FFFFC00 == 0x08DFFC00 then some (.ldar size rt rn)
+  else if x &&& 0x3FFFFC00 == 0x089FFC00 then some (.stlr size rt rn)
+  else if x &&& 0x3FE00C00 == 0x38400000 then some (.ldur size rt rn (f 20 12))
+  else if x &&& 0x3FE00C00 == 0x38000000 then some (.stur size rt rn (f 20 12))
+  else match mkFin (f 31 30) 3 with
+    | none => none
+    | some part =>
+      if x &&& 0x3FC00000 == 0x39400000 then some (.ldrPart part rt rn (f 21 10))
+      else if x &&& 0x3FC00000 == 0x39000000 then some (.strPart part rt rn (f 21 10))
+      else none
+
+/-- Branches to a register and the words without operands. -/
+def decodeSystem (x : Nat) : Option Instr :=
+  if x &&& 0xFFFFFC1F == 0xD61F0000 then some (.br (register x 5))
+  else if x &&& 0xFFFFFC1F == 0xD63F0000 then some (.blr (register x 5))
+  else if x == 0xD503201F then some .nop
+  else if x == 0xD503203F then some .yield
+  else if x == 0xD5033BBF then some .dmbIsh
+  else none
+
 /-- Decode one 32-bit instruction word. `none` means "not in this cut's
 scope": a 32-bit variant, a shifted or extended register form beyond
-LSL, an inverted logical form (BIC and kin), or an encoding this model
+LSL, an inverted logical form but ORN, or an encoding this model
 does not cover. -/
 def decode (w : BitVec 32) : Option Instr :=
   let x := w.toNat
@@ -71,6 +212,14 @@ def decode (w : BitVec 32) : Option Instr :=
         | true, false => .subImm rd rn imm
         | true, true => .subsImm rd rn imm)
     | _, _ => none
+  -- The same with the immediate shifted by 12 (sh [22] = 1); ADDS and SUBS are not in scope.
+  else if f 31 31 == 1 && f 29 24 == 0b010001 && f 23 22 == 1 then
+    let imm := f 21 10
+    some (if f 30 30 == 0 then .addImmHigh (register x 0) (register x 5) imm
+      else .subImmHigh (register x 0) (register x 5) imm)
+  -- ADR: op [31] = 0 (1 is ADRP), immlo [30:29], immhi [23:5].
+  else if f 31 31 == 0 && f 28 24 == 0b10000 then
+    some (.adr (register x 0) (f 23 5 * 4 + f 30 29))
   -- Data processing, register: ADD/ADDS/SUB/SUBS, 64-bit, LSL only.
   -- Bit [21] = 0 tells the shifted form from the extended-register form.
   else if f 31 31 == 1 && f 28 24 == 0b01011 && f 23 22 == 0 && f 21 21 == 0 then
@@ -108,6 +257,9 @@ def decode (w : BitVec 32) : Option Instr :=
         | 2 => .eorReg rd rn rm amt
         | _ => .andsReg rd rn rm amt)
     | _, _, _ => none
+  -- ORN, shifted register, 64-bit, LSL only.
+  else if f 31 21 == 0b10101010001 then
+    some (.ornReg (register x 0) (register x 5) (register x 16) (f 15 10))
   -- Conditional branch: 01010100 in [31:24], o0 [4] = 0.
   else if f 31 24 == 0x54 && f 4 4 == 0 then
     match mkFin (f 3 0) 16 with
@@ -152,11 +304,12 @@ def decode (w : BitVec 32) : Option Instr :=
       else if load && rt == rt2 then none
       else some (if load then .ldp rt rt2 rn idx (f 21 15) else .stp rt rt2 rn idx (f 21 15))
     | _, _, _, _ => none
-  -- Wide immediate: MOVZ (opc = 10), MOVK (opc = 11), 64-bit.
+  -- Wide immediate: MOVN (opc = 00), MOVZ (opc = 10), MOVK (opc = 11), 64-bit.
   else if f 31 31 == 1 && f 28 23 == 0b100101 then
     match mkFin (f 4 0) 32, mkFin (f 22 21) 4 with
     | some rd, some hw =>
-      if f 30 29 == 0b10 then some (.movZ rd (f 20 5) hw)
+      if f 30 29 == 0b00 then some (.movN rd (f 20 5) hw)
+      else if f 30 29 == 0b10 then some (.movZ rd (f 20 5) hw)
       else if f 30 29 == 0b11 then some (.movK rd (f 20 5) hw)
       else none
     | _, _ => none
@@ -174,7 +327,7 @@ def decode (w : BitVec 32) : Option Instr :=
     match mkFin (f 9 5) 32 with
     | some rn => some (.ret rn)
     | none => none
-  else none
+  else decodeRegisters x <|> decodeFloat x <|> decodeSized x <|> decodeSystem x
 
 end A64
 

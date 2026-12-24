@@ -3,6 +3,7 @@
 
 use super::{Literal, Vec, Zeroable};
 use crate::alloc::{checked_size, out_of_memory};
+use crate::default_heap;
 use crate::ffi::RefCStr;
 
 /// The heap itself clears a freed block for a vector of up to this size.
@@ -18,7 +19,7 @@ pub fn from_zero<T: Literal>(value: T, len: usize) -> Vec<T>
     ensures len { length result ≡ len }
 {
     let size = len.saturating_mul(size_of::<T>());
-    if size <= HEAP_CLEARED || size > MOST_CLEARED || !heap::has_kept(size) {
+    if size <= HEAP_CLEARED || size > MOST_CLEARED || !default_heap::has_kept(size) {
         return value.repeated(len);
     }
     let mut copies = Vec::with_capacity(len);
@@ -50,7 +51,7 @@ impl<T: Zeroable + Copy> ExtendZeroed for Vec<T> {
             Vec::extend_with_copies(self, T::zeroed(), additional);
             return;
         }
-        if heap::has_kept(checked_size::<T>(total)) {
+        if default_heap::has_kept(checked_size::<T>(total)) {
             self.reserve_exact(additional);
             Vec::extend_with_copies(self, T::zeroed(), additional);
             return;

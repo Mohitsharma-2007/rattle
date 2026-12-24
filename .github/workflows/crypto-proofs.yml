@@ -51,8 +51,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
+      actions: read   # the last scheduled run that passed
       contents: read
       pull-requests: read
+    outputs:
+      go: ${{ steps.new.outputs.go }}
     steps:
       - name: The base's copy of the box check, never the pull request's own
         if: github.event_name == 'pull_request'
@@ -71,12 +74,25 @@ jobs:
         run: |
           [ -f base/.github/scripts/pr_box.py ] || { echo "::notice::pr_box.py is not on the base yet"; exit 0; }
           python3 -B base/.github/scripts/pr_box.py "$PR"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'schedule'
+        with:
+          sparse-checkout: .github
+          persist-credentials: false
+      - name: The commit is not the one the last scheduled run passed on
+        id: new
+        if: github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash   # with pipefail, so a crash of the question is red
+        run: python3 -B .github/scripts/nightly.py needed crypto-proofs.yml | tee -a "$GITHUB_OUTPUT"
 
   proofs:
     needs: ready
     name: stack/crypto proofs
     # The schedule runs in this repository only, not in every fork.
-    if: github.event_name != 'schedule' || github.repository == 'openrattleorg/rattle'
+    if: github.event_name != 'schedule' || (github.repository == 'openrattleorg/rattle' && needs.ready.outputs.go != 'false')
     runs-on: ubuntu-latest
     # The first warm run, with an empty disk cache, took 15 minutes in
     # December 2026 (13.5 of them checking the proofs); allow extra room for

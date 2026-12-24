@@ -1,0 +1,24 @@
+# Copyright 2026 Open Rattle contributors
+# SPDX-License-Identifier: Apache-2.0
+
+files:
+  - {"path": "rattle/library/std/README.md", "change": "edited", "why": "Explain which path operations a thread can make under a claim and how they differ from standard output (#110)"}
+  - {"path": "rattle/library/std/proofs/Concurrency/Threads.antt", "change": "edited", "why": "Prove that a PathSession can pass to another thread (#110)"}
+  - {"path": "rattle/library/std/proofs/Lib.antt", "change": "edited", "why": "Give the prover the proofs of PathSession's calls and thread transfer (#110)"}
+  - {"path": "rattle/library/std/proofs/System/Fs.antt", "change": "edited", "why": "Include PathSessions in the filesystem proofs (#110)"}
+  - {"path": "rattle/library/std/proofs/System/Fs/Removing.antt", "change": "edited", "why": "Share the proof of unlinkat and mkdirat with PathSession (#110)"}
+  - {"path": "rattle/library/std/proofs/System/Fs/Renaming.antt", "change": "edited", "why": "Use one renameat2 exchange and proof rule for File and PathSession (#110)"}
+  - {"path": "rattle/library/std/proofs/System/Fs/Streams.antt", "change": "edited", "why": "Share the proof of borrowing and returning a started session with PathSession (#110)"}
+  - {"path": "rattle/library/std/specs/Allows.antt", "change": "edited", "why": "Limit each PathSession method to its declared system calls (#110)"}
+  - {"path": "rattle/library/std/specs/Lemmas/Numbers.antt", "change": "edited", "why": "Show that calls by path in started sessions use no open descriptor and can each stand alone (#110)"}
+  - {"path": "rattle/library/std/specs/System/Files.antt", "change": "edited", "why": "Allow calls by path after a start while keeping session zero unchanged (#110)"}
+  - {"path": "rattle/library/std/specs/System/Fs.antt", "change": "edited", "why": "Name PathSession among the types that these specs are for (#110)"}
+  - {"path": "rattle/library/std/specs/System/Fs/Clauses.antt", "change": "edited", "why": "Say that the clauses about a start also serve PathSession (#110)"}
+  - {"path": "rattle/library/std/specs/System/Fs/Models.antt", "change": "edited", "why": "Encode the path calls in session histories (#110)"}
+  - {"path": "rattle/library/std/specs/System/Fs/Owning.antt", "change": "edited", "why": "Require the shared stream token to be at the started stage (#110)"}
+  - {"path": "rattle/library/std/specs/System/Fs/Paths.antt", "change": "edited", "why": "Distinguish calls in their own session from calls made on a PathSession (#110)"}
+  - {"path": "rattle/library/std/src/fs.rt", "change": "edited", "why": "Export PathSession and path_session from std::fs (#110)"}
+  - {"path": "rattle/tests/programs/README.md", "change": "edited", "why": "Describe the removers example, its trusted specifications and what it claims (#110)"}
+  - {"path": "rattle/tests/programs/cp/proofs/Refutations.antt", "change": "edited", "why": "Account for the started stage in the proof that cp refuses invalid sessions (#110)"}
+  - {"path": "rattle/tests/programs/printers/proofs/Lib.antt", "change": "edited", "why": "Prove that a started printer session holds no open file (#110)"}
+  - {"path": "rattle/tests/programs/printers/proofs/Refutations.antt", "change": "edited", "why": "Show that the printers claim rules out path calls after a start (#110)"}

@@ -1,0 +1,202 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+use core::marker::Owns;
+use crate::fs::AsPath;
+use crate::fs::file::AT_FDCWD;
+use crate::fs::path::{Terminated, done};
+use crate::fs::remove::AT_REMOVEDIR;
+use crate::intrinsics;
+use crate::io;
+
+/// Calls by path, as a session of their own. So a thread that has one can remove or rename a file and say
+/// that it did, though a closure has no `io` clauses. A function that has them uses `File::remove` and the like.
+/// Each path is taken from the working directory, unless it is absolute.
+pub struct PathSession {}
+
+unsafe impl<level l> Owns for PathSession logic l {
+    ghost allows: { specs.fs.Ends → specs.fs.Model → Type l };
+
+    ghost Value = { specs.fs.Session };
+    ghost decode = { specs.owning_files.decode_stream };
+    ghost definition = { specs.owning_files.stream_definition PathSession-ghosts.allows };
+}
+
+/// This makes no system call, but it counts among the caller's own, to number the session.
+pub fn path_session() -> PathSession
+    requires io { specs.fs.MayOpen PathSession-ghosts.allows this-call.ends io.old specs.fs.IsStart }
+    always io { specs.fs.Follows PathSession-ghosts.allows io.log }
+    ensures io { specs.fs.Starts this-call.ends io.old io.new result }
+{
+    PathSession {}
+}
+
+impl PathSession {
+    /// Removes a file, as `File::remove` does.
+    #[partial]
+    pub fn remove<P: AsPath + Drop>(&mut self, path: P) -> io::Result<()>
+        panics_only_if {
+            P-AsPath.to_path-allows this-call (record { now = path }) panic ⊎ P-Drop.drop-allows this-call path panic
+        }
+        requires is_path { specs.fs.IsPath (P-AsPath.text path) }
+        requires allowed {
+            specs.fs.MayDo PathSession-ghosts.allows self.old (specs.paths.IsRemoval (P-AsPath.text path ++ [ 0 ]))
+        }
+        ensures {
+            (call : specs.io.Exchange)
+            × specs.paths.IsRemoval (P-AsPath.text path ++ [ 0 ]) call
+            × specs.fs.Added self.old call self.new
+            × (result ≡ specs.paths.done (λ error. error) call.result)
+        }
+    {
+        let name = Terminated::new(path);
+        let answer = self.call_remove(name.string(), 0);
+        name.outcome(done(answer))
+    }
+
+    /// Removes an empty directory, as `File::remove_dir` does.
+    #[partial]
+    pub fn remove_dir<P: AsPath + Drop>(&mut self, path: P) -> io::Result<()>
+        panics_only_if {
+            P-AsPath.to_path-allows this-call (record { now = path }) panic ⊎ P-Drop.drop-allows this-call path panic
+        }
+        requires is_path { specs.fs.IsPath (P-AsPath.text path) }
+        requires allowed {
+            specs.fs.MayDo PathSession-ghosts.allows self.old (specs.paths.IsDirRemoval (P-AsPath.text path ++ [ 0 ]))
+        }
+        ensures {
+            (call : specs.io.Exchange)
+            × specs.paths.IsDirRemoval (P-AsPath.text path ++ [ 0 ]) call
+            × specs.fs.Added self.old call self.new
+            × (result ≡ specs.paths.done (λ error. error) call.result)
+        }
+    {
+        let name = Terminated::new(path);
+        let answer = self.call_remove(name.string(), AT_REMOVEDIR);
+        name.outcome(done(answer))
+    }
+
+    /// Renames a file, as `File::rename` does. It replaces another file that has the new name.
+    #[partial]
+    pub fn rename<P: AsPath + Drop, Q: AsPath + Drop>(&mut self, from: P, to: Q) -> io::Result<()>
+        panics_only_if {
+            (P-AsPath.to_path-allows this-call (record { now = from }) panic ⊎ P-Drop.drop-allows this-call from panic)
+            ⊎ (Q-AsPath.to_path-allows this-call (record { now = to }) panic ⊎ Q-Drop.drop-allows this-call to panic)
+        }
+        requires are_paths { specs.fs.IsPath (P-AsPath.text from) × specs.fs.IsPath (Q-AsPath.text to) }
+        requires allowed {
+            specs.fs.MayDo PathSession-ghosts.allows self.old
+              (specs.paths.IsRename (P-AsPath.text from ++ [ 0 ]) (Q-AsPath.text to ++ [ 0 ]))
+        }
+        ensures {
+            (call : specs.io.Exchange)
+            × specs.paths.IsRename (P-AsPath.text from ++ [ 0 ]) (Q-AsPath.text to ++ [ 0 ]) call
+            × specs.fs.Added self.old call self.new
+            × (result ≡ specs.paths.done (λ error. error) call.result)
+        }
+    {
+        let old = Terminated::new(from);
+        let new = Terminated::new(to);
+        let answer = self.call_rename(old.string(), new.string());
+        old.or(new).outcome(done(answer))
+    }
+
+    /// Makes a directory, as `File::create_dir` does.
+    #[partial]
+    pub fn create_dir<P: AsPath + Drop>(&mut self, path: P) -> io::Result<()>
+        panics_only_if {
+            P-AsPath.to_path-allows this-call (record { now = path }) panic ⊎ P-Drop.drop-allows this-call path panic
+        }
+        requires is_path { specs.fs.IsPath (P-AsPath.text path) }
+        requires allowed {
+            specs.fs.MayDo PathSession-ghosts.allows self.old (specs.paths.IsDirCreation (P-AsPath.text path ++ [ 0 ]))
+        }
+        ensures {
+            (call : specs.io.Exchange)
+            × specs.paths.IsDirCreation (P-AsPath.text path ++ [ 0 ]) call
+            × specs.fs.Added self.old call self.new
+            × (result ≡ specs.paths.done (λ error. error) call.result)
+        }
+    {
+        let name = Terminated::new(path);
+        let answer = self.call_create_dir(name.string());
+        name.outcome(done(answer))
+    }
+
+    #[partial]
+    fn call_remove(&mut self, path: &[u8], flags: u32) -> isize
+        requires is_string { specs.fs.IsString path.now }
+        requires allowed {
+            specs.fs.MayDo PathSession-ghosts.allows self.old (specs.paths.IsRemovalWith flags path.now)
+        }
+        ensures {
+            (call : specs.io.Exchange)
+            × specs.paths.IsRemovalWith flags path.now call
+            × specs.fs.Added self.old call self.new
+            × (result ≡ call.result)
+            × specs.io.IsAnswer result
+        }
+        panics_only_if { ⊥ }
+    {
+        let len = path.len();
+        let start = path.as_ptr();
+        unsafe { intrinsics::unlinkat(AT_FDCWD, start, flags, len) }
+    }
+
+    #[partial]
+    fn call_rename(&mut self, from: &[u8], to: &[u8]) -> isize
+        requires are_strings { specs.fs.IsString from.now × specs.fs.IsString to.now }
+        requires allowed {
+            specs.fs.MayDo PathSession-ghosts.allows self.old (specs.paths.IsRename from.now to.now)
+        }
+        ensures {
+            (call : specs.io.Exchange)
+            × specs.paths.IsRename from.now to.now call
+            × specs.fs.Added self.old call self.new
+            × (result ≡ call.result)
+            × specs.io.IsAnswer result
+        }
+        panics_only_if { ⊥ }
+    {
+        let from_len = from.len();
+        let from_start = from.as_ptr();
+        let to_len = to.len();
+        let to_start = to.as_ptr();
+        unsafe {
+            intrinsics::renameat2(
+                AT_FDCWD, from_start, AT_FDCWD, to_start, 0, from_len, to_len,
+            )
+        }
+    }
+
+    #[partial]
+    fn call_create_dir(&mut self, path: &[u8]) -> isize
+        requires is_string { specs.fs.IsString path.now }
+        requires allowed {
+            specs.fs.MayDo PathSession-ghosts.allows self.old (specs.paths.IsDirCreation path.now)
+        }
+        ensures {
+            (call : specs.io.Exchange)
+            × specs.paths.IsDirCreation path.now call
+            × specs.fs.Added self.old call self.new
+            × (result ≡ call.result)
+            × specs.io.IsAnswer result
+        }
+        panics_only_if { ⊥ }
+    {
+        let len = path.len();
+        let start = path.as_ptr();
+        unsafe { intrinsics::mkdirat(AT_FDCWD, start, 0o777, len) }
+    }
+
+    /// Gives the session up, with no system call. Unlike a drop, this says that it made no other call.
+    pub fn end(self)
+        ensures { specs.fs.HasEnded self }
+    {
+        intrinsics::forget(self);
+    }
+}
+
+impl Drop for PathSession {
+    fn drop(&mut self);
+}

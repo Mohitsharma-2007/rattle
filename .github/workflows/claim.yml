@@ -55,9 +55,9 @@ jobs:
                 gh issue comment "$ISSUE" --body "@$WHO tracking issues are too big for one person — pick one of the sub-issues linked above instead."
                 exit 0
               fi
-              # Refusal 3: the commenter already has two open claimed issues.
+              # Refusal 3: the commenter already has ten open claimed issues.
               open_claims=$(gh api "repos/$GH_REPO/issues?assignee=$WHO&labels=claimed&state=open" --jq '[.[] | select(.pull_request == null)] | length')
-              if [ "$open_claims" -ge 2 ]; then
+              if [ "$open_claims" -ge 10 ]; then
                 gh issue comment "$ISSUE" --body "@$WHO you already have $open_claims open claimed issues; finish or \`/release\` one before claiming another."
                 exit 0
               fi

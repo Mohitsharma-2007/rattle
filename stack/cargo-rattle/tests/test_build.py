@@ -18,6 +18,7 @@ import contextlib
 import hashlib
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -75,6 +76,27 @@ class Fake:
 
     def commands(self, step):
         return [c for c, _ in self.calls if c[1] == step]
+
+
+class Names(Fake):
+    """A stand-in that refuses what the compiler refuses: a crate whose root file names (`app_a::`) a crate
+    of the project that its command line does not give it."""
+
+    def __call__(self, command, cwd):
+        step = command[1]
+        if step == "build":
+            given = [arg.partition("=")[2].split(",") for arg in command if "=" in arg and not arg.endswith(".rti")]
+            crates = [(root, names) for root, *names in given]
+        elif step in ("interface", "bodies"):
+            crates = [(command[-1], [Path(arg).stem for arg in command if arg.endswith(".rti")])]
+        else:
+            crates = []
+        for root, names in crates:
+            for name in re.findall(r"\b(app_\w+)::", (Path(cwd) / root).read_text(encoding="utf-8")):
+                if name not in names:
+                    self.calls.append((list(command), Path(cwd)))
+                    return 1, "", "error: cannot find crate `%s`\n" % name
+        return super().__call__(command, cwd)
 
 
 def write(path, text=""):
@@ -505,6 +527,74 @@ class Build(Base):
         self.assertEqual(built(), 4)
         self.build(folder, "--bin", "app")
         self.assertEqual(built(), 4)
+
+    def change(self, folder, change):
+        """Change the crates of a project's manifest."""
+        manifest = json.loads((folder / "Rattle.json").read_text(encoding="utf-8"))
+        change(manifest["crates"])
+        write(folder / "Rattle.json", json.dumps(manifest))
+
+    def ran(self, folder, *argv):
+        """(exit status, the steps that ran) of one command."""
+        self.fake.calls.clear()
+        code, _, _ = self.run_in(folder, argv[0], "--compiler", str(self.compiler), *argv[1:])
+        return code, self.fake.steps()
+
+    def test_a_dependency_that_goes_is_refused_as_in_a_clean_folder(self):
+        self.fake = Names()
+        with mock.patch.object(cargo_rattle, "run_compiler", self.fake):
+            for number, (argv, user) in enumerate((
+                    (("build",), None), (("build", "--release"), None), (("check",), None),
+                    (("build", "--bin", "app3"), "app_b"), (("build", "--lib"), "app_b"), (("check",), "app_b"))):
+                with self.subTest(argv=argv, user=user):
+                    folder = self.two_crates("app%d" % number)
+                    file = "crates/app_b/src/lib.rt" if user else "src/main.rt"
+                    write(folder / file, "fn f() { app_a::a() }\n")
+                    self.assertEqual(self.ran(folder, *argv)[0], 0)
+                    self.assertEqual(self.ran(folder, *argv), (0, []))  # nothing has changed
+                    deps = lambda crates: crates[user or folder.name]["deps"]
+                    self.change(folder, lambda crates: deps(crates).remove("app_a"))
+                    clean = self.ran(folder, *argv, "--target-dir", str(self.tmp / ("clean%d" % number)))
+                    self.assertEqual(clean[0], 101)
+                    self.assertEqual(self.ran(folder, *argv)[0], 101)
+                    self.assertEqual(self.ran(folder, *argv)[0], 101)  # and it is not taken for built
+                    self.change(folder, lambda crates: deps(crates).append("app_a"))
+                    self.assertEqual(self.ran(folder, *argv)[0], 0)
+
+    def test_what_else_the_compiler_is_told_makes_a_new_build(self):
+        folder = self.two_crates()
+        write(folder / "crates/moved/src/lib.rt", "pub fn a() {}\n")
+        build, steps = ("build", "--bin", "app"), ["interface", "bodies", "object"]
+        self.ran(folder, *build)
+        self.ran(folder, "build", "--lib")
+        for change, programs, libraries in (
+                # a library of the standard library that the program may name now
+                (lambda crates: crates["app"]["deps"].append("os"), ["build"], []),
+                (lambda crates: crates["app"]["deps"].reverse(), ["build"], []),
+                # the same source in another folder: the program has its path in the text of a panic
+                (lambda crates: crates["app_a"].update(path="crates/moved"), ["build"], steps * 2)):
+            self.change(folder, change)
+            self.assertEqual(self.ran(folder, *build), (0, programs))
+            self.assertEqual(self.ran(folder, "build", "--lib"), (0, libraries))
+            self.assertEqual(self.ran(folder, *build), (0, []))
+            self.assertEqual(self.ran(folder, "build", "--lib"), (0, []))
+        # a library that this compiler package has now is on every command line
+        for ext in (".rti", ".rtc", ".rtg"):
+            (self.compiler / "std" / ("simd" + ext)).write_bytes(b"x")
+        with mock.patch.object(cargo_rattle, "_DOC_LIBRARIES", (*cargo_rattle._DOC_LIBRARIES, "simd")):
+            self.assertEqual(self.ran(folder, *build), (0, ["build"]))
+            self.assertEqual(self.ran(folder, "build", "--lib"), (0, steps * 2))
+
+    def test_what_changes_no_output_builds_nothing_again(self):
+        folder = self.two_crates()
+        for argv in (("build",), ("build", "--release"), ("check",)):
+            self.assertEqual(self.ran(folder, *argv)[0], 0)
+        self.change(folder, lambda crates: crates["app"]["deps"].remove("std"))  # a program always has it
+        for argv in (("build",), ("build", "--release"), ("check",), ("build", "-j", "3")):
+            self.assertEqual(self.ran(folder, *argv), (0, []))
+        moved = folder.rename(self.work / "moved")
+        for argv in (("build",), ("build", "--release"), ("check",)):
+            self.assertEqual(self.ran(moved, *argv), (0, []))
 
     def test_a_missing_output_builds_again(self):
         folder = self.project()

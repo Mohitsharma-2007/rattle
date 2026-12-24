@@ -112,10 +112,72 @@ fn slashes_in_a_string_or_a_block_start_no_comment() {
 
 #[test]
 fn the_raw_form_is_respelled_in_as_many_bytes() {
-    assert_eq!(marked("r#gen"), Some("<gen>  ".to_string()));
-    assert_eq!(marked("a.r#gen(gen)"), Some("a.<gen>  (<gen>)".to_string()));
-    assert_eq!(kinds("r#gen"), vec![TokenKind::Identifier]);
-    assert_eq!(marked("r#general"), None);
+    for word in ["ensures", "gen", "ghost", "requires"] {
+        let raw = format!("r#{word}");
+        assert_eq!(marked(&raw), Some(format!("<{word}>  ")));
+        assert_eq!(marked(&format!("a.{raw}({word})")), Some(format!("a.<{word}>  (<{word}>)")));
+        assert_eq!(kinds(&raw), vec![TokenKind::Identifier]);
+        assert_eq!(marked(&format!("{raw}s")), Some(format!("<{word}s>  ")));
+    }
+}
+
+#[test]
+fn a_plain_name_loses_the_prefix() {
+    assert_eq!(marked("r#a + a"), Some("<a>   + a".to_string()));
+    assert_eq!(marked("$r#a:ident"), Some("$<a>  :ident".to_string()));
+    assert_eq!(marked("x.r#y1.r#_z"), Some("x.<y1>  .<_z>  ".to_string()));
+    assert_eq!(kinds("1.r#a"), vec![TokenKind::Number, TokenKind::Dot, TokenKind::Identifier]);
+}
+
+#[test]
+fn what_is_no_raw_name_changes_nothing() {
+    for text in [
+        "r #a",
+        "r# a",
+        "ar#a",
+        "r#1",
+        "r#self",
+        "r#Self",
+        "r#super",
+        "r#crate",
+        "r#_",
+        "r#type",
+        "r#\"a\"#",
+        "br#\"a\"#",
+        "\"r#a\"",
+        "// r#a",
+    ] {
+        assert_eq!(marked(text), None);
+    }
+}
+
+#[test]
+fn a_raw_lifetime_is_respelled_in_as_many_bytes() {
+    assert_eq!(marked("&'r#a u8"), Some("&<'a>   u8".to_string()));
+    assert_eq!(marked("<'r#type>"), Some("<<'type>  >".to_string()));
+    assert_eq!(marked("'r#static"), Some("<'static>  ".to_string()));
+    assert_eq!(marked("'r#gen: loop"), Some("<'gen>  : loop".to_string()));
+    assert_eq!(kinds("'r#a 'r#ghost"), vec![TokenKind::Lifetime; 2]);
+}
+
+#[test]
+fn what_is_no_raw_lifetime_changes_nothing() {
+    for text in [
+        "'r",
+        "'r #a",
+        "'r# a",
+        "'ra#a",
+        "'r'#a",
+        "'r#self",
+        "'r#Self",
+        "'r#super",
+        "'r#crate",
+        "'r#_",
+        "\"'r#a\"",
+        "// 'r#a",
+    ] {
+        assert_eq!(marked(text), None);
+    }
 }
 
 #[test]

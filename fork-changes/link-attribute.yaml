@@ -1,0 +1,11 @@
+# Copyright 2026 Open Rattle contributors
+# SPDX-License-Identifier: Apache-2.0
+
+files:
+  - {"path": "rattle/compiler/resolve/src/attributes.rt", "change": "edited", "why": "`linked_library`: the forms of `#[link(..)]` that a block of Windows functions may have (#294)"}
+  - {"path": "rattle/compiler/resolve/src/collect/foreign.rt", "change": "edited", "why": "Check the library of a `#[link(..)]` against the closed list of Windows functions (#294)"}
+  - {"path": "rattle/compiler/resolve/src/error.rt", "change": "edited", "why": "The refusals of a `link`: its form, its block, its library and each function (#294)"}
+  - {"path": "rattle/compiler/resolve/tests/src/errors.rt", "change": "edited", "why": "Test `#[link(..)]` (#294)"}
+  - {"path": "rattle/compiler/backend/abi/ffi/README.md", "change": "edited", "why": "Say what `#[link(..)]` means (#294)"}
+  - {"path": "rattle/compiler/backend/abi/ffi/foreign/src/lib.rt", "change": "edited", "why": "Module `windows`: which library of Windows has a function (#294)"}
+  - {"path": "rattle/compiler/backend/abi/ffi/foreign/BUILD.bazel", "change": "edited", "why": "Give the closed list of Windows functions to the script that checks it (#294)"}

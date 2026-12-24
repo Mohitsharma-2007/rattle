@@ -115,6 +115,24 @@ fn select_orders_limits_offsets_and_counts() {
 }
 
 #[test]
+fn count_counts_every_row_before_limit_and_offset() {
+    let mut t = Tables::new();
+    run(&mut t, "CREATE TABLE n (x INTEGER)").unwrap();
+    for i in 0..10 {
+        run(&mut t, &format!("INSERT INTO n VALUES ({i})")).unwrap();
+    }
+    // count(*) is one row holding the count of every row kept; LIMIT and
+    // OFFSET cut or skip that row, never the rows it counts.
+    assert_eq!(rows(&mut t, "SELECT count(*) FROM n"), vec![vec![int(10)]]);
+    assert_eq!(rows(&mut t, "SELECT count(*) FROM n LIMIT 5"), vec![vec![int(10)]]);
+    assert_eq!(rows(&mut t, "SELECT count(*) FROM n LIMIT 1 OFFSET 0"), vec![vec![int(10)]]);
+    assert_eq!(rows(&mut t, "SELECT count(*) FROM n LIMIT 0"), Vec::<Vec<Value>>::new());
+    assert_eq!(rows(&mut t, "SELECT count(*) FROM n LIMIT 10 OFFSET 1"), Vec::<Vec<Value>>::new());
+    assert_eq!(rows(&mut t, "SELECT count(*) FROM n LIMIT 5 OFFSET 1"), Vec::<Vec<Value>>::new());
+    assert_eq!(rows(&mut t, "SELECT count(*) FROM n WHERE x < 4"), vec![vec![int(4)]]);
+}
+
+#[test]
 fn anything_outside_the_subset_is_an_error() {
     for sql in [
         "SELECT * FROM item JOIN other",

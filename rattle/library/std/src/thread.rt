@@ -30,6 +30,7 @@ pub use sleeping::{sleep, try_sleep};
 use core::marker::{OnAccount, Owns};
 use core::sync::atomic::{AtomicU32, Ordering};
 use crate::alloc::{allocate_one, deallocate_one, out_of_memory};
+use crate::default_heap;
 use crate::intrinsics;
 use crate::sync::futex;
 use orphans::{Claim, Claims, Held, Left, claims, reap};
@@ -290,7 +291,7 @@ pub(crate) fn note_spawn() {
 
 /// The default heap keeps freed large blocks mapped, and a stack may need their room.
 pub(crate) fn make_room() {
-    heap::release_kept();
+    default_heap::release_kept();
 }
 
 pub(crate) fn has_spawned() -> bool {

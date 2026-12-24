@@ -1,0 +1,131 @@
+-- Copyright 2026 Open Rattle contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+-- What a free block has room for: the link to the next one, and what is left.
+from RattleGenerated.Prelude use ThisTarget
+mod Places {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌≤◌
+from Rattle.core.specs.Unsafe.Span use IsSpan
+from Rattle.free_lists.crate.proofs.Numbers use is_alignment, kind_fits, least_aligned, least_fits
+from Rattle.free_lists.specs use
+    IsBlock, IsKind, IsServed, blocks_from, kind_of, least_room, link, maybe_block, maybe_whole,
+    room, some_blocks
+from RattleAssertions.Assertion {𝓁} use Resources, emp, ◌∗◌, ◌⊢◌
+from RattleAssertions.Quantifiers use exists, given
+from RattleAssertions.Shares use whole
+from RattleLanguage.Target use PointerSize, bits32, bits64, word_bytes
+from RattleLanguage.Value use Pointer, Value, no_provenance, ptr
+from RattleOwnership.Meaning {𝓁} use mean
+from RattleOwnership.Place {𝓁} use points, raw_bytes, room as place_room
+from RattleOwnership.Place.Alignments use IsAlignment
+from RattleOwnership.Setting {𝓁} use
+    Setting, the_base, the_declarations, the_lifetimes, the_machine, the_notes
+from RattleOwnership.Values use IsPlace, layout_for, layout_if_any, raw_pointer_type, type_align
+from RattleSep.Places.Aggregates use word_facts
+from RattleSep.Places.Alignments use less_aligned
+from RattleSep.Places.Laws {𝓁} use points_room, raw_join, raw_room, raw_split, room_raw
+from RattleSep.Places.Typing use aligned_enough, raw_pointer_typed
+from RattleSep.Statements.Scalars use of_size
+from RattleSpecs.Contract {𝓁} use the_logic
+from RattleSpecs.Proofs.SepAssertion {𝓁} use along, itself, mono, ◌⨾◌
+from RattleSpecs.Proofs.SepDerived {𝓁} use either, on_left, on_right
+from RattleSpecs.Proofs.SepQuantifiers use choosing, for_each, give
+from RattleTriples.Locations use offset_by
+from std.Path use refl, sym, ◌≡◌
+
+abbrev pub null : Pointer
+null = record { address = 0; provenance = no_provenance }
+
+mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
+  link_bounds : (4 ≤ link) × (link ≤ 8)
+  unfolding layout_for layout_if_any
+  link_bounds = of_each S.declarations.target.pointer_size
+    where
+      of_each : (size : PointerSize)
+          → (4 ≤ word_bytes (of_size size)) × (word_bytes (of_size size) ≤ 8)
+      of_each bits32 = omega
+      of_each bits64 = omega
+
+  link_alignment : type_align raw_pointer_type ≤ 8
+  unfolding layout_for layout_if_any
+  link_alignment =
+      let low : S.declarations.target.pointer_align ≤ 8 =
+        omega (S.valid_target.pointers_fit, (word_facts S.declarations.target).0) in
+      low
+
+  pub link_place : (kind : ℕ) (p : Pointer) → IsBlock kind p → IsPlace raw_pointer_type p
+  link_place kind p (is_kind, span) =
+      let sixteen : IsAlignment least_room = record { exponent = 4; is = refl } in
+      let valid = S.valid_target in
+      let laid = (raw_pointer_typed p (omega span.in_space)).has_layout in
+      record {
+        has_layout = laid;
+        valid_target = valid;
+        aligned =
+            aligned_enough valid _ laid sixteen
+              (omega link_alignment)
+              (less_aligned _ sixteen (is_alignment kind) (least_aligned kind is_kind) span.aligned);
+        not_null = span.not_null;
+        in_space = omega (span.in_space, least_fits kind is_kind, link_bounds);
+      }
+
+  parts : (kind : ℕ) → IsKind kind → room kind ≡ link + (room kind - link)
+  parts kind it = omega (least_fits kind it, link_bounds)
+
+  pub whole_out : (kind : ℕ) (p : Pointer)
+      → IsBlock kind p
+      → raw_bytes p (room kind)
+        ⊢ place_room raw_pointer_type p ∗ raw_bytes (offset_by p link) (room kind - link)
+  whole_out kind p it =
+      along (raw_bytes p) (parts kind it.0)
+      ⨾ raw_split p link _
+      ⨾ mono (raw_room (link_place kind p it)) itself
+
+  pub whole_in : (kind : ℕ) (p : Pointer) (v : Value)
+      → IsBlock kind p
+      → points raw_pointer_type whole p v ∗ raw_bytes (offset_by p link) (room kind - link)
+        ⊢ raw_bytes p (room kind)
+  whole_in kind p v it =
+      mono (points_room _ p v ⨾ room_raw _ p) itself
+      ⨾ raw_join p link _
+      ⨾ along (raw_bytes p) (sym (parts kind it.0))
+
+  pub no_blocks : (kind : ℕ) → emp ⊢ mean (some_blocks kind null)
+  no_blocks kind = choosing _ 0 (give refl)
+
+  pub first_block : (kind count : ℕ) (p : Pointer)
+      → ¬ (p.address ≡ 0)
+      → mean (blocks_from kind count p)
+        ⊢ exists
+            λ (z : ℕ × Pointer).
+              given
+                (IsBlock kind p)
+                (points raw_pointer_type whole p (ptr z.1)
+                  ∗ raw_bytes (offset_by p link) (room kind - link)
+                  ∗ mean (blocks_from kind z.0 z.1))
+  first_block _ zero _ full = for_each λ is_null. absurd (full is_null)
+  first_block kind (suc count) p _ =
+      for_each λ it. for_each λ next. give it ⨾ choosing _ (count, next) itself
+
+  pub served : (size align : ℕ) (p : Pointer)
+      → IsServed size align
+      → IsAlignment align
+      → mean (maybe_whole (kind_of size align) p) ⊢ mean (maybe_block p size align)
+  served size align p fitting is_power =
+      let kind = kind_of size align in
+      let fits = kind_fits size align fitting in
+      let e : room kind ≡ size + (room kind - size) = omega fits.size_fits in
+      either (on_left _)
+        (for_each λ it.
+          let span : IsSpan p size align =
+            record {
+              aligned =
+                  less_aligned _ is_power (is_alignment kind) fits.align_fits it.1.aligned;
+              not_null = it.1.not_null;
+              in_space = omega (it.1.in_space, fits.size_fits);
+            } in
+          along (raw_bytes p) e
+          ⨾ raw_split p size _
+          ⨾ mono itself (give (fitting, it))
+          ⨾ give span
+          ⨾ on_right _)

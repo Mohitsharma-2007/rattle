@@ -1,0 +1,17 @@
+# Copyright 2026 Open Rattle contributors
+# SPDX-License-Identifier: Apache-2.0
+name = "x86-compare"
+defaultTargets = ["x86-compare"]
+
+[[require]]
+name = "x86-user"
+path = "../x86-user/lean"
+
+[[lean_lib]]
+name = "X86Compare"
+globs = ["X86Compare.*"]
+leanOptions = { autoImplicit = false }
+
+[[lean_exe]]
+name = "x86-compare"
+root = "X86Compare.Main"

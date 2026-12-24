@@ -154,6 +154,18 @@ fn header<'r>(response: &'r Response, name: &str) -> Option<&'r str> {
 }
 
 #[test]
+fn a_page_path_with_a_backslash_goes_home() {
+    const FORM: &str = "application/x-www-form-urlencoded";
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let host = ("host", "shop.test");
+    // A client reads a backslash as a slash, so `/\evil.test` is another host's page.
+    for referer in ["http://shop.test/\\evil.test/x", "http://shop.test/a\\b?c=d", "http://shop.test/?next=\\\\evil.test"] {
+        let done = post(&[host, ("content-type", FORM), ("referer", referer)], b"name=x");
+        assert_eq!((done.status, header(&done, "location")), (303, Some("/")), "{referer}");
+    }
+}
+
+#[test]
 fn a_plain_post_goes_back_and_a_form_from_elsewhere_never_runs() {
     const FORM: &str = "application/x-www-form-urlencoded";
     let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());

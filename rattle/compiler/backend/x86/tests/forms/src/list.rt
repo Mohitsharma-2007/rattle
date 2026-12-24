@@ -1,0 +1,98 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! What the two lists have in common: how a line looks, and macros that keep a list of variants whole.
+
+/// Where the recorder puts the memory that instructions read and write: `DATA` in `record.c`.
+pub const DATA: i32 = 0x1000_0000;
+
+/// A type's variants, and the name of each. A variant that is missing here is a compile error.
+macro_rules! every {
+    ($list:ident, $name:ident: $type:ident { $($variant:ident),* $(,)? }) => {
+        const $list: &[$type] = &[$($type::$variant),*];
+
+        fn $name(it: $type) -> &'static str {
+            match it {
+                $($type::$variant => stringify!($variant),)*
+            }
+        }
+    };
+}
+
+/// As `every`, for a type whose variants have fields: the names alone.
+macro_rules! variants {
+    ($list:ident, $name:ident: $type:ident { $($variant:ident),* $(,)? }) => {
+        const $list: &[&str] = &[$(concat!(stringify!($type), ".", stringify!($variant))),*];
+
+        fn $name(it: &$type) -> &'static str {
+            match it {
+                $($type::$variant { .. } => concat!(stringify!($type), ".", stringify!($variant)),)*
+            }
+        }
+    };
+}
+
+/// One line for each instruction: its name, its bytes, and `compare` or why it isn't compared.
+pub struct Forms {
+    lines: String,
+    name: String,
+    /// Whether the name has a line.
+    used: bool,
+    why: Option<&'static str>,
+}
+
+impl Forms {
+    pub fn new() -> Forms {
+        Forms {
+            lines: String::new(),
+            name: String::new(),
+            used: true,
+            why: None,
+        }
+    }
+
+    /// Names the instructions that follow.
+    pub fn name(&mut self, backend: &str, parts: &[&str]) {
+        self.close();
+        self.name.clear();
+        self.name.push_str(backend);
+        for part in parts {
+            self.name.push(' ');
+            self.name.push_str(part);
+        }
+        self.used = false;
+        self.why = None;
+    }
+
+    /// Says why the instructions of this name aren't compared.
+    pub fn skip(&mut self, why: &'static str) {
+        self.why = Some(why);
+    }
+
+    pub fn add(&mut self, bytes: &[u8]) {
+        self.used = true;
+        self.lines.push_str(&self.name);
+        self.lines.push('\t');
+        for &byte in bytes {
+            for digit in [byte >> 4, byte & 15] {
+                self.lines.push(b"0123456789abcdef"[digit as usize] as char);
+            }
+        }
+        self.lines.push('\t');
+        self.lines.push_str(self.why.unwrap_or("compare"));
+        self.lines.push('\n');
+    }
+
+    /// A name for which the encoder has no bytes gets a line that says so.
+    fn close(&mut self) {
+        if !self.used {
+            self.lines.push_str(&self.name);
+            self.lines.push_str("\t-\tthe encoder has no bytes for it\n");
+        }
+    }
+
+    pub fn finish(mut self) -> String {
+        self.close();
+        self.lines
+    }
+}

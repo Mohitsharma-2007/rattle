@@ -1,0 +1,201 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The methods of `FreeLists`.
+from RattleGenerated.Prelude use ThisTarget
+mod Methods {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.free_lists.contracts {𝓁} as contracts
+use Rattle.free_lists.crate.contracts {𝓁} as private_contracts
+use Rattle.free_lists.crate.goals {𝓁} as goals
+from Rattle.free_lists.crate.proofs.Ledger {𝓁} use blocks_listed, blocks_used
+use Rattle.free_lists.crate.src
+from Rattle.free_lists.specs use Extra, blocks_static, maybe_block
+use Rattle.core.contracts {𝓁} as core_contracts
+use Rattle.core.mir as core_mir
+from Rattle.core.specs.Lemmas.Steps.Fallible {𝓁} use asking_fallibly
+from Rattle.core.specs.Lemmas.Steps.Listed {𝓁} use implementing_listed
+from Rattle.core.specs.Lemmas.Unsafe.Allocator.Kept {𝓁} use static_in
+from Rattle.core.specs.Lemmas.Unsafe.Allocator.Static {𝓁} use
+    after_self, issuing, kept_for_good, redeeming, with_self
+from Rattle.core.specs.Lemmas.Steps.ByHand {𝓁} use
+    and_scalar, calls_down, naming_latest_pointer, naming_pointer, naming_size, nth_number,
+    nth_pointer, only_starred, starred_part, starred_result, the_callee, typing_latest
+from Rattle.core.specs.Lemmas.Steps.Entering {𝓁} use entered, passed_on
+from Rattle.core.specs.Lemmas.Steps.Invoking use invoking
+from Rattle.core.specs.Lemmas.Unsafe.Slices {𝓁} use from_fields
+use Rattle.core.specs.Lemmas.Written
+from Rattle.core.specs.Lemmas.Written use asked_possible
+from Rattle.core.specs.Unsafe.Memory use bytes_at
+use Rattle.core.types {𝓁} as core_types
+from RattleAssertions.Assertion {𝓁} use Resources, emp
+from RattleContracts.Steps {𝓁, 𝓁} use leaving
+from RattleContracts.Threads.Statics {𝓁} use finding_static
+from RattleDescriptions.DataType {𝓁} use DataType
+from RattleDescriptions.Derived {𝓁} use arguments_of
+from RattleLanguage.Syntax use Ty
+from RattleLanguage.Value use Value, aggregate, no_values, ptr, to_values
+from RattleOwnership.Builtin {𝓁} use Scalar
+from RattleOwnership.Meaning {𝓁} use mean
+from RattleOwnership.Model use nil
+from RattleOwnership.Name {𝓁} use Name, concrete_of
+from RattleOwnership.Proofs.Lifetime use ⊑_static
+from RattleOwnership.Setting {𝓁} use
+    Setting, the_base, the_declarations, the_lifetimes, the_machine, the_notes
+from RattleOwnership.Values use a_usize, pointer_of
+from RattleSep.Obtaining use learn
+from RattleSep.Statements.Copies {𝓁} use past_copies
+from RattleSep.Statements.Effects {𝓁} use addressing_part
+from RattleSep.Statements.Steps {𝓁} use assigning, branching, returning
+from RattleSpecs.Contract {𝓁} use the_logic
+from RattleSpecs.Proofs.SepAssertion {𝓁} use add_emp, alone, itself, mono, second, ◌⨾◌
+from RattleSpecs.Proofs.SepDerived {𝓁} use either
+from RattleSpecs.Proofs.SepObtaining use obtain
+from RattleSpecs.Proofs.SepQuantifiers use choosing, for_each, give
+from RattleSpecs.Proofs.SepScript {𝓁} use have, update, ◌>>=◌, ◌>>◌
+from RattleStatements.Proofs.Calls {𝓁} use known_by
+from RattleStatements.Use {𝓁} use calls_function
+from RattleTypes.Builtin.Shared {𝓁} use ref_in
+from RattleTypes.Lifetime use ⊑_meet
+from RattleTypes.Rules.Inclusion {𝓁} use included_statically
+from RattleTyping.Givens use use_among
+from std.List use [], ◌∷◌
+from std.Option use none
+from std.Path use refl
+
+abbrev pub result_type : DataType
+result_type = core_contracts.result-Result-type core_mir.result-Result
+
+abbrev error_type : DataType
+error_type = core_contracts.alloc-allocator-AllocError-type core_mir.alloc-allocator-AllocError
+
+abbrev pub Error : Name
+Error = core_types.alloc-allocator-AllocError-name
+
+abbrev pub Result : Name
+Result = core_types.result-Result-name (Scalar Ty.raw_pointer) Error
+
+mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
+  pub impl-Allocator-for-FreeLists-allocate-by_hand :
+      goals.impl-Allocator-for-FreeLists-allocate
+  impl-Allocator-for-FreeLists-allocate-by_hand G B x uses _ _ =
+      let used = goals.impl-Allocator-for-FreeLists-allocate-uses in
+      let has = use_among G B.callees used uses in
+      let instance builtins = G.runtime.builtins in
+      let instance globals = G.runtime.globals in
+      let listed = blocks_listed G B.callees used uses refl in
+      let results = has core_contracts.result-Result-ownership refl in
+      implementing_listed src.impl-Allocator-for-FreeLists-allocate []
+        contracts.impl-Allocator-for-FreeLists-allocate-contract none B x
+        (known_by G B.callees used uses) refl refl
+        λ allocates g τ t _ suits. do
+          let instance allocating = allocates
+          let instance calm = entered B t suits
+          let size = nth_number g.0.models 1
+          let align = nth_number g.0.models 2
+          have [ "pre" ] [ "arguments", "requires", "_" ] (mono (second _) itself)
+          _ ← naming_size _ _ G 1 "arguments" refl
+          _ ← naming_size _ _ G 2 "arguments" refl
+          asked ← learn [ "requires" ] (asked_possible _)
+          all ← finding_static t listed "blocks" refl
+          is_found ← typing_latest refl
+          addressing_part refl refl is_found
+          v ←
+              invoking τ t
+                (the_callee G B private_contracts.impl-Blocks-take-contract
+                  (record {})
+                  (has (calls_function private_contracts.impl-Blocks-take-contract) refl)
+                  (tt, tt))
+                (with_self [] nil (ptr all) [ a_usize size, a_usize align ])
+                [ "blocks" ] "block" refl (⊑_meet ⊑_static ⊑_static) (passed_on B t _ suits)
+                (calls_down B 1)
+                (ref_in [] Extra nil (ptr all)
+                  ⨾ alone
+                  ⨾ after_self _ _
+                      (and_scalar G _ (a_usize size)
+                        (and_scalar G _ (a_usize align) itself))
+                      λ _. Written.asking_fallibly refl B.wanted asked.1.0)
+          let p = pointer_of v
+          naming_latest_pointer refl λ h. h
+          past_copies refl
+          assigning refl
+          assigning refl
+          not_null ← branching refl λ _. do
+            let error = aggregate (concrete_of Error) 0 no_values
+            assigning refl
+            assigning refl
+            returning refl
+            leaving [] refl (
+                choosing _ (_, aggregate (concrete_of Result) 1 (to_values [ error ]))
+                  (only_starred
+                    (from_fields error_type
+                        (has core_contracts.alloc-allocator-AllocError-ownership refl)
+                        (arguments_of Error) 0 [] [] refl (λ _. tt)
+                      ⨾ alone
+                      ⨾ from_fields result_type results (arguments_of Result) 1 [ _ ] [ _ ] refl
+                          (λ _. tt)
+                      ⨾ give refl)
+                    λ _. tt))
+          span ←
+              obtain "block" (
+                starred_part _ _ (λ q. mean (maybe_block q size align)) v
+                ⨾ either (for_each λ is_null. absurd (grind only (is_null, not_null))) itself)
+          have [ "block" ] [ "block", "right" ] itself
+          update [ "alive", "thread", "right" ] [ "alive", "thread", "right" ]
+              (issuing (blocks_used G B.callees used uses refl) G listed τ t p size align)
+          update [ "block" ] [ "block" ] (static_in emp [] (bytes_at p size))
+          have [] [ "span", "included" ]
+              (add_emp ⨾ mono (give span) (included_statically (⊑_static {α = []})))
+          assigning refl
+          returning refl
+          leaving [ "span", "included", "block", "right" ] refl (
+              choosing _ (_, aggregate (concrete_of Result) 0 (to_values [ ptr p ]))
+                (only_starred
+                  (and_scalar G _ (ptr p) itself
+                    ⨾ from_fields result_type results (arguments_of Result) 0 [ _ ] [ _ ] refl
+                        (λ _. tt)
+                    ⨾ give refl)
+                  λ _. tt))
+
+  pub impl-Allocator-for-FreeLists-deallocate-by_hand :
+      goals.impl-Allocator-for-FreeLists-deallocate
+  impl-Allocator-for-FreeLists-deallocate-by_hand G B x uses _ _ =
+      let used = goals.impl-Allocator-for-FreeLists-deallocate-uses in
+      let instance builtins = G.runtime.builtins in
+      let instance globals = G.runtime.globals in
+      let listed = blocks_listed G B.callees used uses refl in
+      implementing_listed src.impl-Allocator-for-FreeLists-deallocate []
+        contracts.impl-Allocator-for-FreeLists-deallocate-contract none B x
+        (known_by G B.callees used uses) refl refl
+        λ allocates g τ t _ suits. do
+          let instance allocating = allocates
+          let instance calm = entered B t suits
+          let p = nth_pointer g.0.values 1
+          let size = nth_number g.0.models 2
+          let align = nth_number g.0.models 3
+          have [ "pre" ] [ "arguments", "_", "bytes", "block" ] (mono (second _ ⨾ second _) itself)
+          naming_pointer 1 refl λ h. h
+          _ ← naming_size _ _ G 2 "arguments" refl
+          _ ← naming_size _ _ G 3 "arguments" refl
+          update [ "bytes" ] [ "bytes" ] (kept_for_good blocks_static emp p size)
+          update [ "alive", "thread", "block" ] [ "alive", "thread", "block" ]
+              (redeeming (blocks_used G B.callees used uses refl) G listed τ t p size align)
+          all ← finding_static t listed "blocks" refl
+          is_found ← typing_latest refl
+          addressing_part refl refl is_found
+          _ ←
+              invoking τ t
+                (the_callee G B private_contracts.impl-Blocks-give-contract
+                  (record {})
+                  (use_among G B.callees used uses
+                    (calls_function private_contracts.impl-Blocks-give-contract) refl)
+                  (tt, tt))
+                (with_self [] nil (ptr all) [ ptr p, a_usize size, a_usize align ])
+                [ "blocks", "bytes", "block" ] "_" refl (⊑_meet ⊑_static ⊑_static)
+                (passed_on B t _ suits) (calls_down B 1)
+                (mono (ref_in [] Extra nil (ptr all)) itself
+                  ⨾ after_self _ _
+                      (and_scalar G _ (ptr p)
+                        (and_scalar G _ (a_usize size) (and_scalar G _ (a_usize align) itself)))
+                      λ _. asking_fallibly refl B.wanted tt)
+          returning refl
+          leaving [] refl (starred_result G _ _ _ Value.unit (λ _. tt) itself)

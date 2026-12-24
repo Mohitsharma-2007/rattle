@@ -12,7 +12,7 @@ from Rattle.cp.specs.Claim use
     errors, inspects_source, inspects_target, is_a, opens, reads, source, target, writes
 from Rattle.std.specs.System.Files use
     AreFiles, Kept, WithFiles, Stage, first_stage, misused, next_stage, open_as, over, stage_in,
-    stage_of, standard, unopened
+    stage_of, standard, started, unopened
 from Rattle.std.specs.System.Fs.Status use status_in
 from Rattle.std.specs.Lemmas.Claims use kept_throughout
 from Rattle.std.specs.Lemmas.Files use no_files, stage_after
@@ -126,6 +126,7 @@ is_misused _ = false
 in_order : (stage : Stage) → ¬ (stage ≡ misused) → Holds (not (is_misused stage))
 in_order misused fine = absurd (fine refl)
 in_order standard _ = refl
+in_order started _ = refl
 in_order unopened _ = refl
 in_order (open_as _) _ = refl
 in_order over _ = refl

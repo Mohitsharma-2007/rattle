@@ -1,7 +1,7 @@
 -- Copyright 2026 Anthropic PBC
 -- SPDX-License-Identifier: Apache-2.0
 
--- What the clauses of `File`, `StdinSession` and `StdoutSession` say.
+-- What the clauses of `File`, `StdinSession`, `StdoutSession` and `PathSession` say.
 
 from Prim.Native.Nat use suc, ℕ, ◌<◌, ◌≤◌
 from Rattle.std.specs.System.Files use AreFiles, Kept, WithFiles, open_as, over, stage_in
@@ -159,7 +159,7 @@ IsErrorOf answer error = (n : ℕ) → answer ≡ negsuc n → error ≡ suc n
 abbrev pub IsError : (answer : ℤ) → Type 0
 IsError answer = (error : ℕ) × (negsuc error ≡ answer) × error < 4095
 
--- ---- Standard input and output
+-- ---- Standard input and output, and a PathSession
 
 abbrev pub IsStart : Exchange → Type 0
 IsStart call = a_start ≡ call

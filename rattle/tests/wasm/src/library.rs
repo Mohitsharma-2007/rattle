@@ -4,6 +4,7 @@
 //! The library.
 
 use crate::{mix, next};
+use std::alloc::{Layout, alloc, dealloc};
 use std::collections::{BTreeMap, HashMap};
 
 pub fn sorting(seed: u64) -> u64 {
@@ -67,5 +68,30 @@ pub fn text(seed: u64) -> u64 {
         }
         mix(&mut sum, text.to_uppercase().chars().count() as u64);
     }
+    sum
+}
+
+/// Blocks of the default allocator keep what is written to them, and start where they have to.
+pub fn blocks(seed: u64) -> u64 {
+    let (mut state, mut sum) = (seed, 0);
+    let mut live: Vec<(*mut u8, Layout, u8)> = Vec::new();
+    for _ in 0..3000 {
+        let number = next(&mut state);
+        if number % 5 < 3 {
+            let layout = Layout::from_size_align(1 + (number >> 8) as usize % 700, 1 << ((number >> 32) % 9)).unwrap();
+            let (block, mark) = (unsafe { alloc(layout) }, (number >> 40) as u8);
+            mix(&mut sum, (block as usize % layout.align()) as u64);
+            for at in 0..layout.size() {
+                unsafe { *block.add(at) = mark };
+            }
+            live.push((block, layout, mark));
+        } else if !live.is_empty() {
+            let (block, layout, mark) = live.swap_remove((number >> 8) as usize % live.len());
+            let changed = (0..layout.size()).filter(|at| unsafe { *block.add(*at) } != mark).count();
+            mix(&mut sum, changed as u64);
+            unsafe { dealloc(block, layout) };
+        }
+    }
+    mix(&mut sum, live.len() as u64);
     sum
 }
