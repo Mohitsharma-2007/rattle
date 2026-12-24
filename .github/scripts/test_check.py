@@ -116,11 +116,17 @@ class Report(unittest.TestCase):
         self.assertEqual(many[:32], [*(f"FAIL: {n}" for n in range(30)), "(60 more lines like these)", "(the last 40 of 130 lines)"])
         self.assertEqual(many[32:], ["end"] * 40)
 
-    def run_main(self, codes, *argv):
+    def run_main(self, codes, *argv, heads=("0123456789ab",), statuses=("",)):
         said = []
-        answers = {"status": "", "merge-base": "b" * 40, "merge-tree": "t" * 40, "diff": "docs/a.md\n",
-                   "rev-list": "0", "rev-parse": "0123456789ab"}
-        git = lambda *a, check=True: mock.Mock(stdout=answers[a[0]], returncode=0)  # noqa: E731
+        answers = {"merge-base": "b" * 40, "merge-tree": "t" * 40, "diff": "docs/a.md\n", "rev-list": "0"}
+        heads, statuses = list(heads), list(statuses)
+
+        def take(values):
+            return values.pop(0) if len(values) > 1 else values[0]
+
+        def git(*a, check=True):
+            out = take(heads) if a[0] == "rev-parse" else take(statuses) if a[0] == "status" else answers[a[0]]
+            return mock.Mock(stdout=out, returncode=0)
         with mock.patch.object(C, "git", git), mock.patch.object(C, "fetch", lambda url, ref: ref), \
                 mock.patch.object(C, "run", lambda s: (codes, "", 0)), \
                 mock.patch("builtins.print", lambda *a, **k: said.append(" ".join(map(str, a)))):
@@ -135,6 +141,19 @@ class Report(unittest.TestCase):
         code, said = self.run_main(1)
         self.assertEqual((code, pr_box.named(said)), (1, []))
         self.assertEqual(pr_box.named(self.run_main(0, "--quick")[1]), [])
+
+    def test_a_commit_made_during_the_checks_gets_no_green_line(self):
+        # The first rev-parse is before the steps, the second after: a commit landed meanwhile.
+        code, said = self.run_main(0, heads=("0123456789ab", "fedcba987654"))
+        self.assertEqual(code, 1)
+        self.assertEqual(pr_box.named(said), [])
+        self.assertIn("HEAD moved from 0123456789ab to fedcba987654", said)
+
+    def test_a_tree_changed_during_the_checks_gets_no_green_line(self):
+        code, said = self.run_main(0, statuses=("", " M docs/a.md"))
+        self.assertEqual(code, 1)
+        self.assertEqual(pr_box.named(said), [])
+        self.assertIn("the working tree changed", said)
 
 
 if __name__ == "__main__":

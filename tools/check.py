@@ -238,6 +238,10 @@ def main(argv):
     if git("status", "--porcelain", "--untracked-files=no").stdout.strip():
         print("check: commit your changes first; CI sees commits, not your working tree", file=sys.stderr)
         return 2
+    # The steps can run for hours. The receipt names a commit, and pr_box.py
+    # accepts any commit of the pull request, so a commit made meanwhile would
+    # get a green line for code the steps never tested: remember what they test.
+    started = git("rev-parse", "HEAD").stdout.strip()
     main_ref = fetch(OURS, "refs/check/main")
     if main_ref is None:
         print("check: could not fetch main from GitHub, so what your change is compared with is unknown", file=sys.stderr)
@@ -257,17 +261,24 @@ def main(argv):
     print(f"check: {len(files)} file(s) differ from main, {len(steps)} step(s)")
     behind = git("rev-list", "--count", f"HEAD..{main_ref}").stdout.strip()
     failed, skipped = report(steps)
-    head = git("rev-parse", "--short=12", "HEAD").stdout.strip()
+    head = git("rev-parse", "HEAD").stdout.strip()
+    changed = git("status", "--porcelain", "--untracked-files=no").stdout.strip()
     if behind != "0":
         print(f"note: main has {behind} commit(s) your branch lacks; CI tests the two merged")
     if failed:
-        print(f"check: FAILED at {head}: {', '.join(failed)}\n\n{agent_note()[0]}")
+        print(f"check: FAILED at {started[:12]}: {', '.join(failed)}\n\n{agent_note()[0]}")
+        return 1
+    if head != started or changed:
+        what = ([f"HEAD moved from {started[:12]} to {head[:12]}"] if head != started else []) + \
+               (["the working tree changed"] if changed else [])
+        print(f"check: {' and '.join(what)} while check.py ran, so {head[:12]} is not what the steps tested and "
+              "there is no receipt for it. Commit nothing while it runs, then run it again", file=sys.stderr)
         return 1
     if args.quick:
-        print(f"check: the quick checks passed at {head}; run it without --quick before you tick the box")
+        print(f"check: the quick checks passed at {head[:12]}; run it without --quick before you tick the box")
         return 0
-    print(f"check: passed at {head}\n\nPut this line under Checklist in the pull request's description:\n")
-    print(f"- [x] My checks are green: `tools/check.py` passed at `{head}`")
+    print(f"check: passed at {head[:12]}\n\nPut this line under Checklist in the pull request's description:\n")
+    print(f"- [x] My checks are green: `tools/check.py` passed at `{head[:12]}`")
     print(f"\nAn agent that writes or sends the pull request also ticks this one under LLM use, with its own name:\n\n{agent_note()[1]}")
     if skipped:
         print(f"\nand this under What I could not check:\n\nNot run here: {', '.join(skipped)}")
