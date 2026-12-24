@@ -482,7 +482,7 @@ mod tests {
         assert_eq!(shares, [(GROUP, 32), (SECP256R1, 65)]);
         assert_eq!(hello.legacy_session_id.len(), 32);
         assert_eq!(hello.cookie, None);
-        assert!(!hello.pre_shared_key);
+        assert!(hello.pre_shared_key.is_none());
         // The record is the whole output.
         assert_eq!(out.len(), 5 + u16::from_be_bytes([out[3], out[4]]) as usize);
     }

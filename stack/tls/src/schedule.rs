@@ -7,17 +7,21 @@
 //! A handshake makes three secrets in a row, each from the one before and one new input (RFC 9846 figure 5):
 //!
 //! ```text
-//!   0 --> [Extract] = EarlySecret            (no PSK: both inputs are 32 zero bytes)
+//! PSK --> [Extract] = EarlySecret            ---> "res binder"  (no PSK: 32 zero bytes in its place)
 //!             |  Derive-Secret(., "derived", "")
 //!   ECDHE --> [Extract] = HandshakeSecret    ---> "c hs traffic" / "s hs traffic"  (hash: ..ServerHello)
 //!             |  Derive-Secret(., "derived", "")
 //!   0 --> [Extract] = MainSecret             ---> "c ap traffic" / "s ap traffic"  (hash: ..server Finished)
+//!                                        ---> "res master"  (hash: ..client Finished)
 //! ```
 //!
 //! `[Extract]` is HKDF-Extract with the secret above as the salt. `Derive-Secret(S, L, M)` is
 //! `HKDF-Expand-Label(S, L, Hash(M), 32)`. A traffic secret then gives a [`Keys`] (`"key"`, `"iv"`, section 7.3), a
 //! finished key (`"finished"`, section 4.5.3) and, after a key update, the next traffic secret (`"traffic upd"`,
-//! section 7.2). The RFC's name "Main Secret" is "master secret" in the labels and in RFC 8448.
+//! section 7.2). The secret of `"res master"`, a [`ResumptionSecret`], gives the [`Psk`] of a ticket (`"resumption"` and
+//! the ticket's nonce, section 4.7.1), and that starts the schedule of the next connection. The binder that proves the PSK
+//! is made as a Finished is, with the key of `"res binder"` ([`EarlySecret::binder_key`], section 4.3.11.2) over a
+//! hello that is cut off before its binders ([`Transcript::hash_with`]). The RFC's name "Main Secret" is "master secret" in the labels and in RFC 8448.
 //!
 //! # What the types do
 //!
@@ -31,9 +35,9 @@
 //!
 //! # Left out, on purpose
 //!
-//! No PSK, so no binder key, no early traffic secret and no early exporter (0-RTT and resumption are not in the
-//! plan). The `exp master` and `res master` secrets are not made either: the plan has no exporters and no
-//! tickets. Another hash (SHA-384) is not here, and so neither is
+//! No early traffic secret and no early exporter: 0-RTT is neither offered nor taken. A PSK comes only from a ticket, never
+//! from outside, so there is no `ext binder`. The `exp master` secret is not made either: there are no exporters.
+//! Another hash (SHA-384) is not here, and so neither is
 //! `TLS_AES_256_GCM_SHA384`: the 32 bytes of a hash and of a secret are SHA-256's.
 //!
 //! # The transcript
@@ -50,7 +54,7 @@
 //! # Bounds
 //!
 //! Every length is a constant: 32 bytes of hash or secret, 12 of IV, labels of at most 12 bytes (`"c hs traffic"`
-//! is the longest), a context of 0 or 32 bytes. `hkdf::expand_label` can only fail for a label over 249 bytes, a
+//! is the longest), a context of 0 or 32 bytes, or the nonce of a ticket, which one length byte limits to 255. `hkdf::expand_label` can only fail for a label over 249 bytes, a
 //! context over 255, an output over 8160 or a secret under 32 bytes, so the calls below cannot fail and use
 //! `expect` with that reason. Every call is made in the tests. The transcript counts bytes in a `u128` (inside
 //! `Sha256`) and cannot overflow. A handshake message is at most 2^24 + 3 bytes, a number that `add` never
@@ -63,7 +67,7 @@
 //! `crypto::ct::eq`. Nothing checks the timing by machine.
 //!
 //! Status: plain Rust, tested on the key schedule of RFC 8448 (sections 3, 5, 6 and 7: the simple handshake, the
-//! HelloRetryRequest, client authentication and compatibility mode; all that has no PSK), on two sessions of
+//! HelloRetryRequest, client authentication and compatibility mode; and section 4, the resumption: PSK, binder and secrets), on two sessions of
 //! OpenSSL and on an independent HKDF in Python (see the README). Not proved.
 
 use crypto::hkdf;
@@ -97,6 +101,9 @@ const FINISHED: &[u8] = b"finished";
 const KEY: &[u8] = b"key";
 const IV: &[u8] = b"iv";
 const TRAFFIC_UPDATE: &[u8] = b"traffic upd";
+const RESUMPTION_BINDER: &[u8] = b"res binder";
+const RESUMPTION_MASTER: &[u8] = b"res master";
+const RESUMPTION: &[u8] = b"resumption";
 
 /// What `HKDF-Expand-Label` cannot refuse here: see "Bounds" above.
 const FIXED_LENGTHS: &str = "the lengths of the key schedule are fixed and within the limits of HKDF";
@@ -184,6 +191,14 @@ impl Transcript {
     pub fn hash(&self) -> Hash {
         self.hash.clone().finish()
     }
+
+    /// The hash of everything added so far and then `part`, which may be a piece of a message: what a PSK binder covers is
+    /// a ClientHello without its binders (section 4.3.11.2). The transcript is not changed.
+    pub fn hash_with(&self, part: &[u8]) -> Hash {
+        let mut hash = self.hash.clone();
+        hash.update(part);
+        hash.finish()
+    }
 }
 
 impl Default for Transcript {
@@ -207,13 +222,27 @@ fn check_message(message: &[u8]) -> Result<(), TranscriptError> {
     Ok(())
 }
 
-/// The secret that starts the schedule: `HKDF-Extract(0, 0)`, since there is no PSK.
+/// The key that one session leaves to the next (RFC 9846 section 4.7.1). It is made by [`ResumptionSecret::psk`] and, on a
+/// server, read back out of a ticket that it sealed itself.
+pub struct Psk([u8; HASH_LEN]);
+
+/// The secret that starts the schedule: `HKDF-Extract(0, PSK)`, with 32 zero bytes for a handshake that has no PSK.
 pub struct EarlySecret([u8; HASH_LEN]);
 
 impl EarlySecret {
     /// The early secret of a handshake without a PSK.
     pub fn without_psk() -> EarlySecret {
         EarlySecret(extract(&[0u8; HASH_LEN], &[0u8; HASH_LEN]))
+    }
+
+    /// The early secret of a handshake that resumes a session.
+    pub fn with_psk(psk: &Psk) -> EarlySecret {
+        EarlySecret(extract(&[0u8; HASH_LEN], &psk.0))
+    }
+
+    /// The key of the binder of a resumption PSK (section 4.3.11.2). It is used as the key of a Finished is.
+    pub fn binder_key(&self) -> FinishedKey {
+        TrafficSecret(derive_secret(&self.0, RESUMPTION_BINDER, &empty_hash())).finished_key()
     }
 
     /// Mixes in the shared secret of the key exchange (32 bytes for X25519 and for P-256) and gives the handshake
@@ -265,6 +294,23 @@ impl MainSecret {
     /// Finished.
     pub fn server_traffic(&self, hash: &Hash) -> TrafficSecret {
         TrafficSecret(derive_secret(&self.0, SERVER_APPLICATION_TRAFFIC, hash))
+    }
+
+    /// `resumption_main_secret`: `hash` is the transcript hash from ClientHello to the client's Finished.
+    pub fn resumption(&self, hash: &Hash) -> ResumptionSecret {
+        ResumptionSecret(derive_secret(&self.0, RESUMPTION_MASTER, hash))
+    }
+}
+
+/// The secret that the PSKs of a connection's tickets come from.
+pub struct ResumptionSecret([u8; HASH_LEN]);
+
+impl ResumptionSecret {
+    /// The PSK of the ticket with this `ticket_nonce` (section 4.7.1), which is at most 255 bytes in the message.
+    pub fn psk(&self, nonce: &[u8]) -> Psk {
+        let mut psk = [0u8; HASH_LEN];
+        expand(&self.0, RESUMPTION, nonce, &mut psk);
+        Psk(psk)
     }
 }
 
@@ -362,13 +408,15 @@ macro_rules! no_bytes_in_debug {
     )*};
 }
 
-no_bytes_in_debug!(EarlySecret, HandshakeSecret, MainSecret, TrafficSecret, Keys, Aes128Keys, FinishedKey);
+no_bytes_in_debug!(
+    Psk, EarlySecret, HandshakeSecret, MainSecret, ResumptionSecret, TrafficSecret, Keys, Aes128Keys, FinishedKey
+);
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::rfc8448::ITEMS;
-    use crate::rfc8448_vectors::{Trace, TRACE_3, TRACE_5, TRACE_6, TRACE_7};
+    use crate::rfc8448_vectors::{Trace, TRACE_3, TRACE_4, TRACE_5, TRACE_6, TRACE_7};
     use crate::testing::{unhex, unhex32};
     use crypto::hmac::hmac_sha256;
 
@@ -482,6 +530,50 @@ mod tests {
         assert_eq!(main.client_traffic(&two).0, client);
         let server = unhex32("d93644ad79f663817315f8ad0311fcc9f8d13eee3a0d9ff7a2b5d78e31fa65a5");
         assert_eq!(main.server_traffic(&two).0, server);
+    }
+
+    #[test]
+    fn the_resumption_of_rfc_8448_section_4_from_the_ticket_to_the_main_secret() {
+        // the ticket is made at the end of section 3, whose main secret and messages are at hand
+        let whole = hash_of(&up_to(&TRACE_3, "client Finished"));
+        assert_eq!(whole, unhex32(TRACE_4.hash_to_client_finished));
+        let resumption = MainSecret(unhex32(TRACE_3.main)).resumption(&whole);
+        assert_eq!(resumption.0, unhex32(TRACE_4.resumption));
+        let psk = resumption.psk(&unhex(TRACE_4.nonce));
+        assert_eq!(psk.0, unhex32(TRACE_4.psk));
+        assert_ne!(resumption.psk(&[0, 1]).0, psk.0, "each ticket of a connection has its own key");
+        let early = EarlySecret::with_psk(&psk);
+        assert_eq!(early.0, unhex32(TRACE_4.early));
+        assert_eq!(derive_secret(&early.0, RESUMPTION_BINDER, &empty_hash()), unhex32(TRACE_4.binder_key));
+        let key = early.binder_key();
+        assert_eq!(key.0, unhex32(TRACE_4.binder_finished_key));
+        // the binder covers the hello without its last 35 bytes: the list's length, the binder's length and the binder
+        let hello = ITEMS.iter().find(|i| i.section == 4 && i.kind == "handshake" && i.from == "client").expect("a hello");
+        let hello = unhex(hello.payload);
+        let hash = Transcript::new().hash_with(&hello[..hello.len() - 35]);
+        assert_eq!(hash, unhex32(TRACE_4.binder_hash));
+        assert_eq!(key.verify_data(&hash), unhex32(TRACE_4.binder));
+        assert_eq!(hello[hello.len() - 32..], unhex32(TRACE_4.binder), "the RFC's message");
+        // and the rest of the schedule stands on the PSK
+        assert_eq!(derive_secret(&early.0, DERIVED, &empty_hash()), unhex32(TRACE_4.derived_for_handshake));
+        let handshake = early.into_handshake(&unhex32(TRACE_4.ecdhe));
+        assert_eq!(handshake.0, unhex32(TRACE_4.handshake));
+        let hash = unhex32(TRACE_4.hash_to_server_hello);
+        assert_eq!(handshake.client_traffic(&hash).0, unhex32(TRACE_4.client_handshake_traffic));
+        assert_eq!(handshake.server_traffic(&hash).0, unhex32(TRACE_4.server_handshake_traffic));
+        assert_eq!(handshake.into_main().0, unhex32(TRACE_4.main));
+    }
+
+    #[test]
+    fn a_part_of_a_message_is_hashed_after_what_was_added_and_leaves_no_trace() {
+        let (first, retry) = (message_of(1, &[1; 50]), message_of(2, &[2; 60]));
+        let mut transcript = Transcript::after_retry_of(&first).expect("one message");
+        transcript.add(&retry).expect("one message");
+        let before = transcript.hash();
+        let want = sha256(&[&[254u8, 0, 0, 32][..], &sha256(&first), &retry, b"half a mess"].concat());
+        assert_eq!(transcript.hash_with(b"half a mess"), want);
+        assert_eq!(transcript.hash(), before);
+        assert_eq!(transcript.hash_with(&[]), before);
     }
 
     #[test]
@@ -677,12 +769,15 @@ mod tests {
         let (keys, finished) = (secret.keys(), secret.finished_key());
         let shown = format!("{secret:?} {keys:?} {finished:?} {:?}", EarlySecret::without_psk());
         assert_eq!(shown, "TrafficSecret(..) Keys(..) FinishedKey(..) EarlySecret(..)");
+        let shown = format!("{:?} {:?}", Psk([0xAB; 32]), ResumptionSecret([0xAB; 32]));
+        assert_eq!(shown, "Psk(..) ResumptionSecret(..)");
     }
 
     #[test]
     fn every_label_and_context_is_within_what_hkdf_takes() {
         for label in [DERIVED, CLIENT_HANDSHAKE_TRAFFIC, SERVER_HANDSHAKE_TRAFFIC, CLIENT_APPLICATION_TRAFFIC,
-                      SERVER_APPLICATION_TRAFFIC, FINISHED, KEY, IV, TRAFFIC_UPDATE] {
+                      SERVER_APPLICATION_TRAFFIC, FINISHED, KEY, IV, TRAFFIC_UPDATE,
+                      RESUMPTION_BINDER, RESUMPTION_MASTER, RESUMPTION] {
             assert!(label.len() <= hkdf::MAX_LABEL);
             // RFC 9846 section 7.1: a label of 12 bytes or fewer costs no extra hash round.
             assert!(label.len() <= 12, "{}", String::from_utf8_lossy(label));

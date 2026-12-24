@@ -576,7 +576,7 @@ mod tests {
         for (name, message) in all_hellos() {
             let list = extension_list(&message);
             let original = ClientHello::parse_message(&message).unwrap();
-            let has_psk = original.pre_shared_key;
+            let has_psk = original.pre_shared_key.is_some();
             let mut orders: Vec<Vec<(u16, Vec<u8>)>> = Vec::new();
             let mut reversed = list.clone();
             reversed.reverse();
@@ -603,6 +603,8 @@ mod tests {
                 assert_eq!(moved.alpn, original.alpn);
                 assert_eq!(moved.supported_versions, original.supported_versions);
                 assert_eq!(moved.cookie, original.cookie);
+                assert_eq!(moved.psk_modes, original.psk_modes);
+                assert_eq!(moved.pre_shared_key, original.pre_shared_key);
             }
         }
     }
