@@ -12026,7 +12026,7 @@ CONTROLS = [
      ("trust::the_time_is_checked_to_the_second_at_both_ends",
       "client::a_client_with_a_chain_to_the_root_and_the_right_key_is_accepted_and_each_wrong_one_is_told_why")),
     ("x509", "x509/src/trust.rs",
-     "            ServerName::Dns(host) => verify::ServerName::dns(host),", "            ServerName::Dns(_) => verify::ServerName::dns(\"example.com\"),",
+     "        let name = match presented.name {\n            ServerName::Dns(host) => verify::ServerName::dns(host),", "        let name = match presented.name {\n            ServerName::Dns(_) => verify::ServerName::dns(\"example.com\"),",
      ("trust::a_certificate_for_another_name_is_not_for_the_name", "trust::a_name_that_cannot_be_a_host_name_is_refused_and_not_skipped")),
     # A server that asks for the certificate of its client: tls::client_auth and its states in tls::connection.
     ("tls", "tls/src/connection.rs",
@@ -12150,6 +12150,9 @@ CONTROLS = [
      ("client::a_client_with_a_chain_to_the_root_and_the_right_key_is_accepted_and_each_wrong_one_is_told_why",
       "client::a_server_without_roots_knows_no_client",
       "client::a_client_verifier_reads_the_system_clock_and_offers_the_schemes_that_are_checked")),
+    ("x509", "x509/src/trust.rs",
+     "Verifier::new(&anchors, &NO_DENIED_KEYS).verify_server(chain, &name, now).map_err(refusal)?;\n        Ok(())", "let _ = Verifier::new(&anchors, &NO_DENIED_KEYS).verify_server(chain, &name, now);\n        Ok(())",
+     "trust::a_chain_is_judged_again_for_a_resumption_by_time_name_and_roots_and_without_a_signature"),
     ("x509", "x509/src/trust.rs",
      "        CERTIFICATE_SCHEMES.as_slice()\n", "        SCHEMES.as_slice()\n",
      "client::a_client_verifier_reads_the_system_clock_and_offers_the_schemes_that_are_checked"),
