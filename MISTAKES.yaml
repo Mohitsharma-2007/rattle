@@ -241,6 +241,7 @@ enforcement:
   plan-in-three-places-and-rows-on-closed-issues:
   - test:.github/scripts/test_plan.py::test_the_real_files_pass
   - test:.github/scripts/test_plan.py::test_a_pull_request_that_closes_an_issue_settles_its_rows
+  - test:.github/scripts/test_plan.py::test_a_commit_closes_an_issue_like_the_description_does
   - workflow:.github/workflows/plan-drift.yml::Nothing open points at a closed issue (.github/scripts/plan.py)
   platform-numbers-in-syscalls:
   - test:antt/kernels/proved/store/src/raw/tests.rs::what_a_reset_gives_back_reads_as_zero
@@ -628,9 +629,9 @@ lessons:
     prevention: The merge bot runs the quick checks of the whole tree on what the merge would make, with main's own scripts, and holds the pull request when one fails; land-pr.sh does the same for a maintainer
     guards: [test_automerge_bot.py and its planted bug in ci_controls.py, tools/maintainer/land-pr.sh]
   plan-in-three-places-and-rows-on-closed-issues:
-    cause: 'The order of work was written in three places that no check compared: PLAN.yaml, the now-next-8-weeks table of ROADMAP.yaml and the Start here issue. On 22 Dec 2026 they disagreed, and two of them named closed issues. In the same way thirteen open checklist rows pointed at closed issues: the work landed or was dropped, the issue was closed, and the row still said No, so the support tables undercounted and nobody could tell what was left.'
+    cause: 'The order of work was written in three places that no check compared: PLAN.yaml, the now-next-8-weeks table of ROADMAP.yaml and the Start here issue. On 22 Dec 2026 they disagreed, and two of them named closed issues. In the same way thirteen open checklist rows pointed at closed issues: the work landed or was dropped, the issue was closed, and the row still said No, so the support tables undercounted and nobody could tell what was left. On 24 Dec 2026 seven more rows lost their issue: the closing words stood in the messages of four commits, and only the pull request''s description was read.'
     prevention: 'One place for each thing: issues say what to build, checklist rows say whether it is done, PLAN.yaml alone orders it. A pull request that closes an issue settles what points at it in the same pull request.'
-    guards: [plan.py runs in the repo job with the pull request's description and refuses a row, goal or chore left on an issue it closes; plan-drift.yml asks GitHub daily which issues are closed and opens one self-closing issue that lists what still points at them.]
+    guards: [plan.py runs in the repo job with the pull request's description and the messages of its commits and refuses a row, goal or chore left on an issue it closes; plan-drift.yml asks GitHub daily which issues are closed and opens one self-closing issue that lists what still points at them.]
   platform-numbers-in-syscalls:
     cause: The proved kernel's heap passed Linux's mmap flag and madvise advice numbers on every Unix, so macOS refused it; and macOS's MADV_DONTNEED keeps the bytes that Linux's zeroes, which the memo cells rely on
     prevention: Give each system its own named constants for mmap and madvise, and check what a call promises (pages read as zero) with a test on that system, not only that it returns 0

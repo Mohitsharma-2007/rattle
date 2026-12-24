@@ -73,7 +73,7 @@ CHECKS = (
     Check("shipped skills", script("skill_models.py")),
     Check("functionality checklist", script("functionality_checklist.py", "--check"), ("--base", "{base}")),
     # Reads the pull request's text from PR_BODY, when there is one.
-    Check("one plan", script("plan.py", "--check")),
+    Check("one plan", script("plan.py", "--check"), ("--commits", "{base}..HEAD")),
     Check("Markdown links", script("md_links.py")),
     Check("FORK-CHANGES.yaml", script("fork_changes.py", "{upstream}")),
     Check("floor documents", script("floor_docs.py")),
