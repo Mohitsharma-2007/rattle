@@ -8,6 +8,10 @@
 //! `DEL`, `INCR` and `EXPIRE`; `pipe` sends several commands in one write and
 //! reads all the replies.
 //!
+//! And `Subscriber`, which a connection becomes with `into_subscriber`: it
+//! subscribes to channels, waits for their messages and does nothing else
+//! (`SUBSCRIBE`, `UNSUBSCRIBE`, `PING`). What it decides is in `subscribe`.
+//!
 //! With `Config::tls` the certificate is always checked, against the roots
 //! and the host name, before a password or a command is sent, and a server
 //! that does not do TLS is an error, never a fall back to plain text. Without
@@ -34,9 +38,11 @@
 
 pub mod error;
 pub mod resp;
+pub mod subscribe;
 
 pub use error::Error;
 pub use resp::{Limits, Parser, Value};
+pub use subscribe::{Message, QueueLimits};
 pub use x509::trust::Roots;
 
 use resp::command;
@@ -45,6 +51,7 @@ use std::net::{Shutdown, SocketAddr, TcpStream, ToSocketAddrs};
 use std::sync::mpsc::{channel, RecvTimeoutError};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use subscribe::{Call, Queue, Step, Subscriptions};
 use tls::client::{ClientConfig, ServerName};
 use tls::stream::{ConnectError, TlsStream};
 use x509::trust::RootVerifier;
@@ -574,6 +581,14 @@ impl Connection {
         drop(self);
         Ok(())
     }
+
+    /// Makes this connection one that subscribes. Nothing is sent. The
+    /// subscriber uses the deadlines and the parser limits the connection was
+    /// made with, and holds at most `queue` of messages that come while one of
+    /// its calls waits for its confirmation.
+    pub fn into_subscriber(self, queue: QueueLimits) -> Subscriber {
+        Subscriber { conn: self, state: Subscriptions::new(), queue: Queue::new(queue) }
+    }
 }
 
 impl Drop for Connection {
@@ -582,6 +597,235 @@ impl Drop for Connection {
             self.wire.say_end();
         }
         self.make_unusable();
+    }
+}
+
+/// A connection that subscribes to channels (`Connection::into_subscriber`).
+/// It only changes its channels, waits for messages and sends `PING`: a RESP2
+/// server takes nothing else from a connection with subscriptions.
+///
+/// One call at a time, as on a `Connection`. `subscribe` and `unsubscribe`
+/// return when the server has confirmed every channel; a message that comes
+/// before that is kept in a bounded queue and `next_message` gives it first.
+/// Redis delivers a message at most once and keeps none for a subscriber that
+/// is away, so a connection that is lost is an error for the caller and never
+/// made again here: whoever connects again knows that messages may be missing.
+pub struct Subscriber {
+    conn: Connection,
+    state: Subscriptions,
+    queue: Queue,
+}
+
+impl Subscriber {
+    /// `SUBSCRIBE channel ...`, and waits for the confirmation of each
+    /// channel. One deadline, `options.timeout`, covers all of it.
+    ///
+    /// An error reply of the server (no permission for a channel, say) is
+    /// `Error::Server`: nothing was subscribed and the subscriber stays
+    /// usable. A timeout, a lost connection, a full queue or an answer that
+    /// does not fit the command makes it unusable.
+    pub fn subscribe(&mut self, channels: &[&[u8]]) -> Result<(), Error> {
+        self.call(Call::Subscribe, b"SUBSCRIBE", channels)
+    }
+
+    /// `UNSUBSCRIBE channel ...`, and waits for the confirmation of each
+    /// channel. A channel that is not subscribed is confirmed too. Messages
+    /// of the channel that were on their way before the server confirmed are
+    /// still delivered.
+    pub fn unsubscribe(&mut self, channels: &[&[u8]]) -> Result<(), Error> {
+        self.call(Call::Unsubscribe, b"UNSUBSCRIBE", channels)
+    }
+
+    /// Unsubscribes from every channel, by name. With no channel subscribed
+    /// nothing is sent.
+    pub fn unsubscribe_all(&mut self) -> Result<(), Error> {
+        let channels = self.channels();
+        if channels.is_empty() {
+            return if self.conn.unusable { Err(Error::Unusable) } else { Ok(()) };
+        }
+        let names: Vec<&[u8]> = channels.iter().map(|channel| channel.as_slice()).collect();
+        self.unsubscribe(&names)
+    }
+
+    /// `PING`, and waits for its answer under `options.timeout`. A wait for
+    /// messages cannot tell a quiet channel from a server that is gone
+    /// without a word: this can. Messages that come first are queued.
+    pub fn ping(&mut self) -> Result<(), Error> {
+        self.call(Call::Ping, b"PING", &[])
+    }
+
+    /// The next message, oldest first: one from the queue if there is one,
+    /// also after a failure; else it waits at most `timeout` for one to come.
+    ///
+    /// `Ok(None)` when the time is up: that is not an error and the
+    /// subscriber stays usable. The bytes of a message that has partly come
+    /// are kept, and the next call reads on. A connection that is lost, a
+    /// message over a parser limit or anything that is not a message is an
+    /// error, after which every call says `Error::Unusable`. A `timeout` too
+    /// long to be a time (`Duration::MAX`) is `BadRequest`.
+    pub fn next_message(&mut self, timeout: Duration) -> Result<Option<Message>, Error> {
+        if let Some(message) = self.queue.pop() {
+            return Ok(Some(message));
+        }
+        if self.conn.unusable {
+            return Err(Error::Unusable);
+        }
+        let deadline = Instant::now().checked_add(timeout).ok_or(Error::BadRequest("the timeout is too long"))?;
+        let result = self.wait(deadline);
+        if let Err(e) = &result {
+            if !e.leaves_connection_usable() {
+                self.conn.make_unusable();
+            }
+        }
+        result
+    }
+
+    /// The channels that the server has confirmed, in the order of their bytes.
+    pub fn channels(&self) -> Vec<Vec<u8>> {
+        self.state.channels().iter().cloned().collect()
+    }
+
+    /// How many messages wait in the queue.
+    pub fn pending_messages(&self) -> usize {
+        self.queue.len()
+    }
+
+    /// Whether the subscriber can still read from its connection. Messages
+    /// in the queue can be taken either way.
+    pub fn is_usable(&self) -> bool {
+        !self.conn.unusable
+    }
+
+    /// The ordinary connection again. Only when nothing can be on its way:
+    /// the server has confirmed that no channel is left and no message waits
+    /// in the queue. Then a `PING` is sent, and its answer has to be the next
+    /// thing that comes and the last byte that came: whatever the server
+    /// sent before it has then been read, and it was nothing. Else the
+    /// subscriber comes back with the reason. After `BadRequest` nothing was
+    /// sent and it can go on; after any other error it is unusable and can
+    /// only be dropped, also when the server refused the `PING`: a second
+    /// try could take what is left of the first for its answer.
+    pub fn into_connection(mut self) -> Result<Connection, (Subscriber, Error)> {
+        let refused = if self.conn.unusable {
+            Some(Error::Unusable)
+        } else if !self.state.channels().is_empty() {
+            Some(Error::BadRequest("channels are still subscribed"))
+        } else if !self.queue.is_empty() {
+            Some(Error::BadRequest("messages are still in the queue"))
+        } else {
+            match self.ping() {
+                Ok(()) if !self.conn.wire.parser.has_pending() => None,
+                Ok(()) => {
+                    self.conn.make_unusable();
+                    Some(Error::Protocol("bytes after the answer to PING"))
+                }
+                Err(error @ Error::Server(_)) => {
+                    self.conn.make_unusable();
+                    Some(error)
+                }
+                Err(error) => Some(error),
+            }
+        };
+        match refused {
+            Some(error) => Err((self, error)),
+            None => Ok(self.conn),
+        }
+    }
+
+    /// Ends the connection. Messages in the queue are dropped.
+    pub fn close(self) -> Result<(), Error> {
+        drop(self);
+        Ok(())
+    }
+
+    fn call(&mut self, call: Call, word: &[u8], channels: &[&[u8]]) -> Result<(), Error> {
+        if self.conn.unusable {
+            return Err(Error::Unusable);
+        }
+        if channels.is_empty() && call != Call::Ping {
+            return Err(Error::BadRequest("no channel is named"));
+        }
+        let deadline = Instant::now().checked_add(self.conn.options.timeout).ok_or(Error::BadRequest("the timeout is too long"))?;
+        let result = self.exchange(call, word, channels, deadline);
+        if let Err(e) = &result {
+            if !e.leaves_connection_usable() {
+                self.conn.make_unusable();
+            }
+        }
+        result
+    }
+
+    /// Sends one command and reads until it has all its answers.
+    fn exchange(&mut self, call: Call, word: &[u8], channels: &[&[u8]], deadline: Instant) -> Result<(), Error> {
+        let mut args: Vec<&[u8]> = vec![word];
+        args.extend_from_slice(channels);
+        self.state.begin(call, channels);
+        self.conn.wire.write(&command(&args), deadline)?;
+        let Some(refusal) = self.settle(deadline)? else { return Ok(()) };
+        if call != Call::Ping {
+            // The error came before any confirmation. That the server did no
+            // part of the command is what Redis does, but its documentation
+            // does not promise it. A `PING` has exactly one reply: when that
+            // is the next thing to come, nothing of the refused command is on
+            // its way, and no later call can be given a confirmation of it.
+            self.state.begin(Call::Marker, &[]);
+            self.conn.wire.write(&command(&[b"PING"]), deadline)?;
+            self.settle(deadline)?;
+        }
+        Err(Error::Server(refusal))
+    }
+
+    /// Reads until the call that waits is done (`None`) or refused (the
+    /// server's text). Messages that come first go to the queue; one that
+    /// does not fit ends the call with `Error::TooLarge`.
+    fn settle(&mut self, deadline: Instant) -> Result<Option<String>, Error> {
+        loop {
+            let event = self.read(deadline)?;
+            match self.state.take(event)? {
+                Step::Deliver(message) => self.queue.push(message)?,
+                Step::More => {}
+                Step::Done => return Ok(None),
+                Step::Refused(text) => return Ok(Some(text)),
+            }
+        }
+    }
+
+    /// Reads until a message comes or the deadline passes (`None`).
+    fn wait(&mut self, deadline: Instant) -> Result<Option<Message>, Error> {
+        loop {
+            let event = match self.read(deadline) {
+                Ok(event) => event,
+                // No call waits for an answer, and the parser (and under it
+                // the TLS stream) keeps the bytes that have come, so nothing
+                // is lost and the next wait reads on.
+                Err(Error::Timeout) => return Ok(None),
+                Err(e) => return Err(e),
+            };
+            // No call waits: anything but a message is refused in `take`.
+            if let Step::Deliver(message) = self.state.take(event)? {
+                return Ok(Some(message));
+            }
+        }
+    }
+
+    /// One value from the server, without its RESP3 attributes, as an event.
+    fn read(&mut self, deadline: Instant) -> Result<subscribe::Event, Error> {
+        let mut value = self.conn.wire.read_value(deadline)?;
+        while let Value::Attribute { reply, .. } = value {
+            value = *reply;
+        }
+        subscribe::classify(value)
+    }
+}
+
+/// The channels and the state, never a payload.
+impl std::fmt::Debug for Subscriber {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Subscriber")
+            .field("channels", &self.state.channels().len())
+            .field("pending_messages", &self.queue.len())
+            .field("usable", &!self.conn.unusable)
+            .finish()
     }
 }
 
