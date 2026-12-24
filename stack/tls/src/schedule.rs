@@ -226,6 +226,18 @@ fn check_message(message: &[u8]) -> Result<(), TranscriptError> {
 /// server, read back out of a ticket that it sealed itself.
 pub struct Psk([u8; HASH_LEN]);
 
+impl Psk {
+    /// The key that was in a ticket.
+    pub(crate) fn from_bytes(bytes: [u8; HASH_LEN]) -> Psk {
+        Psk(bytes)
+    }
+
+    /// The bytes, to be sealed in a ticket.
+    pub(crate) fn bytes(&self) -> &[u8; HASH_LEN] {
+        &self.0
+    }
+}
+
 /// The secret that starts the schedule: `HKDF-Extract(0, PSK)`, with 32 zero bytes for a handshake that has no PSK.
 pub struct EarlySecret([u8; HASH_LEN]);
 

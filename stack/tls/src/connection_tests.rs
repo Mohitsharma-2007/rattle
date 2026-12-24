@@ -67,6 +67,10 @@ pub(crate) mod tests {
         sent_id: Vec<u8>,
         /// The body of the server's CertificateRequest.
         pub(crate) request: Option<Vec<u8>>,
+        /// The body of each NewSessionTicket that the server sent.
+        pub(crate) tickets: Vec<Vec<u8>>,
+        /// Whether the hello says that the client could come back with a ticket (`psk_dhe_ke`).
+        pub(crate) takes_tickets: bool,
         /// The client's handshake secret, for records that the layer does not write.
         hs_client: Option<TrafficSecret>,
         /// The client's application secret, for records that the layer does not write.
@@ -105,6 +109,8 @@ pub(crate) mod tests {
                 app_client: None,
                 hs_client: None,
                 request: None,
+                tickets: Vec::new(),
+                takes_tickets: false,
             }
         }
 
@@ -116,6 +122,9 @@ pub(crate) mod tests {
             h.set(types::ALPN, extension::write_alpn(alpn).unwrap());
             let entry = KeyShareEntry { group: X25519, key_exchange: &public };
             h.set(types::KEY_SHARE, extension::write_key_share_client(&[entry]).unwrap());
+            if self.takes_tickets {
+                h.set(types::PSK_KEY_EXCHANGE_MODES, extension::write_psk_modes(&[extension::PSK_DHE_KE]).unwrap());
+            }
             h
         }
 
@@ -270,6 +279,7 @@ pub(crate) mod tests {
                         self.send_finished(finished, c, s);
                     }
                 }
+                4 => self.tickets.push(m.body().to_vec()),
                 other => panic!("a message of type {other}"),
             }
         }

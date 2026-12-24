@@ -21,8 +21,32 @@
 //! `TLS_AES_256_GCM_SHA384` is missing. The ClientHello has `server_name` (not for an IP address, RFC 6066
 //! section 3), `supported_versions` (1.3 only), `supported_groups`, `key_share`, `signature_algorithms` (what the
 //! verifier says it can check in a `CertificateVerify`), `signature_algorithms_cert` (what it can check on a
-//! certificate, if it says so) and `ALPN` if names were given; no PSK, no 0-RTT, no client certificate, no
-//! compression.
+//! certificate, if it says so) and `ALPN` if names were given; no 0-RTT, no client certificate, no
+//! compression. A PSK only from [`ClientConnection::resume`].
+//!
+//! # Resumption (sections 4.3.11 and 4.7.1)
+//!
+//! Off unless the caller asks. With `ClientConfig::resumption` set, the newest ticket of the server is kept, and
+//! `take_session` gives a [`Session`] that `resume` uses up for one new connection: its hello has
+//! `psk_key_exchange_modes` with `psk_dhe_ke` alone and `pre_shared_key` as its last extension, and always the key
+//! shares of a full handshake, so the server may answer with either. Every hello of such a client has the modes,
+//! also the first, since a server gives no ticket to a client that names none (section 4.3.9). The rules:
+//!
+//! - A session is its configuration: the name, the verifier and the protocols of the connection that it came from
+//!   are in it, and `resume` takes no others.
+//! - Before it is offered, the ticket's age is checked: under its lifetime, 7 days at most, by the clock of the
+//!   configuration and also by the time that this process has counted since the ticket came, so a clock that was set
+//!   back gains nothing. A session ends 7 days after its full handshake, whatever tickets came on resumed
+//!   connections since: the certificate has to be shown again. And the verifier is asked whether it still takes the
+//!   certificates of the first handshake for the name (`CertVerifier::verify_again`: by default no). So no session
+//!   outlives its certificate.
+//! - The server takes it with `pre_shared_key` 0 and a `key_share`. Without the share (`psk_ke`), with another index or
+//!   with a suite of another hash: `illegal_parameter`. A server that does not take it sends its certificates, and the
+//!   handshake is a full one, judged as any other.
+//! - After a HelloRetryRequest the binder is made again, over the first hello and the request too.
+//! - A resumed handshake has no `Certificate`: the server shows that it is the one of the session by its `Finished`,
+//!   which stands on the PSK. The connection remembers the certificates of the session's first handshake.
+//! - No early data is sent, and none is taken. Nothing is resumed over QUIC.
 //!
 //! **Both groups get a key share in the first hello** (section 4.3.8, 4.2.8 of RFC 8446, allows as many shares as
 //! supported groups, in the order of `supported_groups`): X25519 with 32 bytes and secp256r1 with 65. A server that
@@ -57,7 +81,9 @@
 //! | `WaitFinished` | `Finished` with a wrong value | `decrypt_error` |
 //! | any other state | any other handshake message | `unexpected_message` |
 //! | `Connected` | `KeyUpdate`, 0 or 1 | new read keys; an answer (once) if 1 |
-//! | `Connected` | `NewSessionTicket` | dropped (no resumption here) |
+//! | `Connected` | `NewSessionTicket` | dropped unread, or kept with `ClientConfig::resumption` (one that does not parse: `decode_error`) |
+//! | `WaitServerHello` | `ServerHello` that takes the PSK of `resume` | as above, and then `WaitEncryptedExtensions` -> `WaitFinished`: no certificates |
+//! | `WaitServerHello` | `ServerHello` with a PSK that was not offered / another index than 0, or no `key_share` with it | `unsupported_extension` / `illegal_parameter` |
 //! | `Connected` | any other handshake message | `unexpected_message` |
 //! | any | a protected `close_notify` | the peer's end |
 //! | any | any other alert, protected or not | `Failed` with that alert; none is sent back |
@@ -84,6 +110,7 @@
 use std::collections::VecDeque;
 use std::net::IpAddr;
 use std::sync::Arc;
+use std::time::Instant;
 
 pub use crate::connection::Failed;
 use crate::connection::{Limits, Random, Truncated};
@@ -93,9 +120,10 @@ use crate::handshake::{self, Message, types as handshake_types};
 use crate::quic::Layer;
 use crate::reader::Writer;
 use crate::recordlayer::{Event, RecordLayer};
-use crate::schedule::{EarlySecret, HandshakeSecret, TrafficSecret, Transcript};
+use crate::schedule::{EarlySecret, HandshakeSecret, Psk, ResumptionSecret, TrafficSecret, Transcript};
 use crate::server::{self, ServerHello, ServerKeyShare};
-use crate::suite::Suite;
+use crate::suite::{HashAlgorithm, Suite};
+use crate::ticket::{Clock, NewSessionTicket, MAX_LIFETIME};
 
 /// The suite that is offered first.
 pub const CIPHER_SUITE: u16 = 0x1303;
@@ -114,6 +142,13 @@ pub const ECDSA_SECP256R1_SHA256: u16 = 0x0403;
 
 /// The most application bytes in a record (section 5.1).
 const MAX_RECORD: usize = 1 << 14;
+/// The longest ticket that is kept: it goes into a hello, which has to fit into what a server reads.
+const MAX_TICKET: usize = 1 << 14;
+/// The longest that a session is resumed after its full handshake, in milliseconds: the 7 days that one ticket may
+/// be kept (section 4.7.1). A server may give a new ticket on each resumed connection; they do not add up.
+const LONGEST_SESSION: u64 = MAX_LIFETIME as u64 * 1000;
+/// What the binders of a hello with one PSK take at its end: the length of the list, that of the binder, the binder.
+const BINDERS_LEN: usize = 2 + 1 + crate::schedule::HASH_LEN;
 /// Section 4.7.3: the epoch of a write key "MUST NOT" pass 2^48 - 1.
 const MAX_EPOCH: u64 = (1 << 48) - 1;
 
@@ -226,6 +261,14 @@ pub trait CertVerifier: Send + Sync {
     /// Both the chain (to a root, for the name) and the signature over `presented.signed`: neither is done
     /// anywhere else.
     fn verify(&self, presented: &Presented<'_>) -> std::result::Result<(), CertError>;
+    /// Whether `chain`, which `verify` took for `name` in an earlier handshake, would still be taken now: asked before
+    /// a session is offered for resumption, where the server presents no certificate again. The chain (to a root, for
+    /// the name, at this time) and no signature: there is none. A session is offered only on `Ok`, so that none
+    /// outlives its certificate or a change of the roots. The default says no: a verifier that was not written with
+    /// resumption in mind resumes nothing.
+    fn verify_again(&self, _chain: &[&[u8]], _name: &ServerName) -> std::result::Result<(), CertError> {
+        Err(CertError::Unknown)
+    }
 }
 
 /// What every connection of a client shares. There is no `Default`: a verifier has to be named.
@@ -237,11 +280,15 @@ pub struct ClientConfig {
     pub limits: Limits,
     /// Send no key share, so that the server must send a HelloRetryRequest.
     pub ask_for_retry: bool,
+    /// With `Some`, the tickets that the server sends are kept, for `take_session` and `resume`; the clock says how old
+    /// one is (`ticket::SystemClock` is the system's). `None`: tickets are dropped unread, and nothing is resumed.
+    pub resumption: Option<Box<dyn Clock>>,
 }
 
 impl ClientConfig {
     pub fn new(server_name: ServerName, verifier: Box<dyn CertVerifier>) -> ClientConfig {
-        ClientConfig { server_name, alpn: Vec::new(), verifier, limits: Limits::default(), ask_for_retry: false }
+        let (alpn, limits) = (Vec::new(), Limits::default());
+        ClientConfig { server_name, alpn, verifier, limits, ask_for_retry: false, resumption: None }
     }
 }
 
@@ -261,6 +308,78 @@ struct Flight {
     handshake: HandshakeSecret,
     client: TrafficSecret,
     server: TrafficSecret,
+}
+
+/// A session that can be resumed once: what a connection learned from a ticket of its server, with the configuration
+/// that the server's certificate was judged under. [`ClientConnection::take_session`] gives it and
+/// [`ClientConnection::resume`] uses it up. It cannot be copied, and there is no way to use it with another name,
+/// verifier or list of protocols than those of its first connection: they are in it.
+///
+/// It holds a key of the session. Keep it in memory, and no longer than the program runs.
+pub struct Session {
+    config: Arc<ClientConfig>,
+    psk: Psk,
+    ticket: Vec<u8>,
+    age_add: u32,
+    /// How long the ticket may be used, in milliseconds, and when it came, by the clock of the configuration and
+    /// by the clock of this process, which cannot be set back.
+    lifetime: u64,
+    received: u64,
+    received_at: Instant,
+    /// When the full handshake of the session was done, by the clock of the configuration.
+    first: u64,
+    hash: HashAlgorithm,
+    /// The certificates of the server, as the full handshake of the session had them.
+    chain: Vec<Vec<u8>>,
+}
+
+impl Session {
+    /// What to put into a hello, if the session may be offered now: the ticket is not too old, the session did not
+    /// begin more than 7 days ago however many tickets it has had since, and the verifier still takes the chain for
+    /// the name.
+    fn into_offer(self) -> Option<Offer> {
+        let now = self.config.resumption.as_ref()?.now()?;
+        let age = now.checked_sub(self.received).filter(|age| *age < self.lifetime)?;
+        // A clock that was set back makes that age too small. What this process has counted since the ticket came
+        // cannot go back (it may stand still while the machine sleeps, so it is not the only measure).
+        if self.received_at.elapsed().as_millis() >= u128::from(self.lifetime) {
+            return None;
+        }
+        now.checked_sub(self.first).filter(|age| *age < LONGEST_SESSION)?;
+        let chain: Vec<&[u8]> = self.chain.iter().map(|c| &c[..]).collect();
+        self.config.verifier.verify_again(&chain, &self.config.server_name).ok()?;
+        // Section 4.3.11.1: the age in milliseconds plus `ticket_age_add`, modulo 2^32. (A lifetime is at most 7 days,
+        // which is under 2^32 milliseconds.)
+        let obfuscated_age = u32::try_from(age).ok()?.wrapping_add(self.age_add);
+        let (psk, ticket, first) = (self.psk, self.ticket, self.first);
+        Some(Offer { psk, ticket, obfuscated_age, hash: self.hash, chain: self.chain, first })
+    }
+}
+
+impl std::fmt::Debug for Session {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Session {{ {:?}, .. }}", self.config.server_name)
+    }
+}
+
+/// The session that a hello offers to resume.
+struct Offer {
+    psk: Psk,
+    ticket: Vec<u8>,
+    obfuscated_age: u32,
+    hash: HashAlgorithm,
+    chain: Vec<Vec<u8>>,
+    first: u64,
+}
+
+/// The newest ticket of the server, as it came.
+struct Kept {
+    nonce: Vec<u8>,
+    ticket: Vec<u8>,
+    age_add: u32,
+    lifetime: u64,
+    received: u64,
+    received_at: Instant,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -295,7 +414,18 @@ pub struct ClientConnection {
     also_allowed: Vec<u16>,
     flight: Option<Flight>,
     alpn: Option<Vec<u8>>,
+    /// The certificates of the server: of this handshake, or of the one that began the session that was resumed.
     chain: Vec<Vec<u8>>,
+    /// The session that the hello offers.
+    offer: Option<Offer>,
+    /// The server took the session that was offered.
+    resumed: bool,
+    /// When the session of this connection began, if tickets are kept: at the end of this handshake, or of the full
+    /// one that a resumed session goes back to.
+    began: Option<u64>,
+    /// What the PSK of a ticket comes from, if tickets are kept.
+    resumption: Option<ResumptionSecret>,
+    kept: Option<Kept>,
     read_secret: Option<TrafficSecret>,
     write_secret: Option<TrafficSecret>,
     updates_in_row: usize,
@@ -342,6 +472,10 @@ fn public_value(secret: &[u8; 32], group: u16) -> Result<Vec<u8>> {
 
 /// The ClientHello message (section 4.2.2). `shares` are the public values to send, each with its group,
 /// `suites` the cipher suites, `params` the transport parameters of QUIC, `cookie` what a HelloRetryRequest gave.
+/// `psk` is a session to offer, with the transcript of what came before this hello: `psk_key_exchange_modes` then has
+/// `psk_dhe_ke` and nothing else, `pre_shared_key` is the last extension (section 4.3.11), and its binder is over that
+/// transcript and this hello up to the binders (section 4.3.11.2). No `early_data`, ever.
+#[allow(clippy::too_many_arguments)]
 fn write_hello(
     config: &ClientConfig,
     suites: &[Suite],
@@ -350,6 +484,7 @@ fn write_hello(
     session_id: &[u8],
     shares: &[(u16, Vec<u8>)],
     cookie: Option<&[u8]>,
+    psk: Option<(&Offer, &Transcript)>,
 ) -> Result<Vec<u8>> {
     let mut data: Vec<(u16, Vec<u8>)> = Vec::new();
     if let ServerName::Dns(host) = &config.server_name {
@@ -375,6 +510,22 @@ fn write_hello(
     if let Some(cookie) = cookie {
         data.push((types::COOKIE, extension::write_cookie(cookie)?));
     }
+    // Section 4.3.9: the modes say how a ticket of this connection could be used, so they go with every hello of a
+    // client that keeps tickets, and a server that would have none for us need not send one. (Not over QUIC.)
+    if psk.is_some() || (config.resumption.is_some() && params.is_none()) {
+        data.push((types::PSK_KEY_EXCHANGE_MODES, extension::write_psk_modes(&[extension::PSK_DHE_KE])?));
+    }
+    if let Some((offer, _)) = psk {
+        // The binder is over the hello, so it is written last: zeros hold its place.
+        let binder = [0u8; crate::schedule::HASH_LEN];
+        let entry = extension::PskOffer {
+            identity: &offer.ticket,
+            obfuscated_ticket_age: offer.obfuscated_age,
+            binder: &binder,
+        };
+        // Nothing may be pushed after this one.
+        data.push((types::PRE_SHARED_KEY, extension::write_offered_psks(&[entry])?));
+    }
     let list: Vec<Extension<'_>> = data.iter().map(|(kind, d)| Extension { kind: *kind, data: d }).collect();
     let mut w = Writer::new();
     w.u16(TLS_1_2);
@@ -394,7 +545,14 @@ fn write_hello(
         Ok(())
     })?;
     extension::write_extensions(&mut w, &list)?;
-    handshake::write_message(handshake_types::CLIENT_HELLO, &w.finish())
+    let mut hello = handshake::write_message(handshake_types::CLIENT_HELLO, &w.finish())?;
+    if let Some((offer, before)) = psk {
+        let covered = hello.len().checked_sub(BINDERS_LEN).ok_or_else(|| internal("a hello shorter than its binders"))?;
+        let key = EarlySecret::with_psk(&offer.psk).binder_key();
+        let binder = key.verify_data(&before.hash_with(&hello[..covered]));
+        hello[covered + 3..].copy_from_slice(&binder);
+    }
+    Ok(hello)
 }
 
 impl ClientConnection {
@@ -408,11 +566,35 @@ impl ClientConnection {
         ClientConnection::with_layer(config, random, layer)
     }
 
-    /// The machine over records or, for `quic`, over CRYPTO frames.
+    /// A connection to the server of `session`, with the configuration of the connection that the session came from
+    /// (its name, verifier and protocols), whose hello offers to resume the session with a fresh key exchange. The
+    /// session is used up, whatever follows.
+    ///
+    /// The session is offered only if its ticket is not too old (by the clock of `ClientConfig::resumption`; a clock
+    /// that went back offers nothing) and the verifier still takes the certificates of its first handshake for the
+    /// name (`CertVerifier::verify_again`). Otherwise, and whenever the server does not take the session, this is an
+    /// ordinary connection with a full handshake: `is_resumed` says which it was. No early data is sent.
+    pub fn resume(session: Session, random: Box<dyn Random>) -> std::result::Result<ClientConnection, StartError> {
+        let config = Arc::clone(&session.config);
+        let layer = Layer::Records(RecordLayer::new(config.limits.max_message));
+        let offer = session.into_offer();
+        ClientConnection::begin(config, random, layer, offer)
+    }
+
+    /// The machine over records or, for `quic`, over CRYPTO frames. (Nothing is resumed over QUIC.)
     pub(crate) fn with_layer(
+        config: Arc<ClientConfig>,
+        random: Box<dyn Random>,
+        layer: Layer,
+    ) -> std::result::Result<ClientConnection, StartError> {
+        ClientConnection::begin(config, random, layer, None)
+    }
+
+    fn begin(
         config: Arc<ClientConfig>,
         mut random: Box<dyn Random>,
         layer: Layer,
+        offer: Option<Offer>,
     ) -> std::result::Result<ClientConnection, StartError> {
         let mut hello_random = [0u8; 32];
         // RFC 9001 section 8.4: QUIC has no compatibility mode, and so no session id.
@@ -430,12 +612,16 @@ impl ClientConnection {
         for (secret, group) in &shares {
             public.push((*group, public_value(secret, *group).map_err(|e| StartError::BadConfig(e.reason()))?));
         }
-        let hello = write_hello(&config, layer.suites(), layer.our_params(), &hello_random, &session_id, &public, None)
+        let nothing = Transcript::new();
+        let psk = offer.as_ref().map(|offer| (offer, &nothing));
+        let (suites, params) = (layer.suites(), layer.our_params());
+        let hello = write_hello(&config, suites, params, &hello_random, &session_id, &public, None, psk)
             .map_err(|e| StartError::BadConfig(e.reason()))?;
         let suites = layer.suites().iter().map(|suite| suite.id()).collect();
-        Ok(ClientConnection::start(config, random, layer, hello, hello_random, session_id, shares, suites))
+        Ok(ClientConnection::start(config, random, layer, hello, hello_random, session_id, shares, suites, offer))
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn start(
         config: Arc<ClientConfig>,
         random: Box<dyn Random>,
@@ -445,6 +631,7 @@ impl ClientConnection {
         session_id: Vec<u8>,
         shares: Vec<([u8; 32], u16)>,
         suites: Vec<u16>,
+        offer: Option<Offer>,
     ) -> ClientConnection {
         // The server may answer with the dummy change_cipher_spec of Appendix E.4 at any point of the handshake.
         layer.set_ccs_window(true);
@@ -470,6 +657,11 @@ impl ClientConnection {
             flight: None,
             alpn: None,
             chain: Vec::new(),
+            offer,
+            resumed: false,
+            began: None,
+            resumption: None,
+            kept: None,
             read_secret: None,
             write_secret: None,
             updates_in_row: 0,
@@ -595,6 +787,37 @@ impl ClientConnection {
         if self.state == State::Connected { self.alpn.as_deref() } else { None }
     }
 
+    /// Whether the handshake resumed a session: the server took the ticket of `resume`, and its certificates are
+    /// those of the handshake that began the session. False until the handshake is done.
+    pub fn is_resumed(&self) -> bool {
+        self.state == State::Connected && self.resumed
+    }
+
+    /// The session of the newest ticket that the server sent, to come back with (`resume`), once. `None` before the
+    /// handshake is done, after a failure, when no ticket has come since the last call, and always unless
+    /// `ClientConfig::resumption` is set. A server sends its tickets after the handshake, so ask when the connection
+    /// has read something, or at its end.
+    pub fn take_session(&mut self) -> Option<Session> {
+        if self.state != State::Connected || self.failed.is_some() || self.chain.is_empty() {
+            return None;
+        }
+        let first = self.began?;
+        let psk = self.resumption.as_ref()?.psk(&self.kept.as_ref()?.nonce);
+        let kept = self.kept.take()?;
+        Some(Session {
+            config: Arc::clone(&self.config),
+            psk,
+            ticket: kept.ticket,
+            age_add: kept.age_add,
+            lifetime: kept.lifetime,
+            received: kept.received,
+            received_at: kept.received_at,
+            first,
+            hash: self.layer.suite().hash(),
+            chain: self.chain.clone(),
+        })
+    }
+
     /// The cipher suite of the connection, once the handshake is done.
     pub fn cipher_suite(&self) -> Option<Suite> {
         (self.state == State::Connected).then(|| self.layer.suite())
@@ -672,8 +895,7 @@ impl ClientConnection {
             (State::WaitCertificateVerify, handshake_types::CERTIFICATE_VERIFY) => self.on_certificate_verify(&message),
             (State::WaitFinished, handshake_types::FINISHED) => self.on_finished(&message),
             (State::Connected, handshake_types::KEY_UPDATE) => self.on_key_update(&message),
-            // A server may send tickets after its Finished; none was asked for and none is kept.
-            (State::Connected, handshake_types::NEW_SESSION_TICKET) => Ok(()),
+            (State::Connected, handshake_types::NEW_SESSION_TICKET) => self.on_ticket(&message),
             _ => Err(unexpected("a handshake message that this state does not take")),
         }
     }
@@ -699,8 +921,23 @@ impl ClientConnection {
         if hello.is_hello_retry_request() {
             return self.on_retry(message, &hello);
         }
-        if hello.pre_shared_key.is_some() {
-            return Err(Error::new(AlertDescription::UnsupportedExtension, "a pre_shared_key that was not offered"));
+        // The session that was offered is used up here, taken or not.
+        let resumed = match (hello.pre_shared_key, self.offer.take()) {
+            (None, _) => None,
+            (Some(_), None) => {
+                let reason = "a pre_shared_key that was not offered";
+                return Err(Error::new(AlertDescription::UnsupportedExtension, reason));
+            }
+            // Section 4.3.11: one PSK was offered, the first, and the suite must have the hash of its session.
+            (Some(0), Some(offer)) if offer.hash == suite.hash() => Some(offer),
+            (Some(_), Some(_)) => {
+                return Err(Error::illegal("the server chose a PSK that was not offered, or a suite of another hash"));
+            }
+        };
+        // Only `psk_dhe_ke` was offered (section 4.3.9): a server that takes the PSK and sends no share has chosen a
+        // mode without a key exchange.
+        if resumed.is_some() && hello.key_share.is_none() {
+            return Err(Error::illegal("the server took the PSK without a key exchange, which was not offered"));
         }
         let Some(ServerKeyShare::Entry(entry)) = hello.key_share else {
             return Err(Error::new(AlertDescription::MissingExtension, "no key_share in the ServerHello"));
@@ -725,7 +962,18 @@ impl ClientConnection {
         };
         self.shares.clear();
         self.add(message)?;
-        let handshake = EarlySecret::without_psk().into_handshake(&shared);
+        let early = match resumed {
+            Some(offer) => {
+                // The server is who it was: only the one that sealed the ticket has its key, and its `Finished`
+                // will show that it has. Its certificates are those of the session.
+                self.chain = offer.chain;
+                self.began = Some(offer.first);
+                self.resumed = true;
+                EarlySecret::with_psk(&offer.psk)
+            }
+            None => EarlySecret::without_psk(),
+        };
+        let handshake = early.into_handshake(&shared);
         let hash = self.transcript.hash();
         let (client, server) = (handshake.client_traffic(&hash), handshake.server_traffic(&hash));
         self.layer.set_suite(suite);
@@ -766,9 +1014,16 @@ impl ClientConnection {
         for (secret, group) in &self.shares {
             shares.push((*group, public_value(secret, *group)?));
         }
+        // Section 4.3.11: a PSK that does not fit the hash of the suite that the request names is not offered again.
+        // The binder of the second hello is over the first hello and the request too (section 4.3.11.2).
+        let hash = Suite::from_id(request.cipher_suite).map(Suite::hash);
+        if self.offer.as_ref().is_some_and(|offer| Some(offer.hash) != hash) {
+            self.offer = None;
+        }
+        let psk = self.offer.as_ref().map(|offer| (offer, &transcript));
         let (suites, params) = (self.layer.suites(), self.layer.our_params());
         let (random, id) = (&self.hello_random, &self.session_id);
-        let second = write_hello(&self.config, suites, params, random, id, &shares, request.cookie)?;
+        let second = write_hello(&self.config, suites, params, random, id, &shares, request.cookie, psk)?;
         transcript.add(&second).map_err(|_| internal("the transcript refused a ClientHello"))?;
         self.layer.write_handshake(&second)?;
         self.transcript = transcript;
@@ -813,7 +1068,8 @@ impl ClientConnection {
         self.layer.check_server_params(params)?;
         self.layer.check_alpn(self.alpn.as_deref())?;
         self.add(message)?;
-        self.state = State::WaitCertificate;
+        // A resumed handshake has no certificates (section 4.5): the `Finished` is next.
+        self.state = if self.resumed { State::WaitFinished } else { State::WaitCertificate };
         Ok(())
     }
 
@@ -878,7 +1134,37 @@ impl ClientConnection {
         self.layer.set_read_keys(&application_server)?;
         self.read_secret = Some(application_server);
         self.layer.set_ccs_window(false);
+        let config = Arc::clone(&self.config);
+        if let Some(clock) = config.resumption.as_ref().filter(|_| !self.layer.is_quic()) {
+            // `resumption_main_secret` is over the handshake with our own `Finished` (section 7.1).
+            self.transcript.add(&finished).map_err(|_| internal("the transcript refused a message"))?;
+            self.resumption = Some(main.resumption(&self.transcript.hash()));
+            // A session begins with its full handshake, and a resumed connection goes on with the one it came with.
+            self.began = self.began.or_else(|| clock.now());
+        }
         self.state = State::Connected;
+        Ok(())
+    }
+
+    /// A `NewSessionTicket` (section 4.7.1). Without `ClientConfig::resumption`, and over QUIC, it is dropped unread, as
+    /// a client may. With it the newest ticket is kept, for `take_session`: one, not longer than `MAX_TICKET`, for at
+    /// most 7 days whatever it says, and not at all with a lifetime of 0. Its `early_data` is not read. Tickets
+    /// count as `KeyUpdate` messages do: only so many in a row with no data between them.
+    fn on_ticket(&mut self, message: &Message) -> Result<()> {
+        let config = Arc::clone(&self.config);
+        let (Some(clock), Some(_)) = (config.resumption.as_ref(), self.resumption.as_ref()) else { return Ok(()) };
+        let ticket = NewSessionTicket::parse(message.body())?;
+        self.updates_in_row += 1;
+        if self.updates_in_row > config.limits.max_key_updates {
+            return Err(unexpected("too many NewSessionTicket messages without data"));
+        }
+        let lifetime = u64::from(ticket.lifetime.min(MAX_LIFETIME)) * 1000;
+        if lifetime == 0 || ticket.ticket.len() > MAX_TICKET {
+            return Ok(());
+        }
+        let Some(received) = clock.now() else { return Ok(()) };
+        let (nonce, age_add, received_at) = (ticket.nonce.to_vec(), ticket.age_add, Instant::now());
+        self.kept = Some(Kept { nonce, ticket: ticket.ticket.to_vec(), age_add, lifetime, received, received_at });
         Ok(())
     }
 
@@ -969,6 +1255,10 @@ pub(crate) mod harness {
             let signature = crypto::p256::Signature::from_der(p.signature).map_err(|_| CertError::BadSignature)?;
             self.key.verify(p.signed, &signature).map_err(|_| CertError::BadSignature)
         }
+
+        fn verify_again(&self, chain: &[&[u8]], _: &ServerName) -> std::result::Result<(), CertError> {
+            if chain.first() == Some(&&self.leaf[..]) { Ok(()) } else { Err(CertError::UnknownIssuer) }
+        }
     }
 
     pub(crate) fn config(verifier: Box<dyn CertVerifier>) -> ClientConfig {
@@ -994,7 +1284,7 @@ pub(crate) mod harness {
     ) -> ClientConnection {
         let layer = Layer::Records(RecordLayer::new(config.limits.max_message));
         let shares = vec![(secret, GROUP)];
-        ClientConnection::start(Arc::new(config), random, layer, hello, [0; 32], session_id, shares, suites)
+        ClientConnection::start(Arc::new(config), random, layer, hello, [0; 32], session_id, shares, suites, None)
     }
 
     pub(crate) fn also_allow(conn: &mut ClientConnection, kind: u16) {
@@ -1004,6 +1294,40 @@ pub(crate) mod harness {
     /// The `KeyUpdate` messages that came since the last data.
     pub(crate) fn updates_since_data(conn: &ClientConnection) -> usize {
         conn.updates_in_row
+    }
+
+    /// The certificates of the server, as the connection remembers them.
+    pub(crate) fn chain(conn: &ClientConnection) -> &[Vec<u8>] {
+        &conn.chain
+    }
+
+    /// The ticket of a session, how long it may be used and when it came, for a test to change as no caller can.
+    pub(crate) fn session_parts(session: &mut Session) -> (&mut Vec<u8>, &mut u64, &mut u64) {
+        (&mut session.ticket, &mut session.lifetime, &mut session.received)
+    }
+
+    /// The key of a session, for a server of the tests that plays the one that issued it.
+    /// When the session began, for a test to change as no caller can.
+    pub(crate) fn session_first(session: &mut Session) -> &mut u64 {
+        &mut session.first
+    }
+
+    /// Makes the ticket of a session `by` older by the clock of this process, as if it had come that much earlier.
+    pub(crate) fn make_older(session: &mut Session, by: std::time::Duration) {
+        session.received_at = session.received_at.checked_sub(by).expect("the machine has been up for longer");
+    }
+
+    /// Whether a connection has what a session is made of: the secret, or a ticket.
+    pub(crate) fn keeps_tickets(conn: &ClientConnection) -> bool {
+        conn.resumption.is_some() || conn.kept.is_some()
+    }
+
+    pub(crate) fn session_psk(session: &Session) -> [u8; 32] {
+        *session.psk.bytes()
+    }
+
+    pub(crate) fn session_chain(session: &mut Session) -> &mut Vec<Vec<u8>> {
+        &mut session.chain
     }
 
     pub(crate) fn retried(conn: &ClientConnection) -> bool {

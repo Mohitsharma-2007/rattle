@@ -42,7 +42,7 @@ use std::net::TcpStream;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use crate::client::{ClientConfig, ClientConnection, StartError, Status};
+use crate::client::{ClientConfig, ClientConnection, Session, StartError, Status};
 use crate::connection::{Failed, Random, SystemRandom};
 
 /// The most bytes given to the socket in one `write`.
@@ -177,6 +177,29 @@ impl<S: Read + Write + Timeouts> TlsStream<S> {
         deadline: Option<Instant>,
     ) -> Result<TlsStream<S>, ConnectError> {
         let conn = ClientConnection::new(config, random).map_err(|e| ConnectError::Tls(Error::Start(e)))?;
+        TlsStream::run(inner, conn, deadline)
+    }
+
+    /// As `connect`, with a hello that offers to resume `session` (`ClientConnection::resume`): with the configuration
+    /// that the session came from, and a full handshake if the session is not offered or not taken. `is_resumed` says
+    /// which it was.
+    pub fn resume(inner: S, session: Session, deadline: Option<Instant>) -> Result<TlsStream<S>, ConnectError> {
+        TlsStream::resume_with(inner, session, Box::new(SystemRandom), deadline)
+    }
+
+    /// `resume` with a random source of the caller's.
+    pub fn resume_with(
+        inner: S,
+        session: Session,
+        random: Box<dyn Random>,
+        deadline: Option<Instant>,
+    ) -> Result<TlsStream<S>, ConnectError> {
+        let conn = ClientConnection::resume(session, random).map_err(|e| ConnectError::Tls(Error::Start(e)))?;
+        TlsStream::run(inner, conn, deadline)
+    }
+
+    /// The handshake of `conn` over `inner`.
+    fn run(inner: S, conn: ClientConnection, deadline: Option<Instant>) -> Result<TlsStream<S>, ConnectError> {
         let mut stream = TlsStream {
             inner,
             conn,
@@ -219,6 +242,17 @@ impl<S: Read + Write + Timeouts> TlsStream<S> {
             Status::Connected { alpn } => alpn,
             _ => None,
         }
+    }
+
+    /// Whether the handshake resumed a session (`ClientConnection::is_resumed`).
+    pub fn is_resumed(&self) -> bool {
+        self.conn.is_resumed()
+    }
+
+    /// The session of the newest ticket that the server sent (`ClientConnection::take_session`), for `resume`. A
+    /// server sends its tickets after the handshake: they are seen when something has been read.
+    pub fn take_session(&mut self) -> Option<Session> {
+        self.conn.take_session()
     }
 
     /// The failure or truncation that the last call gave as an error, if it was one: what to tell the user. A
