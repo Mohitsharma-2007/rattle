@@ -202,6 +202,18 @@ impl Streams {
         Ok(())
     }
 
+    /// DATA of `flow_len` octets arrived on a stream that is not kept (one
+    /// above the last stream of a GOAWAY that was sent): it still counts
+    /// against the connection's window (section 6.8), and is given straight
+    /// back, so the caller sends a WINDOW_UPDATE of `flow_len` for stream 0.
+    pub(crate) fn recv_dropped_data(&mut self, flow_len: u32) -> Result<(), FrameError> {
+        if !self.recv.take(flow_len) {
+            return Err(FrameError::Connection(ErrorCode::FLOW_CONTROL_ERROR));
+        }
+        self.recv.grow(flow_len as i64);
+        Ok(())
+    }
+
     /// The application has taken `n` bytes of `id`'s data (or, for `id` 0 or
     /// a stream already gone, bytes the connection was charged for). Returns
     /// the WINDOW_UPDATE frames that give the room back.

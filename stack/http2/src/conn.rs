@@ -7,6 +7,12 @@
 //! Pure: the caller reads the socket into `recv`, writes what `take_output`
 //! returns, and answers requests with `send_headers` and `send_data`. The
 //! server never pushes.
+//!
+//! After `go_away` the connection keeps what its GOAWAY said (section 6.8):
+//! the streams that were open go on, and frames on a stream the client opens
+//! above the last one named are dropped, with no event and no answer. Their
+//! header blocks are still decoded and their DATA still counted, so the
+//! HPACK tables and the connection's window stay in step with the client's.
 
 use crate::frame::{self, setting, ErrorCode, Frame, FrameError, DEFAULT_MAX_FRAME_SIZE, LARGEST_MAX_FRAME_SIZE};
 use crate::hpack::{Decoder, Encoder, Header, DEFAULT_TABLE_SIZE};
@@ -70,6 +76,8 @@ pub struct Connection {
     peer_max_frame_size: u32,
     /// Set once GOAWAY is sent for a connection error: nothing more is read.
     closed: bool,
+    /// The last stream that the GOAWAY of `go_away` named, once it is sent.
+    going_away: Option<u32>,
 }
 
 impl Connection {
@@ -94,6 +102,7 @@ impl Connection {
             streams: Streams::new(config.max_concurrent_streams, config.initial_window_size),
             peer_max_frame_size: DEFAULT_MAX_FRAME_SIZE,
             closed: false,
+            going_away: None,
         };
         let params = vec![
             (setting::ENABLE_PUSH, 0),
@@ -164,7 +173,11 @@ impl Connection {
                     if matches!(e, FrameError::Stream(..)) && self.input[at + 3] == 0x1 {
                         e = FrameError::Connection(ErrorCode::PROTOCOL_ERROR);
                     }
-                    self.error(e, &mut events);
+                    // (A frame of a stream that a GOAWAY left out is dropped,
+                    // whatever is wrong with it: section 6.8.)
+                    if !matches!(e, FrameError::Stream(stream, _) if self.drops(stream)) {
+                        self.error(e, &mut events);
+                    }
                     if self.closed || self.input.len() - at < frame::HEADER_LEN + length {
                         break;
                     }
@@ -197,6 +210,12 @@ impl Connection {
         let last_stream = self.streams.last_peer();
         self.queue(&Frame::GoAway { last_stream, code, debug: Vec::new() });
         self.closed = true;
+    }
+
+    /// Whether frames on `stream` are dropped: a stream of the client's above
+    /// the last one that the GOAWAY of `go_away` named (section 6.8).
+    fn drops(&self, stream: u32) -> bool {
+        matches!(self.going_away, Some(last) if stream > last && stream % 2 == 1)
     }
 
     fn handle(&mut self, f: Frame, flow_len: u32, events: &mut Vec<Event>) -> Result<(), FrameError> {
@@ -233,6 +252,16 @@ impl Connection {
                 }
             }
             Frame::Continuation { .. } => Err(protocol),
+            // Dropped, but still counted against the connection's window, which
+            // gets the room back at once (section 6.8).
+            Frame::Data { stream, .. } if self.drops(stream) => {
+                self.streams.recv_dropped_data(flow_len)?;
+                if flow_len > 0 {
+                    self.queue(&Frame::WindowUpdate { stream: 0, increment: flow_len });
+                }
+                Ok(())
+            }
+            Frame::RstStream { stream, .. } | Frame::WindowUpdate { stream, .. } if self.drops(stream) => Ok(()),
             Frame::Data { stream, end_stream, data } => {
                 if let Err(e) = self.streams.recv_data(stream, flow_len, end_stream) {
                     // A refused frame still used the connection window: give it back.
@@ -300,6 +329,9 @@ impl Connection {
         // Decode first, even for a stream about to be refused: the dynamic
         // table must stay in step with the client's.
         let headers = self.decoder.decode(block).map_err(|_| FrameError::Connection(ErrorCode::COMPRESSION_ERROR))?;
+        if self.drops(stream) {
+            return Ok(());
+        }
         let new = self.streams.state(stream) == State::Idle;
         self.streams.recv_headers(stream, end_stream)?;
         events.push(if new {
@@ -371,9 +403,11 @@ impl Connection {
     }
 
     /// Starts a graceful shutdown: tells the client the last stream that will
-    /// be answered.
+    /// be answered. Streams that are open go on; frames on a stream the
+    /// client opens after this are dropped (section 6.8).
     pub fn go_away(&mut self) {
         let last_stream = self.streams.last_peer();
+        self.going_away = Some(last_stream);
         self.queue(&Frame::GoAway { last_stream, code: ErrorCode::NO_ERROR, debug: Vec::new() });
     }
 }

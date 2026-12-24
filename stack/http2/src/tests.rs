@@ -1173,3 +1173,107 @@ fn a_large_table_setting_does_not_make_the_server_keep_a_large_table() {
     let mut decoder = Decoder::new(4096, 1 << 20);
     assert_eq!(decoder.decode(&block).as_deref(), Ok(&fields[..]));
 }
+
+// ---------------------------------------------------------------------------
+// GOAWAY (RFC 9113 section 6.8).
+// ---------------------------------------------------------------------------
+
+fn data(stream: u32, len: usize) -> Frame {
+    Frame::Data { stream, end_stream: false, data: vec![7; len] }
+}
+
+fn update(stream: u32, increment: u32) -> Frame {
+    Frame::WindowUpdate { stream, increment }
+}
+
+fn head(stream: u32, end_stream: bool, block: Vec<u8>) -> Frame {
+    Frame::Headers { stream, end_stream, end_headers: true, priority: None, block }
+}
+
+const POST: [(&str, &str); 4] = [(":method", "POST"), (":scheme", "https"), (":path", "/"), (":authority", "a")];
+
+#[test]
+fn after_go_away_frames_on_new_streams_are_dropped_and_open_streams_go_on() {
+    let mut conn = ready(Config::default(), vec![]);
+    let mut client = Client::new();
+    conn.recv(&enc(&[head(1, false, client.block(&POST))]));
+    conn.go_away();
+    assert_eq!(frames_of(&conn.take_output()), vec![goaway(ErrorCode::NO_ERROR, 1)]);
+    // What a client sent before it saw the GOAWAY: a request whose block is in two frames, its body, and frames
+    // that would end the connection on a stream that was never opened.
+    let late = [(":method", "GET"), (":scheme", "https"), (":path", "/late"), (":authority", "a"), ("x-late", "kept in the table")];
+    let block = client.block(&late);
+    let (first, rest) = block.split_at(3);
+    let events = conn.recv(&enc(&[
+        Frame::Headers { stream: 3, end_stream: false, end_headers: false, priority: None, block: first.to_vec() },
+        Frame::Continuation { stream: 3, end_headers: true, block: rest.to_vec() },
+        data(3, 5),
+        update(3, 10),
+        Frame::Priority { stream: 3, priority: Priority { exclusive: false, depends_on: 0, weight: 1 } },
+        Frame::RstStream { stream: 3, code: ErrorCode::CANCEL },
+        Frame::RstStream { stream: 5, code: ErrorCode::CANCEL },
+        update(7, 1),
+    ]));
+    assert_eq!(events, vec![]);
+    assert_eq!(frames_of(&conn.take_output()), vec![update(0, 5)]);
+    assert!(!conn.is_closed());
+    assert_eq!(conn.state(3), State::Idle);
+    // Frames that cannot be parsed are dropped like the others: a WINDOW_UPDATE of nothing, a PRIORITY that is an
+    // octet short, and one that depends on its own stream.
+    let mut bad = raw(4, 0x8, 0, 7, &[0, 0, 0, 0]);
+    bad.extend(raw(4, 0x2, 0, 3, &[0, 0, 0, 0]));
+    bad.extend(raw(5, 0x2, 0, 3, &[0, 0, 0, 3, 1]));
+    assert_eq!(conn.recv(&bad), vec![]);
+    assert_eq!(conn.take_output(), vec![]);
+    assert!(!conn.is_closed());
+    // The stream that was open goes on. Its trailers are one octet, an index: the entry that the dropped block
+    // put in the table.
+    let trailers = client.block(&[("x-late", "kept in the table")]);
+    assert_eq!(trailers.len(), 1);
+    let events = conn.recv(&enc(&[Frame::Data { stream: 1, end_stream: false, data: b"body".to_vec() }, head(1, true, trailers)]));
+    assert_eq!(
+        events,
+        vec![
+            Event::Data { stream: 1, data: b"body".to_vec(), end_stream: false },
+            Event::Trailers { stream: 1, headers: heads(&[("x-late", "kept in the table")]) },
+        ]
+    );
+    conn.send_headers(1, &heads(&[(":status", "200")]), false).unwrap();
+    assert_eq!(conn.send_data(1, b"done", true), Ok(4));
+    assert_eq!(conn.state(1), State::Closed);
+    assert_eq!(frames_of(&conn.take_output())[1], Frame::Data { stream: 1, end_stream: true, data: b"done".to_vec() });
+    // A second GOAWAY names no higher stream, and neither does the one of an error: a stream with an even
+    // number is still one.
+    conn.go_away();
+    assert_eq!(frames_of(&conn.take_output()), vec![goaway(ErrorCode::NO_ERROR, 1)]);
+    conn.recv(&enc(&[head(4, true, client.block(&POST))]));
+    assert_eq!(frames_of(&conn.take_output()), vec![goaway(ErrorCode::PROTOCOL_ERROR, 1)]);
+    assert!(conn.is_closed());
+}
+
+#[test]
+fn dropped_data_is_counted_against_the_connections_window_and_given_back() {
+    let mut conn = ready(Config { initial_window_size: 65_535, ..Config::default() }, vec![]);
+    let mut client = Client::new();
+    conn.recv(&enc(&[head(1, false, client.block(&POST))]));
+    conn.go_away();
+    conn.take_output();
+    assert_eq!(conn.recv(&enc(&[head(3, false, client.block(&POST))])), vec![]);
+    // More than a window of it: each frame is given back, so none is too much. An empty one asks for nothing.
+    for _ in 0..5 {
+        assert_eq!(conn.recv(&enc(&[data(3, 16_384)])), vec![]);
+        assert_eq!(frames_of(&conn.take_output()), vec![update(0, 16_384)]);
+    }
+    assert_eq!(conn.recv(&enc(&[data(3, 0)])), vec![]);
+    assert_eq!(conn.take_output(), vec![]);
+    // It is counted: the open stream holds all of the window but 100 octets, so 100 dropped ones fit and 101 do not.
+    for len in [16_384, 16_384, 16_384, 16_283] {
+        assert_eq!(conn.recv(&enc(&[data(1, len)])), vec![Event::Data { stream: 1, data: vec![7; len], end_stream: false }]);
+    }
+    assert_eq!(conn.take_output(), vec![]);
+    conn.recv(&enc(&[data(3, 100)]));
+    assert_eq!(frames_of(&conn.take_output()), vec![update(0, 100)]);
+    conn.recv(&enc(&[data(3, 101)]));
+    assert_eq!(frames_of(&conn.take_output()), vec![goaway(ErrorCode::FLOW_CONTROL_ERROR, 1)]);
+    assert!(conn.is_closed());
+}
