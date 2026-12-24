@@ -248,16 +248,24 @@ class Report(unittest.TestCase):
 
     def test_a_commit_made_during_the_checks_gets_no_green_line(self):
         # The first rev-parse is before the steps, the second after: a commit landed meanwhile.
-        code, said = self.run_main(0, heads=("0123456789ab", "fedcba987654"))
-        self.assertEqual(code, 1)
-        self.assertEqual(pr_box.named(said), [])
-        self.assertIn("HEAD moved from 0123456789ab to fedcba987654", said)
+        for argv in ([], ["--before-ci"]):
+            code, said = self.run_main(0, *argv, heads=("0123456789ab", "fedcba987654"))
+            self.assertEqual(code, 1, argv)
+            self.assertEqual(pr_box.named(said), [], argv)
+            self.assertIn("HEAD moved from 0123456789ab to fedcba987654", said)
+            self.assertIn("there is no receipt for it", said)
+            code, said = self.run_main(0, *argv)
+            self.assertEqual((code, pr_box.named(said)), (0, ["0123456789ab"]), argv)
 
     def test_a_tree_changed_during_the_checks_gets_no_green_line(self):
-        code, said = self.run_main(0, statuses=("", " M docs/a.md"))
-        self.assertEqual(code, 1)
-        self.assertEqual(pr_box.named(said), [])
-        self.assertIn("the working tree changed", said)
+        for argv in ([], ["--before-ci"]):
+            code, said = self.run_main(0, *argv, statuses=("", " M docs/a.md"))
+            self.assertEqual(code, 1, argv)
+            self.assertEqual(pr_box.named(said), [], argv)
+            self.assertIn("the working tree changed", said)
+            self.assertIn("there is no receipt for it", said)
+            code, said = self.run_main(0, *argv)
+            self.assertEqual((code, pr_box.named(said)), (0, ["0123456789ab"]), argv)
 
     def test_a_merge_with_main_gets_no_line_if_head_moved_during_the_checks(self):
         branch, ours = "a" * 40, "d" * 40
