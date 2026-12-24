@@ -14,22 +14,31 @@
 //! unfinished one are each refused as soon as the bytes that show them have
 //! arrived, before the payload; a control frame may sit between the
 //! fragments of a message; a frame or message over its limit is refused
-//! when its header is read, before one byte of it is held, so without
-//! `permessage-deflate` the decoder never holds more than the message
-//! limit, one control payload and a header; text is checked as UTF-8 byte
-//! by byte, across fragment borders, and refused at the first byte that
-//! cannot be valid; after a close frame no more bytes are accepted, and
-//! after an error none are either.
+//! when its header is read, before one byte of it is held, so the decoder
+//! never holds more than the message limit, one control payload and a
+//! header, and for a compressed message the 32 KiB window of its inflater
+//! (`deflate::Inflate`); text is checked as UTF-8 byte by byte, across
+//! fragment borders, and refused at the first byte that cannot be valid;
+//! after a close frame no more bytes are accepted, and after an error none
+//! are either.
 //!
 //! With `permessage-deflate` negotiated (`new_deflate`), RSV1 is accepted on
-//! the first frame of a data message and the reassembled payload is
-//! decompressed before the event is given; RSV1 on a control or continuation
-//! frame, or when the extension was not negotiated, is an error. The
-//! `max_message` limit applies after decompression. The bytes of a message
-//! are held until its last fragment arrives: with the extension on, the
-//! compressed payload is bounded by `max_frame` in total, and finishing the
-//! message holds it together with the decompressed output of up to
-//! `max_message` bytes.
+//! the first frame of a data message, and the payload of such a message is
+//! inflated as it arrives; RSV1 on a control or continuation frame, or when
+//! the extension was not negotiated, is an error. For a compressed message:
+//! - `max_message` counts decompressed bytes, and the message is refused
+//!   when its output passes the limit, not when it ends: a small payload
+//!   that expands without end is stopped while it runs, and the compressed
+//!   bytes are held nowhere;
+//! - `max_frame` is on each frame's payload as it is on the wire, and also
+//!   on the compressed payloads of all the message's frames together,
+//!   checked when a header is read. The second bounds what a peer can make
+//!   the inflater read for nothing, since blocks that hold no bytes add
+//!   nothing to the output that `max_message` counts;
+//! - text is checked as UTF-8 on the decompressed bytes, as they come;
+//! - the payload must be whole (see `deflate::Inflate`): one that is cut
+//!   short, lacks its end or has bytes after its last block is a protocol
+//!   error at the message's last frame, and gives no message.
 //!
 //! # A message in pieces
 //!
@@ -53,7 +62,14 @@
 //! held back (3 at most) and given with the next piece, and a message that
 //! ends inside a character is an error at its last frame; a frame and a
 //! message are held to `PieceLimits::max_frame` and `max_message` when a
-//! header is read; only a piece with `last` ends a message, and an empty
+//! header is read; a compressed message (`permessage-deflate`) is inflated
+//! as it arrives and comes in pieces of at most `max_piece` decompressed
+//! bytes like any other, its limits are the same two with the meaning they
+//! have above, and what expands a million times is held a piece at a time
+//! and refused when its output passes `max_message`; a piece of such a
+//! message with `last` says that the compressed stream was whole, and a
+//! stream that is cut short, lacks its end or has bytes after it never
+//! gets one; only a piece with `last` ends a message, and an empty
 //! message is one empty last piece; a close that the peer sends after pieces
 //! of a message and before its last is `Part::Cut`, never `Part::Close`; a
 //! piece that waits is given before a control frame is read, so the order on
@@ -65,14 +81,9 @@
 //! right call still works. `skip_message` gives up the message that is open:
 //! the rest of it is read, checked as before and dropped, and after it
 //! either way may be called.
-//!
-//! Part of #1793, not done: a compressed message (`permessage-deflate`) is
-//! not given in pieces. `compress` inflates only a whole buffer, so in this
-//! way too such a message is held until its last fragment under `Limits`,
-//! not `PieceLimits`, and given as one piece with `last` that may be larger
-//! than `max_piece`.
 
 use crate::close::{parse_close, Close, Error};
+use crate::deflate::Inflate;
 use crate::frame::{Opcode, MAX_CONTROL};
 use crate::utf8::Utf8;
 
@@ -88,9 +99,11 @@ pub enum Role {
 /// How much the decoder may hold (RFC 6455 section 10.4).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Limits {
-    /// The most payload bytes in one data frame.
+    /// The most payload bytes in one data frame, and in all the frames of
+    /// one compressed message together.
     pub max_frame: usize,
-    /// The most bytes in one message, all its fragments together.
+    /// The most bytes in one message, all its fragments together: for a
+    /// compressed message, its bytes after decompression.
     pub max_message: usize,
 }
 
@@ -109,19 +122,23 @@ pub const PIECE: usize = 16 * 1024;
 ///
 /// These are apart from `Limits` because they bound different things:
 /// `Limits::max_message` is memory, `max_message` here is only how much a
-/// peer may send in one message, and the memory is `max_piece`.
-///
-/// Part of #1793: a compressed message (`permessage-deflate`) is not read
-/// under these. It is held whole under `Limits`, as `feed` holds it, and
-/// given as one piece that may be larger than `max_piece`.
+/// peer may send in one message, and the memory is `max_piece` (and for a
+/// compressed message the 32 KiB window of its inflater).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PieceLimits {
     /// The most bytes in one piece, which is also the most the decoder holds
-    /// of a message. Less than 4 counts as 4, the longest character.
+    /// of a message. Less than 4 counts as 4, the longest character. For a
+    /// compressed message these are decompressed bytes.
     pub max_piece: usize,
-    /// The most payload bytes in one data frame.
+    /// The most payload bytes in one data frame, as they are on the wire.
+    /// For a compressed message it is also the most compressed bytes in all
+    /// its frames together, as `Limits::max_frame` is: `max_message` cannot
+    /// bound those, since a block that holds nothing adds nothing to it.
     pub max_frame: u64,
-    /// The most bytes in one message, all its fragments together.
+    /// The most bytes in one message, all its fragments together. For a
+    /// compressed message these are its bytes after decompression, counted
+    /// as they are inflated: the message is refused when they pass this,
+    /// before its end.
     pub max_message: u64,
 }
 
@@ -255,6 +272,16 @@ fn piece_of(kind: Kind, data: Vec<u8>, last: bool) -> Result<Piece, Error> {
     }
 }
 
+/// What a fault of the inflater is. An output over the limit is `TooBig`
+/// (section 10.4), found when the output passes it; a payload that does not
+/// inflate, or is not a whole stream at its end, is a protocol error.
+fn refused(error: compress::Error) -> Error {
+    match error {
+        compress::Error::TooLarge => Error::TooBig("a message over the limit after decompression"),
+        _ => Error::Protocol("a compressed payload that does not inflate"),
+    }
+}
+
 /// A frame whose header is read and whose payload is coming.
 #[derive(Clone, Copy, Debug)]
 struct Frame {
@@ -309,6 +336,11 @@ pub struct Decoder {
     given: bool,
     /// Whether the rest of the message in progress is dropped (`skip_message`).
     skipping: bool,
+    /// The stream of the compressed message in progress, unless it is skipped.
+    inflater: Option<Box<Inflate>>,
+    /// Whether inflated bytes of a message read in pieces may wait in
+    /// `inflater` for room: they are taken before any more input is.
+    more: bool,
 }
 
 impl Decoder {
@@ -331,6 +363,8 @@ impl Decoder {
             total: 0,
             given: false,
             skipping: false,
+            inflater: None,
+            more: false,
         }
     }
 
@@ -343,17 +377,17 @@ impl Decoder {
 
     /// A decoder for a connection that negotiated `permessage-deflate`
     /// (RFC 7692): RSV1 is accepted on the first frame of a data message,
-    /// and the reassembled payload is decompressed before the event is
-    /// given. The `max_message` limit applies after decompression.
+    /// and the payload of such a message is decompressed as it arrives. The
+    /// `max_message` limit counts decompressed bytes; see the module doc.
     pub fn new_deflate(role: Role, limits: Limits) -> Decoder {
         Decoder { deflate: true, ..Decoder::new(role, limits) }
     }
 
     /// How many payload bytes the decoder holds now: the message in
-    /// progress — up to `max_message` bytes, or `max_frame` compressed
-    /// bytes with `permessage-deflate`, or `PieceLimits::max_piece` bytes
-    /// of a message that is read in pieces and not compressed — and one
-    /// control payload (125 bytes).
+    /// progress — up to `max_message` bytes, decompressed if it came
+    /// compressed, or `PieceLimits::max_piece` bytes of a message that is
+    /// read in pieces — and one control payload (125 bytes). The inflater
+    /// of a compressed message (a window of 32 KiB) is not counted.
     pub fn buffered(&self) -> usize {
         self.message.len() + self.control.len()
     }
@@ -385,11 +419,14 @@ impl Decoder {
     ///
     /// `feed` for a message in pieces: takes bytes from the front of `input`
     /// and returns how many it used, and a part if there is one. It stops
-    /// after a part, so call it again with the rest; with no part it has
-    /// used all of `input`. A piece is given when the input ends, when
+    /// after a part, so call it again with the rest, **also when the rest
+    /// is empty**: a compressed message may have more to give than one
+    /// piece holds, with no more input. With no part it has used all of
+    /// `input` and nothing waits. A piece is given when the input ends, when
     /// `PieceLimits::max_piece` bytes wait, before a control frame and at
-    /// the end of the message, so nothing of a message waits between calls
-    /// but the bytes of a character that is not whole. Errors are `feed`'s,
+    /// the end of the message, so nothing of a message waits after a call
+    /// that gave no part but the bytes of a character that is not whole.
+    /// Errors are `feed`'s,
     /// at the same byte and kept the same way; the bytes this call read and
     /// has not given are dropped then.
     ///
@@ -398,9 +435,6 @@ impl Decoder {
     /// the call that reads its first byte, which may be a call that gave
     /// nothing; so after a call that gave nothing, make the same call
     /// again, or `skip_message`.
-    ///
-    /// Part of #1793: a compressed message comes as one piece with `last`,
-    /// held until then under `Limits` (see `PieceLimits`).
     pub fn feed_piece(&mut self, input: &[u8]) -> Result<(usize, Option<Part>), Error> {
         let (used, found) = self.run(Way::Pieces, input)?;
         let part = found.map(|found| match found {
@@ -425,6 +459,7 @@ impl Decoder {
         if self.way.is_some() {
             self.skipping = true;
             self.message = Vec::new();
+            (self.inflater, self.more) = (None, false);
         }
     }
 
@@ -459,13 +494,14 @@ impl Decoder {
         // Nothing is read after a failure, so nothing needs to be kept.
         self.message = Vec::new();
         self.control = Vec::new();
+        (self.inflater, self.more) = (None, false);
         Err(error)
     }
 
     /// Whether the payload of the message in progress is given out as it
-    /// comes. A compressed message is not: it is kept whole in either way.
+    /// comes.
     fn in_pieces(&self) -> bool {
-        self.way == Some(Way::Pieces) && !self.compressed && !self.skipping
+        self.way == Some(Way::Pieces) && !self.skipping
     }
 
     fn max_piece(&self) -> usize {
@@ -492,7 +528,8 @@ impl Decoder {
 
     fn step(&mut self, way: Way, input: &[u8]) -> Result<(usize, Option<Found>), Error> {
         let mut used = 0;
-        while used < input.len() {
+        // With `more`, what waits in the inflater is taken with no input.
+        while used < input.len() || (self.more && self.frame.is_some()) {
             let Some(mut frame) = self.frame else {
                 // A control frame starts here. What waits of the message
                 // goes out first, so that data and control frames reach the
@@ -517,17 +554,24 @@ impl Decoder {
                 continue;
             };
             // A message in pieces never waits with more than a piece.
-            let cut = !frame.opcode.is_control() && self.in_pieces();
-            let room = if cut { self.max_piece().saturating_sub(self.message.len()) } else { usize::MAX };
-            let take = (input.len() - used).min(room).min(frame.left.min(usize::MAX as u64) as usize);
-            let chunk = &input[used..used + take];
+            let data = !frame.opcode.is_control();
+            let cut = data && self.in_pieces();
+            let rest = &input[used..];
+            let rest = &rest[..rest.len().min(frame.left.min(usize::MAX as u64) as usize)];
+            let take = if data && self.inflater.is_some() {
+                self.inflate(rest, frame.key, frame.done)?
+            } else {
+                let room = if cut { self.max_piece().saturating_sub(self.message.len()) } else { usize::MAX };
+                let take = rest.len().min(room);
+                self.payload(&rest[..take], frame.key, frame.done)?;
+                take
+            };
             used += take;
-            let done = frame.done;
             frame.left -= take as u64;
             frame.done = (frame.done + take) % 4;
             self.frame = Some(frame);
-            self.payload(chunk, frame.key, done)?;
-            if frame.left == 0 {
+            // A frame has ended when what it inflates to has been taken.
+            if frame.left == 0 && !self.more {
                 if let Some(found) = self.finish()? {
                     return Ok((used, Some(found)));
                 }
@@ -613,8 +657,8 @@ impl Decoder {
         }
         if !opcode.is_control() {
             // A message in pieces has limits of its own, since they are not
-            // what is held. A compressed one is held whole in either way.
-            let (max_frame, max_message) = if self.way == Some(Way::Pieces) && !self.compressed {
+            // what is held.
+            let (max_frame, max_message) = if self.way == Some(Way::Pieces) {
                 (self.pieces.max_frame, self.pieces.max_message)
             } else {
                 (self.limits.max_frame as u64, self.limits.max_message as u64)
@@ -623,9 +667,9 @@ impl Decoder {
                 return Err(Error::TooBig("a frame over the limit"));
             }
             if self.compressed {
-                // A compressed payload is bounded by max_frame in total, to
-                // prevent memory exhaustion; the message limit applies after
-                // decompression.
+                // A compressed payload is bounded by max_frame in total:
+                // the message limit counts what it inflates to, and blocks
+                // that hold nothing would never reach that.
                 if self.total.saturating_add(length) > max_frame {
                     return Err(Error::TooBig("a compressed message over the limit"));
                 }
@@ -649,7 +693,59 @@ impl Decoder {
         if !opcode.is_control() {
             self.total = self.total.saturating_add(length);
         }
+        // A compressed message begins: a stream of its own (no context
+        // takeover), limited to the message limit of its way.
+        if self.compressed && opcode != Opcode::Continuation && !opcode.is_control() && !self.skipping {
+            let max = match self.way {
+                Some(Way::Pieces) => usize::try_from(self.pieces.max_message).unwrap_or(usize::MAX),
+                _ => self.limits.max_message,
+            };
+            self.inflater = Some(Box::new(Inflate::new(max)));
+        }
         Ok(Some(Frame { opcode, fin, key, left: length, done: 0 }))
+    }
+
+    /// Takes payload bytes of a compressed message: unmasks them and
+    /// inflates them into `message`. Returns how many it took, which for a
+    /// message in pieces is as many as a piece has room for: none while
+    /// inflated bytes wait.
+    fn inflate(&mut self, chunk: &[u8], key: [u8; 4], done: usize) -> Result<usize, Error> {
+        let mut block = [0u8; 4096];
+        let n = if self.more { 0 } else { chunk.len().min(block.len()) };
+        for (i, byte) in chunk[..n].iter().enumerate() {
+            block[i] = byte ^ key[(done + i) % 4];
+        }
+        self.pump(&block[..n])
+    }
+
+    /// Runs the inflater over `bytes` of the payload, into `message`. Text
+    /// is checked as it comes out. Returns how many of `bytes` it took: all
+    /// of them for a whole message; of a message in pieces `message` holds
+    /// a piece at most, and `more` says that the rest waits.
+    fn pump(&mut self, bytes: &[u8]) -> Result<usize, Error> {
+        let cap = if self.in_pieces() { self.max_piece() } else { usize::MAX };
+        let text = self.open == Some(Kind::Text);
+        let Some(inflater) = self.inflater.as_mut() else { return Ok(bytes.len()) };
+        let mut taken = 0;
+        loop {
+            let len = self.message.len();
+            let room = cap.saturating_sub(len).min(PIECE);
+            if room == 0 {
+                self.more = true;
+                return Ok(taken);
+            }
+            self.message.resize(len + room, 0);
+            let (used, written) = inflater.feed(&bytes[taken..], &mut self.message[len..]).map_err(refused)?;
+            taken += used;
+            self.message.truncate(len + written);
+            if text && !self.message[len..].iter().all(|&byte| self.utf8.push(byte)) {
+                return Err(Error::BadUtf8("invalid UTF-8 in a text message"));
+            }
+            self.more = written == room;
+            if !self.more && taken == bytes.len() {
+                return Ok(taken);
+            }
+        }
     }
 
     /// Takes payload bytes of the current frame: unmasks them, checks text,
@@ -688,29 +784,23 @@ impl Decoder {
             }
             _ if !frame.fin => Ok(None),
             _ => {
+                // A compressed message is one only if its stream is whole.
+                if let Some(mut inflater) = self.inflater.take() {
+                    inflater.end().map_err(refused)?;
+                }
                 // The message ends here, for either way: what is still held
                 // of it is its last piece, or all of it.
-                let mut data = std::mem::take(&mut self.message);
+                let data = std::mem::take(&mut self.message);
                 let kind = self.open.take();
                 let utf8 = std::mem::replace(&mut self.utf8, Utf8::new());
-                let compressed = std::mem::take(&mut self.compressed);
+                self.compressed = false;
                 let skipping = std::mem::take(&mut self.skipping);
                 (self.way, self.total, self.given) = (None, 0, false);
-                if kind == Some(Kind::Text) && !compressed && !utf8.at_boundary() {
+                if kind == Some(Kind::Text) && !utf8.at_boundary() {
                     return Err(Error::BadUtf8("a text message ends inside a character"));
                 }
                 if skipping {
                     return Ok(None);
-                }
-                // A message that carried RSV1 is decompressed here. The
-                // size limit applies to the decompressed message: an output
-                // over it is `TooBig` (section 10.4), a payload that does
-                // not inflate is a protocol error.
-                if compressed {
-                    data = crate::deflate::decompress(&data, self.limits.max_message).map_err(|error| match error {
-                        compress::Error::TooLarge => Error::TooBig("a message over the limit after decompression"),
-                        _ => Error::Protocol("a compressed payload that does not inflate"),
-                    })?;
                 }
                 piece_of(kind.unwrap_or(Kind::Binary), data, true).map(|piece| Some(Found::Data(piece)))
             }

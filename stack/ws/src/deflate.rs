@@ -6,9 +6,9 @@
 //! offer, the client's offer and the check of the server's answer, and the
 //! compression of a message's payload.
 //!
-//! The `compress` crate has no streaming state, so context takeover (the
-//! compression context carrying over from one message to the next) is not
-//! possible. Every negotiation therefore asks for no context takeover in
+//! Context takeover (the compression context carrying over from one
+//! message to the next) is not negotiated: `compress` writes only whole
+//! streams. Every negotiation therefore asks for no context takeover in
 //! both directions — `server_no_context_takeover` and
 //! `client_no_context_takeover` (RFC 7692 section 7.1). A server may add
 //! both to its answer when the offer did not carry them (sections 7.1.1.1
@@ -27,22 +27,30 @@
 //! streams, so the encoder uses the other form the RFC allows (section
 //! 7.2.3.4): a stream with its final block set, followed by one zero octet,
 //! which is the start of the empty block that the receiver's `00 00 ff ff`
-//! completes. `decompress` reads both forms. The size limit of a connection
-//! applies after decompression: a small compressed payload may expand to a
-//! message over the limit.
+//! completes. `Inflate` reads both forms, a piece of the payload at a time,
+//! and refuses a payload that is neither; `decompress` is a loop around it. The size limit of a connection
+//! counts decompressed bytes: a small compressed payload may expand to a
+//! message over the limit, and is refused when the output passes it, not
+//! when the message ends.
+//!
+//! With no context takeover each message is a stream of its own, so each
+//! compressed message that is read gets a new `compress::Decoder`: 32 KiB
+//! of window and about 2 KiB of tables, allocated when the first frame's
+//! header is read and freed with the message. Nothing else is held for a
+//! message, whatever it expands to.
 //!
 //! Never absorbs: the socket, the handshake itself (`handshake`), or the
 //! frames (`decode`, `encode`). Those call into this module for the
 //! extension's part.
 
-use compress::{deflate, inflate};
+use compress::{deflate, Decoder, Format};
 
 /// The extension token (RFC 7692 section 7.1).
 pub const NAME: &str = "permessage-deflate";
 
 /// The value this crate writes in `Sec-WebSocket-Extensions`: the extension
 /// with no context takeover in both directions (RFC 7692 sections 7.1.1.1
-/// and 7.1.1.2), since `compress` has no streaming state. The client offers
+/// and 7.1.1.2), since each message is a stream of its own. The client offers
 /// it in its request, and the server answers every offer it accepts with
 /// it, whether the offer carried the two flags or not. It never carries a
 /// window size: a response must not name `client_max_window_bits` unless it
@@ -282,34 +290,95 @@ pub fn compress(data: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Decompresses a whole message payload, refusing an output longer than
-/// `max` bytes. The size limit applies to the decompressed message.
+/// What the sender took off the end of a payload: the length and its
+/// complement of the empty stored block that ends a sync flush (RFC 7692
+/// section 7.2.2).
+const TAIL: [u8; 4] = [0x00, 0x00, 0xff, 0xff];
+
+/// The payload of one compressed message, read a piece at a time. The
+/// bytes it writes are not the message until `end` has said so.
 ///
-/// RFC 7692 section 7.2 gives the payload as a raw DEFLATE stream flushed
-/// with a sync flush, its trailing `00 00 ff ff` removed by the sender and
-/// appended by the receiver; the payload ends where that marker's length
-/// field begins, on a byte boundary. `compress::inflate` wants a stream
-/// that ends with a final block, so the marker is appended together with a
-/// final empty stored block. A payload that ends with a final block of its
-/// own (section 7.2.3.4), with or without the zero octet after it, is read
-/// as that stream.
-pub fn decompress(data: &[u8], max: usize) -> Result<Vec<u8>, compress::Error> {
-    // The empty stored block of the sync flush (`00 00 ff ff`), then a
-    // final empty stored block so that the stream ends.
-    let marker: [u8; 9] = [0x00, 0x00, 0xff, 0xff, 0x01, 0x00, 0x00, 0xff, 0xff];
-    let mut extended = Vec::with_capacity(data.len().saturating_add(marker.len()));
-    extended.extend_from_slice(data);
-    extended.extend_from_slice(&marker);
-    match inflate(&extended, max) {
-        Ok(out) => Ok(out),
-        // The output limit is hit while the payload itself is decoded, so it
-        // is the answer for either format.
-        Err(compress::Error::TooLarge) => Err(compress::Error::TooLarge),
-        // Not the sync-flush format: try the payload as a complete stream,
-        // and then without the zero octet that follows one.
-        Err(_) => match (inflate(data, max), data.split_last()) {
-            (Err(compress::Error::Trailing), Some((0x00, stream))) => inflate(stream, max),
-            (answer, _) => answer,
-        },
+/// A payload is good in one of two forms. The first is RFC 7692 section
+/// 7.2.2: a stream with no final block that `TAIL` ends, which is to say
+/// that after the four bytes the stream stands between two blocks, at the
+/// end of a byte, and they made no output. A payload that is cut short, or
+/// has more after its flush, does not stand there. The second is section
+/// 7.2.3.4: a stream that ends with a final block of its own, with nothing
+/// after it or one zero octet; any other byte there is refused when it comes.
+pub(crate) struct Inflate {
+    decoder: Decoder,
+    /// Whether the zero octet that may follow a final block has come.
+    zero: bool,
+}
+
+impl std::fmt::Debug for Inflate {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Inflate").field("zero", &self.zero).finish()
     }
+}
+
+impl Inflate {
+    /// For one message of at most `max` bytes after decompression.
+    pub(crate) fn new(max: usize) -> Inflate {
+        Inflate { decoder: Decoder::new(Format::Deflate, max), zero: false }
+    }
+
+    /// Takes all of `input`, or what it can until `output` is full, and
+    /// returns how many bytes it took and how many it wrote. If it wrote
+    /// less than `output` holds, nothing waits inside; else call it again,
+    /// with no input if there is none. An error is given as soon as it is
+    /// found: the bytes this call decoded before it are lost with it.
+    pub(crate) fn feed(&mut self, input: &[u8], output: &mut [u8]) -> Result<(usize, usize), compress::Error> {
+        if self.decoder.is_done() {
+            // After the final block: one zero octet, once, and nothing else.
+            return match input {
+                [] => Ok((0, 0)),
+                [0x00] if !self.zero => {
+                    self.zero = true;
+                    Ok((1, 0))
+                }
+                _ => Err(compress::Error::Trailing),
+            };
+        }
+        let (used, written) = self.decoder.feed(input, output)?;
+        // `compress` keeps an error behind the bytes before it. Ask now.
+        if written > 0 {
+            self.decoder.feed(&[], &mut [])?;
+        }
+        Ok((used, written))
+    }
+
+    /// The payload has ended, and `feed` has said that nothing waits:
+    /// whether it was a whole message. It writes nothing.
+    pub(crate) fn end(&mut self) -> Result<(), compress::Error> {
+        if self.decoder.is_done() {
+            return Ok(());
+        }
+        // With no room for output, bytes that the tail makes wait inside,
+        // and then the stream is not between blocks.
+        let (used, _) = self.decoder.feed(&TAIL, &mut [])?;
+        if used == TAIL.len() && self.decoder.between_blocks() {
+            Ok(())
+        } else {
+            Err(compress::Error::Truncated)
+        }
+    }
+}
+
+/// Decompresses a whole message payload, refusing an output longer than
+/// `max` bytes: `Inflate` over all of it, which says what a good payload is.
+pub fn decompress(data: &[u8], max: usize) -> Result<Vec<u8>, compress::Error> {
+    let mut inflate = Inflate::new(max);
+    let step = data.len().saturating_mul(4).clamp(64, 32 * 1024);
+    let (mut out, mut rest, mut waits) = (Vec::new(), data, true);
+    while waits || !rest.is_empty() {
+        let len = out.len();
+        out.resize(len + step, 0);
+        let (used, written) = inflate.feed(rest, &mut out[len..])?;
+        out.truncate(len + written);
+        rest = &rest[used..];
+        waits = written == step;
+    }
+    inflate.end()?;
+    Ok(out)
 }

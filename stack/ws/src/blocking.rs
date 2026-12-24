@@ -124,7 +124,9 @@ impl<S: Read + Write> Socket<S> {
     /// nothing (a timeout of the stream) may have read the first bytes of
     /// a message, which is then this way's: make the same call again.
     ///
-    /// Part of #1793: a compressed message comes as one piece (`decode`).
+    /// A compressed message (`permessage-deflate`) comes in pieces like any
+    /// other, of at most `max_piece` decompressed bytes each, and what
+    /// waits of it is given before the stream is read again.
     pub fn recv_piece(&mut self) -> io::Result<Option<Piece>> {
         loop {
             if matches!(self.connection.state(), State::Closed | State::CloseReceived) {
