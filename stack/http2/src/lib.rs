@@ -6,7 +6,9 @@
 //! types with section 6's rules checked (`frame`); and the server's stream
 //! states and flow-control windows (`stream`); and one server connection
 //! driven from bytes to events and back (`conn`). The `server` crate runs
-//! it on its sockets.
+//! it on its sockets. For a WebSocket over HTTP/2 (RFC 8441) it has the
+//! transport's half and nothing of WebSockets: the setting, and a stream
+//! that is a tunnel (`conn::Connection::tunnel`).
 //!
 //! Like the rest of `stack/`, these files use Rattle's Rust dialect (`.rs`),
 //! so `rustc` builds them today; contracts come when moved to `.rt`.

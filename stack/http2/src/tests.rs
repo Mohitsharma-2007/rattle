@@ -1277,3 +1277,405 @@ fn dropped_data_is_counted_against_the_connections_window_and_given_back() {
     assert_eq!(frames_of(&conn.take_output()), vec![goaway(ErrorCode::FLOW_CONTROL_ERROR, 1)]);
     assert!(conn.is_closed());
 }
+
+// ---------------------------------------------------------------------------
+// What a connection without a tunnel writes, the setting of RFC 8441 and
+// tunnels (RFC 9113 section 8.5).
+// ---------------------------------------------------------------------------
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// One conversation with a server of `config`, on which no stream is marked
+/// as a tunnel: the events, and every byte that the server wrote. It has a
+/// request with a body, padding and trailers, a reset, the releases, two
+/// answers, a GOAWAY and a connection error.
+fn conversation(config: Config) -> (Vec<Event>, Vec<u8>) {
+    let mut conn = Connection::new(config).unwrap();
+    let mut client = Client::new();
+    let h = |stream, end_stream, block| Frame::Headers { stream, end_stream, end_headers: true, priority: None, block };
+    let get = client.block(&[(":method", "GET"), (":scheme", "https"), (":path", "/"), (":authority", "a")]);
+    let post = client.block(&[(":method", "POST"), (":scheme", "https"), (":path", "/up"), (":authority", "a"), ("x-kept", "in the table")]);
+    let trailers = client.block(&[("x-kept", "in the table")]);
+    let again = client.block(&[(":method", "GET"), (":scheme", "https"), (":path", "/"), (":authority", "a")]);
+    // DATA, PADDED: pad length 5, ten octets, five zeros.
+    let mut padded = vec![5];
+    padded.extend_from_slice(b"0123456789");
+    padded.extend_from_slice(&[0; 5]);
+    let mut bytes = start(vec![(setting::INITIAL_WINDOW_SIZE, 70_000), (0x8, 1)]);
+    bytes.extend(enc(&[h(1, true, get), h(3, false, post)]));
+    bytes.extend(raw(16, 0x0, 0x8, 3, &padded));
+    bytes.extend(enc(&[
+        Frame::Ping { ack: false, data: *b"pingpong" },
+        Frame::Data { stream: 3, end_stream: false, data: b"tail".to_vec() },
+        h(3, true, trailers),
+        h(5, true, again),
+        Frame::RstStream { stream: 5, code: ErrorCode::CANCEL },
+        Frame::WindowUpdate { stream: 0, increment: 1000 },
+    ]));
+    let mut out = conn.take_output();
+    let mut events = conn.recv(&bytes);
+    conn.release(3, 14).unwrap();
+    conn.send_headers(1, &heads(&[(":status", "200"), ("content-type", "text/plain")]), false).unwrap();
+    assert_eq!(conn.send_data(1, b"hello", true), Ok(5));
+    conn.send_headers(3, &heads(&[(":status", "204")]), true).unwrap();
+    conn.go_away();
+    out.extend(conn.take_output());
+    // A client may not push: the connection ends.
+    events.extend(conn.recv(&enc(&[Frame::PushPromise { stream: 1, end_headers: true, promised: 2, block: vec![] }])));
+    out.extend(conn.take_output());
+    assert!(conn.is_closed());
+    (events, out)
+}
+
+/// What `conversation` wrote before the setting, tunnels and the rule for
+/// GOAWAY existed: taken from a run of the code as it was then.
+const WRITTEN_BEFORE: &str = "00001e040000000000000200000000000300000064000400100000000500004000000600010000000004080000000000000f0001000000040100000000000004080000000000000000060000040800000000030000000600000806010000000070696e67706f6e670000040800000000000000000e00000a010400000001885f87497ca58ae819aa00000500010000000168656c6c6f0000010105000000038900000807000000000000000005000000000000080700000000000000000500000001";
+
+fn conversation_events() -> Vec<Event> {
+    let get = heads(&[(":method", "GET"), (":scheme", "https"), (":path", "/"), (":authority", "a")]);
+    let post = heads(&[(":method", "POST"), (":scheme", "https"), (":path", "/up"), (":authority", "a"), ("x-kept", "in the table")]);
+    vec![
+        Event::Request { stream: 1, headers: get.clone(), end_stream: true },
+        Event::Request { stream: 3, headers: post, end_stream: false },
+        Event::Data { stream: 3, data: b"0123456789".to_vec(), end_stream: false },
+        Event::Data { stream: 3, data: b"tail".to_vec(), end_stream: false },
+        Event::Trailers { stream: 3, headers: heads(&[("x-kept", "in the table")]) },
+        Event::Request { stream: 5, headers: get, end_stream: true },
+        Event::Reset { stream: 5, code: ErrorCode::CANCEL },
+    ]
+}
+
+#[test]
+fn a_connection_that_marks_no_tunnel_writes_the_bytes_it_always_wrote() {
+    let (events, out) = conversation(Config::default());
+    assert_eq!(events, conversation_events());
+    assert_eq!(hex(&out), WRITTEN_BEFORE);
+    // The setting adds its six octets to the SETTINGS frame, and changes nothing else.
+    let (events, out) = conversation(Config { enable_connect_protocol: true, ..Config::default() });
+    assert_eq!(events, conversation_events());
+    let before = unhex(WRITTEN_BEFORE);
+    let mut with_setting = unhex("000024 04 00 00000000");
+    with_setting.extend_from_slice(&before[frame::HEADER_LEN..frame::HEADER_LEN + 30]);
+    with_setting.extend_from_slice(&unhex("0008 00000001"));
+    with_setting.extend_from_slice(&before[frame::HEADER_LEN + 30..]);
+    assert_eq!(hex(&out), hex(&with_setting));
+}
+
+/// The CONNECT of RFC 8441 section 5.1 on `stream`, which stays open.
+fn connect(client: &mut Client, stream: u32) -> Frame {
+    let block = client.block(&CONNECT);
+    Frame::Headers { stream, end_stream: false, end_headers: true, priority: None, block }
+}
+
+const CONNECT: [(&str, &str); 5] =
+    [(":method", "CONNECT"), (":protocol", "websocket"), (":scheme", "https"), (":path", "/chat"), (":authority", "server.example.com")];
+
+/// Opens `stream` with a CONNECT, answers it 200 and marks it as a tunnel.
+fn open_tunnel(conn: &mut Connection, client: &mut Client, stream: u32) {
+    let events = conn.recv(&enc(&[connect(client, stream)]));
+    assert_eq!(events, vec![Event::Request { stream, headers: heads(&CONNECT), end_stream: false }]);
+    conn.send_headers(stream, &heads(&[(":status", "200")]), false).unwrap();
+    assert!(conn.tunnel(stream));
+    conn.take_output();
+}
+
+#[test]
+fn the_connect_protocol_setting_is_sent_once_and_only_when_asked_for() {
+    // Without it: the SETTINGS frame and the WINDOW_UPDATE, octet for octet as before the setting existed.
+    let mut conn = Connection::new(Config::default()).unwrap();
+    let opening = "00001e 04 00 00000000  0002 00000000  0003 00000064  0004 00100000  0005 00004000  0006 00010000
+                   000004 08 00 00000000  000f0001";
+    assert_eq!(hex(&conn.take_output()), hex(&unhex(opening)));
+    // With it: one more parameter, 0x8 with the value 1.
+    let mut conn = Connection::new(Config { enable_connect_protocol: true, ..Config::default() }).unwrap();
+    assert_eq!(
+        frames_of(&conn.take_output()),
+        vec![
+            Frame::Settings { ack: false, params: vec![(0x2, 0), (0x3, 100), (0x4, 1 << 20), (0x5, 16_384), (0x6, 64 << 10), (0x8, 1)] },
+            update(0, (1 << 20) - 65_535),
+        ]
+    );
+    // What the client says for it means nothing to a server, and no later SETTINGS frame takes the 1 back: only
+    // acknowledgments follow. The request comes with its `:protocol`, unjudged.
+    let mut client = Client::new();
+    let mut bytes = start(vec![(0x8, 1)]);
+    bytes.extend(enc(&[
+        Frame::Settings { ack: false, params: vec![(0x8, 0)] },
+        Frame::Settings { ack: false, params: vec![(0x8, 7), (0x8, 1)] },
+        connect(&mut client, 1),
+        Frame::Settings { ack: true, params: vec![] },
+    ]));
+    let events = conn.recv(&bytes);
+    assert_eq!(events, vec![Event::Request { stream: 1, headers: heads(&CONNECT), end_stream: false }]);
+    assert_eq!(frames_of(&conn.take_output()), vec![Frame::Settings { ack: true, params: vec![] }; 3]);
+    assert!(!conn.is_closed());
+}
+
+#[test]
+fn only_a_stream_that_is_open_in_both_directions_becomes_a_tunnel() {
+    let mut conn = ready(Config::default(), vec![]);
+    let mut client = Client::new();
+    // Never opened, and the connection itself.
+    assert!(!conn.tunnel(1));
+    assert!(!conn.tunnel(0));
+    // Ended by the client.
+    conn.recv(&enc(&[head(1, true, client.block(&CONNECT))]));
+    assert_eq!(conn.state(1), State::HalfClosedRemote);
+    assert!(!conn.tunnel(1));
+    // Ended by the server.
+    conn.recv(&enc(&[connect(&mut client, 3)]));
+    conn.send_headers(3, &heads(&[(":status", "403")]), true).unwrap();
+    assert_eq!(conn.state(3), State::HalfClosedLocal);
+    assert!(!conn.tunnel(3));
+    // Closed.
+    conn.recv(&enc(&[connect(&mut client, 5), Frame::RstStream { stream: 5, code: ErrorCode::CANCEL }]));
+    assert_eq!(conn.state(5), State::Closed);
+    assert!(!conn.tunnel(5));
+    conn.take_output();
+    // Nothing changed for them: the one the client may still send on gets both windows back for its bytes, and
+    // its trailers are trailers.
+    assert_eq!(conn.recv(&enc(&[data(3, 10)])).len(), 1);
+    assert_eq!(conn.take_output(), vec![]);
+    conn.release(3, 10).unwrap();
+    assert_eq!(frames_of(&conn.take_output()), vec![update(0, 10), update(3, 10)]);
+    let events = conn.recv(&enc(&[head(3, true, client.block(&[("x-end", "1")]))]));
+    assert_eq!(events, vec![Event::Trailers { stream: 3, headers: heads(&[("x-end", "1")]) }]);
+    // An open one becomes a tunnel, and a second call changes nothing.
+    conn.recv(&enc(&[connect(&mut client, 7)]));
+    assert!(conn.tunnel(7));
+    assert!(conn.tunnel(7));
+    assert_eq!(conn.take_output(), vec![]);
+}
+
+#[test]
+fn headers_on_a_tunnel_are_a_stream_error() {
+    let mut conn = ready(Config::default(), vec![]);
+    let mut client = Client::new();
+    open_tunnel(&mut conn, &mut client, 1);
+    let trailers = client.block(&[("x-new", "in the table")]);
+    let events = conn.recv(&enc(&[data(1, 3), head(1, true, trailers)]));
+    assert_eq!(
+        events,
+        vec![
+            Event::Data { stream: 1, data: vec![7; 3], end_stream: false },
+            Event::Reset { stream: 1, code: ErrorCode::PROTOCOL_ERROR },
+        ]
+    );
+    assert_eq!(
+        frames_of(&conn.take_output()),
+        vec![update(0, 3), Frame::RstStream { stream: 1, code: ErrorCode::PROTOCOL_ERROR }]
+    );
+    assert_eq!(conn.state(1), State::Closed);
+    assert!(!conn.is_closed());
+    // The block was decoded, as every block is: the next request uses its entry.
+    let next = [(":method", "GET"), (":scheme", "https"), (":path", "/"), (":authority", "a"), ("x-new", "in the table")];
+    let events = conn.recv(&enc(&[head(3, true, client.block(&next))]));
+    assert_eq!(events, vec![Event::Request { stream: 3, headers: heads(&next), end_stream: true }]);
+    // Also when the server has ended its side of the tunnel.
+    open_tunnel(&mut conn, &mut client, 5);
+    assert_eq!(conn.send_data(5, b"", true), Ok(0));
+    assert_eq!(conn.state(5), State::HalfClosedLocal);
+    let events = conn.recv(&enc(&[head(5, true, client.block(&[("x-new", "in the table")]))]));
+    assert_eq!(events, vec![Event::Reset { stream: 5, code: ErrorCode::PROTOCOL_ERROR }]);
+    // A stream that is not marked takes the same frame as its trailers.
+    conn.recv(&enc(&[connect(&mut client, 7)]));
+    conn.send_headers(7, &heads(&[(":status", "200")]), false).unwrap();
+    let events = conn.recv(&enc(&[head(7, true, client.block(&[("x-new", "in the table")]))]));
+    assert_eq!(events, vec![Event::Trailers { stream: 7, headers: heads(&[("x-new", "in the table")]) }]);
+    assert!(!conn.is_closed());
+}
+
+#[test]
+fn a_tunnels_bytes_are_in_its_own_window_and_the_connection_has_its_share_at_once() {
+    let mut conn = ready(Config { initial_window_size: 65_535, ..Config::default() }, vec![]);
+    let mut client = Client::new();
+    open_tunnel(&mut conn, &mut client, 1);
+    // As bytes arrive: the connection's share, and nothing for the stream.
+    assert_eq!(conn.recv(&enc(&[data(1, 100)])), vec![Event::Data { stream: 1, data: vec![7; 100], end_stream: false }]);
+    assert_eq!(frames_of(&conn.take_output()), vec![update(0, 100)]);
+    // As they are used: the stream's share alone, and never more than the stream holds.
+    conn.release(1, 60).unwrap();
+    assert_eq!(frames_of(&conn.take_output()), vec![update(1, 60)]);
+    assert_eq!(conn.release(1, 41), Err(FrameError::Connection(ErrorCode::INTERNAL_ERROR)));
+    assert_eq!(conn.take_output(), vec![]);
+    conn.release(1, 40).unwrap();
+    assert_eq!(frames_of(&conn.take_output()), vec![update(1, 40)]);
+    // Padding (pad length 5, ten octets, five zeros) is not handed on: the stream has its share of it at once.
+    let mut padded = vec![5];
+    padded.extend_from_slice(b"0123456789");
+    padded.extend_from_slice(&[0; 5]);
+    conn.recv(&raw(16, 0x0, 0x8, 1, &padded));
+    assert_eq!(frames_of(&conn.take_output()), vec![update(0, 16), update(1, 6)]);
+    conn.release(1, 10).unwrap();
+    assert_eq!(frames_of(&conn.take_output()), vec![update(1, 10)]);
+    // Bytes that came before the stream was marked: the connection gets them back when it is.
+    assert_eq!(conn.recv(&enc(&[connect(&mut client, 3), data(3, 50)])).len(), 2);
+    assert_eq!(conn.take_output(), vec![]);
+    assert!(conn.tunnel(3));
+    assert_eq!(frames_of(&conn.take_output()), vec![update(0, 50)]);
+    conn.release(3, 50).unwrap();
+    assert_eq!(frames_of(&conn.take_output()), vec![update(3, 50)]);
+    // Once the client has ended the tunnel its window needs no update, as for any stream.
+    conn.recv(&enc(&[Frame::Data { stream: 1, end_stream: true, data: b"last".to_vec() }]));
+    assert_eq!(frames_of(&conn.take_output()), vec![update(0, 4)]);
+    conn.release(1, 4).unwrap();
+    assert_eq!(conn.take_output(), vec![]);
+    // A padded frame that ends a tunnel which the server had ended: the stream is gone, and no frame is owed
+    // but the connection's share. What the application holds of it, the ten octets, is still counted.
+    open_tunnel(&mut conn, &mut client, 5);
+    assert_eq!(conn.send_data(5, b"", true), Ok(0));
+    conn.take_output();
+    let events = conn.recv(&raw(16, 0x0, 0x8 | 0x1, 5, &padded));
+    assert_eq!(events, vec![Event::Data { stream: 5, data: b"0123456789".to_vec(), end_stream: true }]);
+    assert_eq!(frames_of(&conn.take_output()), vec![update(0, 16)]);
+    assert_eq!(conn.state(5), State::Closed);
+    assert_eq!(conn.release(5, 11), Err(FrameError::Connection(ErrorCode::INTERNAL_ERROR)));
+    conn.release(5, 10).unwrap();
+    assert_eq!(conn.take_output(), vec![]);
+    assert!(!conn.is_closed());
+}
+
+#[test]
+fn marking_a_tunnel_gives_the_connection_back_what_the_stream_held_once_and_no_more() {
+    let mut conn = ready(Config::default(), vec![]);
+    let mut client = Client::new();
+    // A stream that will be a tunnel holds 50 octets, a request 20.
+    conn.recv(&enc(&[connect(&mut client, 1), data(1, 50), head(3, false, client.block(&POST)), data(3, 20)]));
+    assert_eq!(conn.take_output(), vec![]);
+    assert!(conn.tunnel(1));
+    assert_eq!(frames_of(&conn.take_output()), vec![update(0, 50)]);
+    // A second call gives back nothing of what the request holds.
+    assert!(conn.tunnel(1));
+    assert_eq!(conn.take_output(), vec![]);
+    // A caller that had released for the connection what a stream still holds gets back only what is left.
+    conn.recv(&enc(&[connect(&mut client, 5), data(5, 50)]));
+    conn.release(0, 60).unwrap();
+    assert_eq!(frames_of(&conn.take_output()), vec![update(0, 60)]);
+    assert!(conn.tunnel(5));
+    assert_eq!(frames_of(&conn.take_output()), vec![update(0, 10)]);
+}
+
+#[test]
+fn a_tunnel_that_ended_keeps_its_place_until_its_bytes_are_released() {
+    let mut conn = ready(Config { max_concurrent_streams: 2, initial_window_size: 65_535, ..Config::default() }, vec![]);
+    let mut client = Client::new();
+    // A request that holds 100 octets of the connection's window, and a tunnel.
+    conn.recv(&enc(&[head(1, false, client.block(&POST)), data(1, 100)]));
+    open_tunnel(&mut conn, &mut client, 3);
+    // The client sends on the tunnel and resets it in one read: the caller sees the bytes when the stream is gone.
+    let events = conn.recv(&enc(&[data(3, 40), Frame::RstStream { stream: 3, code: ErrorCode::CANCEL }]));
+    assert_eq!(
+        events,
+        vec![Event::Data { stream: 3, data: vec![7; 40], end_stream: false }, Event::Reset { stream: 3, code: ErrorCode::CANCEL }]
+    );
+    assert_eq!(frames_of(&conn.take_output()), vec![update(0, 40)]);
+    assert_eq!(conn.state(3), State::Closed);
+    // Its place is still taken, so with the request both are, and a new stream is refused.
+    let refused = |stream| vec![Event::Reset { stream, code: ErrorCode::REFUSED_STREAM }];
+    assert_eq!(conn.recv(&enc(&[connect(&mut client, 5)])), refused(5));
+    // Releasing its bytes sends no frame, takes nothing from what the request holds, and is refused past what
+    // the tunnel held. The place stays taken until the last octet.
+    conn.release(3, 30).unwrap();
+    assert_eq!(conn.release(3, 11), Err(FrameError::Connection(ErrorCode::INTERNAL_ERROR)));
+    assert_eq!(conn.recv(&enc(&[connect(&mut client, 7)])), refused(7));
+    conn.take_output();
+    conn.release(3, 10).unwrap();
+    assert_eq!(conn.take_output(), vec![]);
+    assert_eq!(conn.recv(&enc(&[connect(&mut client, 9)])).len(), 1);
+    assert_eq!(conn.state(9), State::Open);
+    conn.release(1, 100).unwrap();
+    assert_eq!(frames_of(&conn.take_output()), vec![update(0, 100), update(1, 100)]);
+    // A tunnel that the server resets is the same, and one that ends with nothing held leaves at once.
+    assert!(conn.tunnel(9));
+    conn.recv(&enc(&[data(9, 8)]));
+    conn.reset(9, ErrorCode::CANCEL);
+    conn.take_output();
+    assert_eq!(conn.recv(&enc(&[connect(&mut client, 11)])), refused(11));
+    conn.release(9, 8).unwrap();
+    conn.take_output();
+    open_tunnel(&mut conn, &mut client, 13);
+    conn.reset(13, ErrorCode::CANCEL);
+    conn.take_output();
+    assert_eq!(conn.recv(&enc(&[connect(&mut client, 15)])).len(), 1);
+    assert_eq!(conn.state(15), State::Open);
+}
+
+#[test]
+fn a_connection_with_tunnels_holds_their_windows_and_its_own_and_no_more() {
+    let window = 65_535;
+    let mut conn = ready(Config { max_concurrent_streams: 2, initial_window_size: window, ..Config::default() }, vec![]);
+    let mut client = Client::new();
+    // A request whose body is never released, answered and gone: 49,151 octets that the connection's window
+    // still counts, which leaves 16,384 of it.
+    conn.recv(&enc(&[head(1, false, client.block(&POST)), data(1, 16_384), data(1, 16_384)]));
+    conn.recv(&enc(&[Frame::Data { stream: 1, end_stream: true, data: vec![7; 16_383] }]));
+    conn.send_headers(1, &heads(&[(":status", "200")]), true).unwrap();
+    assert_eq!(conn.state(1), State::Closed);
+    assert_eq!(frames_of(&conn.take_output()).len(), 1);
+    // Every other stream is a tunnel that nobody reads. Each takes its whole window, 65,535 octets, and the
+    // connection's window is not used up by them: 49,151 + 2 * 65,535 octets are held now.
+    for stream in [3, 5] {
+        open_tunnel(&mut conn, &mut client, stream);
+        for len in [16_384, 16_384, 16_384, 16_383] {
+            assert_eq!(conn.recv(&enc(&[data(stream, len)])), vec![Event::Data { stream, data: vec![7; len], end_stream: false }]);
+            assert_eq!(frames_of(&conn.take_output()), vec![update(0, len as u32)]);
+        }
+    }
+    // A third stream is refused, and one more octet is too much for a tunnel, not for the connection.
+    let events = conn.recv(&enc(&[connect(&mut client, 7), data(3, 1)]));
+    assert_eq!(
+        events,
+        vec![
+            Event::Reset { stream: 7, code: ErrorCode::REFUSED_STREAM },
+            Event::Reset { stream: 3, code: ErrorCode::FLOW_CONTROL_ERROR },
+        ]
+    );
+    assert_eq!(
+        frames_of(&conn.take_output()),
+        vec![
+            Frame::RstStream { stream: 7, code: ErrorCode::REFUSED_STREAM },
+            update(0, 1),
+            Frame::RstStream { stream: 3, code: ErrorCode::FLOW_CONTROL_ERROR },
+        ]
+    );
+    assert!(!conn.is_closed());
+    // The tunnel that was reset keeps its place while its bytes are held: 49,151 + 2 * 65,535 octets is still
+    // all there can be. Letting go of them sends nothing.
+    let events = conn.recv(&enc(&[connect(&mut client, 11)]));
+    assert_eq!(events, vec![Event::Reset { stream: 11, code: ErrorCode::REFUSED_STREAM }]);
+    conn.take_output();
+    conn.release(3, window).unwrap();
+    assert_eq!(conn.take_output(), vec![]);
+    // The other tunnel opens again as its bytes are used.
+    conn.release(5, window).unwrap();
+    assert_eq!(frames_of(&conn.take_output()), vec![update(5, window)]);
+    assert_eq!(conn.recv(&enc(&[data(5, 16_384)])).len(), 1);
+    assert_eq!(frames_of(&conn.take_output()), vec![update(0, 16_384)]);
+    // A stream that is no tunnel still has only what is left of the connection's window: 16,384 octets.
+    conn.recv(&enc(&[head(13, false, client.block(&POST))]));
+    assert_eq!(conn.recv(&enc(&[data(13, 16_384)])).len(), 1);
+    assert_eq!(conn.take_output(), vec![]);
+    conn.recv(&enc(&[data(13, 1)]));
+    assert_eq!(frames_of(&conn.take_output()), vec![goaway(ErrorCode::FLOW_CONTROL_ERROR, 13)]);
+}
+
+#[test]
+fn a_tunnels_send_window_follows_the_clients_settings_as_any_streams_does() {
+    let mut conn = ready(Config::default(), vec![]);
+    let mut client = Client::new();
+    open_tunnel(&mut conn, &mut client, 1);
+    assert_eq!(conn.send_data(1, &[1; 500], false), Ok(500));
+    // 65,535 - 500 are left; a new initial size of 100 takes 65,435 of them, which leaves -400.
+    conn.recv(&enc(&[Frame::Settings { ack: false, params: vec![(setting::INITIAL_WINDOW_SIZE, 100)] }]));
+    assert_eq!(conn.send_data(1, b"x", false), Ok(0));
+    conn.recv(&enc(&[update(1, 400)]));
+    assert_eq!(conn.send_data(1, b"x", false), Ok(0));
+    conn.recv(&enc(&[update(1, 1)]));
+    assert_eq!(conn.send_data(1, b"x", false), Ok(1));
+    // The window is empty again. An update to 2^31-1 fits; one octet more resets the tunnel, and the connection lives.
+    let events = conn.recv(&enc(&[update(1, 0x7fff_ffff), update(1, 1)]));
+    assert_eq!(events, vec![Event::Reset { stream: 1, code: ErrorCode::FLOW_CONTROL_ERROR }]);
+    assert!(!conn.is_closed());
+}
