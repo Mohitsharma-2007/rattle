@@ -763,7 +763,7 @@ CONTROLS = [
      "  group: welcome-${{ github.event_name }}\n",
      "test_ci_slots", "test_each_issue_is_greeted_in_its_own_line_by_a_step_of_ours"),
     # A matrix takes a machine for every part at once again.
-    (ANTT, "      max-parallel: 6\n      matrix:\n        part:", "      matrix:\n        part:",
+    (ANTT, "      max-parallel: 2   # .github/ci-budget.yaml matrix_parallel\n      matrix:\n        part:", "      matrix:\n        part:",
      "test_ci_slots", "test_the_tree_keeps_to_its_budget"),
     # The repo checks start beside the slot step, on a run that is sent back.
     (ANTT, "    needs: changes\n    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.result == 'success') }}\n", "",
