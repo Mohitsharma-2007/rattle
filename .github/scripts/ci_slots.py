@@ -450,8 +450,13 @@ def pump(repo: str, dry_run: bool, now: dt.datetime | None = None, api=None) -> 
     tests = []
     for page in (1, 2, 3):
         tests += api(f"repos/{repo}/actions/workflows/{TESTS}/runs?event=pull_request&per_page=100&page={page}")["workflow_runs"]
-    long_runs = (api(f"repos/{repo}/actions/workflows/{LANE}/runs?event=pull_request&per_page=100", check=False)
-                 or {}).get("workflow_runs", [])
+    long_runs = []
+    for page in (1, 2, 3):
+        got = (api(f"repos/{repo}/actions/workflows/{LANE}/runs?event=pull_request&per_page=100&page={page}", check=False)
+               or {}).get("workflow_runs", [])
+        long_runs += got
+        if len(got) < 100:
+            break
     prs = []
     for page in (1, 2, 3):
         got = api(f"repos/{repo}/pulls?state=open&per_page=100&page={page}")
