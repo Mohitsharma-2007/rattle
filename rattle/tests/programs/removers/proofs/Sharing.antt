@@ -2,25 +2,36 @@
 -- SPDX-License-Identifier: Apache-2.0
 
 -- Every list of completed calls that AreFiles allows can still be shared out as before, with
--- each path call in a session of its own. A claim about the history of one session can tell
--- the difference. In particular this says nothing about EachItsOwn or BothAreDone.
+-- each path call and each failed `openat` in a session of its own, and each file in one that
+-- begins with its `openat`. A claim about the history of one session can tell the difference.
+-- In particular this says nothing about EachItsOwn or BothAreDone.
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
 from Rattle.std.specs.System.Files use
-    AreFiles, Stage, first_stage, is_standard, may_follow_start, misused, next_stage, open_as,
-    over, stage_in, standard, started, unopened
+    AreFiles, Stage, first_stage, is_standard, may_follow_start, misused, naming, next_stage,
+    open_as, over, stage_from, stage_in, standard, started, unopened, without_opening
 from Rattle.std.specs.Lemmas.Files use no_files, stage_after
 from Rattle.std.specs.Lemmas.Numbers use alone_after_start
 from RattleDenotation.Platform use Exchange
 from RattleDescriptions.Io.Sessions use InSessions, Log, all_calls, history, is_start, no_calls, then_call
+from RattleGuarantees.Calls use is_named
+from RattleIntegers.Integer use negsuc, pos, ℤ
+from RattleLinuxDescriptors.Proofs.Steps use both_of
+from RattleReordering.Proofs.Claims use named
 from native.Bool use eqb
 from native.List use length
 from std.Bool use Bool, cond, false, not, true, ◌||◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
--- Before, the stage after a start allowed exactly the standard calls. The rest of the rules
--- are unchanged. Keep the two names for that stage and session 0's, to tell them apart.
+-- AsBefore is the rule before #1677: the stage after a start allowed exactly the standard calls.
+-- The rest of the rules are unchanged. Keep the two names for that stage and session 0's, to
+-- tell them apart.
+--
+-- The rule since #1677 lies between the two: after a start it allows those and calls by path,
+-- and no `openat`. It accepts each log of AsBefore as it is, and AreFiles accepts each of its
+-- logs as it is, since neither kind of call is an `openat`. So as_before and as_now cover it
+-- too, though it has no definition here.
 abbrev Separate : Log → Type 0
 Separate no_calls = Unit {0}
 Separate (then_call earlier own call) =
@@ -47,11 +58,23 @@ either : {A : Type 0} (b : Bool) → (b ≡ true → A) → (b ≡ false → A) 
 either true yes_ _ = yes_ refl
 either false _ no_ = no_ refl
 
-at_same : (x y : Log) (file own : ℕ) → eqb file own ≡ true
-    → state own x ≡ state own y → state file x ≡ state file y
-at_same x y file own e both =
+at_same : (x y : Log) (place : ℕ → ℕ) (file own : ℕ) → eqb file own ≡ true
+    → state own x ≡ state (place own) y → state file x ≡ state (place file) y
+at_same x y place file own e both =
     let is : own ≡ file = grind only e in
-    subst (λ n. state n x ≡ state n y) is both
+    subst (λ n. state n x ≡ state (place n) y) is both
+
+-- Session 0 never has a start.
+stays_misused : (calls : List Exchange) → ¬ (stage_from misused calls ≡ started)
+stays_misused [] e = cc only e
+stays_misused (_ ∷ rest) e = stays_misused rest e
+
+never_started : (calls : List Exchange) → ¬ (stage_from standard calls ≡ started)
+never_started [] = λ e. cc only e
+never_started (call ∷ rest) =
+    either {A = ¬ (stage_from (next_stage standard call) rest ≡ started)} (is_standard call)
+      (λ is. subst (λ b. ¬ (stage_from (cond b standard misused) rest ≡ started)) (sym is) (never_started rest))
+      λ is. subst (λ b. ¬ (stage_from (cond b standard misused) rest ≡ started)) (sym is) (stays_misused rest)
 
 mod _ (log : Log) (own : ℕ) (call : Exchange) where
   here : state own (then_call log own call) ≡ advance (state own log) call
@@ -108,75 +131,206 @@ unused (then_call earlier own call) file high =
 
 -- Fix the bound for the entire input once. New sessions all go above it.
 mod _ (limit : ℕ) where
+  -- An original session has a place in the output. It is its own number, until it opens a file.
   record Shared (input : Log) : Type 0 where
     output : Log
+    place : ℕ → ℕ
     good : AsBefore output
     calls : all_calls input ≡ all_calls output
-    same : (file : ℕ) → file < limit → state file input ≡ state file output
+    same : (file : ℕ) → file < limit → state file input ≡ state (place file) output
+    apart : (file other : ℕ) → file < limit → other < limit
+        → eqb file other ≡ false → eqb (place file) (place other) ≡ false
+    zeros : (file : ℕ) → file < limit → eqb file 0 ≡ eqb (place file) 0
+    taken : (file : ℕ) → file < limit → place file < limit + bound output
 
   mod _ (input : Log) (own : ℕ) (call : Exchange) (low : own < limit)
       (ok : ¬ (next_stage (state own input).0 call ≡ misused)) (old : Shared input) where
-    -- Keep this call on the original number.
+    abbrev out : Log
+    out = old.output
+
+    -- Keep this call in its session's place.
     keep : (stage_in own (history own input) ≡ started → is_standard call ≡ true)
         → Shared (then_call input own call)
     keep allowed =
         let s = old.same own low in
-        let out = old.output in
+        let there = old.place own in
         record {
-          output = then_call out own call;
+          output = then_call out there call;
+          place = old.place;
           good =
-              (after out own call old.good.0 λ wrong. ok ((λ i. next_stage (s i).0 call) ∙ wrong),
+              (after out there call old.good.0 λ wrong. ok ((λ i. next_stage (s i).0 call) ∙ wrong),
                 (old.good.1, λ begun. allowed ((λ i. (s i).0) ∙ begun)));
-          calls = λ i. cond ((eqb own 0 || not (is_start call)) || not (s i).1)
+          calls = λ i. cond ((old.zeros own low i || not (is_start call)) || not (s i).1)
               (old.calls i ++ [ call ]) (old.calls i);
           same = λ file small.
               either (eqb file own)
-                (λ e. at_same (then_call input own call) (then_call out own call) file own e
-                  (here input own call ∙ ap (λ v. advance v call) s ∙ sym (here out own call)))
+                (λ e. at_same (then_call input own call) (then_call out there call) old.place file own e
+                  (here input own call ∙ ap (λ v. advance v call) s ∙ sym (here out there call)))
                 λ e. elsewhere input own call file e ∙ old.same file small
-                  ∙ sym (elsewhere out own call file e);
+                  ∙ sym (elsewhere out there call (old.place file) (old.apart file own small low e));
+          apart = old.apart;
+          zeros = old.zeros;
+          taken = λ file small. omega only (old.taken file small);
         }
 
-    -- A path call leaves its original session at the same stage, with its start still there.
+    mod _ (begun : (state own input).0 ≡ started) (real : is_start call ≡ false) where
+      abbrev fresh : ℕ
+      fresh = suc (limit + bound out)
+
+      empty : state fresh out ≡ (unopened, true)
+      empty = ap (state_of fresh) (unused out fresh omega)
+
+      nowhere : (file : ℕ) → file < limit → eqb (old.place file) fresh ≡ false
+      nowhere file small = grind only (old.taken file small)
+
+      good_there : ¬ (next_stage unopened call ≡ misused) → AsBefore (then_call out fresh call)
+      good_there fine =
+          (after out fresh call old.good.0 (λ wrong. fine ((λ i. next_stage (sym empty i).0 call) ∙ wrong)),
+            (old.good.1, λ clash. absurd (cc only (ap (λ s. s.0) empty, clash))))
+
+      calls_there : all_calls (then_call input own call) ≡ all_calls (then_call out fresh call)
+      calls_there =
+          visible input own call real ∙ ap (λ xs. xs ++ [ call ]) old.calls ∙ sym (visible out fresh call real)
+
+      has_start : (file : ℕ) (calls : List Exchange)
+          → stage_in file calls ≡ started → eqb (length calls) 0 ≡ false
+      has_start zero [] e = absurd (cc only e)
+      has_start (suc _) [] e = absurd (cc only e)
+      has_start _ (_ ∷ _) _ = grind
+
+      not_zero : (file : ℕ) → stage_in file (history file input) ≡ started → eqb file 0 ≡ false
+      not_zero zero e = absurd (never_started (history 0 input) e)
+      not_zero (suc _) _ = grind
+
+      -- This call leaves its original session at the same stage, with its start still there.
+      move_one : next_stage started call ≡ started → next_stage unopened call ≡ over
+          → Shared (then_call input own call)
+      move_one stays ends =
+          let unchanged : advance (state own input) call ≡ state own input =
+            λ i. (((λ j. next_stage (begun j) call) ∙ stays ∙ sym begun) i,
+              sym (has_start own (history own input) begun) i) in
+          record {
+            output = then_call out fresh call;
+            place = old.place;
+            good = good_there λ wrong. cc only (ends, wrong);
+            calls = calls_there;
+            same = λ file small.
+                either (eqb file own)
+                  (λ e. at_same (then_call input own call) input (λ n. n) file own e
+                    (here input own call ∙ unchanged))
+                  (elsewhere input own call file)
+                ∙ old.same file small ∙ sym (elsewhere out fresh call (old.place file) (nowhere file small));
+            apart = old.apart;
+            zeros = old.zeros;
+            taken = λ file small. omega only (old.taken file small);
+          }
+
+      -- From here on, this original session's calls are its file's. So they all go to the new one.
+      move_file : (descriptor : ℕ)
+          → next_stage started call ≡ open_as descriptor
+          → next_stage unopened call ≡ open_as descriptor
+          → Shared (then_call input own call)
+      move_file descriptor opens_here opens_there =
+          let to = λ (file : ℕ). cond (eqb file own) fresh (old.place file) in
+          let moved = λ (file : ℕ) (e : eqb file own ≡ true). ap (λ b. cond b fresh (old.place file)) e in
+          let left = λ (file : ℕ) (e : eqb file own ≡ false). ap (λ b. cond b fresh (old.place file)) e in
+          let later = then_call out fresh call in
+          let at_file : state own (then_call input own call) ≡ state fresh later =
+            here input own call
+            ∙ (λ i. (((λ j. next_stage (begun j) call) ∙ opens_here ∙ sym opens_there) i, false))
+            ∙ ap (λ s. advance s call) (sym empty)
+            ∙ sym (here out fresh call) in
+          record {
+            output = later;
+            place = to;
+            good = good_there λ wrong. cc only (opens_there, wrong);
+            calls = calls_there;
+            same = λ file small.
+                either (eqb file own)
+                  (λ e. at_same (then_call input own call) later (λ _. fresh) file own e at_file
+                    ∙ ap (λ n. state n later) (sym (moved file e)))
+                  λ e. elsewhere input own call file e ∙ old.same file small
+                    ∙ sym (elsewhere out fresh call (old.place file) (nowhere file small))
+                    ∙ ap (λ n. state n later) (sym (left file e));
+            apart = λ file other small small_too differ.
+                either (eqb file own)
+                  (λ e.
+                    let e_too : eqb other own ≡ false = grind only (e, differ) in
+                    (λ i. eqb (moved file e i) (left other e_too i))
+                    ∙ swapped (old.place other) fresh (nowhere other small_too))
+                  λ e.
+                    either (eqb other own)
+                      (λ e_too. (λ i. eqb (left file e i) (moved other e_too i)) ∙ nowhere file small)
+                      λ e_too. (λ i. eqb (left file e i) (left other e_too i))
+                        ∙ old.apart file other small small_too differ;
+            zeros = λ file small.
+                either (eqb file own)
+                  (λ e.
+                    let is : own ≡ file = grind only e in
+                    let positive : eqb fresh 0 ≡ false = grind in
+                    subst (λ n. eqb n 0 ≡ false) is (not_zero own begun) ∙ sym positive
+                    ∙ ap (λ n. eqb n 0) (sym (moved file e)))
+                  λ e. old.zeros file small ∙ ap (λ n. eqb n 0) (sym (left file e));
+            taken = λ file small.
+                either (eqb file own)
+                  (λ e. subst (λ n. n < limit + bound later) (sym (moved file e)) omega)
+                  λ e. subst (λ n. n < limit + bound later) (sym (left file e))
+                    (omega only (old.taken file small));
+          }
+        where
+          swapped : (x y : ℕ) → eqb x y ≡ false → eqb y x ≡ false
+          swapped _ _ e = grind only e
+
     move : (state own input).0 ≡ started → is_standard call ≡ false
         → Shared (then_call input own call)
     move begun other =
-        let fits_here = λ (wrong : next_stage started call ≡ misused).
-          ok ((λ i. next_stage (begun i) call) ∙ wrong) in
-        let (ends, real) = alone_after_start call other fits_here in
-        let out = old.output in
-        let fresh = suc (limit + bound out) in
-        let empty : (state fresh out).0 ≡ unopened =
-          ap (stage_in fresh) (unused out fresh omega) in
-        let fine : next_stage (state fresh out).0 call ≡ over =
-          (λ i. next_stage (empty i) call) ∙ ends in
-        let stays : next_stage started call ≡ started =
-          either (may_follow_start call)
-            (λ e. ap (λ b. cond b started misused) e)
-            λ e. absurd (fits_here (ap (λ b. cond b started misused) e)) in
-        let unchanged : advance (state own input) call ≡ state own input =
-          λ i. (((λ j. next_stage (begun j) call) ∙ stays ∙ sym begun) i,
-            sym (has_start own (history own input) begun) i) in
-        record {
-          output = then_call out fresh call;
-          good =
-              (after out fresh call old.good.0 (λ wrong. cc only (fine, wrong)),
-                (old.good.1, λ clash. absurd (cc only (empty, clash))));
-          calls = visible input own call real ∙ ap (λ xs. xs ++ [ call ]) old.calls
-              ∙ sym (visible out fresh call real);
-          same = λ file small.
-              let differs : eqb file fresh ≡ false = grind only small in
-              either (eqb file own)
-                (λ e. at_same (then_call input own call) input file own e (here input own call ∙ unchanged))
-                (elsewhere input own call file)
-              ∙ old.same file small ∙ sym (elsewhere out fresh call file differs);
-        }
+        either (is_named "openat" call.request.name) (λ is_open. by_answer is_open call.result refl)
+          λ no_open.
+            let fits_here = λ (wrong : next_stage started call ≡ misused).
+              ok ((λ i. next_stage (begun i) call) ∙ wrong) in
+            let (ends, real) = alone_after_start call no_open other fits_here in
+            let is : (may : Bool) → may_follow_start call ≡ may
+                → next_stage started call ≡ cond may started misused =
+              λ may e.
+              (λ i. cond (no_open i)
+                (elim call.result as (λ _. Stage) [ pos own ↦ open_as own | _ ↦ started ])
+                (cond (e i) started misused)) in
+            let stays : next_stage started call ≡ started =
+              either (may_follow_start call) (is true) λ e. absurd (fits_here (is false e)) in
+            move_one begun real stays ends
       where
-        has_start : (file : ℕ) (calls : List Exchange)
-            → stage_in file calls ≡ started → eqb (length calls) 0 ≡ false
-        has_start zero [] e = absurd (cc only e)
-        has_start (suc _) [] e = absurd (cc only e)
-        has_start _ (_ ∷ _) _ = grind
+        no_start : is_named "openat" call.request.name ≡ true → is_start call ≡ false
+        no_start is_open =
+            either (is_start call)
+              (λ is.
+                let empty_name = named "" call.request.name (both_of _ _ is).0 in
+                absurd (cc only (
+                  subst (λ name. is_named "openat" name ≡ true) (sym empty_name) is_open)))
+              λ e. e
+
+        by_answer : is_named "openat" call.request.name ≡ true
+            → (answer : ℤ) → call.result ≡ answer → Shared (then_call input own call)
+        by_answer is_open answer is =
+            let goes : (failed otherwise : Stage)
+                → cond (is_named "openat" call.request.name)
+                    (elim call.result as (λ _. Stage) [ pos own ↦ open_as own | _ ↦ failed ]) otherwise
+                  ≡ elim answer as (λ _. Stage) [ pos own ↦ open_as own | _ ↦ failed ] =
+              λ failed otherwise.
+              (λ i. cond (is_open i)
+                (elim (is i) as (λ _. Stage) [ pos own ↦ open_as own | _ ↦ failed ]) otherwise) in
+            let started_here : next_stage started call
+                ≡ elim answer as (λ _. Stage) [ pos own ↦ open_as own | _ ↦ started ] =
+              goes started (cond (may_follow_start call) started misused) in
+            let from_nothing : next_stage unopened call
+                ≡ elim answer as (λ _. Stage) [ pos own ↦ open_as own | _ ↦ over ] =
+              goes over (without_opening (naming call) (is_start call) call.request.arguments) in
+            elim answer as (λ r.
+                next_stage started call ≡ elim r as (λ _. Stage) [ pos own ↦ open_as own | _ ↦ started ]
+                → next_stage unopened call ≡ elim r as (λ _. Stage) [ pos own ↦ open_as own | _ ↦ over ]
+                → Shared (then_call input own call)) [
+              | pos descriptor ↦ move_file begun (no_start is_open) descriptor
+              | negsuc _ ↦ move_one begun (no_start is_open)
+            ] started_here from_nothing
 
     extend : Shared (then_call input own call)
     extend =
@@ -193,8 +347,16 @@ mod _ (limit : ℕ) where
         cases misused is _ = keep λ clash. absurd (cc only (is, clash))
 
   share : (input : Log) → bound input ≤ limit → AreFiles input → Shared input
-  share no_calls _ _ =
-      record { output = no_calls; good = (no_files {0}, tt); calls = refl; same = λ _ _. refl }
+  share no_calls _ _ = record {
+    output = no_calls;
+    place = λ file. file;
+    good = (no_files {0}, tt);
+    calls = refl;
+    same = λ _ _. refl;
+    apart = λ _ _ _ _ differ. differ;
+    zeros = λ _ _. refl;
+    taken = λ _ small. omega only small;
+  }
   share (then_call input own call) high good =
       extend input own call (omega only high) (fits input own call good)
         (share input (omega only high) (before input own call good))

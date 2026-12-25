@@ -5,7 +5,7 @@ use crate::{fallible, handle, parse_more, run, serve, Call, Failure, Handler, Li
 use http::request::{parse, Parsed, Refused, MAX_HEAD};
 use http::response::Response;
 use http::router::Router;
-use std::io::{Cursor, Read, Write};
+use std::io::{Cursor, ErrorKind, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -91,13 +91,26 @@ fn router(calls: Arc<AtomicUsize>) -> Router<Handler> {
 /// at most 50,000 reads: a million took longer than the server's own
 /// `TIMEOUT` on a busy machine, and the test failed with `TimedOut`.
 fn exchange(router: &Router<Handler>, request: &[u8]) -> String {
+    let (out, ended) = exchange_to_its_end(router, request);
+    ended.unwrap();
+    out
+}
+
+/// `exchange` of an answer that breaks off: `handle` says so.
+fn exchange_cut(router: &Router<Handler>, request: &[u8]) -> String {
+    let (out, ended) = exchange_to_its_end(router, request);
+    assert_eq!(ended.unwrap_err(), ErrorKind::UnexpectedEof, "{out}");
+    out
+}
+
+fn exchange_to_its_end(router: &Router<Handler>, request: &[u8]) -> (String, Result<(), ErrorKind>) {
     let small = request.len().div_ceil(50_000).max(1);
-    let answers: Vec<String> = [small, usize::MAX]
+    let answers: Vec<(String, Result<(), ErrorKind>)> = [small, usize::MAX]
         .into_iter()
         .map(|step| {
             let mut pipe = Pipe { step, input: Cursor::new(request.to_vec()), output: Vec::new() };
-            handle(&mut pipe, router).unwrap();
-            String::from_utf8(pipe.output).unwrap()
+            let ended = handle(&mut pipe, router).map_err(|e| e.kind());
+            (String::from_utf8(pipe.output).unwrap(), ended)
         })
         .collect();
     assert_eq!(answers[0], answers[1], "{}", String::from_utf8_lossy(request));
@@ -791,7 +804,7 @@ fn a_streamed_response_is_chunked_for_http_1_1_and_until_close_for_http_1_0() {
     let out = exchange(&router, b"GET /pieces HTTP/1.0\r\n\r\nGET /pieces HTTP/1.1\r\nHost: a\r\n\r\n");
     assert_eq!(out, "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\nabcde");
     // Cut short there, nothing tells the client but the missing end of the body.
-    let out = exchange(&router, b"GET /cut HTTP/1.0\r\n\r\n");
+    let out = exchange_cut(&router, b"GET /cut HTTP/1.0\r\n\r\n");
     assert_eq!(out, "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\nab");
 }
 
@@ -827,7 +840,7 @@ fn a_streamed_response_reads_nothing_for_head_204_205_and_304() {
 fn a_streamed_body_that_fails_is_cut_with_no_end_and_the_connection_closes() {
     let router = streams(Arc::new(AtomicUsize::new(0)));
     for path in ["/cut", "/boom"] {
-        let out = exchange(&router, format!("GET {path} HTTP/1.1\r\nHost: a\r\n\r\nGET /hi HTTP/1.1\r\nHost: a\r\n\r\n").as_bytes());
+        let out = exchange_cut(&router, format!("GET {path} HTTP/1.1\r\nHost: a\r\n\r\nGET /hi HTTP/1.1\r\nHost: a\r\n\r\n").as_bytes());
         let body = &out[out.find("\r\n\r\n").unwrap() + 4..];
         // What was sent stays, the last chunk never comes, and nothing else is answered.
         assert_eq!((answers(&out), body), (1, "2\r\nab\r\n"), "{path}: {out}");
@@ -924,6 +937,13 @@ mod shutdown {
             assert!(Instant::now() < limit, "stop never began");
             std::thread::yield_now();
         }
+    }
+
+    /// Waits until the accept loop has ended and its listener is closed.
+    fn closed(stopper: &Stopper) {
+        let shared = &*stopper.0;
+        let (state, _) = shared.changed.wait_timeout_while(shared.state(), LONG, |state| state.accepting).unwrap();
+        assert!(!state.accepting, "the listener stayed open");
     }
 
     /// What a client of a stopped server may see: a refused connection, or
@@ -1098,18 +1118,10 @@ mod shutdown {
         busy.write_all(b"GET /slow HTTP/1.1\r\nHost: a\r\n\r\n").unwrap();
         began.recv().unwrap();
         let stopped = stop_in_thread(&stopper, LONG);
-        begun(&stopper);
-        // `serve` returns once its listener is closed and the drain is done,
-        // so wait for the listener's end by asking until the system refuses.
-        let limit = Instant::now() + LONG;
-        loop {
-            refused_not_hanging(address);
-            if TcpStream::connect_timeout(&address, LONG).is_err() {
-                break;
-            }
-            assert!(Instant::now() < limit, "the listener stayed open");
-            std::thread::yield_now();
-        }
+        // Only now a client: one that came earlier could end the loop in place of `stop`'s own connection, which is
+        // the case of `a_client_that_comes_before_the_wake_up_ends_the_loop_as_well`.
+        closed(&stopper);
+        refused_not_hanging(address);
         release.send(()).unwrap();
         let mut out = String::new();
         busy.read_to_string(&mut out).unwrap();
@@ -1268,10 +1280,10 @@ fn a_sized_stream_is_written_as_it_is_and_cut_when_its_pieces_miss_the_length() 
     let out = exchange(&router, b"GET /five HTTP/1.0\r\n\r\n");
     assert_eq!(out, "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 5\r\n\r\nabcde");
     // Too short: the pieces end at 5 of 6, nothing more is answered, so the client sees the cut.
-    let out = exchange(&router, b"GET /short HTTP/1.1\r\nHost: a\r\n\r\nGET /hi HTTP/1.1\r\nHost: a\r\n\r\n");
+    let out = exchange_cut(&router, b"GET /short HTTP/1.1\r\nHost: a\r\n\r\nGET /hi HTTP/1.1\r\nHost: a\r\n\r\n");
     assert_eq!((answers(&out), out.ends_with("\r\n\r\nabcde")), (1, true), "{out}");
     // Too long: what would pass 4 is not written.
-    let out = exchange(&router, b"GET /long HTTP/1.1\r\nHost: a\r\n\r\nGET /hi HTTP/1.1\r\nHost: a\r\n\r\n");
+    let out = exchange_cut(&router, b"GET /long HTTP/1.1\r\nHost: a\r\n\r\nGET /hi HTTP/1.1\r\nHost: a\r\n\r\n");
     assert_eq!((answers(&out), out.ends_with("Content-Length: 4\r\n\r\nab")), (1, true), "{out}");
 }
 

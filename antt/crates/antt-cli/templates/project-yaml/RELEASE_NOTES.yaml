@@ -1,0 +1,15 @@
+# Notes for the next release, written as changes land.
+# Enforced by: check_project_yaml.py (shape); the release workflow moves them
+# into CHANGELOG.yaml
+schema: release_notes-v1
+document: RELEASE_NOTES
+purpose: "Notes for the next release, written as changes land."
+enforced_by: "check_project_yaml.py (shape); the release workflow moves them into CHANGELOG.yaml"
+row_shapes:
+  notes: [change, pr]
+# next_version: the version these notes are for
+next_version: null
+notes: []
+# notes row:
+# - change: what changed, for users
+#   pr: the pull request

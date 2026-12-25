@@ -14,7 +14,7 @@ STEP = "workflow:.github/workflows/antt.yml::The quick checks of the whole tree 
 
 
 def programs():
-    return {w for c in T.CHECKS for w in c.cmd if "/" in w and w != T.PY[0]}
+    return {w for c in T.CHECKS for w in c.cmd if w.endswith((".py", ".sh"))}
 
 
 class OneList(unittest.TestCase):

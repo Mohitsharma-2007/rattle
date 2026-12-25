@@ -535,6 +535,9 @@ impl<'a, 't> Scoper<'a, 't> {
         came_by
             .entry(spelling.to_string())
             .or_insert_with(|| glob.path());
+        self.glob_items
+            .entry(Unmarked::of(spelling).characters().to_string())
+            .or_insert_with(|| glob.path());
         self.settle_what_is_shared(spelling, glob.at, HEADER);
         Ok(())
     }
@@ -612,6 +615,9 @@ impl<'a, 't> Scoper<'a, 't> {
             let (name, table) = (&row.spelling, &row.table);
             self.enter_a_module((name, glob.at), table, Arc::clone(table), glob.public);
             self.has_brought(Brought::module(row));
+            self.glob_modules
+                .entry(row.spelling.characters().to_string())
+                .or_insert_with(|| glob.path());
         }
         came_by.insert(spelling.to_string(), glob.path());
         Ok(())
@@ -624,13 +630,12 @@ impl<'a, 't> Scoper<'a, 't> {
         if !self.read_as_libraries.contains(&Unmarked::of(spelling)) {
             return Ok(());
         }
-        self.err(
+        self.finds(
             glob.at,
-            format!(
-                "the glob of `{path}` brings `{name}`, which is the first name of a `use` line of this file, where it means the library `{name}`. What a glob brings is nearer than a library, so it would cover that one: begin that line's path with `package.{name}`",
-                path = glob.path(),
-                name = crate::names::shown(&spelling)
-            ),
+            crate::matter::scope::Finding::GlobCoversALibrary {
+                glob: Self::as_it_is_kept(&glob.path()),
+                name: Self::as_it_is_kept(&crate::names::shown(spelling)),
+            },
         )
     }
 

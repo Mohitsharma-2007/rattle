@@ -1,0 +1,2 @@
+files:
+  - {"path": "antt/docs/elaborator/s7-report-and-formatter.md", "change": "edited", "why": "Explain that the report uses zero in place of an uncounted kernel toil reading."}

@@ -16,9 +16,9 @@ const ARRAY: Ty = Ty::Term(0);
 
 const POINTER: Local = 0;
 
-/// The prologue's third instruction ends with the frame's size, in one byte or in four.
+/// The prologue's fourth instruction ends with the frame's size, in one byte or in four.
 fn arrays_in_frame(code: &[u8]) -> Option<u32> {
-    let (&[mode, a, b, c, d], _) = code.get(12..)?.split_first_chunk::<5>()?;
+    let (&[mode, a, b, c, d], _) = code.get(15..)?.split_first_chunk::<5>()?;
     if mode >> 6 == 1 {
         return Some(0);
     }

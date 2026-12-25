@@ -363,6 +363,22 @@ class Pieces(unittest.TestCase):
             blobs.close()
 
 
+class RemovalsStayInTheTree(unittest.TestCase):
+    def test_a_folder_that_becomes_a_link_leaves_the_old_tree_whole(self):
+        class Blobs:
+            def read(self, oid):
+                return b"../../old/packages/ht"
+
+        with tempfile.TemporaryDirectory() as tmp:
+            old, new = os.path.join(tmp, "old"), os.path.join(tmp, "new")
+            os.makedirs(os.path.join(old, "packages", "ht"))
+            Path(old, "packages", "ht", "http.json").write_text("{}")
+            B.link_tree(old, new)
+            B.apply_changes(new, [("A", "000000", "120000", "0" * 40, "packages/ht"),
+                                  ("D", "100644", "000000", "0" * 40, "packages/ht/http.json")], Blobs())
+            self.assertTrue(os.path.exists(os.path.join(old, "packages", "ht", "http.json")))
+
+
 class EndToEnd(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

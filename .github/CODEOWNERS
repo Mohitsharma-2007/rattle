@@ -72,13 +72,19 @@
 # Cryptography: a wrong cipher can pass its tests (rfcs/0398-https.md, step 0).
 /stack/crypto/                 @noler-projects @openrattleorg/core-maintainers
 /stack/tls/                    @noler-projects @openrattleorg/core-maintainers
+# The graphics and browser parts.
+/stack/gpu/src/                @noler-projects @openrattleorg/core-maintainers
+/stack/ui-web/src/             @noler-projects @openrattleorg/core-maintainers
 # What the cryptography above is built on: system calls and the event loop.
 /stack/foreign/                @noler-projects @openrattleorg/core-maintainers
 /stack/runtime/                @noler-projects @openrattleorg/core-maintainers
+# What runs the tests and the planted bugs of the stack, and with which compiler.
 /stack/controls.py             @noler-projects @openrattleorg/core-maintainers
+/stack/test.sh                 @noler-projects @openrattleorg/core-maintainers
+/stack/reach.sh                @noler-projects @openrattleorg/core-maintainers
 /stack/rattle.sh               @noler-projects @openrattleorg/core-maintainers
 /stack/rattle-std.sh           @noler-projects @openrattleorg/core-maintainers
-/stack/rattle-compiler.sh      @noler-projects @openrattleorg/core-maintainers
+/docs/templates/                 @noler-projects @openrattleorg/core-maintainers
 /.github/                      @noler-projects
 /tools/                        @noler-projects
 /skills/                       @noler-projects @openrattleorg/core-maintainers

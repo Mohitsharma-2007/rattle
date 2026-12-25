@@ -105,6 +105,10 @@ impl Transport for Greeting {
     fn is_secure(&self) -> bool {
         self.secure
     }
+
+    fn abandon(&self, stream: Noting) {
+        drop(stream);
+    }
 }
 
 struct Running {

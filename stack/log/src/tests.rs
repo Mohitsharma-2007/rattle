@@ -164,7 +164,7 @@ fn a_line_is_time_level_message_then_the_fields() {
 #[test]
 fn a_number_a_json_reader_would_round_is_written_as_text() {
     let (log, mem) = logger(Level::Debug);
-    let exact = 1u64 << 53;
+    let exact = (1u64 << 53) - 1;
     log.log(Level::Info, "n", || {
         vec![
             field("a", exact),
@@ -178,7 +178,7 @@ fn a_number_a_json_reader_would_round_is_written_as_text() {
     let line = &mem.lines()[0];
     assert_eq!(line.get("a").and_then(Value::as_f64), Some(exact as f64));
     assert_eq!(line.get("c").and_then(Value::as_f64), Some(-(exact as f64)));
-    assert_eq!(text(line, "b"), "9007199254740993");
+    assert_eq!(text(line, "b"), "9007199254740992");
     assert_eq!(text(line, "d"), "-9223372036854775808");
     assert_eq!(text(line, "e"), "18446744073709551615");
     assert_eq!(line.get("f"), Some(&Value::Null));

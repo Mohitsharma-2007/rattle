@@ -46,6 +46,8 @@ RUNS_ALL = {".github/workflows/antt.yml", ".github/scripts/stack_scope.py", ".gi
 NO_CONTROL = ("stack/cargo-rattle/", "stack/README.md")
 # What a test says when it opens Chrome: with stack/chrome.py, or with a finder of its own.
 OPENS_BROWSER = re.compile(r"^from chrome import|^import chrome\b|\bbrowser\(\)", re.M)
+# Folders with a browser test and no crate.
+NO_CRATE = {"playground"}
 CRATES_BLOCK = re.compile(r"^CRATES=\(\n(.*?)^\)", re.M | re.S)
 
 
@@ -140,7 +142,7 @@ def scope(files, graph, shared=None):
             (own if f == "stack/controls.py" else changed).update(shared[f])
             continue
         parts = f.split("/")
-        if len(parts) < 3 or parts[1] not in graph:
+        if len(parts) < 3 or parts[1] not in graph and parts[1] not in NO_CRATE:
             return None  # a shared file
         changed.add(parts[1])
     reach = set(changed)

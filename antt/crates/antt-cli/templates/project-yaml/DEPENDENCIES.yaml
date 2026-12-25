@@ -1,0 +1,15 @@
+# Every third-party dependency, its pinned version, and why it is needed.
+# Enforced by: check_project_yaml.py (shape); a lock-file check that fails on
+# a dependency not listed here
+schema: dependencies-v1
+document: DEPENDENCIES
+purpose: "Every third-party dependency, its pinned version, and why it is needed."
+enforced_by: "check_project_yaml.py (shape); a lock-file check that fails on a dependency not listed here"
+row_shapes:
+  dependencies: [name, version, why, license]
+dependencies: []
+# dependencies row:
+# - name: the crate or package
+#   version: the exact pinned version
+#   why: what it is used for
+#   license: its license

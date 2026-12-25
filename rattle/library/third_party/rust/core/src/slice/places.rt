@@ -31,6 +31,28 @@ impl<'a, T> RefSlice<'a, T> {
         if bytes % size == 0 && index < self.len() { Some(index) } else { None }
     }
 
+    /// Where a part of this slice is, by its address. It panics if `T` has no size.
+    #[track_caller]
+    pub fn subslice_range(self, part: &[T]) -> Option<Range<usize>>
+        ensures {
+            elim result [
+              | Some range ↦ range.start + length part.now ≡ range.end × range.end ≤ length self.now
+              | None ↦ ⊤
+            ]
+        }
+        panics_only_if { ⊤ }
+    {
+        let size = size_of::<T>();
+        if size == 0 {
+            crate::panicking::abort("elements are zero-sized");
+        }
+        let bytes = part.as_ptr().addr().wrapping_sub(self.as_ptr().addr());
+        if bytes % size != 0 {
+            return None;
+        }
+        range_at(bytes / size, part.len(), self.len())
+    }
+
     #[track_caller]
     pub fn array_windows<const N: usize>(self) -> ArrayWindows<'a, T, N>
         ensures { 0 < N × (result.rest ≡ self.now) × (result.size ≡ N) }
@@ -47,6 +69,19 @@ impl<'a, T> MutSlice<'a, T> {
         let start = self.as_mut_ptr();
         start..past(start.cast_const(), len)
     }
+}
+
+/// `count` positions from `start` on, if a slice of `len` elements has them.
+#[inline]
+pub(crate) fn range_at(start: usize, count: usize, len: usize) -> Option<Range<usize>>
+    ensures {
+        elim result [
+          | Some range ↦ (range.start ≡ start) × (range.end ≡ start + count) × range.end ≤ len
+          | None ↦ len < start + count
+        ]
+    }
+{
+    if start <= len && count <= len - start { Some(start..start + count) } else { None }
 }
 
 #[inline]

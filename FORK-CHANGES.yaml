@@ -1083,3 +1083,4 @@ files:
   - {"path": "rattle/bootstrap.sh", "change": "edited", "why": "Name the package that `build_antt` builds (#233)"}
   - {"path": "rattle/bootstrap/for-musl.sh", "change": "edited", "why": "Write Cargo's home as `/cargo` in executables, so that where it lies does not change them (#233)"}
   - {"path": "rattle/bootstrap/steps.sh", "change": "edited", "why": "`build_antt` reaches the allocator through a link in `antt/target`, so that the checkout's folder does not change antt, and takes the package to build (#233)"}
+  - {"path": "rattle/bazel/antt.BUILD.bazel", "change": "edited", "why": "A cargo_build_script for antt-cli, whose build.rs copies the project note templates into OUT_DIR"}

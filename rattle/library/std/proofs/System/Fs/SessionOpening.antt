@@ -1,0 +1,363 @@
+-- Copyright 2026 Open Rattle contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+-- `PathSession::call_open`: an `openat` made with a session's token. If it succeeds, the token becomes the file's.
+from RattleGenerated.Prelude use ThisTarget
+mod SessionOpening {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, ℕ
+use Rattle.core.contracts {𝓁} as core_contracts
+from Rattle.core.specs.Lemmas.Steps.ByHand {𝓁} use
+    and_scalar, callee_floor, calls_down, nth_number, rewriting_latest, scalars, with_plain
+from Rattle.core.specs.Lemmas.Steps.Entering {𝓁} use entered, passed_on
+from Rattle.core.specs.Lemmas.Steps.Invoking use invoking
+from Rattle.core.specs.Lemmas.Steps.Listed {𝓁} use asking_listed, implementing_listed, may_make_call
+from Rattle.core.specs.Lemmas.Unsafe.Slices {𝓁} use
+    arguments_of, decoded_length, from_fields, slice_facts, slice_parts, slices_used
+use Rattle.core.specs.Lemmas.Written
+from Rattle.core.specs.Lemmas.Written use asked_possible, fact_among, from_asked, to_clause, vacuous
+use Rattle.core.types {𝓁} as core_types
+use Rattle.std.contracts {𝓁} as contracts
+use Rattle.std.crate.contracts {𝓁} as private
+use Rattle.std.crate.goals {𝓁} as goals
+from Rattle.std.crate.proofs.System.Fs.Opening {𝓁} use as_descriptor, is_error
+from Rattle.std.crate.proofs.System.Fs.PathSessions {𝓁} use token_right
+from Rattle.std.crate.proofs.System.Fs.Permits {𝓁} use retoken
+from Rattle.std.crate.proofs.System.Fs.Streams {𝓁} use IsStarted, a_stream
+from Rattle.std.crate.proofs.System.Fs.Tokens {𝓁} use
+    an_open, has_made, is_misused, longer, one_longer, opening_rule, ready, stage_next
+from Rattle.std.crate.proofs.System.Fs.Types {𝓁} use OwnsAs, as_file
+from Rattle.std.crate.proofs.System.Io.Steps {𝓁} use
+    an_isize, is_false, may_rest, signed_decodes, the_len, the_len_use, the_ptr, the_ptr_use
+from Rattle.std.crate.proofs.System.Linux.Steps {𝓁} use u32_is
+use Rattle.std.crate.src
+from Rattle.std.specs.System.Files use next_stage, started
+use Rattle.std.specs.System.Fs.Clauses
+from Rattle.std.specs.System.Fs.Clauses use
+    Agree, IsError, IsErrorOf, IsOpenWith, OpenFile, after, opened_in
+from Rattle.std.specs.System.Fs.Owning use
+    decode_file, decode_stream, file_definition, file_model, file_value, history_in, id_in,
+    origin_in, stream_definition
+use Rattle.std.types {𝓁} as types
+from RattleAssertions.Assertion {𝓁} use Assertion, Resources, emp, ◌∗◌, ◌⊢◌
+from RattleAssertions.Quantifiers use exists
+from RattleContracts.Steps {𝓁, 𝓁} use leaving
+from RattleDenotation.Platform use Exchange
+from RattleDescriptions.DataType {𝓁} use owning_fields
+from RattleDescriptions.Io.Known use HasMade
+from RattleDescriptions.Linking.HostFacts {𝓁} use SupportsSystemCalls, makes_system_call
+from RattleDescriptions.Use {𝓁} use of_the_host
+from RattleGenerated.Logic.Types.Forms {𝓁} use no_layout
+use RattleGenerated.Logic.Types.Forms {𝓁} as Forms
+use RattleGenerated.Prelude as Results
+from RattleIntegers.Integer use ltb_ℤ, negsuc, pos, ℤ
+from RattleLanguage.Syntax use Ty, u32, u8
+from RattleLanguage.Target use signed_word
+from RattleLanguage.Types use instance_of, to_args
+from RattleLanguage.Value use Value, aggregate, int, ptr, to_values
+use RattleLinuxSignatures.Signatures
+from RattleOwnership.Builtin {𝓁} use HasBuiltins
+from RattleOwnership.Ends use Ends
+from RattleOwnership.Meaning {𝓁} use own
+from RattleOwnership.Model use Model, left_of, nil, number_of, pair, right_of
+from RattleOwnership.Name {𝓁} use Name, concrete_of
+from RattleOwnership.Observations.Observing use observed
+from RattleOwnership.Proofs.Lifetime use ⊑_static, ⊑_trans
+from RattleOwnership.References use numbers_of, variant
+from RattleOwnership.Setting {𝓁} use
+    Setting, the_base, the_declarations, the_lifetimes, the_machine, the_notes
+from RattleOwnership.Slice {𝓁} use U8
+from RattleOwnership.Stored.Setting {𝓁} use Defines
+from RattleOwnership.Values use
+    a_usize, first_value, int_type, other_values, pointer_of, slice_length, slice_start,
+    slice_value
+from RattleSep.Obtaining use learn
+from RattleSep.Places.Typing use declared_variants, int_typed
+from RattleSep.Script {𝓁} use resuming, ◌▸◌
+from RattleSep.Statements.Copies {𝓁} use past_copies
+from RattleSep.Statements.Effects {𝓁} use by_intrinsic, performing
+from RattleSep.Statements.Steps {𝓁} use
+    assigning, branching, computing, receiving, returning, rewriting, typing
+from RattleSpecs.Contract {𝓁} use the_logic
+from RattleSpecs.Proofs.SepAssertion {𝓁} use
+    alone, assoc', comm, itself, mono, first, same, second, ◌⨾◌
+from RattleSpecs.Proofs.SepObtaining use obtain
+from RattleSpecs.Proofs.SepQuantifiers use choosing, give
+from RattleSpecs.Proofs.SepScript {𝓁} use entailed, have, update, ◌>>=◌, ◌>>◌
+from RattleSpecs.Steps {𝓁, 𝓁} use on_thread
+from RattleStatements.Proofs.Calls {𝓁} use called_partially, known_by
+from RattleStatements.Proofs.Floors {𝓁} use same_floor
+from RattleStatements.Proofs.HostFacts {𝓁} use host_calls
+from RattleStatements.Use {𝓁} use calls_partially
+from RattleTriples.Memory {𝓁} use bytes_at
+from RattleTypes.Builtin.Owned {𝓁} use scalar_out
+from RattleTypes.Lifetime use meet_left
+from RattleTypes.Observing use observed_mono
+from RattleTypes.Rules.Borrows {𝓁} use ghost
+from RattleTypes.Slice.Buffers {𝓁} use open_bytes
+from RattleTypes.Slice.References {𝓁} use ref_slice_out
+from RattleTyping.Givens {𝓁} use use_among
+from native.List use length
+from std.Bool use false, true
+from std.List use List, [], ◌∷◌
+from std.Option use none
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- Neither answer is a misuse, whichever stage it leads to.
+opens_or_stays : (flags mode : ℕ) (path : List ℕ) (received : List (List ℕ)) (answer : ℤ)
+    → false ≡ is_misused (next_stage started (an_open flags mode path received answer))
+opens_or_stays _ _ _ _ (pos _) = refl
+opens_or_stays _ _ _ _ (negsuc _) = refl
+
+mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ (Paths File Refused : Name) where
+  -- What `Unopened` says: the session, and the error's number.
+  abbrev Refusal : Type 0
+  Refusal = types.fs-file-calls-Unopened Clauses.Session
+
+  abbrev refusal : Clauses.Session → (error : ℕ) → Refusal
+  refusal session error = record { session = session; errno = record { field-0 = error } }
+
+  abbrev Attempt : Name
+  Attempt = core_types.result-Result-name File Refused
+
+  abbrev attempt : (variant_index : ℕ) (content : Value) → Value
+  attempt k content = aggregate (concrete_of Attempt) k (to_values [ content ])
+
+  mod _ (old : Model) (decode_refused : Ends → Model → Refusal) where
+    abbrev Gave : Exchange → (result : Model) → Ends → Type 0
+    Gave call m π =
+        let source =
+          core_contracts.result-Result-source S.declarations
+            (record { name = File; Value = OpenFile; decode = decode_file })
+            (record { name = Refused; Value = Refusal; decode = decode_refused }) in
+        HasMade (after (decode_stream π old) call)
+        × (opened_in refusal (after (decode_stream π old) call) call.result
+          ≡ source.decode π m)
+
+    abbrev attempted : Exchange → (variant_index : ℕ) (content : Value) → Assertion
+    attempted call k content =
+        exists λ m. own Attempt m (attempt k content) ∗ observed (Gave call m)
+
+    mod _ ⦃builtins : HasBuiltins⦄ (ghost other : Clauses.Ghost {𝓁}) (agree : Agree ghost other)
+        (stream_type : OwnsAs Paths (stream_definition ghost))
+        (file_type : OwnsAs File (file_definition (concrete_of File) other))
+        (results : Defines
+          (core_contracts.result-Result-type Forms.no_layout).head.id
+          (owning_fields (core_contracts.result-Result-type Forms.no_layout) S.declarations))
+        -- `Unopened` from its two fields. Its caller has the type's own names, which compute.
+        (packs : (m code : Model) (self error : Value)
+          → own Paths m self ∗ own (types.io-Errno-name) code error ∗ emp
+            ⊢ own Refused (variant 0 [ m, code ]) (aggregate (concrete_of Refused) 0 (to_values [ self, error ])))
+        (decodes : (π : Ends) (m code : Model) → decode_refused π (variant 0 [ m, code ])
+          ≡ refusal (decode_stream π m)
+              ((contracts.io-Errno-source S.declarations).decode (λ _. nil) code).field-0)
+        (is_started : IsStarted old)
+        (flags mode : ℕ) (path : List ℕ) (received : List (List ℕ)) where
+      abbrev with_calls : Ends → List Exchange → Clauses.Session
+      with_calls π calls = record (decode_stream π old) { calls = calls }
+
+      -- The session as it is after the failed call, for the next one.
+      abbrev given_back : Exchange → Model
+      given_back call = pair (left_of old) (pair (origin_in old) (longer (history_in old) call))
+
+      new_file : (answer : ℤ)
+          → ltb_ℤ answer (pos 0) ≡ false
+          → let call = an_open flags mode path received answer in
+            has_made ghost (id_in old) (history_in old) (origin_in old) call
+            ⊢ attempted call 0 (aggregate (concrete_of File) 0 (to_values [ int u32 answer ]))
+      new_file (negsuc _) at_least = absurd (grind only at_least)
+      new_file (pos file) _ =
+          let call = an_open flags mode path received (pos file) in
+          let model =
+            file_model file (origin_in old) (number_of (right_of (left_of old))) (longer (history_in old) call) in
+          let grown = one_longer (history_in old) call refl in
+          choosing _ (variant 0 [ model ]) (
+            mono
+              (retoken ghost other agree model
+                ⨾ give (refl, stage_next (id_in old) (history_in old) call refl is_started refl)
+                ⨾ file_type.closes model (file_value (concrete_of File) file)
+                ⨾ alone
+                ⨾ from_fields (core_contracts.result-Result-type Forms.no_layout) results
+                    (arguments_of Attempt) 0 [ model ] [ file_value (concrete_of File) file ] refl
+                    λ _. tt)
+              (observed_mono λ π made. (subst (λ calls. HasMade (with_calls π calls)) grown made,
+                ap
+                  (λ calls. Results.Ok (record { descriptor = file; session = with_calls π calls }))
+                  (sym grown))))
+
+      no_file : (self error : Value) (code : Model) (answer : ℤ)
+          → IsErrorOf answer
+              ((contracts.io-Errno-source S.declarations).decode (λ _. nil) code).field-0
+          → ltb_ℤ answer (pos 0) ≡ true
+          → let call = an_open flags mode path received answer in
+            own (types.io-Errno-name) code error
+              ∗ has_made ghost (id_in old) (history_in old) (origin_in old) call
+            ⊢ attempted call 1 (aggregate (concrete_of Refused) 0 (to_values [ self, error ]))
+      no_file _ _ _ (pos _) _ below = absurd (grind only below)
+      no_file self error code (negsuc n) is_code _ =
+          let call = an_open flags mode path received (negsuc n) in
+          let back = given_back call in
+          let both = variant 0 [ back, code ] in
+          let grown = one_longer (history_in old) call refl in
+          choosing _ (variant 1 [ both ]) (
+            assoc' _ _ _
+            ⨾ mono
+                (comm _ _
+                  ⨾ mono
+                      (a_stream ghost stream_type back self
+                        (stage_next (id_in old) (history_in old) call refl is_started refl))
+                      alone
+                  ⨾ packs back code self error
+                  ⨾ alone
+                  ⨾ from_fields (core_contracts.result-Result-type Forms.no_layout) results
+                      (arguments_of Attempt) 1 [ both ]
+                      [ aggregate (concrete_of Refused) 0 (to_values [ self, error ]) ] refl λ _. tt)
+                (observed_mono λ π made. (subst (λ calls. HasMade (with_calls π calls)) grown made,
+                  ap (λ calls. Results.Err (refusal (with_calls π calls) (suc n))) (sym grown)
+                  ∙ ap (λ e. Results.Err (refusal (decode_stream π back) e)) (sym (is_code n refl))
+                  ∙ ap Results.Err (sym (decodes π back code)))))
+
+mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
+  pub fs-file-calls-impl-PathSession-call_open-by_hand : goals.fs-file-calls-impl-PathSession-call_open
+  fs-file-calls-impl-PathSession-call_open-by_hand G B x uses _ _ =
+      let used = goals.fs-file-calls-impl-PathSession-call_open-uses in
+      let K = known_by G B.callees used uses in
+      let has = use_among G B.callees used uses in
+      let fact = fact_among G B.callees used uses in
+      let instance builtins = G.runtime.builtins in
+      let instance slices = slices_used G B.callees used uses refl in
+      let instance calls = host_calls (fact (of_the_host 6 SupportsSystemCalls) refl) in
+      let ghost = x.PathSession-ghosts.allows in
+      let other = x.File-ghosts.allows in
+      let Paths = types.fs-session-PathSession-name x.PathSession-ghosts in
+      let File = types.fs-file-File-name x.File-ghosts in
+      let Refused = types.fs-file-calls-Unopened-name x.PathSession-ghosts in
+      let refused_source = contracts.fs-file-calls-Unopened-source S.declarations x.PathSession-ghosts in
+      let stream_type : OwnsAs Paths (stream_definition ghost) =
+        as_file (has contracts.fs-session-PathSession-ownership refl) in
+      let file_type : OwnsAs File (file_definition (concrete_of File) other) =
+        as_file (has contracts.fs-file-File-ownership refl) in
+      let results = has core_contracts.result-Result-ownership refl in
+      let refusals = has contracts.fs-file-calls-Unopened-ownership refl in
+      let packs =
+        λ (m : Model) (code : Model) (self : Value) (error : Value).
+          from_fields (contracts.fs-file-calls-Unopened-type Forms.no_layout) refusals
+            (arguments_of Refused) 0 [ m, code ] [ self, error ] refl (λ _. tt) in
+      let errno =
+        called_partially G private.fs-file-calls-errno-contract (record {})
+          (callee_floor B 1) (has (calls_partially private.fs-file-calls-errno-contract) refl) tt
+          tt in
+      implementing_listed src.fs-file-calls-impl-PathSession-call_open []
+        private.fs-file-calls-impl-PathSession-call_open-contract none B x K refl refl
+        λ permitted (a, _) τ t lasts suits. do
+          let instance calm = entered B t suits
+          let κ = a.ghost.0 0
+          let self = first_value a.values
+          let old = left_of a.models
+          let id = core_types.slice-RefSlice-head.id
+          let c = instance_of id (to_args [ int_type u8 ])
+          let v = first_value (other_values a.values)
+          let m = left_of (right_of a.models)
+          let p = pointer_of (slice_start v)
+          let path = numbers_of m
+          let size = length path
+          let flags = nth_number a.models 2
+          let mode = nth_number a.models 3
+          let in_use = ⊑_trans lasts (meet_left κ B.witnesses.during)
+          have [ "pre" ] [ "arguments", "requires" ] itself
+          have [ "arguments" ] [ "self", "path", "flags", "mode", "_" ] itself
+          z ← learn [ "requires" ] (asked_possible _)
+          let asked = z.1.0
+          let partly = is_false B.wanted.is_total (z.1).1
+          is_started ← obtain "self" (stream_type.opens old self)
+          typed ← typing 1 refl
+          rewriting 1 refl
+              (slice_parts
+                (declared_variants (K.has_types id _ refl) (to_args [ int_type u8 ]) refl) typed).0
+          typed_flags ← typing 2 refl
+          are_flags ← learn [ "flags" ] (scalar_out _ _ _)
+          rewriting 2 refl (u32_is typed_flags are_flags)
+          typed_mode ← typing 3 refl
+          is_mode ← learn [ "mode" ] (scalar_out _ _ _)
+          rewriting 3 refl (u32_is typed_mode is_mode)
+          is ← learn [ "path" ] (slice_facts c κ U8 m v)
+          rewriting 1 refl (
+              ap (λ k. slice_value c (ptr p) (a_usize k)) (sym (decoded_length number_of m is.0)))
+          _ ←
+              invoking τ t (the_len G B (has the_len_use refl) partly)
+                (slice_value c (ptr p) (a_usize size)) [] "field" refl ⊑_static
+                (passed_on B t _ suits) (calls_down B 1) itself
+          is_field ← obtain "field" itself
+          rewriting_latest refl is_field
+          _ ←
+              invoking τ t (the_ptr G B (has the_ptr_use refl) partly)
+                (slice_value c (ptr p) (a_usize size)) [] "field" refl ⊑_static
+                (passed_on B t _ suits) (calls_down B 1) itself
+          is_field ← obtain "field" itself
+          rewriting_latest refl is_field
+          update [ "path", "alive" ] [ "bytes" ] (
+              entailed (mono (ref_slice_out c κ U8 m v) itself)
+              ▸ open_bytes τ p (slice_length v) m in_use)
+          xs ← obtain "bytes" itself
+          have [ "bytes" ] [ "bytes", "opened" ] itself
+          let Is = IsOpenWith flags mode path
+          have [ "self", "requires" ] [ "token" ] (
+              mono itself (from_asked λ _ h. h.0.allowed)
+              ⨾ same (ready ghost (id_in old) (history_in old) (origin_in old) Is))
+          let why = token_right ghost (id_in old) (history_in old) Is started is_started (origin_in old)
+          have [ "bytes", "token" ] [ "ready" ] itself
+          let can = fact (makes_system_call "openat" Signatures.openat) refl
+          answer ← performing [ "ready", "thread" ] "after" refl (by_intrinsic refl) (
+              opening_rule why can (on_thread t) (may_rest B t suits (z.1).1) flags mode xs.0 p path
+                ⦃allowed = may_make_call B.wanted permitted "openat" _ refl⦄ xs.1
+                asked.is_string.0 asked.is_string.1 xs.2
+                λ received answer. (refl, refl, refl, opens_or_stays flags mode path received answer))
+          have [ "after" ] [ "after", "thread" ] itself
+          r ← obtain "after" itself
+          let call = an_open flags mode path r.0 answer
+          let Outcome = Gave Paths File Refused old refused_source.decode call
+          have [ "after" ] [ "bytes", "token" ] (same (bytes_at xs.0 p size xs.1 ∗ why.after call))
+          update [ "opened", "bytes" ] [ "alive" ] (resuming _)
+          receiving refl refl (int_typed _ answer (r.1).0)
+          assigning refl
+          has_opened ← branching refl (λ has_failed. do
+            let word = signed_word S.declarations.target
+            past_copies refl
+            error ←
+                invoking τ t
+                  (errno.rows B.wanted (callee_floor B 1) (same_floor (callee_floor B 1))
+                    (vacuous (z.1).1))
+                  (scalars [ an_isize answer ]) [] "error" refl ⊑_static (passed_on B t _ suits)
+                  (calls_down B 1)
+                  (and_scalar G (Ty.int word) (an_isize answer) itself
+                    ⨾ with_plain λ _. asking_listed B.wanted permitted refl (record {
+                      lower = subst IsError (sym (signed_decodes word answer (r.1).0))
+                        (is_error answer (r.1).1 has_failed);
+                    }))
+            code ← obtain "error" itself
+            found ← learn [ "error" ] (second _ ⨾ Written.observed_possible _)
+            have [ "error", "token" ] [ "token" ] (
+                mono (first _) itself
+                ⨾ no_file Paths File Refused old refused_source.decode ghost other asked.agree
+                    stream_type file_type results packs (λ _ _ _. refl) is_started flags mode path
+                    r.0 self error code answer
+                    (λ n is. found.1 n (signed_decodes word answer (r.1).0 ∙ is)) has_failed)
+            result ← obtain "token" itself
+            have [ "token" ] [ "result", "known" ] itself
+            assigning refl
+            assigning refl
+            returning refl
+            leaving [ "result", "known" ] refl (
+                choosing _ result (mono itself (to_clause λ _ it. (call, refl, it.0, it.1)))))
+          have [ "token" ] [ "token" ] (
+              new_file Paths File Refused old refused_source.decode ghost other asked.agree
+                stream_type file_type results packs (λ _ _ _. refl) is_started flags mode path
+                r.0 answer has_opened)
+          result ← obtain "token" itself
+          have [ "token" ] [ "result", "known" ] itself
+          past_copies refl
+          computing refl (as_descriptor answer (r.1).1 has_opened)
+          assigning refl
+          assigning refl
+          returning refl
+          leaving [ "result", "known" ] refl (
+              choosing _ result (mono itself (to_clause λ _ it. (call, refl, it.0, it.1))))

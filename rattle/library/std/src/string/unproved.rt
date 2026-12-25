@@ -13,4 +13,14 @@ impl String {
     pub unsafe fn as_mut_vec(&mut self) -> &mut Vec<u8> {
         &mut self.bytes
     }
+
+    /// The buffer, the length and the capacity. Nothing frees the buffer.
+    pub fn into_raw_parts(self) -> (*mut u8, usize, usize) {
+        self.into_bytes().into_raw_parts()
+    }
+
+    /// The bytes have to be UTF-8.
+    pub unsafe fn from_raw_parts(buffer: *mut u8, len: usize, capacity: usize) -> String {
+        unsafe { String::from_utf8_unchecked(Vec::from_raw_parts(buffer, len, capacity)) }
+    }
 }

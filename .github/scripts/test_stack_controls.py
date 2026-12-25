@@ -7,6 +7,7 @@ rustc that only writes down what it was asked to build.
 import importlib.util
 import os
 import re
+import shutil
 import stat
 import subprocess
 import sys
@@ -31,6 +32,32 @@ echo "$kind $name" >> "$BUILT"
 printf '#!/bin/sh\\nexit 0\\n' > "$out"
 chmod +x "$out"
 """
+
+FAKE_RATTLE = """#!/bin/sh
+# Writes down "STEP crate_name" (with " tests" for a build of the tests), and each output file, empty.
+step=$1; shift; name=; tests=; program=
+while [ $# -gt 0 ]; do
+  case $1 in
+    --tests) tests=" tests" ;;
+    --crate-name) shift; name=$1 ;;
+    --output) shift; : > "$1"; program=$1 ;;
+    --codegen-output|--export-output) shift; : > "$1" ;;
+  esac
+  shift
+done
+echo "$step $name$tests" >> "$BUILT"
+# (a program of tests that is never started: the list of tests is empty)
+[ "$step" != link ] || chmod +x "$program"
+"""
+
+
+def rattle_sh_runs_here():
+    """rattle.sh needs bash 4 and the realpath of GNU."""
+    bash = shutil.which("bash")
+    said = subprocess.run([bash, "--version"], capture_output=True, text=True).stdout if bash else ""
+    version = re.search(r"version (\d+)\.", said)
+    return (bool(version) and int(version[1]) >= 4
+            and subprocess.run(["realpath", "-m", "/x/y"], capture_output=True).returncode == 0)
 
 
 def load_controls():
@@ -81,9 +108,10 @@ class WhatTestShBuilds(unittest.TestCase):
         rustc = root / "bin" / "rustc"
         rustc.write_text(FAKE_RUSTC)
         rustc.chmod(rustc.stat().st_mode | stat.S_IEXEC)
-        # Only the script: it does not look at the sources, the stand-in does not either.
+        # Only the scripts: they do not look at the sources, the stand-in does not either.
         (root / "stack").mkdir()
-        (root / "stack" / "test.sh").write_bytes((STACK / "test.sh").read_bytes())
+        for name in ("test.sh", "reach.sh"):
+            (root / "stack" / name).write_bytes((STACK / name).read_bytes())
         self.root = root
         self.log = root / "built"
 
@@ -137,6 +165,130 @@ class WhatTestShBuilds(unittest.TestCase):
         result, built = self.run_test_sh("http", STACK_REUSE=str(self.root / "clean"))
         self.assertEqual(result.returncode, 2)
         self.assertNotIn(("test", "http"), built)
+
+
+@unittest.skipUnless(rattle_sh_runs_here(), "rattle.sh needs bash 4 and the realpath of GNU")
+class WhatRattleShBuilds(unittest.TestCase):
+    """What rattle.sh builds with a clean build to take from: the same choice as test.sh makes."""
+
+    @classmethod
+    def setUpClass(cls):
+        tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        (root / "package" / "std").mkdir(parents=True)
+        (root / "package" / "std" / "std.rti").write_text("")
+        rattle = root / "package" / "rattle"
+        rattle.write_text(FAKE_RATTLE)
+        rattle.chmod(rattle.stat().st_mode | stat.S_IEXEC)
+        # Only the scripts and the harness: the stand-in does not look at the sources.
+        (root / "stack").mkdir()
+        for name in ("test.sh", "reach.sh", "rattle.sh"):
+            (root / "stack" / name).write_bytes((STACK / name).read_bytes())
+        harness = root / "rattle" / "bazel" / "harness"
+        harness.mkdir(parents=True)
+        for name in ("plain.rt", "protocol.rt"):
+            (harness / name).write_text("")
+        cls.root = root
+        # One clean build for every test: no test changes it.
+        cls.clean = root / "clean"
+        cls.clean_run = cls.run_rattle_sh(out=cls.clean, STACK_BUILD_ONLY="1")
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.out = Path(tmp.name) / "out"
+
+    @classmethod
+    def run_rattle_sh(cls, *args, out, **env):
+        """The run, what the stand-in was asked for as [(step, crate)], and the crates whose library it built."""
+        log = cls.root / "built"
+        log.write_text("")
+        result = subprocess.run(
+            ["bash", str(cls.root / "stack" / "rattle.sh"), str(cls.root / "package"), *args],
+            capture_output=True, text=True, env=dict(os.environ, BUILT=str(log), STACK_OUT=str(out), **env))
+        asked = [tuple(line.split(" ", 1)) for line in log.read_text().splitlines()]
+        return result, asked, [name for step, name in asked if step == "object" and " " not in name
+                               and not name.endswith(("_tests", "_main"))]
+
+    def from_the_clean_build(self, *args, clean=None, **env):
+        return self.run_rattle_sh(*args, out=self.out, STACK_REUSE=str(clean or self.clean), **env)
+
+    def test_without_a_clean_build_every_library_is_built_and_the_named_crate_is_tested(self):
+        result, asked, libraries = self.run_rattle_sh("http", out=self.out)
+        self.assertEqual(set(libraries), {name for name, _ in crate_graph().values()})
+        self.assertIn(("object", "http tests"), asked)
+        self.assertIn(("link", "http_tests"), asked)
+        self.assertNotIn(("object", "server tests"), asked)
+
+    def test_a_clean_build_is_what_the_stand_in_compiler_lets_it_be(self):
+        # The stand-in builds everything, also what rattle.sh lists as not building: the verdict names each
+        # such line, and that is all it has to say against this clean build.
+        result, asked, libraries = self.clean_run
+        self.assertEqual(set(libraries), {name for name, _ in crate_graph().values()})
+        self.assertEqual({step for step, _ in asked}, {"interface", "bodies", "object"},
+                         "a clean build builds no tests and links no program")
+        said = result.stdout
+        self.assertIn("== results", said)
+        self.assertNotIn("== tests\n== programs\n  ", said)
+        for line in re.findall(r"^ERROR: .*$", said, re.M):
+            self.assertIn("listed in KNOWN_LIBRARY", line)
+
+    def test_only_the_changed_crate_and_what_the_named_crate_uses_of_it_are_rebuilt(self):
+        # session uses crypto and server, and server uses http: a change in http reaches session through
+        # server, crypto is taken from the clean build, and what else uses http is not built at all.
+        result, asked, libraries = self.from_the_clean_build("session", STACK_DIRTY="http")
+        self.assertNotEqual(result.returncode, 2, result.stderr)
+        self.assertEqual(libraries, ["http", "server", "session"])
+        self.assertIn(("link", "session_tests"), asked)
+        lib = self.out / "lib"
+        self.assertTrue((lib / "crypto.rti").is_symlink())
+        self.assertEqual((lib / "crypto.rts").resolve(), (self.clean / "lib" / "crypto.rto").resolve())
+        self.assertFalse((lib / "http.rti").is_symlink())
+        self.assertEqual((self.out / "log" / "crypto.lib").read_text(), "ok\n")
+
+    def test_a_named_crate_that_the_change_cannot_reach_is_an_error_not_a_pass(self):
+        result, asked, _ = self.from_the_clean_build("server", STACK_DIRTY="json")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("does not reach server", result.stderr)
+        self.assertNotIn(("object", "server tests"), asked)
+
+    def test_a_reuse_without_a_changed_folder_is_an_error_for_the_named_crate(self):
+        result, asked, _ = self.from_the_clean_build("http")
+        self.assertEqual(result.returncode, 2)
+        self.assertNotIn(("object", "http tests"), asked)
+
+    def test_a_folder_that_holds_no_clean_build_is_an_error(self):
+        (self.out.parent / "empty" / "lib").mkdir(parents=True)
+        for folder in ("empty", "missing"):
+            result, asked, _ = self.from_the_clean_build("http", clean=self.out.parent / folder, STACK_DIRTY="http")
+            self.assertEqual(result.returncode, 2, folder)
+            self.assertIn("holds no clean build", result.stderr)
+            self.assertNotIn(("link", "http_tests"), asked)
+
+    def test_the_links_to_a_clean_build_hold_when_its_path_is_not_absolute(self):
+        # (from stack/, where the script goes before it looks at a path, as it does for the package)
+        _, _, libraries = self.from_the_clean_build("http", clean="../clean", STACK_DIRTY="http")
+        self.assertEqual(libraries, ["http"])
+        self.assertEqual((self.out / "lib" / "json.rts").resolve(), (self.clean / "lib" / "json.rto").resolve())
+
+    def test_a_library_that_the_clean_build_could_not_build_is_as_it_was_there(self):
+        clean = self.out.parent / "clean"
+        shutil.copytree(self.clean, clean, symlinks=True)
+        # as if json had not built: what uses it was blocked there, and is blocked here
+        (clean / "log" / "json.lib").write_text("failed\n")
+        (clean / "log" / "json.lib.log").write_text("error: no\n")
+        for found in (clean / "lib").glob("json.*"):
+            found.unlink()
+        result, _, libraries = self.from_the_clean_build("http", clean=clean, STACK_DIRTY="http")
+        self.assertEqual(libraries, ["http"])
+        self.assertIn("ERROR: json: the library does not build and is not listed: error: no", result.stdout)
+        self.assertEqual(result.returncode, 1)
+
+    def test_a_clean_build_and_a_build_from_one_are_not_asked_for_at_once(self):
+        result, asked, _ = self.from_the_clean_build(STACK_BUILD_ONLY="1")
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(asked, [])
 
 
 class Parts(unittest.TestCase):

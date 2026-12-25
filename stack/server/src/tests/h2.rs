@@ -915,6 +915,10 @@ impl Transport for Agreed {
     fn speaks_http2(&self, _stream: &crate::PlainStream) -> bool {
         self.0
     }
+
+    fn abandon(&self, stream: crate::PlainStream) {
+        crate::Plain.abandon(stream);
+    }
 }
 
 fn start_agreed(agreed: bool, router: Router<Handler>) -> std::net::SocketAddr {

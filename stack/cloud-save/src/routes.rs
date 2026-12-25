@@ -113,7 +113,7 @@ fn seen(request: &Request) -> Result<Vec<Id>, Error> {
 fn list(_: &Call, saves: &dyn Saves) -> Answer {
     let slots = saves.list()?;
     let slot = |slot: &Slot| {
-        Value::Object(vec![("name".to_string(), Value::String(slot.name.clone())), ("versions".to_string(), wire::versions(&slot.versions))])
+        Value::Object(vec![("name".to_string(), Value::String(slot.name.clone())), ("versions".to_string(), wire::versions(&slot.versions))].into())
     };
     success(vec![("slots", Value::Array(slots.iter().map(slot).collect()))])
 }

@@ -1,0 +1,18 @@
+# Open design questions, batched for one consultation with the strongest
+# reviewer model you have (Mythos on Claude). Fold each answer into its owning
+# document (OPTIMIZE, TODO, MISTAKES) and delete the row.
+schema: mythos-questions
+document: MYTHOS-QUESTIONS
+enforced_by: "check_project_yaml.py (shape); answered rows move to their owning document"
+row_shapes:
+  questions: [id, question, context, urgent]
+rule: Add a question here instead of asking it piecemeal. When the open questions reach batch_size, or one is
+  urgent, ask once with the whole list in one self-contained brief.
+row_shape:
+  id: kebab-case, unique in this file
+  question: the question, answerable without this session's context
+  context: files, commits and constraints the answer depends on
+  urgent: true only when work is blocked on the answer
+  blocks: optional; the TODO id waiting on the answer
+batch_size: 5
+questions: []

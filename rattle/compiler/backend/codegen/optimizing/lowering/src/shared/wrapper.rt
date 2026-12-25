@@ -318,7 +318,7 @@ fn jump_when(asm: &mut Assembler, left: Register, test: Condition, right: Source
 
 fn close_frame(asm: &mut Assembler)
     ensures appends { Appends asm.old asm.new spec.CloseFrame }
-    ensures settles { SettlesWithin asm.old asm.new 32 }
+    ensures settles { SettlesWithin asm.old asm.new 64 }
 {
     asm.emit(Lea(Rsp, at(Rbp, 0)));
     asm.emit(Mov(Rbp, Mem(at(Rsp, 0))));

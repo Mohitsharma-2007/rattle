@@ -1,0 +1,13 @@
+# What each top-level folder holds, so nothing lands in the wrong place.
+# Enforced by: check_project_yaml.py (shape); a check that fails on a top-
+# level folder not listed here
+schema: folder-v1
+document: FOLDER
+purpose: "What each top-level folder holds, so nothing lands in the wrong place."
+enforced_by: "check_project_yaml.py (shape); a check that fails on a top-level folder not listed here"
+row_shapes:
+  folders: [path, holds]
+folders: []
+# folders row:
+# - path: the folder
+#   holds: what belongs there

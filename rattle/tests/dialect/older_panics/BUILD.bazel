@@ -8,6 +8,8 @@ load("//tests:defs.bzl", "program_test")
         name = "panics_" + edition,
         srcs = ["main.rs"],
         crate_edition = edition,
+        # Its `Barrier` is a constant that another crate's layout decides.
+        const_eval = True,
         output = edition + ".txt",
         root = "main.rs",
         deps = ["//library/std"],

@@ -21,7 +21,11 @@
 #                        folder is STACK_DIRTY or it depends on a rebuilt one
 #   STACK_DIRTY=FOLDER   the folder that holds the change
 # A crate named on the command line must be rebuilt: when the change can't
-# reach it, the run fails instead of testing the clean code.
+# reach it, the run fails instead of testing the clean code. reach.sh makes
+# that choice, for this script and for rattle.sh.
+#
+# STACK_PROGRAMS names further programs to build on these libraries, as
+# $STACK_OUT/asked/NAME (reach.sh says how); a relative SOURCE is one in stack/.
 #
 # Crypto is built with -C opt-level=1: its tests (and those of every crate
 # that calls it) spend most of their time in the cipher and hash loops, and
@@ -80,8 +84,8 @@ CRATES=(
   "google-storage:google_storage:json,client,crypto,tls,session,no_panic"
   "secret-store:secret_store:json,datetime,crypto,tls,client,object_store,google_storage"
   "postgres:postgres:crypto,tls,x509"
-  "redis:redis:"
-  "mail:mail:"
+  "redis:redis:crypto,tls,x509"
+  "mail:mail:crypto,tls,x509"
   "db:db:"
   "migrate:migrate:crypto,postgres,db"
   "auth:auth:http,json,crypto,session,no_panic"
@@ -136,16 +140,10 @@ fi
 out=${STACK_OUT:-$(mktemp -d)}
 mkdir -p "$out"
 want=" $* "
-# The crates to build, by name: the named ones and, walking back through the
-# list, whatever each of them uses.
-needed=" "
-for ((i = ${#CRATES[@]} - 1; i >= 0; i--)); do
-  IFS=: read -r folder name deps <<< "${CRATES[i]}"
-  if [[ $want == *" $folder "* || $needed == *" $name "* ]]; then
-    needed+="$name ${deps//,/ } "
-  fi
-done
-rebuilt=" "
+source ./reach.sh
+asked_programs test.sh
+needed=$(needed_crates)
+libraries=()
 # The crates, by name, that have no library, so nothing that uses them can be built.
 missing=" "
 for spec in "${CRATES[@]}"; do
@@ -161,22 +159,12 @@ for spec in "${CRATES[@]}"; do
     fi
   done
   externs=()
-  stale=
-  # Without STACK_REUSE every library is built; with it, only those the change reaches.
-  if [ -z "${STACK_REUSE:-}" ] || [ "$folder" = "${STACK_DIRTY:-}" ]; then
-    stale=1
-  fi
   for dep in ${deps//,/ }; do
     externs+=(--extern "$dep=$out/lib$dep.rlib")
-    if [[ $rebuilt == *" $dep "* ]]; then
-      stale=1
-    fi
   done
-  if [ -n "$stale" ]; then
-    rebuilt+="$name "
-  elif [[ $want == *" $folder "* ]]; then
-    printf 'test.sh: STACK_DIRTY=%q does not reach %s, so its tests would run on the clean code\n' "${STACK_DIRTY:-}" "$folder" >&2
-    exit 2
+  stale=
+  if must_rebuild test.sh "$folder" "$name" "$deps"; then
+    stale=1
   fi
   # STACK_RUSTFLAGS adds flags, e.g. "-C opt-level=3" for a release build.
   flags=(--edition 2024 -D warnings -L "$out" ${externs[@]+"${externs[@]}"} ${STACK_RUSTFLAGS:-})
@@ -193,6 +181,7 @@ for spec in "${CRATES[@]}"; do
     missing+="$name "
     continue
   fi
+  libraries+=(--extern "$name=$out/lib$name.rlib")
   if [ -n "${STACK_BUILD_ONLY:-}" ]; then
     :
   elif [ $# -eq 0 ] || [[ $want == *" $folder "* ]]; then
@@ -214,6 +203,16 @@ for spec in "${CRATES[@]}"; do
       fail "$folder: the program does not build"
   fi
 done
+
+# The programs that STACK_PROGRAMS asks for, each on every library of this run.
+for i in "${!asked_names[@]}"; do
+  options=()
+  IFS=$'\t' read -r -a options <<< "${asked_options[i]}"
+  mkdir -p "$out/asked"
+  rustc --edition 2024 -D warnings -L "$out" "${libraries[@]}" ${STACK_RUSTFLAGS:-} ${options[@]+"${options[@]}"} --crate-name "${asked_names[i]}" "${asked_sources[i]}" -o "$out/asked/${asked_names[i]}" ||
+    fail "${asked_names[i]}: the program does not build"
+done
+
 if [ ${#failures[@]} -gt 0 ]; then
   echo "test.sh: failures" >&2
   printf '  %s\n' "${failures[@]}" >&2

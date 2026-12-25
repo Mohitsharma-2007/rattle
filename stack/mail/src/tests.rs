@@ -9,6 +9,8 @@ use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::time::Duration;
 
+mod secure;
+
 // ---------- encoding ----------
 
 #[test]
@@ -884,8 +886,9 @@ fn addresses_with_injection_characters_are_refused() {
 
 #[test]
 fn auth_plain_is_refused_to_a_non_loopback_peer() {
-    // There is no TLS: AUTH PLAIN crosses the network in clear text, so
-    // it is allowed only on loopback or with the explicit opt-in.
+    // Without TLS, AUTH PLAIN crosses the network in clear text, so it is
+    // allowed only on loopback or with the explicit opt-in. (What TLS
+    // changes about that is in `tests/secure.rs`.)
     let loopback4: std::net::IpAddr = "127.0.0.1".parse().unwrap();
     let loopback6: std::net::IpAddr = "::1".parse().unwrap();
     let remote: std::net::IpAddr = "192.0.2.1".parse().unwrap();
@@ -909,6 +912,17 @@ fn auth_plain_works_on_loopback() {
     options.auth = Some(("user".to_string(), "pass".to_string()));
     let client = Client::connect("127.0.0.1", port, options);
     assert!(client.is_ok(), "AUTH PLAIN on loopback should work: {:?}", client.err());
+}
+
+#[test]
+fn a_refused_sign_in_keeps_the_code_and_not_the_servers_words() {
+    // base64 of \0user\0pass.
+    let (addr, handle) = fake_server("220 ready", vec!["250 hello", "500 unknown command: AUTH PLAIN AHVzZXIAcGFzcw=="]);
+    let options = Options { auth: Some(("user".into(), "pass".into())), ..Options::default() };
+    let error = Client::connect("127.0.0.1", addr.port(), options).err().expect("the server refused");
+    assert_eq!(error, crate::smtp::Error::Server(500, "the server refused AUTH PLAIN".to_string()));
+    let received = String::from_utf8_lossy(&handle.join().unwrap()).to_string();
+    assert!(received.contains("AUTH PLAIN AHVzZXIAcGFzcw=="), "got: {received}");
 }
 
 #[test]

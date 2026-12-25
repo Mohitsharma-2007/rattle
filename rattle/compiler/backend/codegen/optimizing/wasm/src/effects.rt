@@ -33,8 +33,11 @@ impl Writer<'_> {
                 let callee = self.callees[callee.id as usize];
                 self.write_call(row, callee, args, results);
             }
-            Inst::Bulk { .. } => {
-                self.refuse("a copy of a length that isn't known, which an earlier pass should have replaced");
+            Inst::Bulk { dst, src, len, .. } => {
+                for reg in [dst, src, len] {
+                    self.push(row, Operand::Reg { reg }, Kind::I64);
+                }
+                self.code.help(Helper::Move);
             }
             ref inst => {
                 let mut regs = mid_func::regs::Regs::new();
@@ -111,11 +114,7 @@ impl Writer<'_> {
                 let offset = self.push_place(row, place);
                 self.push_and_store(row, self.argument(args, 1), w, offset);
             }
-            // A module has one thread, whose variables are where the file has them.
-            Target::ThreadOffset => {
-                self.code.i64(0);
-                self.take(results, Kind::I64);
-            }
+            Target::ThreadOffset => self.refuse("the place of a thread, which an earlier step should have settled"),
             Target::Opaque | Target::Pause => {}
         }
     }

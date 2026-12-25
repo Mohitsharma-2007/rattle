@@ -1,4 +1,4 @@
-copy of a register's length: a copy of a length that isn't known, which an earlier pass should have replaced
+copy of a register's length: written
 fused: a product and a sum that are rounded once
 sum of three: written
 fused lanes: products and sums of lanes that are rounded once

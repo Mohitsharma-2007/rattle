@@ -4,12 +4,16 @@
 //! A source that starts with U+FEFF (a byte order mark, which Notepad writes) is the same source without it, as in
 //! rustc and the Rust Reference (input format, "Byte order mark removal"). Anywhere else it is an error.
 
-use driver::Session;
+use driver::{Change, Session};
 use engine::Mode;
 use files::Memory;
 use limits::{CompilationConfig, EffortConfig};
+use pool::Pool;
 
 const ROOT: &str = "src/lib.rt";
+
+/// In a `.rs` file a `#!` line is dropped too, after the mark.
+const RS_ROOT: &str = "src/lib.rs";
 
 fn marked(text: &str) -> Vec<u8> {
     let mut bytes = vec![0xEF, 0xBB, 0xBF];
@@ -17,18 +21,25 @@ fn marked(text: &str) -> Vec<u8> {
     bytes
 }
 
-fn build(bytes: Vec<u8>) -> Result<Vec<u8>, String> {
-    let mut files = Memory::new();
-    files.insert(ROOT, bytes);
-    let mut session = Session::new(
-        Mode::OneShot,
+fn open(mode: Mode) -> Session {
+    Session::new(
+        mode,
         "app",
         CompilationConfig::default(),
         EffortConfig::default(),
         Vec::new(),
         &[],
-    );
-    crate::edits::build(&mut session, &files)
+    )
+}
+
+fn build(bytes: Vec<u8>) -> Result<Vec<u8>, String> {
+    build_at(ROOT, bytes)
+}
+
+fn build_at(root: &str, bytes: Vec<u8>) -> Result<Vec<u8>, String> {
+    let mut files = Memory::new();
+    files.insert(root, bytes);
+    crate::edits::build_from(&mut open(Mode::OneShot), &files, root)
 }
 
 fn fails(bytes: Vec<u8>) -> String {
@@ -79,11 +90,97 @@ fn the_column_does_not_count_the_mark() {
 #[test]
 fn a_mark_anywhere_else_is_an_error() {
     let middle = "pub fn f() -> u8 { 1 }\n\u{FEFF}pub fn g() -> u8 { 2 }";
-    assert!(build(middle.as_bytes().to_vec()).is_err());
-    assert!(build(marked(middle)).is_err());
-    // Only one is removed.
+    for root in [ROOT, RS_ROOT] {
+        assert!(build_at(root, middle.as_bytes().to_vec()).is_err(), "{root}");
+        assert!(build_at(root, marked(middle)).is_err(), "{root}");
+        // Only one is removed.
+        let one = marked("pub fn f() -> u8 { 1 }");
+        assert!(build_at(root, one.clone()).is_ok(), "{root}");
+        let mut twice = marked("");
+        twice.extend_from_slice(&one);
+        assert!(build_at(root, twice).is_err(), "{root}");
+        let end = "pub fn f() -> u8 { 1 }\u{FEFF}";
+        assert!(build_at(root, end.as_bytes().to_vec()).is_err(), "{root}");
+    }
+}
+
+/// rustc drops one mark, and then a `#!` line. So a mark after that line is an error, and so is a second one before it.
+#[test]
+fn a_mark_comes_before_a_shebang_line() {
+    let code = "#!/usr/bin/env run\npub fn f() -> u8 { 1 }";
+    let plain = build_at(RS_ROOT, code.as_bytes().to_vec());
+    assert!(plain.is_ok(), "{plain:?}");
+    assert_eq!(build_at(RS_ROOT, marked(code)), plain);
+
+    let after = "#!/usr/bin/env run\n\u{FEFF}pub fn f() -> u8 { 1 }";
+    assert!(build_at(RS_ROOT, after.as_bytes().to_vec()).is_err());
+    assert!(build_at(RS_ROOT, marked(after)).is_err());
     let mut twice = marked("");
-    twice.extend_from_slice(&marked("pub fn f() -> u8 { 1 }"));
-    assert!(build(twice).is_err());
-    assert!(build("pub fn f() -> u8 { 1 }\u{FEFF}".as_bytes().to_vec()).is_err());
+    twice.extend_from_slice(&marked(code));
+    assert!(build_at(RS_ROOT, twice).is_err());
+
+    let attribute = "#![allow(dead_code)]\npub fn f() -> u8 { 1 }";
+    let plain = build_at(RS_ROOT, attribute.as_bytes().to_vec());
+    assert!(plain.is_ok(), "{plain:?}");
+    assert_eq!(build_at(RS_ROOT, marked(attribute)), plain);
+}
+
+/// The checksum in a proof is of these bytes. A `#!` line and an item that a condition leaves out are erased from the
+/// source, and they count too.
+#[test]
+fn the_bytes_as_read_are_all_of_the_file() {
+    for text in [
+        "",
+        "pub fn f() -> u8 { 1 }\r\n",
+        "#[cfg(test)] fn left_out() {}\npub fn f() -> u8 { 1 }",
+        "#!/usr/bin/env run\npub fn f() -> u8 { 1 }",
+        "≤",
+    ] {
+        for root in [ROOT, RS_ROOT] {
+            let mut twice = marked("");
+            twice.extend_from_slice(&marked(text));
+            for bytes in [text.as_bytes().to_vec(), marked(text), twice] {
+                let (mut session, mut files) = (open(Mode::OneShot), Memory::new());
+                files.insert(root, bytes.clone());
+                assert!(session.load(&files, root, &Pool::new(1)).is_ok(), "{root}: {text:?}");
+                assert_eq!(session.modules()[0].bytes_as_read(), bytes, "{root}: {text:?}");
+            }
+        }
+    }
+}
+
+/// The source is the same with and without the mark, and the file isn't. So a session that has read one of them doesn't
+/// keep it for the other.
+#[test]
+fn adding_or_removing_the_mark_is_an_edit() {
+    let text = "pub fn f() -> u8 { 1 }";
+    for root in [ROOT, RS_ROOT] {
+        let (mut session, mut files, pool) = (open(Mode::Incremental), Memory::new(), Pool::new(1));
+        files.insert(root, text.as_bytes().to_vec());
+        assert!(session.load(&files, root, &pool).is_ok());
+
+        for bytes in [marked(text), text.as_bytes().to_vec()] {
+            files.insert(root, bytes.clone());
+            assert!(!session.is_as_read(&files, root, 0), "{root}");
+            assert!(session.read_again(&files, root, 0) == Change::Text, "{root}");
+            assert_eq!(session.modules()[0].bytes_as_read(), bytes, "{root}");
+            assert!(session.is_as_read(&files, root, 0), "{root}");
+        }
+        for bytes in [marked(text), text.as_bytes().to_vec()] {
+            files.insert(root, bytes.clone());
+            assert!(session.load(&files, root, &pool).is_ok());
+            assert_eq!(session.modules()[0].bytes_as_read(), bytes, "{root}");
+        }
+    }
+}
+
+/// `include_str!` gives a file as it is, with its mark, as in rustc.
+#[test]
+fn an_included_text_keeps_its_mark() {
+    let (mut session, mut files) = (open(Mode::OneShot), Memory::new());
+    files.insert(ROOT, marked("pub fn f() -> &'static str { include_str!(\"a.txt\") }"));
+    files.insert("src/a.txt", marked("a"));
+    assert!(session.load(&files, ROOT, &Pool::new(1)).is_ok());
+    let expected = marked("a");
+    assert_eq!(session.modules()[0].included_files(), vec![("src/a.txt", expected.as_slice())]);
 }

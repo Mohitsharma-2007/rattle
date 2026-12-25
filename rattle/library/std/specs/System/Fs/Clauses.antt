@@ -170,6 +170,19 @@ Added old call new = (after old call ≡ new) × HasMade (after old call)
 abbrev pub Starts : Run → (old new : List Exchange) → Session → Type 0
 Starts run old new it = Added (next (progress run old)) a_start it × (old ++ [ a_start ] ≡ new)
 
+-- What an `openat` on a PathSession gives: the file, or the session back with the error, to try another.
+abbrev pub opened_in : {R : Type 0} (refused : Session → (error : ℕ) → R)
+    → Session → (answer : ℤ) → Result OpenFile R
+opened_in _ session (pos descriptor) = Ok (record { descriptor = descriptor; session = session })
+opened_in refused session (negsuc n) = Err (refused session (suc n))
+
+abbrev pub OpensIn : {R : Type 0} (refused : Session → (error : ℕ) → R)
+    → Session → (Is : Exchange → Type 0) → Result OpenFile R → Type 0
+OpensIn refused old Is result =
+    (call : Exchange) × Is call
+    × HasMade (after old call)
+    × (opened_in refused (after old call) call.result ≡ result)
+
 -- ---- A file or a session whose claim allows every call of one kind
 
 abbrev pub IsAnyRead : (descriptor : ℕ) → Exchange → Type 0

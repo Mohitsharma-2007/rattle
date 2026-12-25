@@ -5,8 +5,9 @@
 //! and `record!`, which declares a type and its JSON form in one place.
 //! Never absorbs: text, which is `decode.rs` and `encode.rs`.
 //! A number is an `f64`, so an integer travels exactly only within
-//! ±2^53, and `from_value` refuses one outside its type or not whole
-//! rather than rounding it. `Option` is `null` or the value, so
+//! `EXACT`. `from_value` refuses one beyond it, outside its type or not
+//! whole rather than rounding it. `to_value` has no way to refuse: a larger
+//! integer is written rounded, so send one as a `String`. `Option` is `null` or the value, so
 //! `Option<Option<T>>` and `Option<()>` cannot tell their two empties apart.
 
 use crate::Value;
@@ -73,8 +74,9 @@ impl Wire for f64 {
     }
 }
 
-/// The largest integer every `f64` up to it is exact for.
-pub const EXACT: f64 = 9_007_199_254_740_992.0;
+/// The largest whole number, 2^53 - 1, that an `f64` holds and that no other
+/// whole number is rounded to: 2^53 + 1 is read as 2^53.
+pub const EXACT: u64 = (1 << 53) - 1;
 
 macro_rules! integer {
     ($($t:ty),*) => {$(
@@ -84,8 +86,11 @@ macro_rules! integer {
             }
             fn from_value(value: &Value) -> Result<Self, Mismatch> {
                 let Value::Number(n) = value else { return Err(Mismatch("expected a number")) };
-                if n.fract() != 0.0 || n.abs() > EXACT || *n < <$t>::MIN as f64 || *n > <$t>::MAX as f64 {
+                if n.fract() != 0.0 || *n < <$t>::MIN as f64 || *n > <$t>::MAX as f64 {
                     return Err(Mismatch(concat!("not a whole number that fits ", stringify!($t))));
+                }
+                if n.abs() > EXACT as f64 {
+                    return Err(Mismatch("a whole number beyond 2^53 - 1, which a JSON number may round"));
                 }
                 Ok(*n as $t)
             }
@@ -189,7 +194,7 @@ macro_rules! wire_struct {
     ($ty:ident { $($field:ident),* $(,)? }) => {
         impl $crate::Wire for $ty {
             fn to_value(&self) -> $crate::Value {
-                $crate::Value::Object(vec![$(($crate::wire::identifier_name(stringify!($field)).to_string(), $crate::Wire::to_value(&self.$field))),*])
+                $crate::Value::Object(vec![$(($crate::wire::identifier_name(stringify!($field)).to_string(), $crate::Wire::to_value(&self.$field))),*].into())
             }
             fn from_value(value: &$crate::Value) -> Result<Self, $crate::Mismatch> {
                 const FIELDS: $crate::wire::Fields = $crate::wire::Fields(&[$(stringify!($field)),*]);

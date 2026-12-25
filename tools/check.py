@@ -95,7 +95,7 @@ def antt_steps(files):
     cargo = None if shutil.which("cargo") else "cargo is not installed (rustup.rs)"
     exe = "target/release/antt" + (".exe" if os.name == "nt" else "")
     steps = [
-        Step("cargo fmt", ["cargo", "fmt", "--all", "--check"], "antt", cargo),
+        Step("format of antt", ["cargo", "fmt", "--all", "--check"], "antt", cargo),
         Step("release build", ["cargo", "build", "--release", "-p", "antt", "-p", "antt-core"], "antt", cargo, job="antt"),
         Step("antt check lib", PY + [f"../{SCRIPTS}/antt_std_check.py", exe], "antt", cargo, job="antt"),
         Step("first-proof tutorial", PY + [f"../{SCRIPTS}/first_proof.py", exe], "antt", cargo, job="antt"),

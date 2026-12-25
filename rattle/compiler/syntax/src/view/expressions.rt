@@ -383,6 +383,14 @@ impl<'a> LiteralToken<'a> {
     {
         literal::read(self.node().text())
     }
+
+    /// The text of a string, raw or not, with any escapes as they are written.
+    pub fn string(self) -> Option<&'a str> {
+        match self.value() {
+            Ok(Literal::String(text) | Literal::RawString(text)) => Some(text),
+            _ => None,
+        }
+    }
 }
 
 /// `S { x }` reads as `S { x: x }`.

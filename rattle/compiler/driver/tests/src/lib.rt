@@ -25,6 +25,8 @@ mod paths;
 #[cfg(test)]
 mod statics;
 #[cfg(test)]
+mod tails;
+#[cfg(test)]
 mod twins;
 #[cfg(test)]
 mod web_target;

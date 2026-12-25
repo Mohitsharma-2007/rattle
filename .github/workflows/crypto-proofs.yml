@@ -30,6 +30,7 @@ on:
     paths:
       - "stack/crypto/**"
       - "stack/db-proofs/**"
+      - "stack/playground/**"
       - "rattle/library/core/**"
       - "rattle/library/std/**"
       - ".github/workflows/crypto-proofs.yml"
@@ -113,7 +114,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/bazel-disk-cache
-          key: crypto-disk-${{ runner.os }}-${{ hashFiles('rattle/**', 'x86-model/**', 'stack/crypto/**', 'stack/db-proofs/**') }}
+          key: crypto-disk-${{ runner.os }}-${{ hashFiles('rattle/**', 'x86-model/**', 'stack/crypto/**', 'stack/db-proofs/**', 'stack/playground/examples/**') }}
           restore-keys: crypto-disk-${{ runner.os }}-
       - name: Name the compiler's sources
         id: sources
@@ -212,3 +213,11 @@ jobs:
           bazel test --disk_cache="$RUNNER_TEMP/bazel-disk-cache" \
             --local_resources=memory="HOST_RAM*.5" --jobs=3 //...
           echo "Checked \`stack/db-proofs\` (\`bazel test //...\`)." >> "$GITHUB_STEP_SUMMARY"
+      # The Try it page shows what was recorded once. This builds, proves and
+      # runs its programs again, and prints the new recording when they differ.
+      - name: Check the recording of the Try it page
+        if: steps.compiler_state.outputs.cold != 'true'
+        run: |
+          python3 -B stack/playground/record.py --check -- --disk_cache="$RUNNER_TEMP/bazel-disk-cache" \
+            --local_resources=memory="HOST_RAM*.5" --jobs=3
+          echo "Checked the recording of \`stack/playground\`." >> "$GITHUB_STEP_SUMMARY"

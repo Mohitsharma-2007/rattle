@@ -595,6 +595,12 @@ impl ClientConnection {
         if self.state == State::Connected { self.alpn.as_deref() } else { None }
     }
 
+    /// The certificate that the server presented for itself (DER, the first of its chain), once the handshake is
+    /// done: the verifier has taken it, and the server has shown that it holds its key. `None` before that.
+    pub fn peer_certificate(&self) -> Option<&[u8]> {
+        if self.state == State::Connected { self.chain.first().map(|leaf| &leaf[..]) } else { None }
+    }
+
     /// The cipher suite of the connection, once the handshake is done.
     pub fn cipher_suite(&self) -> Option<Suite> {
         (self.state == State::Connected).then(|| self.layer.suite())

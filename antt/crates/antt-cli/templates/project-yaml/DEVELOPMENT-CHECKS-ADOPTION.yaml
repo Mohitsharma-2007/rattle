@@ -1,0 +1,17 @@
+# Which shared checks this project has adopted, and the switch that turns them
+# on or off.
+# Enforced by: check_project_yaml.py (shape); the checks read `audit` and skip
+# when it is off
+schema: development-checks-adoption-v1
+document: DEVELOPMENT-CHECKS-ADOPTION
+purpose: "Which shared checks this project has adopted, and the switch that turns them on or off."
+enforced_by: "check_project_yaml.py (shape); the checks read `audit` and skip when it is off"
+row_shapes:
+  adopted: [check, since, state]
+# audit: on
+audit: null
+adopted: []
+# adopted row:
+# - check: the shared check
+#   since: YYYY-MM-DD
+#   state: on or off

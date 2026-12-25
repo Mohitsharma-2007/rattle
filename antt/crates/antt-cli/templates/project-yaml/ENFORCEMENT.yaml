@@ -1,0 +1,14 @@
+# Each project rule and the gate that fails when it is broken. A rule with no
+# gate is advice, not a rule.
+# Enforced by: check_project_yaml.py (shape); each gate listed here runs in CI
+schema: enforcement-v1
+document: ENFORCEMENT
+purpose: "Each project rule and the gate that fails when it is broken. A rule with no gate is advice, not a rule."
+enforced_by: "check_project_yaml.py (shape); each gate listed here runs in CI"
+row_shapes:
+  rules: [id, rule, gate]
+rules: []
+# rules row:
+# - id: kebab-case id
+#   rule: what must hold
+#   gate: the test, lint or workflow that fails

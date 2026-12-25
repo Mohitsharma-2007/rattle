@@ -1,0 +1,87 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! A file ends with a tail and then the tail's length. What `append_tail` gives is the tail, and what it
+//! keeps when the file was cut short or changed.
+
+use cli::disk;
+use std::io::Error;
+use std::path::PathBuf;
+use std::time::{SystemTime, UNIX_EPOCH};
+use std::{env, fs, process};
+
+const HEAD: &str = "head";
+const TAIL: &str = "tail";
+
+// Each test has a process, and so a working directory, of its own.
+#[unconfined]
+fn enter_new_directory() -> Result<PathBuf, Error> {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("the clock is set");
+    let name = format!("tails-test-{}-{}", process::id(), now.as_nanos());
+    let directory = env::temp_dir().join(name);
+    fs::create_dir(&directory)?;
+    env::set_current_dir(&directory)?;
+    Ok(directory)
+}
+
+#[test]
+#[unconfined]
+fn a_whole_file_appends_its_tail() -> Result<(), Error> {
+    let directory = enter_new_directory()?;
+    let path = "whole";
+    disk::write_with_tail(path, &[HEAD.as_bytes().to_vec()], TAIL.as_bytes()).expect("it writes");
+
+    let (head, length) = disk::read_before_tail(path).expect("it has a head");
+    assert_eq!(head, HEAD.as_bytes().to_vec());
+    assert_eq!(length, TAIL.len() as u64);
+
+    let mut bytes = b"kept".to_vec();
+    disk::append_tail(path, head.len() as u64, &mut bytes).expect("it appends");
+    assert_eq!(bytes, b"kepttail".to_vec());
+    fs::remove_dir_all(directory)
+}
+
+#[test]
+#[unconfined]
+fn a_file_that_was_cut_short_keeps_the_caller_bytes() -> Result<(), Error> {
+    let directory = enter_new_directory()?;
+    let path = "short";
+    // The file ends before the tail's length does.
+    disk::write(path, b"headabc").expect("it writes");
+
+    let mut bytes = b"kept".to_vec();
+    assert!(disk::append_tail(path, HEAD.len() as u64, &mut bytes).is_err());
+    assert_eq!(bytes, b"kept".to_vec());
+    fs::remove_dir_all(directory)
+}
+
+#[test]
+#[unconfined]
+fn a_start_after_the_end_keeps_the_caller_bytes() -> Result<(), Error> {
+    let directory = enter_new_directory()?;
+    let path = "past";
+    disk::write(path, HEAD.as_bytes()).expect("it writes");
+
+    let mut bytes = b"kept".to_vec();
+    assert!(disk::append_tail(path, 100, &mut bytes).is_err());
+    assert_eq!(bytes, b"kept".to_vec());
+    fs::remove_dir_all(directory)
+}
+
+#[test]
+#[unconfined]
+fn a_file_that_changed_keeps_the_caller_bytes() -> Result<(), Error> {
+    let directory = enter_new_directory()?;
+    let path = "changed";
+    disk::write_with_tail(path, &[HEAD.as_bytes().to_vec()], TAIL.as_bytes()).expect("it writes");
+    let (head, _) = disk::read_before_tail(path).expect("it has a head");
+    // Written again with a length that is not the tail's.
+    disk::write(path, b"headtail\0\0\0\0\0\0\0\0").expect("it writes");
+
+    let mut bytes = b"kept".to_vec();
+    assert!(disk::append_tail(path, head.len() as u64, &mut bytes).is_err());
+    assert_eq!(bytes, b"kept".to_vec());
+    fs::remove_dir_all(directory)
+}

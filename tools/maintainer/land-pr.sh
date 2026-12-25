@@ -10,9 +10,10 @@
 #   5. push to the PR branch (the author's fork when maintainers may edit it),
 #      record the owner's approval on that exact commit (the `owner-approved`
 #      commit status, which lets trusted-base pass on the owner's paths), wait
-#      until ci-ok and trusted-base pass on it, read the reviews once more, and
-#      merge that commit with a merge commit. It never merges over a required
-#      check or a standing request for changes (review_hold.py). When main
+#      until ci-ok and trusted-base pass on it and every other workflow it
+#      started has ended with none red (red_runs.py), read the reviews once
+#      more, and merge that commit with a merge commit. It never merges over a
+#      required check or a standing request for changes (review_hold.py). When main
 #      moved meanwhile, step 4 runs once more on the tree the merge makes;
 #   6. publish the web page to Cloudflare Pages when the PR changed it.
 # Any other conflict stops the script for a person to resolve.
@@ -52,11 +53,11 @@ git fetch -q origin main
 git fetch -q https://github.com/anthropics/rattle.git main:refs/upstream/main
 git switch -q main && git merge -q --ff-only origin/main
 # main's own copy, kept aside: the PR's copy must not judge the PR.
-ci_ok=$(mktemp); keep_both=$(mktemp); review_hold=$(mktemp); roles=$(mktemp)
-trap 'rm -f "$ci_ok" "$keep_both" "$review_hold" "$roles"' EXIT
-cp tools/maintainer/ci_ok.py "$ci_ok"
-cp .github/scripts/keep_both.py "$keep_both"
-cp .github/scripts/review_hold.py "$review_hold"
+aside=$(mktemp -d)
+trap 'rm -rf "$aside"' EXIT
+cp tools/maintainer/ci_ok.py .github/scripts/keep_both.py .github/scripts/review_hold.py .github/scripts/red_runs.py "$aside"
+ci_ok=$aside/ci_ok.py; keep_both=$aside/keep_both.py; review_hold=$aside/review_hold.py; red_runs=$aside/red_runs.py
+roles=$aside/MAINTAINERS
 main_before=$(git rev-parse HEAD)
 git show "$main_before:MAINTAINERS" >"$roles"
 git branch -D "land-$pr" >/dev/null 2>&1 || true
@@ -139,9 +140,11 @@ git switch -q main
 gh api -X POST "repos/$repo/statuses/$head" -f state=success -f context=owner-approved \
   -f "description=The owner lands this commit with land-pr.sh (#$pr)" >/dev/null
 # trusted-base may have run before the approval was there: start it once more.
-if ! python3 -B "$ci_ok" "$head" --wait || ! python3 -B "$ci_ok" "$head" --check trusted-base --rerun --wait; then
+# It passes only when the other workflows have ended, so they are waited for before it.
+if ! python3 -B "$ci_ok" "$head" --wait || ! python3 -B "$red_runs" "$repo" "$head" --wait >&2 ||
+   ! python3 -B "$ci_ok" "$head" --check trusted-base --rerun --wait; then
   git branch -D "land-$pr" >/dev/null
-  echo "land-pr: #$pr is not merged: ci-ok and trusted-base have not both passed on $head" >&2; exit 1
+  echo "land-pr: #$pr is not merged: ci-ok, trusted-base and the other workflows have not all passed on $head" >&2; exit 1
 fi
 # Asked now and not earlier: a check that passed an hour ago knows no newer
 # review (MISTAKES: landed-over-a-request-for-changes).

@@ -2,7 +2,7 @@
 //! code, and a socket run over any blocking stream. See issue #274 (part of #69).
 //!
 //! Owns: the opening handshake of both sides (`handshake`), reading frames from
-//! bytes and putting messages together (`decode`), writing frames
+//! bytes and putting messages together or giving them in pieces (`decode`), writing frames
 //! (`encode`, a client's masked), the closing handshake as a state machine (`connection`) and
 //! what a close frame may hold (`close`). Every module but `hub` is pure:
 //! no socket, no clock, no thread. `http` is used only for the request it

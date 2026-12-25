@@ -22,6 +22,11 @@ class Paths(unittest.TestCase):
     def test_the_real_list_reads(self):
         self.assertIn("/antt/kernels/", T.patterns())
 
+    def test_what_decides_which_tests_of_the_stack_run_is_trusted(self):
+        """test.sh and rattle.sh run the tests; reach.sh says for both which crates a planted bug builds again."""
+        for path in ("stack/test.sh", "stack/reach.sh", "stack/rattle.sh", "stack/controls.py"):
+            self.assertTrue(T.trusted(path, T.patterns()), path)
+
 
 class FailsClosed(unittest.TestCase):
     def test_unknown_pattern_forms_are_refused(self):
@@ -115,7 +120,7 @@ class CoreSelfMerge(unittest.TestCase):
                  "x86-model/lakefile.lean", "win-model/win-user/lean/lean-toolchain", "win-model/new.antt"]
         self.assertEqual(T.owner_only(files), [])
 
-    def judged(self, files, statuses, body="## Soundness\nfine\n", author="noler-projects", holds=0):
+    def judged(self, files, statuses, body="## Soundness\nfine\n", author="noler-projects", holds=0, proofs=0, runs=0):
         """trusted_base.main() for a PR that changes `files` and whose head has `statuses`."""
         import io, contextlib
         saved = (T.changed_files, T.commit), os.environ.get("PR_AUTHOR"), os.environ.get("PR_BODY")
@@ -124,7 +129,8 @@ class CoreSelfMerge(unittest.TestCase):
         try:
             with contextlib.redirect_stdout(io.StringIO()) as out:
                 return T.main(["HEAD", "HEAD"], statuses=lambda sha: statuses,
-                              holds=lambda head: holds), out.getvalue()
+                              holds=lambda head: holds, proofs=lambda base, head: proofs,
+                              runs=lambda head: runs), out.getvalue()
         finally:
             T.changed_files, T.commit = saved[0]
             for k, v in (("PR_AUTHOR", saved[1]), ("PR_BODY", saved[2])):
@@ -168,6 +174,42 @@ class CoreSelfMerge(unittest.TestCase):
         for files, statuses in ((["docs/a.md"], []), (["tools/x.sh"], [self.status()]), (["antt/kernels/a.rs"], [])):
             self.assertEqual(self.judged(files, statuses)[0], 0, files)
             self.assertEqual(self.judged(files, statuses, holds=1)[0], 1, files)
+
+    def test_a_missing_proof_run_fails_the_required_check(self):
+        for files, statuses in ((["rattle/library/std/src/fs.rt"], []), (["tools/x.sh"], [self.status()])):
+            self.assertEqual(self.judged(files, statuses)[0], 0, files)
+            self.assertEqual(self.judged(files, statuses, proofs=1)[0], 1, files)
+
+    def test_the_proof_runs_of_the_pull_request_in_the_environment_are_read(self):
+        import contextlib, io
+        from unittest import mock
+        for answer, code in ((0, 0), (1, 1), (2, 1)):
+            with mock.patch.object(T.landing_proofs, "main", return_value=answer) as asked, \
+                    mock.patch.object(T, "changed_files", return_value=["antt/lib/a.antt"]), \
+                    mock.patch.object(T, "merged_tree", return_value="c" * 40), \
+                    mock.patch.dict(os.environ, PR="7", GH_REPO="o/r", PR_BODY="## Soundness\nfine\n"), contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(T.unproved("b" * 40, "a" * 40), code)
+            asked.assert_called_once_with("o/r", "main", "b" * 40, "a" * 40, "c" * 40, ["antt/lib/a.antt"], "fine")
+
+    def test_a_red_run_of_another_workflow_fails_the_required_check(self):
+        for files, statuses in ((["stack/crypto/src/aes.rt"], []), (["tools/x.sh"], [self.status()])):
+            self.assertEqual(self.judged(files, statuses)[0], 0, files)
+            self.assertEqual(self.judged(files, statuses, runs=1)[0], 1, files)
+
+    def test_the_other_runs_of_the_pull_request_in_the_environment_are_read(self):
+        import contextlib, io
+        from unittest import mock
+        for answer, code in ((0, 0), (1, 1), (2, 1), (3, 1)):
+            with mock.patch.object(T.red_runs, "main", return_value=answer) as asked, \
+                    mock.patch.dict(os.environ, PR="7", GH_REPO="o/r"), contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(T.other_runs("a" * 40), code)
+            asked.assert_called_once_with(["o/r", "a" * 40])
+            # An author whose checks are only not ready yet reads that nothing is wrong.
+            self.assertEqual("Nothing is wrong" in out.getvalue(), answer == 3)
+
+    def test_the_workflow_may_read_the_proof_runs(self):
+        text = (T.ROOT / ".github/workflows/trusted-base.yml").read_text()
+        self.assertIn("\n  actions: read\n", text[text.index("\npermissions:"):text.index("\nconcurrency:")])
 
     def test_the_reviews_of_the_pull_request_in_the_environment_are_read(self):
         import contextlib, io

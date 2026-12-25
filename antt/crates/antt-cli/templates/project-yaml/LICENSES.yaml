@@ -1,0 +1,15 @@
+# The project's license and the license of everything it ships.
+# Enforced by: check_project_yaml.py (shape); a check that every dependency's
+# license is in allowed
+schema: licenses-v1
+document: LICENSES
+purpose: "The project's license and the license of everything it ships."
+enforced_by: "check_project_yaml.py (shape); a check that every dependency's license is in allowed"
+row_shapes:
+  allowed: [license, why]
+# project: the project's license
+project: null
+allowed: []
+# allowed row:
+# - license: an SPDX id
+#   why: why it is acceptable
