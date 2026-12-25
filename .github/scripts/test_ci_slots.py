@@ -121,7 +121,7 @@ class AdmitStep(Quiet):
     def full(self, path, *a, **k):
         if "/jobs" in path:
             return {"jobs": [{"name": "stack", "status": "in_progress", "labels": ["ubuntu-latest"]}]}
-        return {"workflow_runs": [run(n, "bob") for n in range(100, 100 + LIMITS["pr_runs"])]}
+        return {"workflow_runs": [run(n, "bob") for n in range(-100, -100 + LIMITS["pr_runs"])]}
 
     def test_a_full_line_fails_the_step(self):
         with tempfile.TemporaryDirectory() as tmp:
