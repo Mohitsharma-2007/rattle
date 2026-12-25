@@ -159,6 +159,9 @@ fn parse_any_refuses_other_malformed_forms() {
         "urn:uuid:abcdef0102345-6789-abcd-ef0123456789",
         "urn:uuid:abcdef01-2345-6789-abcd-ef01234567890",
         "urn:uuid:{abcdef01-2345-6789-abcd-ef0123456789}",
+        "xxxxxxxxxabcdef01-2345-6789-abcd-ef0123456789", // wrong URN prefix, right length
+        "Xabcdef01-2345-6789-abcd-ef0123456789}",       // missing opening brace, right length
+        "{abcdef01-2345-6789-abcd-ef0123456789X",       // missing closing brace, right length
     ] {
         assert_eq!(Uuid::parse_any(form), None, "{form}");
     }
