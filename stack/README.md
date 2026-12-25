@@ -74,7 +74,7 @@ Open Rattle's libraries for building apps in Rattle: front end, back end and clo
 | [`migrate`](migrate/README.md) | Schema migrations for `db` and `postgres`: a list of numbered SQL scripts, applied once each in a transaction of its own, checked by checksum, one process at a time | `crypto`, `postgres`, `db` | [#281](https://github.com/openrattleorg/rattle/issues/281) |
 | [`cargo-rattle`](cargo-rattle/README.md) | The package manager's command half: `pack`, `add`, `lock`, `vendor`, `publish`, `search`, `update`, `test`, `bench`, `install` and more, with [a guide](cargo-rattle/GUIDE.md) (a Python script for now; tests in `tests/`) | | [#513](https://github.com/openrattleorg/rattle/pull/513) |
 
-`cloud` is build files, not a Rust crate, so `test.sh` doesn't list it.
+`cloud` is build files, not a Rust crate, so `test.sh` doesn't list it. [`playground`](playground/README.md) is the Try it page: a few programs with their recorded results.
 
 ## Rules for a crate here
 

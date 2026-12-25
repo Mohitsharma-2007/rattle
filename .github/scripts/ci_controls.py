@@ -632,8 +632,7 @@ CONTROLS = [
     (G, "            no_machine = True\n", "            return \"red\"\n",
      "test_automerge_gate", ("test_a_job_that_got_no_machine_says_nothing", "test_an_advisory_job_never_makes_main_red")),
     # A job cut off by its own time limit passes for one that got no machine.
-    (G, "            if j.get(\"runner_name\") or j.get(\"steps\"):\n                return \"red\"\n",
-        "            if j.get(\"runner_name\") and not j.get(\"steps\"):\n                return \"red\"\n",
+    (G, "            if had_a_machine(j):\n                return \"red\"\n", "",
      "test_automerge_gate", "test_a_job_cut_off_by_its_time_limit_is_red"),
     # The bot tells its own checklist branch that a first contribution waits for a maintainer
     # (MISTAKES.yaml bot-greets-its-own-branch).
@@ -828,11 +827,31 @@ CONTROLS = [
      "test_land_pr.Landing.test_roles_are_read_from_main_and_not_from_the_pull_request",
      "test_roles_are_read_from_main_and_not_from_the_pull_request"),
     # The required check leaves the reviews out.
-    ("scripts/trusted_base.py", "max(code, holds(head), proofs(argv[0], head))", "max(code, proofs(argv[0], head))",
+    ("scripts/trusted_base.py", "max(code, holds(head), proofs(argv[0], head), runs(head))", "max(code, proofs(argv[0], head), runs(head))",
      "test_trusted_base", "test_standing_request_fails_the_required_check"),
     # The required check leaves the proof runs out.
-    ("scripts/trusted_base.py", "max(code, holds(head), proofs(argv[0], head))", "max(code, holds(head))",
+    ("scripts/trusted_base.py", "max(code, holds(head), proofs(argv[0], head), runs(head))", "max(code, holds(head), runs(head))",
      "test_trusted_base", "test_a_missing_proof_run_fails_the_required_check"),
+    # The required check leaves the runs of the other workflows out.
+    ("scripts/trusted_base.py", "proofs(argv[0], head), runs(head))", "proofs(argv[0], head))",
+     "test_trusted_base", "test_a_red_run_of_another_workflow_fails_the_required_check"),
+    # A run that is still going passes for one that passed.
+    ("scripts/red_runs.py", "return NO_MACHINE if waits_for_a_mac(job) else GOING", "return None",
+     "test_red_runs", ("test_a_run_that_is_still_going_is_waited_for", "test_it_waits_until_the_last_one_has_ended")),
+    # A job that no machine took is red.
+    ("scripts/red_runs.py", 'if job["conclusion"] == "cancelled" and not had_a_machine(job) else RED', "if False else RED",
+     "test_red_runs", "test_a_job_without_a_machine_is_named_and_holds_nothing"),
+    # A run started by hand that skipped the red job, or found no machine for it, hides it.
+    ("scripts/red_runs.py", 'if job["conclusion"] != "skipped" and not (says(job) == NO_MACHINE and job["name"] in last):', "if True:",
+     "test_red_runs", "test_a_job_that_passed_in_a_run_started_by_hand_counts"),
+    # Nobody starts the required check again, and a finished pull request stays red.
+    ("scripts/ci_slots.py", "(1 if run[\"conclusion\"] == \"success\" else 0)", "None",
+     "test_ci_slots", ("test_trusted_base_is_asked_again_when_the_other_runs_have_ended",
+                       "test_one_pass_of_the_pump_starts_trusted_base_again")),
+    # The landing by hand does not look at the other workflows.
+    ("../tools/maintainer/land-pr.sh", ' || ! python3 -B "$red_runs" "$repo" "$head" --wait >&2 ||\n', " ||\n",
+     "test_land_pr.Landing", ("test_a_red_run_of_another_workflow_stops_the_landing",
+                              "test_the_other_runs_are_waited_for_before_trusted_base_is_asked")),
     # A change to antt asks for no proof.
     ("scripts/landing_proofs.py", "        if ANTT.match(path):\n            return {STD}\n", "",
      "test_landing_proofs.Needed", "test_antt_needs_the_proof_of_the_standard_library"),
@@ -1003,6 +1022,12 @@ CONTROLS = [
     # The compiler that was found is built over by the last one's.
     ("workflows/last-compiler.yml", "        if: steps.source.outputs.run == ''\n", "",
      "test_source_build.Workflow", "test_the_cache_and_the_build_are_only_for_a_commit_without_one"),
+    # The owned reason of a file is dropped again, so a first-time contributor's CI run is approved
+    # for a workflow or another owned path.
+    (G, 'reasons |= r & {"owned", "mode", "binary", "invisible", "opaque", "path", "size"}',
+        'reasons |= r & {"mode", "binary", "invisible", "opaque", "path", "size"}',
+     "test_automerge_gate", ("test_ci_approval_refused_for_a_workflow_edit",
+                             "test_ci_approval_refused_for_every_owned_path")),
     # An error in another folder of the same name is taken for the planted file, and dropped.
     ("scripts/model_checks.py",
      "    found = {posixpath.normpath(f) for f in ERROR.findall(said)}\n"

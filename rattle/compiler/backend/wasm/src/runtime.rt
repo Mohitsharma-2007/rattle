@@ -69,16 +69,10 @@ pub fn write(it: Runtime, takes: usize, gives: usize) -> Result<Written, String>
             add_zeros(&mut code, gives);
         }
         Runtime::Copy => {
-            code.get(2);
-            code.i64(0);
-            code.test(W, NE);
-            let _ = code.open(IF);
             for at in 0..3 {
                 code.get(at);
-                code.help(Helper::Narrow);
             }
-            code.with(COPY, 0);
-            code.close();
+            code.help(Helper::Move);
         }
         // The slots are in the module's data already, so this gives their address back.
         Runtime::Table(START_SLOTS) => code.get(1),

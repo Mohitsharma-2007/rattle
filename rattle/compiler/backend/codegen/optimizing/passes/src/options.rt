@@ -13,6 +13,9 @@ pub struct Options {
     pub splits_live_ranges: bool,
     /// Writes the common last lines of blocks once.
     pub shares_tails: bool,
+    /// Leaves copies of any length, and loops that copy or fill, as they are: for a target that has an
+    /// instruction for them.
+    pub keeps_moves: bool,
     /// How many bytes below the stack pointer the code may use: 128 where the system leaves them
     /// alone (System V), 0 where it does not (Windows). Nothing larger is used.
     pub red_zone: u32,
@@ -27,6 +30,7 @@ impl Options {
             doubles: true,
             splits_live_ranges: true,
             shares_tails: true,
+            keeps_moves: false,
             red_zone: 128,
         }
     }

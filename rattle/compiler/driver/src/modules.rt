@@ -71,6 +71,8 @@ struct Contents {
     file: Arc<ParsedFile>,
     /// The text as it was read, if the file's may differ.
     original: Option<Arc<SourceFile>>,
+    /// Whether a byte order mark came before that text.
+    has_mark: bool,
     extension: Extension,
     is_left_out: bool,
     errors: Arc<Errors>,
@@ -100,11 +102,22 @@ impl Module {
         files
     }
 
+    /// It lacks the file's byte order mark, so it isn't what a checksum of the file is about.
     pub fn text_as_read(&self) -> &str {
         match &self.contents.original {
             Some(original) => original.as_str(),
             None => self.source().as_str(),
         }
+    }
+
+    /// All that the file had, with its byte order mark.
+    pub fn bytes_as_read(&self) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        if self.contents.has_mark {
+            bytes.extend_from_slice(&BYTE_ORDER_MARK);
+        }
+        bytes.extend_from_slice(self.text_as_read().as_bytes());
+        bytes
     }
 
     /// The other names that a submodule's file could have. A load fails if one is taken.
@@ -172,7 +185,7 @@ impl Module {
 impl Contents {
     fn parse(source: SourceFile, extension: Extension, configuration: &Configuration) -> Self {
         if extension == Extension::Rs
-            && let Some(code) = rs_files::without_preamble(source.as_str())
+            && let Some(code) = rs_files::without_shebang(source.as_str())
         {
             let mut contents = Contents::parse_code(code, extension, configuration);
             contents.original = Some(Arc::new(source));
@@ -221,17 +234,19 @@ impl Contents {
         Contents {
             file: Arc::new(file),
             original,
+            has_mark: false,
             extension,
             is_left_out,
             errors: Arc::new(errors),
         }
     }
 
-    fn is_from(&self, source: &SourceFile) -> bool {
-        match &self.original {
-            Some(original) => original.as_str() == source.as_str(),
-            None => self.file.source().as_str() == source.as_str(),
-        }
+    fn is_from(&self, source: &SourceFile, has_mark: bool) -> bool {
+        let text = match &self.original {
+            Some(original) => original.as_str(),
+            None => self.file.source().as_str(),
+        };
+        self.has_mark == has_mark && text == source.as_str()
     }
 }
 
@@ -442,6 +457,7 @@ impl Session {
     }
 
     /// For an edit that adds, removes or leaves out no module's file. After any other, load the crate again.
+    /// The source has no byte order mark: one at its start is an error.
     pub fn set_source(&mut self, module: ItemId, source: SourceFile) {
         let configuration = self.configuration.clone();
         for it in &mut self.modules {
@@ -593,15 +609,21 @@ fn read<F: Files>(
     configuration: &Configuration,
     old: &HashMap<ItemId, Contents>,
 ) -> Result<(Module, bool), (String, LoadError)> {
-    let source = match read_source(files, place.path.as_str()) {
-        Ok(source) => source,
+    let (source, has_mark) = match read_source(files, place.path.as_str()) {
+        Ok(it) => it,
         Err(error) => return Err((place.path.clone(), error)),
     };
     let surroundings = included::surroundings(files, top, place.path.as_str(), source.as_str());
     let extension = place.extension();
     let (contents, is_new) = match old.get(&place.id) {
-        Some(old) if old.extension == extension && old.is_from(&source) => (old.clone(), false),
-        _ => (Contents::parse(source, extension, configuration), true),
+        Some(old) if old.extension == extension && old.is_from(&source, has_mark) => {
+            (old.clone(), false)
+        }
+        _ => {
+            let mut contents = Contents::parse(source, extension, configuration);
+            contents.has_mark = has_mark;
+            (contents, true)
+        }
     };
     Ok((
         Module {
@@ -616,21 +638,18 @@ fn read<F: Files>(
 /// U+FEFF in UTF-8. An editor such as Notepad writes it first in a file to say that the file is UTF-8.
 const BYTE_ORDER_MARK: [u8; 3] = [0xEF, 0xBB, 0xBF];
 
+/// A module's source, and whether a byte order mark came before it.
+///
 /// As rustc does, and as the Rust Reference says (input format, "Byte order mark removal"): a file's first
 /// character, if it is U+FEFF, is no part of the source. The source then starts after it, so the lines, the
 /// columns and the spans that every step reads are those of the same text with no mark. Only the first character:
 /// a U+FEFF anywhere else is a character that no token starts with, as it is in rustc.
-fn without_byte_order_mark(bytes: Vec<u8>) -> Vec<u8> {
-    if let Some(rest) = bytes.strip_prefix(&BYTE_ORDER_MARK) {
-        return rest.to_vec();
-    }
-    bytes
-}
-
-/// A module's source.
-fn read_source<F: Files>(files: &F, path: &str) -> Result<SourceFile, LoadError> {
+fn read_source<F: Files>(files: &F, path: &str) -> Result<(SourceFile, bool), LoadError> {
     let bytes = files.read(path).map_err(LoadError::Io)?;
-    decoded(without_byte_order_mark(bytes))
+    if let Some(rest) = bytes.strip_prefix(&BYTE_ORDER_MARK) {
+        return Ok((decoded(rest.to_vec())?, true));
+    }
+    Ok((decoded(bytes)?, false))
 }
 
 /// A file just as it is, for `include_str!`, which keeps a mark in rustc too.

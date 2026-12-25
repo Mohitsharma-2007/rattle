@@ -3,9 +3,10 @@
 
 load("//bazel:rules.bzl", "rattle_library")
 
+# Nothing in this crate is proved, and no proved crate or program may use it (see compiler/backend/wasm/src/lib.rt).
 rattle_library(
     name = "wasm",
-    proves_on_build = False,
+    proved = False,
     const_eval = True,
     logic = "//compiler:backend_logic",
     deps = [

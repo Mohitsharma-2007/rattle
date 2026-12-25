@@ -149,7 +149,6 @@ impl Facts {
                     Target::Atomic(
                         Atomic::LoadAt { w } | Atomic::AddAt { w } | Atomic::SwapAt { w } | Atomic::CompareSwapAt { w },
                     ) => width_bits(w),
-                    Target::ThreadOffset => 0,
                     _ => 64,
                 };
                 return self.join_run(f, results, number(bits));

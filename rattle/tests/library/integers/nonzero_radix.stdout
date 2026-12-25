@@ -1,0 +1,12 @@
+u8 2: 255 PosOverflow Zero 1 Empty InvalidDigit InvalidDigit
+u16 16: 65535 65534 PosOverflow Zero InvalidDigit InvalidDigit
+u32 36: 1295 4294967295 PosOverflow Zero InvalidDigit
+u64 10: 18446744073709551615 PosOverflow 7
+u128 16: 340282366920938463463374607431768211455 PosOverflow Zero
+usize 8: 15 InvalidDigit Zero
+i8 16: 127 PosOverflow -128 NegOverflow Zero Zero InvalidDigit -1
+i16 2: -5 5 Zero PosOverflow
+i32 10: -2147483648 PosOverflow Zero
+i64 16: -9223372036854775808 PosOverflow -1
+i128 36: -35 35 Zero
+isize 3: -5 InvalidDigit Zero

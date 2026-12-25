@@ -1,0 +1,78 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Which registers are known to hold an address below 2^32, because a check stopped the program otherwise. Only a
+//! register with one write can be known: if the write dominates the check, and the check dominates a later use, then
+//! no path leads from the write to that use past the check, not even around a loop.
+
+use ids::{Label, ENTRY};
+use mid::{Func, Reg};
+use mid_flow::dom::Dom;
+use mid_flow::graph::Graph;
+use mid_func::regs::{self, Regs};
+
+/// Unset.
+const NONE: u32 = u32::MAX;
+
+#[derive(Drop)]
+pub struct Checked {
+    writes: Vec<Written>,
+    /// The block with a check of each register.
+    by: Vec<u32>,
+}
+
+/// Where a register gets its value.
+#[derive(Clone, Copy)]
+enum Written {
+    Never,
+    Once {
+        block: Label,
+        /// The first row that can read it.
+        from: u32,
+    },
+    Often,
+}
+
+impl Checked {
+    pub fn new(f: &Func, graph: &Graph) -> Checked {
+        let mut checked = Checked { writes: vec![Written::Never; f.nregs], by: vec![NONE; f.nregs] };
+        for at in f.params.first..f.params.first + f.params.len {
+            checked.write(f.results[at as usize], ENTRY, 0);
+        }
+        let mut written = Regs::new();
+        for at in 0..graph.norder {
+            let block = graph.order[at];
+            let run = f.blocks[block.id as usize].insts;
+            for row in run.first..run.first + run.len {
+                regs::writes(f, &f.insts[row as usize], &mut written);
+                for nth in 0..written.len {
+                    checked.write(written.regs[nth], block, row + 1);
+                }
+            }
+        }
+        checked
+    }
+
+    fn write(&mut self, reg: Reg, block: Label, from: u32) {
+        self.writes[reg.id as usize] = match self.writes[reg.id as usize] {
+            Written::Never => Written::Once { block, from },
+            Written::Once { .. } | Written::Often => Written::Often,
+        };
+    }
+
+    /// Whether the register needs no check in this block. Its rows, and the blocks that it dominates, are written
+    /// after those that they need.
+    pub fn holds(&self, dom: &Dom, block: Label, reg: Reg) -> bool {
+        let by = self.by[reg.id as usize];
+        by != NONE && dom.dominates(Label { id: by }, block)
+    }
+
+    /// This row checks the register.
+    pub fn note(&mut self, dom: &Dom, block: Label, row: u32, reg: Reg) {
+        if let Written::Once { block: first, from } = self.writes[reg.id as usize]
+            && (if first.id == block.id { from <= row } else { dom.dominates(first, block) })
+        {
+            self.by[reg.id as usize] = block.id;
+        }
+    }
+}

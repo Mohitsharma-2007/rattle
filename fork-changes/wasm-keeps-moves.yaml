@@ -1,0 +1,8 @@
+# Copyright 2026 Open Rattle contributors
+# SPDX-License-Identifier: Apache-2.0
+
+files:
+  - {"path": "rattle/compiler/backend/codegen/optimizing/passes/expand/src/lib.rt", "change": "edited", "why": "`expand` leaves copies of any length as they are for a target that has an instruction for them (#20)"}
+  - {"path": "rattle/compiler/backend/codegen/optimizing/passes/expand/proofs/Answers/Root.antt", "change": "edited", "why": "The goal of `jump` has the name of its new condition (#20)"}
+  - {"path": "rattle/compiler/backend/codegen/optimizing/passes/src/options.rt", "change": "edited", "why": "The option `keeps_moves` (#20)"}
+  - {"path": "rattle/compiler/backend/codegen/optimizing/passes/src/middle.rt", "change": "edited", "why": "It hands `keeps_moves` to `expand` (#20)"}
