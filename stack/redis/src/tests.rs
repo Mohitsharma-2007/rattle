@@ -8,6 +8,8 @@
 
 mod secure;
 mod subscribe;
+#[cfg(unix)]
+mod unix;
 
 use crate::error::Error;
 use crate::resp::{command, Limits, Parser, Value};
