@@ -1024,16 +1024,20 @@ fn the_ordinary_connection_sends_the_bytes_it_sent_before() {
 // ---- a real server ----
 
 /// The user that the test below adds to a real server. It is deleted when this is dropped, so also when an
-/// assertion fails on the way.
+/// assertion fails on the way. After a timeout `admin` sends nothing more, so a delete that fails is tried once
+/// over a new connection. Nothing here panics: the failure to report is the test's own.
 struct TestUser {
     admin: Connection,
+    config: Config,
     name: String,
 }
 
 impl Drop for TestUser {
     fn drop(&mut self) {
         let words: [&[u8]; 3] = [b"ACL", b"DELUSER", self.name.as_bytes()];
-        let _ = self.admin.command(&words);
+        if self.admin.command(&words).is_err() {
+            let _ = Connection::connect(&self.config, &options()).and_then(|mut admin| admin.command(&words));
+        }
     }
 }
 
@@ -1086,7 +1090,8 @@ fn a_real_server_confirms_delivers_refuses_and_lets_go() {
         assert_eq!(publish(&odd, b"nobody"), Value::Integer(0));
 
         // A user that may use one channel only. The server refuses the whole command.
-        let mut user = TestUser { admin: Connection::connect(&config, &options()).unwrap(), name: run.clone() };
+        let admin = Connection::connect(&config, &options()).unwrap();
+        let mut user = TestUser { admin, config: config.clone(), name: run.clone() };
         let password = format!(">{}{}", random_hex(), random_hex());
         let allowed = [b"&".as_slice(), &open].concat();
         let words: [&[u8]; 11] = [
