@@ -17,18 +17,18 @@ slots: 40
 # Test runs of pull requests (antt.yml) that may be waiting or running at
 # once. Each holds at most matrix_parallel stack parts and three more jobs. A run
 # with nothing left but Mac jobs and ci-ok does not count, here and below.
-pr_runs: 6
+pr_runs: 15
 # How many of those are kept for people who are not maintainers: a
 # maintainer's pull requests, our own agents' included, never take them.
 contributor_runs: 2
 # How many of those one pusher may start by pushing. The pump gives a pusher
 # more only when nobody with fewer is waiting.
 author_runs: 5
-# Parts of one matrix that may hold a machine at once. A pull request whose
-# planted bugs fill six parts or fewer runs whole; only a wider one takes a second
-# round. Contributors asked for more runs side by side (24 Dec 2026), and
-# pr_runs x matrix_parallel + long_jobs has to stay within slots.
-matrix_parallel: 6
+# Parts of one matrix that may hold a machine at once. The owner wants 15 test
+# runs side by side (25 Dec 2026), and pr_runs x matrix_parallel + long_jobs has
+# to stay within slots, so each run takes two parts at a time: a wide pull
+# request takes more rounds.
+matrix_parallel: 2
 
 # Long jobs (over long_minutes) of pull requests at once: long_jobs while test
 # runs wait, long_jobs_idle when none does. They start only once the tests passed on the head.
