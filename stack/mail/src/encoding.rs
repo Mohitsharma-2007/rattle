@@ -3,8 +3,8 @@
 //! parameter values (RFC 2231). Pure functions, no I/O.
 //!
 //! Owns: `base64`, `base64_wrapped`, `quoted_printable`, `encoded_word`,
-//! `extended_value`. Never absorbs: the message structure around them
-//! (`message`), the SMTP conversation (`smtp`).
+//! `extended_value`, `escape_quoted`. Never absorbs: the message structure
+//! around them (`message`), the SMTP conversation (`smtp`).
 //!
 //! The properties kept, tested in `tests.rs`:
 //! - `base64` produces the RFC 4648 alphabet with `=` padding, and its
@@ -206,6 +206,19 @@ pub fn extended_value(text: &str) -> String {
         } else {
             out.push_str(&format!("%{b:02X}"));
         }
+    }
+    out
+}
+
+/// Escapes `"` and `\` for a quoted-string (RFC 5322 section 3.2.4), so
+/// that a filename or a name cannot break out of its quotes.
+pub(crate) fn escape_quoted(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for c in value.chars() {
+        if c == '"' || c == '\\' {
+            out.push('\\');
+        }
+        out.push(c);
     }
     out
 }

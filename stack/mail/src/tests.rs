@@ -9,6 +9,7 @@ use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::time::Duration;
 
+mod address;
 mod secure;
 
 // ---------- encoding ----------

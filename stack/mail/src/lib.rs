@@ -2,8 +2,9 @@
 //! with MIME per RFC 2045-2047 and RFC 2231) and a blocking SMTP client
 //! (RFC 5321).
 //!
-//! Owns: `message` (building the bytes of a message: headers, text and
-//! HTML parts, attachments), `encoding` (base64, quoted-printable,
+//! Owns: `address` (reading `Name <user@host>` and lists of them),
+//! `message` (building the bytes of a message: headers, text and HTML
+//! parts, attachments), `encoding` (base64, quoted-printable,
 //! encoded-words), `smtp` (the client conversation) and `secure` (the
 //! connection under it, bare or inside TLS). Never absorbs: reading the
 //! clock for a message (the `Date` header is given by the caller), the
@@ -17,7 +18,8 @@
 //! therefore only sent inside TLS, to loopback, or when the caller sets
 //! `Options::allow_cleartext_auth` explicitly.
 //!
-//! The properties kept, tested in `tests.rs` and `tests/secure.rs`:
+//! The properties kept, tested in `tests.rs`, `tests/address.rs` and
+//! `tests/secure.rs`:
 //! - A header value with CR, LF or NUL is refused, never folded into a
 //!   new header (header injection); an attachment's filename and content
 //!   type are checked the same way;
@@ -39,11 +41,13 @@
 //!   used after it;
 //! - A server error is returned with its code.
 
+pub mod address;
 pub mod encoding;
 pub mod message;
 pub mod secure;
 pub mod smtp;
 
+pub use address::{Error as AddressError, ErrorKind as AddressErrorKind, Mailbox};
 pub use message::{Attachment, Error as MessageError, Message, MAX_LINE};
 pub use secure::{Tls, TlsMode};
 pub use smtp::{Client, Error as SmtpError, Options};

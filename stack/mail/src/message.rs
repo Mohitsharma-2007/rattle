@@ -37,7 +37,7 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
-use crate::encoding::{base64_wrapped, encoded_word, extended_value, quoted_printable};
+use crate::encoding::{base64_wrapped, encoded_word, escape_quoted, extended_value, quoted_printable};
 
 /// The longest line RFC 5322 section 2.1.1 allows, excluding CRLF.
 pub const MAX_LINE: usize = 998;
@@ -288,19 +288,6 @@ fn parameter(name: &str, value: &str) -> String {
     } else {
         format!("{name}*={}", extended_value(value))
     }
-}
-
-/// Escapes `"` and `\` for a MIME quoted-string, so a filename cannot
-/// break out of its quotes.
-fn escape_quoted(value: &str) -> String {
-    let mut out = String::with_capacity(value.len());
-    for c in value.chars() {
-        if c == '"' || c == '\\' {
-            out.push('\\');
-        }
-        out.push(c);
-    }
-    out
 }
 
 /// Refuses a line longer than 998 bytes, CRLF included (RFC 5322
