@@ -15,7 +15,7 @@ use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
-use tls::connection::{EcdsaP256, Limits, ServerConfig, ServerConnection, Status, SystemRandom};
+use tls::connection::{EcdsaP256, ServerConfig, ServerConnection, Status, SystemRandom};
 use tls::stream::Error as TlsError;
 use tls::AlertDescription;
 use x509::oid;
@@ -137,12 +137,7 @@ impl Pki {
 
 /// The one place where the fake server's TLS settings are made.
 fn server_config(pki: &Pki) -> Arc<ServerConfig> {
-    Arc::new(ServerConfig {
-        chain: pki.chain.clone(),
-        alpn: Vec::new(),
-        signer: Box::new(EcdsaP256(key(9))),
-        limits: Limits::default(),
-    })
+    Arc::new(ServerConfig::new(pki.chain.clone(), Box::new(EcdsaP256(key(9)))))
 }
 
 /// TLS on the server's side of a socket.

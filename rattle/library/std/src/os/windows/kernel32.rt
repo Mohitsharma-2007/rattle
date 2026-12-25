@@ -369,3 +369,17 @@ unsafe extern "win64" {
     /// what `GetStdHandle` answers from then on, for this process only, and closes nothing. 0 on failure.
     pub fn SetStdHandle(which: u32, handle: Handle) -> Bool;
 }
+
+// ---- Loading a library while the program runs. `std` loads none: these are for a program that uses one which may not
+// be there (a driver, the web view), so that it still starts without it
+
+unsafe extern "win64" {
+    /// win32/api/libloaderapi/nf-libloaderapi-loadlibraryexw. `file` is 0. With `flags` 0 it looks in the program's folder
+    /// and the current one too, where someone else may have put a library of this name: pass `LOAD_LIBRARY_SEARCH_SYSTEM32`
+    /// (0x800) for one of the system's. 0 on failure.
+    pub fn LoadLibraryExW(name: *const u16, file: Handle, flags: u32) -> Handle;
+
+    /// win32/api/libloaderapi/nf-libloaderapi-getprocaddress. The address of a function of the library, and 0 if it has
+    /// none of this name (zero-ended, not UTF-16). Nothing says what the function takes: the caller has to know.
+    pub fn GetProcAddress(library: Handle, name: *const u8) -> usize;
+}

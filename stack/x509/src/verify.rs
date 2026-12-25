@@ -1,5 +1,5 @@
 //! Checking the certificate chain of a server (RFC 5280 section 6, RFC 6125 / 9525 for
-//! names), for a TLS client. Bytes in, a verdict out: no input or output, no clock (the
+//! names), for a TLS client, and that of a client, for a TLS server. Bytes in, a verdict out: no input or output, no clock (the
 //! caller passes the time), no files (the caller passes the trust anchors).
 //!
 //! `chain[0]` is the server's certificate. The others may come in any order, and more than one may
@@ -51,6 +51,25 @@
 //!   `a_server_may_send_so_many_certificates_and_no_more`).
 //! - No input makes it panic (`no_changed_byte_makes_it_panic`).
 //!
+//! # The chain of a client
+//!
+//! [`Verifier::verify_client`] is the same check with the same code, and four differences, each with its test in
+//! `tests/client.rs`:
+//!
+//! - There is no name to match: the verdict is "one of these authorities vouches for this certificate", and who that
+//!   is, is what the certificate says.
+//! - The purpose is `clientAuth` (or any purpose) where `serverAuth` stands above, for the client's own certificate
+//!   and for the CAs above it (`the_purpose_of_a_client_certificate_is_client_auth`).
+//! - The name constraints of a CA count as critical, whatever the certificate says. A server is known by a host name or
+//!   an address, which are the kinds that are applied; a client may be known by an e-mail name, a URI or its subject, so
+//!   a constraint of such a kind is not left out here (`a_name_constraint_that_is_not_applied_fails_the_chain_of_a_client`).
+//!   A constraint on host names or addresses limits those alone (RFC 5280 section 4.2.1.10): a CA that may only issue
+//!   for `corp.example` can still put any e-mail address, URI, directory name or common name into a certificate, and
+//!   the chain is good. So under a CA that is limited that way, take only a `dNSName` or an `iPAddress` for who the
+//!   client is.
+//! - 32 signature checks and 16 certificates tried as an issuer, not 100 and 64: a client chooses its server, and
+//!   anybody can be a client (`a_client_may_cause_less_work_than_a_server`). A P-384 check takes milliseconds.
+//!
 //! Everything here handles public data (certificates, names, public keys), so the code is
 //! plain and makes no claim to take constant time.
 
@@ -60,7 +79,7 @@ use crate::algorithm::{Curve, PublicKey, SignatureAlgorithm, SubjectPublicKeyInf
 use crate::der::Reader;
 use crate::error::Error;
 use crate::constraints;
-use crate::extensions::{self, NameConstraints};
+use crate::extensions::{self, ExtendedKeyUsage, NameConstraints};
 use crate::hostname;
 use crate::name::valid_dns_name;
 use crate::Certificate;
@@ -71,6 +90,9 @@ pub const MAX_INTERMEDIATES: usize = 6;
 pub const MAX_SIGNATURE_CHECKS: usize = 100;
 /// The most certificates of the pool that one call tries as an issuer, all paths together.
 pub const MAX_CANDIDATES: usize = 64;
+/// The same two for the chain of a client. Here a stranger chooses the work that a server does.
+pub const MAX_CLIENT_SIGNATURE_CHECKS: usize = 32;
+pub const MAX_CLIENT_CANDIDATES: usize = 16;
 /// The most comparisons of a name with a name constraint that one call makes.
 pub const MAX_NAME_COMPARISONS: usize = 250_000;
 /// The most certificates a server may send besides its own (more is `TooMuchWork`).
@@ -85,7 +107,7 @@ pub struct UnixTime(pub i64);
 /// Why a chain was refused. Each text is fixed and says what to fix.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum VerifyError {
-    /// The server sent no certificate.
+    /// The peer sent no certificate.
     EmptyChain,
     /// The text is not a host name that a certificate can name.
     InvalidName,
@@ -114,7 +136,8 @@ pub enum VerifyError {
     UnsupportedConstraint,
     /// A key of the chain is one that the caller named as not to be trusted.
     Distrusted,
-    /// The key usage or the extended key usage does not allow a TLS server.
+    /// The key usage or the extended key usage does not allow the side of TLS that sent the certificate, or its own
+    /// certificate is that of a CA.
     WrongUsage,
     /// More intermediates or signature checks than the limits allow.
     TooMuchWork,
@@ -123,7 +146,7 @@ pub enum VerifyError {
 impl VerifyError {
     pub fn text(self) -> &'static str {
         match self {
-            VerifyError::EmptyChain => "the server sent no certificate",
+            VerifyError::EmptyChain => "the peer sent no certificate",
             VerifyError::InvalidName => "the server name is not a host name that a certificate can name",
             VerifyError::Malformed(e) => e.text(),
             VerifyError::UnknownIssuer => "the certificate chain does not end in a trusted certificate authority",
@@ -137,7 +160,7 @@ impl VerifyError {
             VerifyError::ConstraintViolated => "a name of the certificate chain is outside the name constraints of a certificate authority",
             VerifyError::UnsupportedConstraint => "a certificate has name constraints of a kind that is not supported",
             VerifyError::Distrusted => "a key in the certificate chain is on the list of keys that are not trusted",
-            VerifyError::WrongUsage => "a certificate in the chain is not allowed to be used for a TLS server",
+            VerifyError::WrongUsage => "a certificate in the chain is not allowed to be used for this side of TLS",
             VerifyError::TooMuchWork => "the chain is longer, or needs more signature checks, than the limits allow",
         }
     }
@@ -220,15 +243,15 @@ impl<'a> TrustAnchor<'a> {
     }
 }
 
-/// The verdict "this chain is good for this name at this time". Only [`Verifier::verify_server`]
-/// makes one.
+/// The verdict "this chain is good for this name at this time", or for a client at this time. Only
+/// [`Verifier::verify_server`] and [`Verifier::verify_client`] make one.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Verified {
     leaf_spki: Vec<u8>,
 }
 
 impl Verified {
-    /// The `SubjectPublicKeyInfo` of the server's certificate, which signs the handshake.
+    /// The `SubjectPublicKeyInfo` of the first certificate, which signs the handshake.
     pub fn leaf_spki(&self) -> &[u8] {
         &self.leaf_spki
     }
@@ -248,18 +271,45 @@ pub struct Verifier<'a> {
     denied: &'a [[u8; 32]],
 }
 
+/// What a chain is checked for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Purpose<'a> {
+    /// To be the server of this name.
+    Server(&'a ServerName<'a>),
+    /// To be a client.
+    Client,
+}
+
+impl Purpose<'_> {
+    fn is_allowed_by(self, eku: &ExtendedKeyUsage<'_>) -> bool {
+        match self {
+            Purpose::Server(_) => eku.allows_server_auth(),
+            Purpose::Client => eku.allows_client_auth(),
+        }
+    }
+}
+
 /// What one call has used of its budgets.
-#[derive(Default)]
 struct Work {
     signatures: usize,
     names: usize,
     candidates: usize,
+    most_signatures: usize,
+    most_candidates: usize,
 }
 
 impl Work {
+    fn new(purpose: Purpose<'_>) -> Work {
+        let (most_signatures, most_candidates) = match purpose {
+            Purpose::Server(_) => (MAX_SIGNATURE_CHECKS, MAX_CANDIDATES),
+            Purpose::Client => (MAX_CLIENT_SIGNATURE_CHECKS, MAX_CLIENT_CANDIDATES),
+        };
+        Work { signatures: 0, names: 0, candidates: 0, most_signatures, most_candidates }
+    }
+
     fn signature(&mut self) -> Result<(), VerifyError> {
         self.signatures += 1;
-        if self.signatures > MAX_SIGNATURE_CHECKS {
+        if self.signatures > self.most_signatures {
             return Err(VerifyError::TooMuchWork);
         }
         Ok(())
@@ -267,7 +317,7 @@ impl Work {
 
     fn candidate(&mut self) -> Result<(), VerifyError> {
         self.candidates += 1;
-        if self.candidates > MAX_CANDIDATES {
+        if self.candidates > self.most_candidates {
             return Err(VerifyError::TooMuchWork);
         }
         Ok(())
@@ -280,11 +330,11 @@ struct Search<'v, 'a> {
     denied: &'v [[u8; 32]],
     leaf: Certificate<'a>,
     pool: Vec<Certificate<'a>>,
+    purpose: Purpose<'v>,
     now: UnixTime,
 }
 
 /// What a search finds out on the way: the budgets, and the error of the path that got furthest.
-#[derive(Default)]
 struct Found {
     work: Work,
     best: Option<(usize, VerifyError)>,
@@ -310,13 +360,24 @@ impl<'a> Verifier<'a> {
     /// `chain` is the certificates as the server sent them, the server's own first, the others
     /// in any order. A certificate among the others that cannot be read is left out.
     pub fn verify_server(&self, chain: &[&[u8]], name: &ServerName<'_>, now: UnixTime) -> Result<Verified, VerifyError> {
+        self.verify(chain, Purpose::Server(name), now)
+    }
+
+    /// The same for the certificates that a client sent (see "The chain of a client" in the module doc).
+    pub fn verify_client(&self, chain: &[&[u8]], now: UnixTime) -> Result<Verified, VerifyError> {
+        self.verify(chain, Purpose::Client, now)
+    }
+
+    fn verify(&self, chain: &[&[u8]], purpose: Purpose<'_>, now: UnixTime) -> Result<Verified, VerifyError> {
         let first = *chain.first().ok_or(VerifyError::EmptyChain)?;
         let leaf = Certificate::parse(first).map_err(VerifyError::Malformed)?;
-        if !hostname::matches(&leaf, name) {
-            return Err(VerifyError::NotValidForName);
+        if let Purpose::Server(name) = purpose {
+            if !hostname::matches(&leaf, name) {
+                return Err(VerifyError::NotValidForName);
+            }
         }
         check_validity(&leaf, now)?;
-        check_server_usage(&leaf)?;
+        check_leaf_usage(&leaf, purpose)?;
         if is_denied(self.denied, leaf.public_key.der) {
             return Err(VerifyError::Distrusted);
         }
@@ -332,8 +393,8 @@ impl<'a> Verifier<'a> {
             }
         }
         let leaf_spki = leaf.public_key.der;
-        let search = Search { anchors: self.anchors, denied: self.denied, leaf, pool, now };
-        let mut found = Found::default();
+        let search = Search { anchors: self.anchors, denied: self.denied, leaf, pool, purpose, now };
+        let mut found = Found { work: Work::new(purpose), best: None };
         if extend(&search, &mut found, &mut Vec::new(), 0)? {
             return Ok(Verified { leaf_spki: leaf_spki.to_vec() });
         }
@@ -403,7 +464,7 @@ fn admit(
     candidate: &Certificate<'_>,
 ) -> Result<Result<(), VerifyError>, VerifyError> {
     let checked = check_validity(candidate, search.now)
-        .and_then(|()| check_ca(candidate, below))
+        .and_then(|()| check_ca(candidate, below, search.purpose))
         .and_then(|()| if is_denied(search.denied, candidate.public_key.der) { Err(VerifyError::Distrusted) } else { Ok(()) });
     if let Err(e) = checked {
         return Ok(Err(e));
@@ -413,14 +474,15 @@ fn admit(
         return Ok(Err(e));
     }
     if let Some(nc) = &candidate.extensions.name_constraints {
-        if let Err(e) = apply_below(search, found, path, nc, candidate.extensions.name_constraints_critical) {
+        let critical = candidate.extensions.name_constraints_critical || search.purpose == Purpose::Client;
+        if let Err(e) = apply_below(search, found, path, nc, critical) {
             return if e == VerifyError::TooMuchWork { Err(e) } else { Ok(Err(e)) };
         }
     }
     Ok(Ok(()))
 }
 
-/// Applies `nc` to the names below it: the server's, and those of the intermediates of `path`
+/// Applies `nc` to the names below it: those of the first certificate, and those of the intermediates of `path`
 /// that are not self-issued.
 fn apply_below(search: &Search<'_, '_>, found: &mut Found, path: &[usize], nc: &NameConstraints<'_>, critical: bool) -> Result<(), VerifyError> {
     let below_certs = std::iter::once(&search.leaf).chain(path.iter().map(|&i| &search.pool[i]).filter(|c| c.subject.der() != c.issuer.der()));
@@ -451,20 +513,20 @@ fn check_validity(cert: &Certificate<'_>, now: UnixTime) -> Result<(), VerifyErr
     Ok(())
 }
 
-/// What the server's own certificate has to allow, if it says anything about it.
-fn check_server_usage(cert: &Certificate<'_>) -> Result<(), VerifyError> {
+/// What the server's or the client's own certificate has to allow, if it says anything about it.
+fn check_leaf_usage(cert: &Certificate<'_>, purpose: Purpose<'_>) -> Result<(), VerifyError> {
     let ext = &cert.extensions;
     if ext.key_usage.is_some_and(|ku| !ku.digital_signature()) {
         return Err(VerifyError::WrongUsage);
     }
-    if ext.ext_key_usage.as_ref().is_some_and(|eku| !eku.allows_server_auth()) {
+    if ext.ext_key_usage.as_ref().is_some_and(|eku| !purpose.is_allowed_by(eku)) {
         return Err(VerifyError::WrongUsage);
     }
-    // A certificate that says it is a CA is not a server's certificate (as in rustls-webpki).
+    // A certificate that says it is a CA is not a server's or a client's (as in rustls-webpki).
     if ext.basic_constraints.is_some_and(|bc| bc.ca) {
         return Err(VerifyError::WrongUsage);
     }
-    // RFC 5280 4.2.1.10: only a CA has them. Not applying them to a server's certificate, so not trusting it.
+    // RFC 5280 4.2.1.10: only a CA has them. Not applying them to this certificate, so not trusting it.
     if ext.name_constraints.is_some() {
         return Err(VerifyError::UnsupportedConstraint);
     }
@@ -473,7 +535,7 @@ fn check_server_usage(cert: &Certificate<'_>) -> Result<(), VerifyError> {
 
 /// What an issuer in the chain has to be. `below` is the number of intermediates under it
 /// that are not self-issued.
-fn check_ca(cert: &Certificate<'_>, below: u32) -> Result<(), VerifyError> {
+fn check_ca(cert: &Certificate<'_>, below: u32, purpose: Purpose<'_>) -> Result<(), VerifyError> {
     let ext = &cert.extensions;
     let Some(bc) = ext.basic_constraints.filter(|bc| bc.ca) else {
         return Err(VerifyError::NotACa);
@@ -484,7 +546,7 @@ fn check_ca(cert: &Certificate<'_>, below: u32) -> Result<(), VerifyError> {
     if bc.path_len.is_some_and(|limit| below > limit) {
         return Err(VerifyError::PathTooLong);
     }
-    if ext.ext_key_usage.as_ref().is_some_and(|eku| !eku.allows_server_auth()) {
+    if ext.ext_key_usage.as_ref().is_some_and(|eku| !purpose.is_allowed_by(eku)) {
         return Err(VerifyError::WrongUsage);
     }
     Ok(())

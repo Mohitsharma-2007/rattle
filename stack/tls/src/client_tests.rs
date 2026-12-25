@@ -529,12 +529,9 @@ mod tests {
     // Against the server of this crate
 
     fn server_config() -> Arc<ServerConfig> {
-        Arc::new(ServerConfig {
-            chain: server_harness::chain(),
-            alpn: vec![b"h2".to_vec()],
-            signer: Box::new(EcdsaP256(key())),
-            limits: Limits::default(),
-        })
+        let mut config = ServerConfig::new(server_harness::chain(), Box::new(EcdsaP256(key())));
+        config.alpn = vec![b"h2".to_vec()];
+        Arc::new(config)
     }
 
     /// Carries bytes between the two until neither has more to say.

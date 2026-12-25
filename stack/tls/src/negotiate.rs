@@ -4,8 +4,8 @@
 //! The server of this stack speaks one thing: TLS 1.3 (RFC 9846) with the suites of the [`Policy`]
 //! (`TLS_CHACHA20_POLY1305_SHA256`, 0x1303, and over TCP also `TLS_AES_128_GCM_SHA256`, 0x1301), the group X25519
 //! (0x001d), and one signature algorithm that the caller names in [`Policy`] (the one its `Signer` makes;
-//! `ecdsa_secp256r1_sha256`, 0x0403, is the one that `crypto` has). There is no PSK, no 0-RTT
-//! and no client authentication, so `pre_shared_key`, `psk_key_exchange_modes` and `early_data` are ignored
+//! `ecdsa_secp256r1_sha256`, 0x0403, is the one that `crypto` has). There is no PSK and no
+//! 0-RTT, so `pre_shared_key`, `psk_key_exchange_modes` and `early_data` are ignored
 //! (section 4.2.9: a server may ignore a PSK), and no cookie is sent: this version of the module never asks a
 //! client for one.
 //!

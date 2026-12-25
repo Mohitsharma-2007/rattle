@@ -1,6 +1,6 @@
 //! X.509 certificates as pure code: a strict DER reader and a certificate
 //! parser (RFC 5280), and a check of a server's certificate chain. Bytes in,
-//! values out; no input or output, no clock, no files.
+//! values out; no input or output, no clock, no files. And the same check of a client's chain, for a server.
 //!
 //! This is the first step of a TLS client's certificate checking (`rfcs/0398-https.md` covers
 //! the server). A parser comes first because every later check
@@ -29,8 +29,8 @@
 //! | `algorithm` | signature algorithm identifiers and public keys |
 //! | `extensions` | the extensions that a client reads |
 //! | `certificate` | `Certificate::parse` |
-//! | `verify` | `Verifier::verify_server`: the chain, its signatures and the name |
-//! | `trust` | `Roots` and `RootVerifier`: the `CertVerifier` of `tls::client` that checks the chain with `verify` and the `CertificateVerify` signature, for the roots that the caller gives |
+//! | `verify` | `Verifier::verify_server`: the chain, its signatures and the name; `verify_client`: the chain of a client |
+//! | `trust` | `Roots` and `RootVerifier`: the `CertVerifier` of `tls::client` that checks the chain with `verify` and the `CertificateVerify` signature, for the roots that the caller gives; `ClientRootVerifier`: the same for a client, as the `ClientCertVerifier` of `tls::client_auth` |
 //! | `hostname` | does a certificate name this host (used by `verify`) |
 //! | `constraints` | name constraints for the names of a certificate (used by `verify`) |
 //!

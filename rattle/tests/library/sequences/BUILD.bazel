@@ -17,6 +17,7 @@ load("//tests:defs.bzl", "program_test")
         "exact_chunks",
         "impls",
         "methods",
+        "one_value",
         "parts",
         "repeats",
         "shrinking",

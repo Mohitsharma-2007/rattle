@@ -347,5 +347,28 @@ fn options() -> u8 {
     {
         return 76;
     }
+    // The interface of a bound address (port 80): its own IPv4 address, and none for every address, a group, or IPv6.
+    let mut address = [0u8; 28];
+    address[0] = 2;
+    address[3] = 80;
+    if pure::multicast_interface(&address).is_some() {
+        return 77;
+    }
+    address[4] = 127;
+    address[7] = 1;
+    if pure::multicast_interface(&address[..16]) != Some([127, 0, 0, 1])
+        || pure::multicast_interface(&address[..15]).is_some()
+    {
+        return 78;
+    }
+    address[4] = 224;
+    if pure::multicast_interface(&address).is_some() {
+        return 79;
+    }
+    address[4] = 223;
+    address[0] = 23;
+    if pure::multicast_interface(&address).is_some() {
+        return 80;
+    }
     0
 }

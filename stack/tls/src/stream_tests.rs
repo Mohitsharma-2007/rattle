@@ -27,12 +27,10 @@ mod tests {
     }
 
     fn server_config(limits: Limits) -> Arc<ServerConfig> {
-        Arc::new(ServerConfig {
-            chain: server_harness::chain(),
-            alpn: vec![b"h2".to_vec()],
-            signer: Box::new(EcdsaP256(server_harness::key())),
-            limits,
-        })
+        let mut config = ServerConfig::new(server_harness::chain(), Box::new(EcdsaP256(server_harness::key())));
+        config.alpn = vec![b"h2".to_vec()];
+        config.limits = limits;
+        Arc::new(config)
     }
 
     fn listen() -> (TcpListener, SocketAddr) {

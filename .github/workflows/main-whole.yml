@@ -1,0 +1,36 @@
+# Once a day main gets a whole run of its tests: every job, and every planted
+# bug of stack/, whatever changed. A push to main runs only the planted bugs
+# that its change can break (antt.yml, stack_scope.py), as a pull request does.
+# This run is the net below that: it finds what a wrong scope let through, and
+# what changed outside the repository (a new runner image, a new rustc).
+#
+# It only starts the run. The run is one of main like any other that is
+# started by hand: its verdict is main's verdict, so a red one holds the merge
+# bot until main is green again, and no push to main replaces it.
+name: main-whole
+
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: main-whole
+
+jobs:
+  start:
+    name: start the whole run of main
+    if: github.repository == 'openrattleorg/rattle'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write   # to start antt.yml
+    steps:
+      - name: Start antt.yml on main, whole
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh workflow run antt.yml --ref main -f whole=true

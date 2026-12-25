@@ -1,5 +1,7 @@
 //! The certificate check of a TLS client: `RootVerifier`, the [`CertVerifier`] that puts `verify` (the chain, the
-//! name, the time) and the signature of `CertificateVerify` together, for the roots that the caller trusts.
+//! name, the time) and the signature of `CertificateVerify` together, for the roots that the caller trusts. And that of
+//! a TLS server that asks who its clients are: [`ClientRootVerifier`], the [`ClientCertVerifier`] that does the same for
+//! the chain of a client, which has no name to match.
 //!
 //! Where `verify` is "is this chain good for this name at this time", this is the answer that `tls::client` needs:
 //! the chain, **and** the proof that the server holds the key of its first certificate (RFC 9846 section 4.4.3).
@@ -37,12 +39,33 @@
 //! applied (not a host name or an address), and name constraints in the server's own certificate, are `Unsupported`.
 //! A call that asks for too much (see the budgets of `verify`) is `Bad`, and no other path is tried.
 //!
+//! # Clients
+//!
+//! `ClientRootVerifier` differs in what `Verifier::verify_client` differs in: no name, `clientAuth` for `serverAuth`
+//! (if the certificate names its purposes: one that names none is accepted, as that of a server is), every name
+//! constraint critical, and less work at most. The roots, the clock, the schemes and the names of the refusals are the
+//! same. It says that one of the roots vouches for the client and that the client holds the key; **whether this client
+//! may do what it asks for is the application's to decide**, from `ServerConnection::client_certificate`, which
+//! `Certificate::parse` reads. So give it the roots of the authority that issues to your clients and no others: with
+//! the roots of the public web everybody with a certificate for client use is let in.
+//!
+//! **Each root may vouch for any name.** The verdict does not say which one did, and the issuer that the client's
+//! certificate names does not either: an authority can make a CA with another's name. So if two authorities must not
+//! speak for each other's clients (one for each customer, say), give each its own `ServerConfig`. And a root may issue,
+//! whatever its certificate says, so the certificate of a single client is not a root: its holder could sign one with
+//! somebody else's name. To let in certain certificates only, compare `client_certificate` with them, whole. Which kinds
+//! of names a CA's constraints limit is in `verify`, "The chain of a client".
+//!
+//! Nothing here looks at a revocation: a
+//! certificate whose key was stolen is good until it expires, unless the application refuses it.
+//!
 //! Everything here handles public data (certificates, signatures, names), so nothing claims constant time.
 
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use tls::client::{CertError, CertVerifier, Presented, ServerName};
+use tls::client_auth::{ClientCertVerifier, PresentedByClient};
 
 use crate::algorithm::{Curve, PublicKey};
 use crate::error::Error;
@@ -138,6 +161,19 @@ enum Clock {
     At(i64),
 }
 
+impl Clock {
+    fn now(self) -> Result<UnixTime, CertError> {
+        match self {
+            Clock::At(now) => Ok(now),
+            Clock::System => {
+                let since = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_| CertError::Unknown)?;
+                i64::try_from(since.as_secs()).map_err(|_| CertError::Unknown)
+            }
+        }
+        .map(UnixTime)
+    }
+}
+
 /// Judges a server's certificates and its `CertificateVerify` against `roots` (see the module doc). One of these
 /// serves any number of handshakes; the clock is read each time `verify` is called.
 #[derive(Clone, Debug)]
@@ -156,16 +192,6 @@ impl RootVerifier {
     pub fn at(roots: Arc<Roots>, now: i64) -> RootVerifier {
         RootVerifier { roots, clock: Clock::At(now) }
     }
-
-    fn now(&self) -> Result<i64, CertError> {
-        match self.clock {
-            Clock::At(now) => Ok(now),
-            Clock::System => {
-                let since = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_| CertError::Unknown)?;
-                i64::try_from(since.as_secs()).map_err(|_| CertError::Unknown)
-            }
-        }
-    }
 }
 
 impl CertVerifier for RootVerifier {
@@ -178,7 +204,7 @@ impl CertVerifier for RootVerifier {
     }
 
     fn verify(&self, presented: &Presented<'_>) -> Result<(), CertError> {
-        let now = UnixTime(self.now()?);
+        let now = self.clock.now()?;
         let name = match presented.name {
             ServerName::Dns(host) => verify::ServerName::dns(host),
             ServerName::Ip(address) => Ok(verify::ServerName::ip(*address)),
@@ -189,6 +215,45 @@ impl CertVerifier for RootVerifier {
         // The key that the chain vouches for is the one that has to have signed the handshake.
         let key = verified.leaf_key().map_err(|_| CertError::Bad)?;
         check_handshake_signature(&key, presented.scheme, presented.signature, presented.signed)
+    }
+}
+
+/// Judges the certificates of a client and its `CertificateVerify` against `roots` (see "Clients" in the module doc), for
+/// `tls::client_auth::ClientAuth`. One of these serves any number of handshakes; the clock is read each time.
+#[derive(Clone, Debug)]
+pub struct ClientRootVerifier {
+    roots: Arc<Roots>,
+    clock: Clock,
+}
+
+impl ClientRootVerifier {
+    /// With the system clock, read once for each handshake.
+    pub fn new(roots: Arc<Roots>) -> ClientRootVerifier {
+        ClientRootVerifier { roots, clock: Clock::System }
+    }
+
+    /// With a fixed time, in seconds since 1970-01-01 00:00:00 UTC.
+    pub fn at(roots: Arc<Roots>, now: i64) -> ClientRootVerifier {
+        ClientRootVerifier { roots, clock: Clock::At(now) }
+    }
+}
+
+impl ClientCertVerifier for ClientRootVerifier {
+    fn schemes(&self) -> &[u16] {
+        SCHEMES.as_slice()
+    }
+
+    fn certificate_schemes(&self) -> &[u16] {
+        CERTIFICATE_SCHEMES.as_slice()
+    }
+
+    fn verify(&self, presented: &PresentedByClient<'_>) -> Result<(), CertError> {
+        let now = self.clock.now()?;
+        let anchors = self.roots.anchors();
+        let verified = Verifier::new(&anchors, &NO_DENIED_KEYS).verify_client(presented.chain, now).map_err(refusal)?;
+        // The key that the chain vouches for is the one that has to have signed the handshake.
+        let client_key = verified.leaf_key().map_err(|_| CertError::Bad)?;
+        check_handshake_signature(&client_key, presented.scheme, presented.signature, presented.signed)
     }
 }
 
@@ -217,7 +282,7 @@ fn refusal(error: VerifyError) -> CertError {
     }
 }
 
-/// Checks that `signature` is the server's proof (section 4.4.3) over `signed`, with `key`, in `scheme`.
+/// Checks that `signature` is the peer's proof (section 4.5.2) over `signed`, with `key`, in `scheme`.
 /// A scheme that does not fit the key is a bad signature, and a scheme that is not in `SCHEMES` is refused.
 pub fn check_handshake_signature(key: &PublicKey<'_>, scheme: u16, signature: &[u8], signed: &[u8]) -> Result<(), CertError> {
     use crypto::rsa::{self, Hash};

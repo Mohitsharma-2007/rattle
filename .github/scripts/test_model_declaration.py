@@ -1,5 +1,8 @@
 """Tests for model_declaration.py: an AI disclosure names the harness and the exact model."""
+import subprocess
+import tempfile
 import unittest
+from pathlib import Path
 
 import model_declaration as M
 
@@ -56,6 +59,46 @@ class Commits(unittest.TestCase):
     def test_commits_before_the_rule_are_left_alone(self):
         log = [("a" * 40, "2026-12-01", "x: y\n\nAssisted-by: Antigravity\n")]
         self.assertEqual(M.problems(UNTICKED, log), [])
+
+
+class MergeCommits(unittest.TestCase):
+    """A trailer written only while merging is still read from the log."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self.tmp.name)
+        self.git("init", "-q", "-b", "main")
+        self.git("config", "user.email", "t@example.invalid")
+        self.git("config", "user.name", "t")
+        (self.dir / "a.txt").write_text("base\n")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "base")
+        self.base = self.git("rev-parse", "HEAD").strip()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def git(self, *args):
+        return subprocess.run(["git", *args], cwd=self.dir, check=True,
+                              capture_output=True, text=True).stdout
+
+    def test_a_trailer_only_in_a_merge_commit_is_seen(self):
+        self.git("checkout", "-qb", "side")
+        (self.dir / "a.txt").write_text("side\n")
+        self.git("commit", "-qam", "side")
+        self.git("checkout", "-q", "main")
+        (self.dir / "a.txt").write_text("main\n")
+        self.git("commit", "-qam", "main")
+        merge = subprocess.run(["git", "merge", "--no-ff", "side"], cwd=self.dir,
+                               capture_output=True, text=True)
+        self.assertEqual(merge.returncode, 1, merge.stderr)
+        (self.dir / "a.txt").write_text("resolved\n")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "merge side\n\nAssisted-by: Antigravity\n")
+        self.assertEqual(len(self.git("rev-list", "--parents", "-n", "1", "HEAD").split()), 3)
+        log = list(M.commits(self.base, "HEAD", cwd=self.dir))
+        self.assertTrue(any("Antigravity" in message for _, _, message in log), log)
+        self.assertTrue(M.problems(UNTICKED, log))
 
 
 if __name__ == "__main__":

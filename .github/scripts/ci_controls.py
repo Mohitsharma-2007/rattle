@@ -197,6 +197,15 @@ CONTROLS = [
     # A row that a stacked branch and main both bring stays twice.
     ("scripts/keep_both.py", "[line for line in theirs if line not in ours]", "[line for line in theirs]",
      "test_keep_both", "test_a_row_both_sides_added_stays_once"),
+    # A build script's dependency is built into the program too.
+    ("scripts/unsafe_owners.py", '= ("dependencies", "build-dependencies", "build_dependencies")', '= ("dependencies",)',
+     "test_unsafe_owners", "test_a_build_scripts_dependency_counts"),
+    # Only what a package names itself is looked at, so unsafe code two steps beneath the kernel goes unseen.
+    ("scripts/unsafe_owners.py", "program = all_used(top, used)", "program = {top, *used[top]}",
+     "test_unsafe_owners", "test_a_dependency_of_a_dependency_counts"),
+    # A dependency that leads to no package of the tree is passed over, so nobody hears that it went unread.
+    ("scripts/unsafe_owners.py", "                    lost.append(name)\n            elif", "                    pass\n            elif",
+     "test_unsafe_owners", "test_what_cannot_be_followed_fails"),
     # A control whose bug fills the memory took the CI machine with it, and its log (HTTP/3, 23 Dec 2026).
     ("../stack/controls.py", "int(rss) * 1024 for", "int(rss) for",
      "test_stack_controls", "test_a_program_that_fills_the_memory_is_stopped"),
@@ -339,6 +348,25 @@ CONTROLS = [
      "test_stack_scope", "test_shared_files_and_the_runner_run_everything"),
     (ANTT, "stack_(scope|browser)", "stack_(scope)",
      "test_ci_queue", "test_a_pull_request_opens_a_browser_only_for_the_crates_it_reaches"),
+    # Every push to main runs every planted bug again: three machine-hours a merge.
+    (ANTT, """          printf '%s\\n' "$files" | python3 -B .github/scripts/stack_scope.py --base "$BASE" >> "$GITHUB_OUTPUT"\n""",
+     """          all=; if [ "$EVENT" != pull_request ] && [ "$REF" = main ]; then all=--all; fi\n"""
+     """          printf '%s\\n' "$files" | python3 -B .github/scripts/stack_scope.py --base "$BASE" $all >> "$GITHUB_OUTPUT"\n""",
+     "test_ci_queue", "test_a_push_to_main_runs_only_its_scope"),
+    # The run of a day is judged by its files like any other, so nothing ever runs every planted bug.
+    (ANTT, '          if [ "$WHOLE" = true ]; then everything; fi\n', "",
+     "test_ci_queue", "test_a_run_asked_to_be_whole_runs_everything"),
+    # A run that was not asked to be whole is one too: GitHub writes `false` for the input, which is not empty.
+    (ANTT, 'if [ "$WHOLE" = true ]; then everything; fi', 'if [ -n "$WHOLE" ]; then everything; fi',
+     "test_ci_queue", "test_a_run_asked_to_be_whole_runs_everything"),
+    # The timer starts a run of main like any other, and the scope step never hears that it should be whole.
+    ("workflows/main-whole.yml", "gh workflow run antt.yml --ref main -f whole=true", "gh workflow run antt.yml --ref main",
+     "test_stack_scope", "test_the_timed_run_is_whole"),
+    (ANTT, "          WHOLE: ${{ inputs.whole }}\n", "",
+     "test_stack_scope", "test_the_timed_run_is_whole"),
+    # The whole run waits in the group of the runs started by hand, and the next of them takes its place.
+    (ANTT, " || inputs.whole && format('{0}-whole', github.ref) || github.ref }}", " || github.ref }}",
+     "test_stack_scope", "test_the_timed_run_is_whole"),
     # The step reads an output the job never sets, so it is skipped every time and the job stays green.
     (ANTT, "      stack_browser: ${{ steps.diff.outputs.stack_browser }}\n", "",
      "test_stack_scope", "test_antt_yml_feeds_the_stack_job_from_the_scope"),

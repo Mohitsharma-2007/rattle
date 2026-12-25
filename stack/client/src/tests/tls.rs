@@ -46,7 +46,7 @@ fn openssl(args: &[&str], folder: &Path) -> Result<Vec<u8>, String> {
 }
 
 /// Why the live tests cannot run here, or `None` if they can.
-fn why_not() -> Option<String> {
+pub(super) fn why_not() -> Option<String> {
     let version = match Command::new("openssl").arg("version").output() {
         Ok(out) if out.status.success() => String::from_utf8_lossy(&out.stdout).trim().to_string(),
         _ => return Some("no `openssl` program on the path, so no live server to test against".to_string()),
@@ -73,10 +73,10 @@ macro_rules! live {
     };
 }
 
-struct Folder(PathBuf);
+pub(super) struct Folder(pub(super) PathBuf);
 
 impl Folder {
-    fn new() -> Folder {
+    pub(super) fn new() -> Folder {
         static COUNT: AtomicUsize = AtomicUsize::new(0);
         let name = format!("rattle-client-tls-{}-{}", std::process::id(), COUNT.fetch_add(1, Ordering::SeqCst));
         let path = std::env::temp_dir().join(name);
@@ -92,24 +92,24 @@ impl Drop for Folder {
 }
 
 #[derive(Clone, Copy)]
-enum Kind {
+pub(super) enum Kind {
     P256,
     P384,
     Rsa,
 }
 
 #[derive(Clone, Copy)]
-enum When {
+pub(super) enum When {
     Valid,
     Expired,
     NotYet,
 }
 
 /// A certificate made for the test, as the files that the server and the client need.
-struct Issued {
-    key: String,
-    pem: String,
-    der: Vec<u8>,
+pub(super) struct Issued {
+    pub(super) key: String,
+    pub(super) pem: String,
+    pub(super) der: Vec<u8>,
 }
 
 fn generate_key(folder: &Path, kind: Kind, file: &str) {
@@ -122,7 +122,7 @@ fn generate_key(folder: &Path, kind: Kind, file: &str) {
 }
 
 /// A self-signed CA called `cn`, with its files `NAME.key`, `NAME.pem` and the DER of the certificate.
-fn make_ca(folder: &Path, name: &str, cn: &str) -> Issued {
+pub(super) fn make_ca(folder: &Path, name: &str, cn: &str) -> Issued {
     let (key, pem) = (format!("{name}.key"), format!("{name}.pem"));
     generate_key(folder, Kind::P256, &key);
     openssl(
@@ -139,7 +139,7 @@ fn make_ca(folder: &Path, name: &str, cn: &str) -> Issued {
 }
 
 /// An intermediate CA `cn`, signed by `issuer`.
-fn make_intermediate(folder: &Path, name: &str, cn: &str, issuer: &Issued) -> Issued {
+pub(super) fn make_intermediate(folder: &Path, name: &str, cn: &str, issuer: &Issued) -> Issued {
     let (key, pem, csr, ext) = (format!("{name}.key"), format!("{name}.pem"), format!("{name}.csr"), format!("{name}.ext"));
     generate_key(folder, Kind::P256, &key);
     openssl(&["req", "-new", "-key", &key, "-subj", &format!("/CN={cn}"), "-out", &csr], folder).unwrap();
@@ -155,13 +155,26 @@ fn make_intermediate(folder: &Path, name: &str, cn: &str, issuer: &Issued) -> Is
 }
 
 /// A server certificate for `names` (`DNS:localhost,IP:127.0.0.1`), signed by `issuer`.
-fn make_leaf(folder: &Path, name: &str, kind: Kind, names: &str, when: When, issuer: &Issued) -> Issued {
+pub(super) fn make_leaf(folder: &Path, name: &str, kind: Kind, names: &str, when: When, issuer: &Issued) -> Issued {
+    make_leaf_for("serverAuth", folder, name, kind, names, when, issuer)
+}
+
+/// `make_leaf` with another `purpose` as the extended key usage: `clientAuth` for a client.
+pub(super) fn make_leaf_for(
+    purpose: &str,
+    folder: &Path,
+    name: &str,
+    kind: Kind,
+    names: &str,
+    when: When,
+    issuer: &Issued,
+) -> Issued {
     let (key, pem, csr, ext) = (format!("{name}.key"), format!("{name}.pem"), format!("{name}.csr"), format!("{name}.ext"));
     generate_key(folder, kind, &key);
     openssl(&["req", "-new", "-key", &key, "-subj", "/CN=server", "-out", &csr], folder).unwrap();
     std::fs::write(
         folder.join(&ext),
-        format!("subjectAltName={names}\nbasicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=serverAuth\n"),
+        format!("subjectAltName={names}\nbasicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage={purpose}\n"),
     )
     .unwrap();
     match when {
@@ -203,7 +216,7 @@ fn make_leaf(folder: &Path, name: &str, kind: Kind, names: &str, when: When, iss
     Issued { key, pem, der }
 }
 
-fn roots_of(certificates: &[&Issued]) -> Arc<Roots> {
+pub(super) fn roots_of(certificates: &[&Issued]) -> Arc<Roots> {
     Arc::new(Roots::from_der(certificates.iter().map(|c| &c.der[..])).unwrap())
 }
 

@@ -77,6 +77,11 @@ mod tests {
                 let entries: Vec<Extension<'_>> = list.iter().collect();
                 server::write_encrypted_extensions(&entries).unwrap()
             }
+            ht::CERTIFICATE_REQUEST => {
+                let (context, list) = server::parse_certificate_request(body).unwrap();
+                let entries: Vec<Extension<'_>> = list.iter().collect();
+                server::write_certificate_request(context, &entries).unwrap()
+            }
             ht::CERTIFICATE => {
                 let cert = server::Certificate::parse(body).unwrap();
                 let lists: Vec<Vec<Extension<'_>>> = cert.entries().map(|e| e.extensions.iter().collect()).collect();
@@ -154,6 +159,7 @@ mod tests {
         assert!(count(ht::CLIENT_HELLO) >= 6, "{seen:?}");
         assert!(count(ht::SERVER_HELLO) >= 6, "{seen:?}");
         assert!(count(ht::ENCRYPTED_EXTENSIONS) >= 5, "{seen:?}");
+        assert!(count(ht::CERTIFICATE_REQUEST) >= 1, "{seen:?}");
         assert!(count(ht::CERTIFICATE) >= 3, "{seen:?}");
         assert!(count(ht::CERTIFICATE_VERIFY) >= 3, "{seen:?}");
         assert!(count(ht::FINISHED) >= 10, "{seen:?}");
@@ -806,6 +812,11 @@ mod tests {
             if let Ok(list) = server::parse_encrypted_extensions(body) {
                 let entries: Vec<Extension<'_>> = list.iter().collect();
                 assert_eq!(&server::write_encrypted_extensions(&entries).unwrap()[4..], body);
+                accepted += 1;
+            }
+            if let Ok((context, list)) = server::parse_certificate_request(body) {
+                let entries: Vec<Extension<'_>> = list.iter().collect();
+                assert_eq!(&server::write_certificate_request(context, &entries).unwrap()[4..], body);
                 accepted += 1;
             }
             if let Ok(cert) = server::Certificate::parse(body) {

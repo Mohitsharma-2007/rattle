@@ -12,10 +12,12 @@
 //!
 //! `Start` (a `ClientHello` may come) -> `WaitFinished` (our flight is written; the client's `Finished` may come)
 //! or, for a hello without a share for X25519, -> `RetryWait` (a HelloRetryRequest is written; the second
-//! `ClientHello` may come) -> `WaitFinished`; then `Connected` (application data); `Failed` from anywhere. The
+//! `ClientHello` may come) -> `WaitFinished`; then `Connected` (application data); `Failed` from anywhere. A server
+//! that asks for the client's certificate (`ServerConfig::client_auth`) goes to `WaitCertificate` with its flight, ->
+//! `WaitCertificateVerify` (unless the client has none) -> `WaitFinished`. The
 //! flight (ServerHello, the dummy `change_cipher_spec` of Appendix E.4 if the client's session id was not empty
-//! and none was written after a HelloRetryRequest, EncryptedExtensions, Certificate, CertificateVerify,
-//! Finished) is made whole before any of it is written, so a failing `Random` or
+//! and none was written after a HelloRetryRequest, EncryptedExtensions, a CertificateRequest if the server asks,
+//! Certificate, CertificateVerify, Finished) is made whole before any of it is written, so a failing `Random` or
 //! `Signer` leaves nothing of it in `output` but the alert. No application data is sent before the client's
 //! `Finished` has been checked (a choice: RFC 9846 Appendix A.2 would allow it, but the client is not yet
 //! authenticated and `write` takes nothing until then).
@@ -43,6 +45,11 @@
 //! |---|---|---|
 //! | `Start` | a `ClientHello` | `negotiate::first_hello`, then the flight, or a HelloRetryRequest |
 //! | `RetryWait` | a `ClientHello` | `second_hello`: the first again but for the share, else `illegal_parameter` |
+//! | `WaitCertificate` | `Certificate` | its chain is kept, and judged with the `CertificateVerify` |
+//! | `WaitCertificate` | an empty `Certificate` | `WaitFinished`, or `certificate_required` if the server lets nobody in without one |
+//! | `WaitCertificate` | `Certificate` with a request context / with an extension in an entry | `illegal_parameter` / `unsupported_extension` |
+//! | `WaitCertificateVerify` | `CertificateVerify` in a scheme that was not in the request | `illegal_parameter` |
+//! | `WaitCertificateVerify` | `CertificateVerify` | the verifier's verdict on the chain and the signature: `WaitFinished`, or its alert (`CertError::alert`) |
 //! | `WaitFinished` | `Finished`, right `verify_data` | `Connected`; read keys: the client's application keys |
 //! | `WaitFinished` | `Finished` with a wrong value (section 4.5.3) | `decrypt_error` |
 //! | `WaitFinished` | `Finished` that is not 32 bytes | `decode_error` |
@@ -65,6 +72,9 @@
 //!
 //! * The record layer holds one record (16,645 bytes) and one handshake message (`limits.max_message`, 2^16); after
 //! a HelloRetryRequest the first hello is kept too (at most the same 2^16) until the second one has come.
+//! * The client's `Certificate` is kept as the message that it came in, at most `limits.max_message`, until its
+//!   `CertificateVerify` has come; after that its first certificate is kept for as long as the connection. How much work
+//!   a chain may make is for the verifier to bound.
 //! * `read` queue: `receive` stops taking bytes when `limits.read_queue` (2^16) bytes wait; it says how many it
 //!   took and the caller offers the rest again after `read`. It also stops when `output` holds more than
 //!   `limits.write_queue` (2^16), so that a peer that only sends records that we answer cannot make us queue
@@ -83,6 +93,7 @@
 use std::collections::VecDeque;
 use std::sync::Arc;
 
+use crate::client_auth::{ClientAuth, ClientCertVerifier, PresentedByClient};
 use crate::client_hello::ClientHello;
 use crate::error::{Alert, AlertDescription, Error, Result};
 use crate::extension::{self, types, Extension, KeyShareEntry};
@@ -173,6 +184,17 @@ pub struct ServerConfig {
     pub alpn: Vec<Vec<u8>>,
     pub signer: Box<dyn Signer>,
     pub limits: Limits,
+    /// Whether the clients are asked for a certificate, who judges it, and whether one without is let in.
+    pub client_auth: ClientAuth,
+}
+
+impl ServerConfig {
+    /// A server with this chain and key, no ALPN, the limits of `Limits::default()` and no question to
+    /// the client for a certificate. Start from this and set the fields that differ: a field that is added later then
+    /// changes nothing for the caller.
+    pub fn new(chain: Vec<Vec<u8>>, signer: Box<dyn Signer>) -> ServerConfig {
+        ServerConfig { chain, alpn: Vec::new(), signer, limits: Limits::default(), client_auth: ClientAuth::Off }
+    }
 }
 
 /// What a connection ended with: the alert, a fixed text for the log, and whether it was the peer's.
@@ -203,20 +225,28 @@ pub enum Status {
 /// What waits for the client's `Finished`.
 struct Pending {
     key: FinishedKey,
+    /// The transcript hash that the client's `Finished` is over: up to the last message before it.
     hash: Hash,
     application: TrafficSecret,
     alpn: Option<Vec<u8>>,
     server_name: Option<String>,
+    /// The client's certificate, once the verifier has said yes to it.
+    client_certificate: Option<Vec<u8>>,
 }
 
 enum State {
     Start,
     /// After our HelloRetryRequest, with the first hello (a whole message, at most `max_message` bytes).
     RetryWait(Vec<u8>),
+    /// After a flight with a `CertificateRequest`.
+    WaitCertificate(Pending),
+    /// With the client's `Certificate` (a whole message, at most `max_message` bytes), which nobody has judged yet.
+    WaitCertificateVerify(Pending, Message),
     WaitFinished(Pending),
     Connected {
         alpn: Option<Vec<u8>>,
         server_name: Option<String>,
+        client_certificate: Option<Vec<u8>>,
     },
 }
 
@@ -423,6 +453,18 @@ impl ServerConnection {
         }
     }
 
+    /// Who the client is: its certificate (DER), once the handshake is done. The verifier of `ServerConfig::client_auth`
+    /// has judged its chain, and the client has proved that it holds the key. `None` if the client presented none, or
+    /// was not asked, and as long as the handshake is not done: a client that leaves before that is `Status::Closing`
+    /// with no certificate, also under `ClientAuth::Required`. The other certificates that the client sent are not here: nothing says that all of them were
+    /// needed for the verdict.
+    pub fn client_certificate(&self) -> Option<&[u8]> {
+        match &self.state {
+            State::Connected { client_certificate, .. } => client_certificate.as_deref(),
+            _ => None,
+        }
+    }
+
     /// The cipher suite of the connection, once the handshake is done.
     pub fn cipher_suite(&self) -> Option<Suite> {
         matches!(self.state, State::Connected { .. }).then(|| self.layer.suite())
@@ -432,7 +474,7 @@ impl ServerConnection {
         match (&self.failed, &self.state) {
             (Some(failed), _) => Status::Failed(*failed),
             _ if self.peer_closed || self.we_closed => Status::Closing,
-            (None, State::Connected { alpn, server_name }) => {
+            (None, State::Connected { alpn, server_name, .. }) => {
                 Status::Connected { alpn: alpn.clone(), server_name: server_name.clone() }
             }
             _ => Status::Handshaking,
@@ -514,6 +556,14 @@ impl ServerConnection {
                 self.on_client_hello(&message)
             }
             State::RetryWait(first) => self.on_second_hello(&message, &first),
+            State::WaitCertificate(pending) if message.msg_type() == handshake_types::CERTIFICATE => {
+                self.on_client_certificate(message, pending)
+            }
+            State::WaitCertificateVerify(pending, certificate)
+                if message.msg_type() == handshake_types::CERTIFICATE_VERIFY =>
+            {
+                self.on_client_certificate_verify(&message, pending, &certificate)
+            }
             State::WaitFinished(pending) if message.msg_type() == handshake_types::FINISHED => {
                 self.on_finished(&message, pending)
             }
@@ -668,6 +718,9 @@ impl ServerConnection {
             extensions.push(Extension { kind: types::QUIC_TRANSPORT_PARAMETERS, data });
         }
         let mut flight = vec![server::write_encrypted_extensions(&extensions)?];
+        if let Some(verifier) = config.client_auth.verifier() {
+            flight.push(certificate_request(verifier)?);
+        }
         let entries: Vec<CertificateEntryOut<'_>> =
             config.chain.iter().map(|c| CertificateEntryOut { cert_data: c, extensions: &[] }).collect();
         flight.push(server::write_certificate(&[], &entries)?);
@@ -676,8 +729,9 @@ impl ServerConnection {
         }
         let signed = server::certificate_verify_input(true, &self.transcript.hash());
         let signature = config.signer.sign(&signed).map_err(|_| internal("the signer failed"))?;
-        flight.push(server::write_certificate_verify(choice.signature_algorithm, &signature)?);
-        self.transcript.add(&flight[2]).map_err(|_| internal("the transcript refused a message"))?;
+        let verify = server::write_certificate_verify(choice.signature_algorithm, &signature)?;
+        self.transcript.add(&verify).map_err(|_| internal("the transcript refused a message"))?;
+        flight.push(verify);
         let finished = server::write_finished(&server_secret.finished_key().verify_data(&self.transcript.hash()))?;
         self.transcript.add(&finished).map_err(|_| internal("the transcript refused a message"))?;
         flight.push(finished);
@@ -700,13 +754,74 @@ impl ServerConnection {
         }
         self.layer.set_write_keys(&application_server);
         self.write_secret = Some(application_server);
-        self.state = State::WaitFinished(Pending {
+        let pending = Pending {
             key: client_secret.finished_key(),
             hash,
             application: application_client,
             alpn: choice.alpn.map(|a| a.to_vec()),
             server_name: choice.server_name.map(String::from),
-        });
+            client_certificate: None,
+        };
+        self.state = match config.client_auth {
+            ClientAuth::Off => State::WaitFinished(pending),
+            ClientAuth::Optional(_) | ClientAuth::Required(_) => State::WaitCertificate(pending),
+        };
+        Ok(())
+    }
+
+    /// The client's `Certificate` (section 4.5.1), the answer to our request. Its chain is judged when the
+    /// `CertificateVerify` has come. An empty one means that the client has none: no `CertificateVerify` follows then.
+    fn on_client_certificate(&mut self, message: Message, mut pending: Pending) -> Result<()> {
+        let certificate = server::Certificate::parse(message.body())?;
+        if !certificate.request_context.is_empty() {
+            return Err(Error::illegal("a request context in the client's Certificate that the request did not have"));
+        }
+        // Status and timestamps were not asked for (sections 4.5.1 and 4.3).
+        if certificate.entries().any(|entry| !entry.extensions.is_empty()) {
+            let reason = "a certificate extension that the request did not have";
+            return Err(Error::new(AlertDescription::UnsupportedExtension, reason));
+        }
+        let has_none = certificate.is_empty();
+        if has_none && self.config.client_auth.is_required() {
+            let reason = "the client has no certificate, and this server lets nobody in without one";
+            return Err(Error::new(AlertDescription::CertificateRequired, reason));
+        }
+        self.transcript.add(message.as_bytes()).map_err(|_| internal("the transcript refused a message"))?;
+        self.state = if has_none {
+            pending.hash = self.transcript.hash();
+            State::WaitFinished(pending)
+        } else {
+            State::WaitCertificateVerify(pending, message)
+        };
+        Ok(())
+    }
+
+    /// The client's `CertificateVerify` (section 4.5.2): the verifier judges the chain of `certificate` and the
+    /// signature together.
+    fn on_client_certificate_verify(
+        &mut self,
+        message: &Message,
+        mut pending: Pending,
+        certificate: &Message,
+    ) -> Result<()> {
+        let (scheme, signature) = server::parse_certificate_verify(message.body())?;
+        let config = Arc::clone(&self.config);
+        let Some(verifier) = config.client_auth.verifier() else {
+            return Err(internal("a client's certificate and nobody to judge it"));
+        };
+        if !verifier.schemes().contains(&scheme) {
+            return Err(Error::illegal("a signature scheme that the CertificateRequest did not have"));
+        }
+        let certificate = server::Certificate::parse(certificate.body())?;
+        let chain: Vec<&[u8]> = certificate.entries().map(|entry| entry.cert_data).collect();
+        let Some(first) = chain.first() else { return Err(internal("a proof for no certificate")) };
+        let signed = server::certificate_verify_input(false, &self.transcript.hash());
+        let presented = PresentedByClient { chain: &chain, scheme, signature, signed: &signed };
+        verifier.verify(&presented).map_err(|refused| Error::new(refused.alert(), refused.reason()))?;
+        pending.client_certificate = Some(first.to_vec());
+        self.transcript.add(message.as_bytes()).map_err(|_| internal("the transcript refused a message"))?;
+        pending.hash = self.transcript.hash();
+        self.state = State::WaitFinished(pending);
         Ok(())
     }
 
@@ -718,9 +833,23 @@ impl ServerConnection {
         self.layer.set_read_keys(&pending.application)?;
         self.read_secret = Some(pending.application);
         self.layer.set_ccs_window(false);
-        self.state = State::Connected { alpn: pending.alpn, server_name: pending.server_name };
+        self.state = State::Connected {
+            alpn: pending.alpn,
+            server_name: pending.server_name,
+            client_certificate: pending.client_certificate,
+        };
         Ok(())
     }
+}
+
+/// The `CertificateRequest` for `verifier` (section 4.4.2), with no context, as in every handshake.
+fn certificate_request(verifier: &dyn ClientCertVerifier) -> Result<Vec<u8>> {
+    let mut data = vec![(types::SIGNATURE_ALGORITHMS, extension::write_u16_list(verifier.schemes())?)];
+    if !verifier.certificate_schemes().is_empty() {
+        data.push((types::SIGNATURE_ALGORITHMS_CERT, extension::write_u16_list(verifier.certificate_schemes())?));
+    }
+    let list: Vec<Extension<'_>> = data.iter().map(|(kind, d)| Extension { kind: *kind, data: d }).collect();
+    server::write_certificate_request(&[], &list)
 }
 
 impl std::fmt::Debug for ServerConnection {
@@ -789,12 +918,9 @@ pub(crate) mod harness {
     }
 
     pub(crate) fn config() -> ServerConfig {
-        ServerConfig {
-            chain: chain(),
-            alpn: vec![b"h2".to_vec(), b"http/1.1".to_vec()],
-            signer: Box::new(EcdsaP256(key())),
-            limits: Limits::default(),
-        }
+        let mut config = ServerConfig::new(chain(), Box::new(EcdsaP256(key())));
+        config.alpn = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+        config
     }
 
     pub(crate) fn connection(config: ServerConfig) -> ServerConnection {

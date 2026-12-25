@@ -902,5 +902,16 @@ class TheSlotStepRunsFromItsOwnFiles(unittest.TestCase):
                                   capture_output=True, text=True)
         self.assertEqual(done.returncode, 0, done.stderr)
 
+class TheLineTurns(unittest.TestCase):
+    def test_a_run_behind_a_dozen_failed_ones_is_read_within_two_sweeps(self):
+        cands = [{"run": {"id": i, "conclusion": "failure"}, "who": f"u{i}", "core": False, "since": f"{i:02}"}
+                 for i in range(13)]
+        started = []
+        for sweep in range(2):
+            line = S.turned(cands, NOW + dt.timedelta(minutes=10 * sweep), 12)
+            started += S.fair(line, [], set(), L, lambda run: run["id"] == 12, 12)
+        self.assertEqual([c["run"]["id"] for c in started][:1], [12])
+
+
 if __name__ == "__main__":
     unittest.main()

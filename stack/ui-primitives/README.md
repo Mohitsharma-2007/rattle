@@ -40,6 +40,7 @@ Each component is a plain state value, with a `key` method for the keyboard on t
 | [`src/loading.rs`](src/loading.rs) | A spinner and a skeleton: announced waits that take no focus |
 | [`src/avatar.rs`](src/avatar.rs) | An avatar: the image, or the name's initials when it fails |
 | [`src/badge.rs`](src/badge.rs) | A badge: a count that caps at its maximum and hides at zero |
+| [`src/separator.rs`](src/separator.rs) | A horizontal or vertical divider: announced when meaningful, ignored when decorative; never a Tab stop |
 | [`src/breadcrumb.rs`](src/breadcrumb.rs) | A breadcrumb: the trail ending in the current page, with decorative separators |
 | [`src/pagination.rs`](src/pagination.rs) | Pagination: page numbers with gaps, and Previous/Next that stop at the ends |
 | [`src/roving.rs`](src/roving.rs) | The shared arrow, Home/End and typeahead model, skipping disabled items |

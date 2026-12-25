@@ -132,6 +132,7 @@ pub const TCP_KEEPIDLE: i32 = 3;
 pub const TCP_KEEPCNT: i32 = 16;
 pub const TCP_KEEPINTVL: i32 = 17;
 pub const IP_TTL: i32 = 4;
+pub const IP_MULTICAST_IF: i32 = 9;
 pub const IP_MULTICAST_TTL: i32 = 10;
 pub const IP_MULTICAST_LOOP: i32 = 11;
 pub const IP_ADD_MEMBERSHIP: i32 = 12;

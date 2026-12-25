@@ -182,7 +182,7 @@ impl CertError {
         }
     }
 
-    fn reason(self) -> &'static str {
+    pub(crate) fn reason(self) -> &'static str {
         match self {
             CertError::Bad => "the verifier refused the certificate",
             CertError::NotForName => "the certificate is not valid for the name that was asked for",

@@ -1,0 +1,23 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! `std::os::windows::ffi`, as Rust has it: an `OsStr` in the UTF-16 that Windows' functions take. The conversion
+//! itself is `wide.rt`'s.
+
+use crate::ffi::OsStr;
+use crate::os::windows::wide::Units;
+
+/// The UTF-16 units of an `OsStr`, with no zero at the end.
+pub type EncodeWide<'a> = Units<'a>;
+
+pub trait OsStrExt<'a> {
+    /// Its text in UTF-16. Unlike `wide::to_wide` this gives a zero inside the text as it is, so the caller of a
+    /// function that stops at a zero looks for one first.
+    fn encode_wide(self) -> EncodeWide<'a>;
+}
+
+impl<'a> OsStrExt<'a> for &'a OsStr {
+    fn encode_wide(self) -> EncodeWide<'a> {
+        Units::new(self.as_encoded_bytes())
+    }
+}
