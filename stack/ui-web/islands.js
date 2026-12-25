@@ -27,7 +27,8 @@ const modules = new Map();
 function load(url) {
     let module = modules.get(url);
     if (!module) {
-        module = fetch(url)
+        // No redirect: it would load from an address that `files` does not name.
+        module = fetch(url, {redirect: "error"})
             .then(response => {
                 if (!response.ok) throw new Error(`ui-web: ${url}: HTTP ${response.status}`);
                 return response.arrayBuffer();
@@ -73,11 +74,21 @@ export function islands(root = document, {files = ["islands.wasm"], onReady, onE
             drawn = host.cloneNode(true);
             const stop = mount(host, {...app, ui_hydrate: resume}, {
                 hydrate, report,
-                emit: (type, detail) => host.dispatchEvent(new CustomEvent(type, {detail, bubbles: true, composed: true})),
+                emit: (type, detail) => {
+                    if (!stopped) host.dispatchEvent(new CustomEvent(type, {detail, bubbles: true, composed: true}));
+                },
             });
+            // What onError throws here is the page's error, and ends no loop.
+            const end = () => {
+                try {
+                    stop();
+                } catch (error) {
+                    (async () => onError(name, error, host))();
+                }
+            };
             // A listener that heard from the starting app may have called stop.
-            if (stopped) return stop();
-            stops.push(stop);
+            if (stopped) return end();
+            stops.push(end);
         } catch (error) {
             // An app that ends while it starts, on text typed early say, may
             // have changed its tag or cleared it.
@@ -92,6 +103,6 @@ export function islands(root = document, {files = ["islands.wasm"], onReady, onE
     for (const host of root.querySelectorAll("[data-ui-island]")) start(host);
     return () => {
         stopped = true;
-        for (const stop of stops.splice(0)) stop();
+        for (const end of stops.splice(0)) end();
     };
 }

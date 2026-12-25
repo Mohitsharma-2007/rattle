@@ -43,7 +43,10 @@ FILES = "only_a_file_beside_the_loader_is_fetched"
 NESTED = "an_island_inside_another_is_refused_and_the_outer_one_runs"
 EMITS = "what_an_island_emits_reaches_the_page"
 STOPS = "stop_ends_the_running_ones_and_those_still_loading"
-ALL = {RUNS, NO_TAG, TWO, FAILS, AGAIN, ENDS, THROWS, NAMES, FILES, NESTED, EMITS, STOPS}
+MOVED = "a_file_that_redirects_is_not_loaded"
+LATE = "what_an_island_emits_after_stop_is_dropped"
+HELD = "an_island_that_throws_while_it_stops_leaves_none_running"
+ALL = {RUNS, NO_TAG, TWO, FAILS, AGAIN, ENDS, THROWS, NAMES, FILES, NESTED, EMITS, STOPS, MOVED, LATE, HELD}
 
 # (what is wrong, the text of islands.js, what stands there instead, every test that has to fail)
 FAULTS = [
@@ -61,15 +64,20 @@ FAULTS = [
     ("files are named from the page", "import.meta.url", "document.baseURI", ALL - {FILES}),
     ("an island inside another starts", "if (outer) {", "if (false) {", {NESTED}),
     ("only the first island starts", 'root.querySelectorAll("[data-ui-island]")',
-     '[root.querySelector("[data-ui-island]")]', {TWO, FAILS, NESTED}),
-    ("a failure clears the tag", "if (!stopped) onError", "host.replaceChildren(); if (!stopped) onError", {FAILS, ENDS}),
+     '[root.querySelector("[data-ui-island]")]', {TWO, FAILS, NESTED, HELD}),
+    ("a failure clears the tag", "if (!stopped) onError", "host.replaceChildren(); if (!stopped) onError", {FAILS, ENDS, MOVED}),
     ("an app that ends while it starts takes the HTML along", "if (drawn && host.innerHTML !== drawn.innerHTML)", "if (false)", {ENDS}),
-    ("a failure is not told", "if (!stopped) onError(name, error, host);", "", {FAILS, AGAIN, ENDS, NAMES, FILES, NESTED}),
+    ("a failure is not told", "if (!stopped) onError(name, error, host);", "", {FAILS, AGAIN, ENDS, NAMES, FILES, NESTED, MOVED}),
     ("each island fetches the file", "import.meta.url).href", 'import.meta.url).href + "?" + Math.random()', {TWO}),
-    ("what an island emits is lost", "host.dispatchEvent(", "void (", {EMITS}),
+    ("what an island emits is lost", "host.dispatchEvent(", "void (", {EMITS, LATE}),
     ("an island starts after stop", "if (stopped) return;", "", {STOPS}),
-    ("stop misses an island that is starting", "if (stopped) return stop();", "", {STOPS}),
-    ("stop leaves the islands running", "for (const stop of stops.splice(0)) stop();", "", {STOPS}),
+    ("stop misses an island that is starting", "if (stopped) return end();", "", {STOPS, HELD}),
+    ("stop leaves the islands running", "for (const end of stops.splice(0)) end();", "", {STOPS, HELD}),
+    ("a redirect is followed", ', {redirect: "error"}', "", {MOVED}),
+    ("what an island emits after stop reaches the page", "if (!stopped) host.dispatchEvent", "host.dispatchEvent", {LATE}),
+    ("an island that throws while it stops ends the stop", "(async () => onError(name, error, host))();", "throw error;", {HELD}),
+    ("an onError that throws ends the stop", "(async () => onError(name, error, host))();", "onError(name, error, host);", {HELD}),
+    ("a starting island that throws while it stops is not told", "return end();", "return stop();", {HELD}),
 ]
 
 
@@ -145,6 +153,11 @@ class Site(SimpleHTTPRequestHandler):
         if self.path == "/requests":
             return self.answer(json.dumps(Site.fetched).encode(), "application/json")
         Site.fetched.append(self.path.split("?")[0])
+        if self.path.split("?")[0].endswith("/moved.wasm"):
+            self.send_response(302)
+            self.send_header("Location", "islands.wasm")
+            self.send_header("Content-Length", "0")
+            return self.end_headers()
         super().do_GET()
 
     def do_POST(self):

@@ -31,7 +31,7 @@ async function settled(root, options = {}) {
         if (said.length === expected) done();
     };
     const stop = islands(root, {
-        files: ["islands.wasm", "again.wasm", "odd.wasm", "text.wasm", "gone.wasm"],
+        files: ["islands.wasm", "again.wasm", "odd.wasm", "text.wasm", "gone.wasm", "moved.wasm"],
         report: (_, why) => { throw new Error("repaired: " + why); },
         onReady: (name, host) => note(host, "ready " + name),
         onError: (name, error, host) => note(host, String(error.message)),
@@ -132,6 +132,18 @@ const tests = {
         }
     },
 
+    async a_file_that_redirects_is_not_loaded() {
+        // The server sends moved.wasm on to islands.wasm.
+        const [part, host] = copies(1);
+        host.setAttribute("data-ui-src", "moved.wasm");
+        const before = host.outerHTML;
+        const {stop, how} = await settled(part);
+        check(how(host) === "Failed to fetch", "it gave: " + how(host));
+        check(host.outerHTML === before, "the HTML after it: " + host.outerHTML);
+        check((await requests()).includes(`/${code}/moved.wasm`), "moved.wasm was not asked for");
+        stop();
+    },
+
     async an_island_that_ends_while_it_starts_keeps_its_html() {
         // The app hydrates its tag, and then its first event fails.
         const real = WebAssembly.Instance;
@@ -226,6 +238,93 @@ const tests = {
         counts(host, 41);
         check(heard.length === 1 && heard[0][0] === host && heard[0][1] === 42, "heard " + heard.length);
         stop();
+    },
+
+    async what_an_island_emits_after_stop_is_dropped() {
+        // Each app answers its first event, at the end of its start, with an emit.
+        const frame = new TextEncoder().encode(JSON.stringify([false, false, [], [["liked", 1]], []]));
+        const real = WebAssembly.Instance;
+        WebAssembly.Instance = function (module) {
+            const app = new real(module).exports;
+            let answered = false;
+            return {exports: {
+                ...app,
+                ui_event: () => { answered = true; return frame.length; },
+                ui_bytes(length) {
+                    const address = app.ui_bytes(length);
+                    if (answered) new Uint8Array(app.memory.buffer, address, length).set(frame);
+                    return address;
+                },
+            }};
+        };
+        try {
+            for (const stops of [false, true]) {
+                const [part, host] = copies(1);
+                host.querySelector("span").textContent = "wrong";
+                let heard = 0;
+                part.addEventListener("liked", () => heard++);
+                const end = islands(part, {report: () => stops && end()});
+                await new Promise(done => setTimeout(done, 20));
+                check(heard === (stops ? 0 : 1), `${stops ? "after" : "without"} stop the page heard ${heard}`);
+                end();
+            }
+        } finally {
+            WebAssembly.Instance = real;
+        }
+    },
+
+    async an_island_that_throws_while_it_stops_leaves_none_running() {
+        const real = WebAssembly.Instance;
+        const wrong = new Error("no stop");
+        let made = 0;
+        WebAssembly.Instance = function (module) {
+            const app = new real(module).exports;
+            // The first one made of each set below.
+            return {exports: made++ % 3 ? app : {...app, ui_stop() { throw wrong; }}};
+        };
+        const rejected = [];
+        const reject = event => {
+            event.preventDefault();
+            rejected.push(event.reason);
+        };
+        addEventListener("unhandledrejection", reject);
+        try {
+            // An onError that only notes, and one that throws.
+            const own = new Error("the page's own");
+            for (const throws of [false, true]) {
+                const [part, ...hosts] = copies(3);
+                const told = [];
+                let ready = 0;
+                const stop = islands(part, {
+                    onReady: () => ready++,
+                    onError: (name, error, host) => {
+                        told.push([name, error, host]);
+                        if (throws) throw own;
+                    },
+                });
+                // Not without an end: the override above has to be undone.
+                for (let i = 0; ready < 3 && i < 100; i++) await new Promise(done => setTimeout(done, 20));
+                check(ready === 3, ready + " islands started");
+                stop();
+                // Only the one that threw still has its view.
+                const left = hosts.filter(host => host.childNodes.length);
+                check(left.length === 1, left.length + " islands were not stopped");
+                check(told.length === 1 && told[0][0] === "counter" && told[0][1] === wrong && told[0][2] === left[0],
+                    "onError heard " + told.length);
+            }
+            // One that is stopped while it starts, here by the report of a repair.
+            const [part, host] = copies(1);
+            host.querySelector("span").textContent = "wrong";
+            made = 0;
+            const told = [];
+            const end = islands(part, {report: () => end(), onError: (_, error) => told.push(error)});
+            await new Promise(done => setTimeout(done, 20));
+            check(told.length === 1 && told[0] === wrong, "onError heard of the starting one " + told.length);
+            check(rejected.length === 1 && rejected[0] === own, "the page's own errors: " + rejected.length);
+        } finally {
+            removeEventListener("unhandledrejection", reject);
+            WebAssembly.Instance = real;
+        }
     },
 
     async stop_ends_the_running_ones_and_those_still_loading() {

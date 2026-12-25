@@ -545,6 +545,10 @@ that draws the island. A page without one loads no script and no Wasm.
 | One that cannot start keeps the server's HTML | `onError(name, error, host)`, an option of `islands`, hears why, by default the console; the others go on |
 | Only the files that `islands` was given are loaded, by default `islands.wasm`, each a relative path that ends in `.wasm`, with no `..`; only an `island_` function is called | The page's HTML can't bring in other code |
 
+A file that answers with a redirect is not loaded, since it would come from an
+address that the page's script did not name: the island keeps the server's HTML
+and `onError` hears it.
+
 If a page shows HTML that other people wrote, take the `data-ui-` attributes out
 of it, as well as its scripts. Otherwise it can hold an island of yours with a
 state of theirs. `restore` has to refuse what the island must not show, such as

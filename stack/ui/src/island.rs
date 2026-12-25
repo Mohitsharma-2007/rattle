@@ -36,8 +36,9 @@ pub struct Island {
 }
 
 impl Island {
-    /// Refuses a name that no export has, and a view with an island in it:
-    /// both would be apps that own the same nodes.
+    /// Refuses a name that cannot end a function's name, and a view with an
+    /// island in it, since both would be apps that own the same nodes. Whether
+    /// the file has the island's export is seen only in the browser.
     pub fn new(name: &str, source: &str, state: &str, view: Element) -> Result<Island, BuildError> {
         if !is_name(name) {
             return Err(BuildError::Island(format!(

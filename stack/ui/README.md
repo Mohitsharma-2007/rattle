@@ -43,7 +43,8 @@ The core of a UI library for Rattle, of our own design. The design is [RFC 0058]
 | A misspelled tag or attribute, or a value of the wrong type, is a compile error at the markup | `markup::a_misspelled_name_is_a_compile_error_at_the_markup` |
 | Errors inside nested markup come back like those of a tree built by hand | `markup::errors_in_the_markup_come_back_like_hand_built_ones` |
 | An island is its view in a tag with its name, file and state, and the state cannot leave its attribute | `island::an_island_is_its_view_in_a_tag_that_names_its_code_and_state`, `island::a_state_cannot_leave_its_attribute` |
-| An island inside another, a tag with other children and a name that no function has are refused | `island::an_island_inside_another_is_refused_with_what_to_do_instead`, `island::an_islands_tag_holds_nothing_else`, `island::an_islands_name_is_the_end_of_a_functions_name` |
+| An island inside another, a tag with other children and a name that cannot end a function's name are refused | `island::an_island_inside_another_is_refused_with_what_to_do_instead`, `island::an_islands_tag_holds_nothing_else`, `island::an_islands_name_is_the_end_of_a_functions_name` |
+| A name that no function of the island's file has is refused in the browser | `only_a_function_named_for_an_island_is_called` in [`stack/ui-web/tests/islands.js`](../ui-web/tests/islands.js) |
 | A page loads the islands' script once, and only if it has one | `island::a_page_loads_the_script_once_and_only_with_an_island` |
 | Translated HTML compiles and renders back to the same page | `html::translated_html_compiles_and_renders_back_to_the_same_page` |
 | A catalog selects exact, language and fallback-locale messages | `i18n::catalog_selects_exact_language_and_fallback_locales` |
