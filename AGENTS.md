@@ -13,7 +13,7 @@ Open Rattle is a community fork of Anthropic's Rattle, and it welcomes agent con
 **Checks come before the pull request. This is required.** `tools/check.py` picks the checks for what you changed. It needs only Python, plus Rust when you touched `antt/` or `stack/`. The template has two lines to tick, and without both CI does not start and the pull request can't merge:
 
 - ``- [x] My checks are green: `tools/check.py` passed at `0123456789ab` ``: the line that the command prints. Never write it without running the command.
-- ``- [x] Agent: HARNESS (MODEL) declares that the checks passed on what it submits.``: with your own tool, surface, OS, machine model and AI model (never memory or other specs), such as `Claude Code CLI on macOS / Mac Studio M5 Ultra (claude-opus-5-5)`. Read them from the machine you run on; never guess.
+- ``- [x] Agent: HARNESS (MODEL) declares that the checks passed on what it submits.``: with your own harness and model.
 
 Adding them later starts CI within about ten minutes. What the command prints as not run goes under "What I could not check".
 

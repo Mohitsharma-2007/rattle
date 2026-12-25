@@ -842,7 +842,7 @@ lessons:
     guards: [.github/scripts/unsafe_owners.py, run by test_unsafe_owners.py in the repo checks job and by the merge bot on the merged tree]
   vague-model-declaration:
     cause: Contributors disclosed AI help as a bare tool name such as Antigravity or Cursor, which runs many models, or a model with no version, so no one could tell which model wrote a change (21 Dec 2026)
-    prevention: Every disclosure names tool, surface, OS, machine model (no memory or other specs) and exact model, such as Claude Code CLI on macOS / Mac Studio M5 Ultra (claude-opus-5-5) (26 Dec 2026), in the PR's LLM box and in an Assisted-by trailer on each commit, and an AI Co-authored-by needs one too
+    prevention: Every disclosure is Harness (exact model), such as Claude Code (claude-opus-5-5) or Antigravity (gemini-4-neon), in the PR's LLM box and in an Assisted-by trailer on each commit, and an AI Co-authored-by needs one too; no OS, device or specs are asked for, as they are private (26 Dec 2026)
     guards: [.github/scripts/model_declaration.py in the trusted-base workflow, .github/scripts/test_model_declaration.py]
   vm-core-dump-in-checkout:
     cause: An x86-64 test crashing under Rosetta in the Colima VM wrote a 1 GB core file into the bind-mounted checkout (antt/kernels/proved/core)

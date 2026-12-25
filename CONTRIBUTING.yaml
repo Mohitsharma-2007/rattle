@@ -134,13 +134,9 @@ body:
   ai-agents-and-ai-assisted-work:
   - 'AI-written code, proofs, tests and docs are welcome. The repo ships [AGENTS.md](AGENTS.md) and [skills](skills) for that
     purpose. What we ask is what the kernel asks: be open about the tool, and stand behind the result.'
-  - '**Say what helped.** Add an `Assisted-by: Harness (model)` trailer naming the tool, where it runs and the exact model:
-    `Assisted-by: TOOL SURFACE on OS / MACHINE (model)`, such as
-    `Assisted-by: Claude Code CLI on macOS / Mac Studio M5 Ultra (claude-opus-5-5)`. The surface is CLI, desktop app,
-    web app, IDE extension, cloud agent or API; a web app or cloud agent writes `cloud` instead of a machine.
-    Name the machine''s model only, never its memory, disk or other specs: they are private. Tick the box in the
-    PR template and the agent''s line with the same text. PRs opened before 26 December 2026, 00:00 UTC, may keep
-    `Harness (model)`. A bare tool name ("Antigravity", "Cursor") or a model with no version ("Claude",
+  - '**Say what helped.** Add an `Assisted-by: Harness (model)` trailer naming both the tool and the exact model, such as
+    `Assisted-by: Claude Code (claude-opus-5-5)` or `Assisted-by: Antigravity (gemini-4-neon)`, never the OS, device or other specs of your computer (they are private), and tick the box in the
+    PR template with the same text. A bare tool name ("Antigravity", "Cursor") or a model with no version ("Claude",
     "Gemini") fails the trusted-base check, and so does an AI `Co-authored-by:` with no `Assisted-by:`. In the PR, say which parts the tool wrote, a summary of what you asked it, and how you tested the
     result. Spelling fixes, autocomplete and formatters don''t need a note.'
   - '**Understand it.** If you can''t explain a change in review, don''t submit it. Maintainers may close unexplained or bulk-generated
