@@ -1,5 +1,5 @@
-//! Subscribing: the pure parts of `subscribe` on values, then `Subscriber` against the fake server, over plain TCP
-//! and, where the transport matters, over TLS too.
+//! Subscribing: the pure parts of `subscribe` on values, then `Subscriber` against the fake server, over plain TCP,
+//! Unix sockets and, where the transport matters, TLS.
 //!
 //! What is kept: a message is delivered or the caller gets an error, never neither; a confirmation is taken only
 //! for the call that waits for it; a wait that runs out of time is not an error and loses no byte; a connection
@@ -62,16 +62,26 @@ fn subscriber(fake: &Fake) -> Subscriber {
 
 const WAIT: Duration = Duration::from_secs(5);
 
-/// Runs `script` as a plain server and as one over TLS, and `check` on a subscriber connected to each.
+/// Runs the scenario on both socket kinds, and over TLS.
 fn over_both(options: Options, script: fn(&mut Peer), check: fn(Subscriber)) {
-    let fake = Fake::start(script);
-    check(Connection::connect(&fake.config(), &options).unwrap().into_subscriber(QueueLimits::default()));
-    fake.finish();
+    over_tcp_and_tls(&options, script, check);
+    #[cfg(unix)]
+    check_socket(SocketKind::Unix, &options, script, check);
+}
 
+/// Clock-sensitive scenarios keep their existing transports.
+fn over_tcp_and_tls(options: &Options, script: fn(&mut Peer), check: fn(Subscriber)) {
+    check_socket(SocketKind::Tcp, options, script, check);
     let pki = Pki::new();
     let roots = pki.roots();
     let fake = serve(pki, script);
-    check(Connection::connect(&fake.config().tls(roots), &options).unwrap().into_subscriber(QueueLimits::default()));
+    check(fake.connect(&fake.config().tls(roots), options).unwrap().into_subscriber(QueueLimits::default()));
+    fake.finish();
+}
+
+fn check_socket(socket: SocketKind, options: &Options, script: fn(&mut Peer), check: fn(Subscriber)) {
+    let fake = socket.start(script);
+    check(fake.connect(&fake.config(), options).unwrap().into_subscriber(QueueLimits::default()));
     fake.finish();
 }
 
@@ -323,21 +333,23 @@ fn the_marker_after_a_refusal_takes_one_reply_and_no_confirmation() {
 
 #[test]
 fn the_debug_forms_show_no_payload() {
-    let text = format!("{:?}", told(b"news", b"pencil"));
-    assert_eq!(text, "Message { channel: \"news\", payload_bytes: 6 }");
-    let fake = Fake::start(|p| {
-        assert_eq!(p.read_command(), args(&[b"SUBSCRIBE", b"news"]));
-        p.send(&[subscribed(b"news", 1), message(b"news", b"pencil")].concat());
-        assert_eq!(p.read_command(), args(&[b"PING"]));
-        p.send(&pong());
-        assert!(p.closed());
+    over_sockets(|socket| {
+        let text = format!("{:?}", told(b"news", b"pencil"));
+        assert_eq!(text, "Message { channel: \"news\", payload_bytes: 6 }");
+        let fake = socket.start(|p| {
+            assert_eq!(p.read_command(), args(&[b"SUBSCRIBE", b"news"]));
+            p.send(&[subscribed(b"news", 1), message(b"news", b"pencil")].concat());
+            assert_eq!(p.read_command(), args(&[b"PING"]));
+            p.send(&pong());
+            assert!(p.closed());
+        });
+        let mut sub = subscriber(&fake);
+        sub.subscribe(&[b"news"]).unwrap();
+        sub.ping().unwrap();
+        assert_eq!(format!("{sub:?}"), "Subscriber { channels: 1, pending_messages: 1, usable: true }");
+        drop(sub);
+        fake.finish();
     });
-    let mut sub = subscriber(&fake);
-    sub.subscribe(&[b"news"]).unwrap();
-    sub.ping().unwrap();
-    assert_eq!(format!("{sub:?}"), "Subscriber { channels: 1, pending_messages: 1, usable: true }");
-    drop(sub);
-    fake.finish();
 }
 
 // ---- several channels ----
@@ -376,309 +388,331 @@ fn several_channels_are_confirmed_one_by_one_and_a_message_in_between_is_kept_ov
 
 #[test]
 fn resp3_confirmations_and_messages_are_pushes() {
-    let fake = Fake::start(|p| {
-        assert_eq!(p.read_command(), args(&[b"HELLO", b"3"]));
-        p.send(b"%1\r\n$5\r\nproto\r\n:3\r\n");
-        assert_eq!(p.read_command(), args(&[b"SUBSCRIBE", b"a", b"b"]));
-        p.send(&push(subscribed(b"a", 1)));
-        p.send(&push(message(b"a", b"early")));
-        p.send(&push(subscribed(b"b", 2)));
-        // A push of another feature, and attributes in front of a message.
-        p.send(b">2\r\n$10\r\ninvalidate\r\n*1\r\n$3\r\nkey\r\n");
-        p.send(b"|1\r\n+ttl\r\n:3600\r\n");
-        p.send(&push(message(b"b", b"second")));
-        // RESP3 answers `PING` as always, subscribed or not.
-        assert_eq!(p.read_command(), args(&[b"PING"]));
-        p.send(&simple("PONG"));
-        assert_eq!(p.read_command(), args(&[b"UNSUBSCRIBE", b"a"]));
-        p.send(&push(unsubscribed(b"a", 1)));
-        assert!(p.closed());
+    over_sockets(|socket| {
+        let fake = socket.start(|p| {
+            assert_eq!(p.read_command(), args(&[b"HELLO", b"3"]));
+            p.send(b"%1\r\n$5\r\nproto\r\n:3\r\n");
+            assert_eq!(p.read_command(), args(&[b"SUBSCRIBE", b"a", b"b"]));
+            p.send(&push(subscribed(b"a", 1)));
+            p.send(&push(message(b"a", b"early")));
+            p.send(&push(subscribed(b"b", 2)));
+            // A push of another feature, and attributes in front of a message.
+            p.send(b">2\r\n$10\r\ninvalidate\r\n*1\r\n$3\r\nkey\r\n");
+            p.send(b"|1\r\n+ttl\r\n:3600\r\n");
+            p.send(&push(message(b"b", b"second")));
+            // RESP3 answers `PING` as always, subscribed or not.
+            assert_eq!(p.read_command(), args(&[b"PING"]));
+            p.send(&simple("PONG"));
+            assert_eq!(p.read_command(), args(&[b"UNSUBSCRIBE", b"a"]));
+            p.send(&push(unsubscribed(b"a", 1)));
+            assert!(p.closed());
+        });
+        let mut sub = fake.connect(&fake.config().resp3(), &options()).unwrap().into_subscriber(QueueLimits::default());
+        sub.subscribe(&[b"a", b"b"]).unwrap();
+        assert_eq!(sub.next_message(WAIT), Ok(Some(told(b"a", b"early"))));
+        assert_eq!(sub.next_message(WAIT), Ok(Some(told(b"b", b"second"))));
+        sub.ping().unwrap();
+        sub.unsubscribe(&[b"a"]).unwrap();
+        assert_eq!(sub.channels(), args(&[b"b"]));
+        drop(sub);
+        fake.finish();
     });
-    let mut sub = Connection::connect(&fake.config().resp3(), &options()).unwrap().into_subscriber(QueueLimits::default());
-    sub.subscribe(&[b"a", b"b"]).unwrap();
-    assert_eq!(sub.next_message(WAIT), Ok(Some(told(b"a", b"early"))));
-    assert_eq!(sub.next_message(WAIT), Ok(Some(told(b"b", b"second"))));
-    sub.ping().unwrap();
-    sub.unsubscribe(&[b"a"]).unwrap();
-    assert_eq!(sub.channels(), args(&[b"b"]));
-    drop(sub);
-    fake.finish();
 }
 
 // ---- unsubscribing, and leaving ----
 
 #[test]
 fn unsubscribing_ends_one_channel_and_then_all_and_gives_the_connection_back() {
-    let fake = Fake::start(|p| {
-        assert_eq!(p.read_command(), args(&[b"SUBSCRIBE", b"a", b"b", b"c"]));
-        p.send(&[subscribed(b"a", 1), subscribed(b"b", 2), subscribed(b"c", 3)].concat());
-        assert_eq!(p.read_command(), args(&[b"UNSUBSCRIBE", b"b"]));
-        // A message of `b` that was on its way, then the confirmation, then the other channels go on.
-        p.send(&[message(b"b", b"last of b"), unsubscribed(b"b", 2), message(b"a", b"still a")].concat());
-        // All: by name, never the bare command.
-        assert_eq!(p.read_command(), args(&[b"UNSUBSCRIBE", b"a", b"c"]));
-        p.send(&[unsubscribed(b"a", 1), unsubscribed(b"c", 0)].concat());
-        // The server is out of its subscribed mode. One `PING` shows that nothing else was on its way, and
-        // the connection is an ordinary one again.
-        assert_eq!(p.read_command(), args(&[b"PING"]));
-        p.send(&simple("PONG"));
-        assert_eq!(p.read_command(), args(&[b"GET", b"name"]));
-        p.send(&bulk(b"alice"));
-        assert!(p.closed());
+    over_sockets(|socket| {
+        let fake = socket.start(|p| {
+            assert_eq!(p.read_command(), args(&[b"SUBSCRIBE", b"a", b"b", b"c"]));
+            p.send(&[subscribed(b"a", 1), subscribed(b"b", 2), subscribed(b"c", 3)].concat());
+            assert_eq!(p.read_command(), args(&[b"UNSUBSCRIBE", b"b"]));
+            // A message of `b` that was on its way, then the confirmation, then the other channels go on.
+            p.send(&[message(b"b", b"last of b"), unsubscribed(b"b", 2), message(b"a", b"still a")].concat());
+            // All: by name, never the bare command.
+            assert_eq!(p.read_command(), args(&[b"UNSUBSCRIBE", b"a", b"c"]));
+            p.send(&[unsubscribed(b"a", 1), unsubscribed(b"c", 0)].concat());
+            // The server is out of its subscribed mode. One `PING` shows that nothing else was on its way, and
+            // the connection is an ordinary one again.
+            assert_eq!(p.read_command(), args(&[b"PING"]));
+            p.send(&simple("PONG"));
+            assert_eq!(p.read_command(), args(&[b"GET", b"name"]));
+            p.send(&bulk(b"alice"));
+            assert!(p.closed());
+        });
+        let mut sub = subscriber(&fake);
+        sub.subscribe(&[b"a", b"b", b"c"]).unwrap();
+        sub.unsubscribe(&[b"b"]).unwrap();
+        assert_eq!(sub.channels(), args(&[b"a", b"c"]));
+        assert_eq!(sub.next_message(WAIT), Ok(Some(told(b"b", b"last of b"))));
+        assert_eq!(sub.next_message(WAIT), Ok(Some(told(b"a", b"still a"))));
+        sub.unsubscribe_all().unwrap();
+        assert!(sub.channels().is_empty());
+        let mut conn = sub.into_connection().expect("nothing is subscribed, queued or unread");
+        assert_eq!(conn.get("name").unwrap(), Some(b"alice".to_vec()));
+        drop(conn);
+        fake.finish();
     });
-    let mut sub = subscriber(&fake);
-    sub.subscribe(&[b"a", b"b", b"c"]).unwrap();
-    sub.unsubscribe(&[b"b"]).unwrap();
-    assert_eq!(sub.channels(), args(&[b"a", b"c"]));
-    assert_eq!(sub.next_message(WAIT), Ok(Some(told(b"b", b"last of b"))));
-    assert_eq!(sub.next_message(WAIT), Ok(Some(told(b"a", b"still a"))));
-    sub.unsubscribe_all().unwrap();
-    assert!(sub.channels().is_empty());
-    let mut conn = sub.into_connection().expect("nothing is subscribed, queued or unread");
-    assert_eq!(conn.get("name").unwrap(), Some(b"alice".to_vec()));
-    drop(conn);
-    fake.finish();
 }
 
 #[test]
 fn a_subscriber_does_not_become_a_connection_while_something_can_be_on_its_way() {
-    let fake = Fake::start(|p| {
-        assert_eq!(p.read_command(), args(&[b"SUBSCRIBE", b"a"]));
-        p.send(&subscribed(b"a", 1));
-        assert_eq!(p.read_command(), args(&[b"UNSUBSCRIBE", b"a"]));
-        p.send(&[message(b"a", b"last"), unsubscribed(b"a", 0)].concat());
-        // Only now is the server asked. In one write: its answer, and a byte that nothing accounts for.
-        assert_eq!(p.read_command(), args(&[b"PING"]));
-        p.send(&[simple("PONG"), b"+".to_vec()].concat());
-        wait_for_the_end(p);
+    over_sockets(|socket| {
+        let fake = socket.start(|p| {
+            assert_eq!(p.read_command(), args(&[b"SUBSCRIBE", b"a"]));
+            p.send(&subscribed(b"a", 1));
+            assert_eq!(p.read_command(), args(&[b"UNSUBSCRIBE", b"a"]));
+            p.send(&[message(b"a", b"last"), unsubscribed(b"a", 0)].concat());
+            // Only now is the server asked. In one write: its answer, and a byte that nothing accounts for.
+            assert_eq!(p.read_command(), args(&[b"PING"]));
+            p.send(&[simple("PONG"), b"+".to_vec()].concat());
+            wait_for_the_end(p);
+        });
+        let mut sub = subscriber(&fake);
+        sub.subscribe(&[b"a"]).unwrap();
+        let (mut sub, why) = sub.into_connection().err().expect("a channel is subscribed");
+        assert_eq!(why, Error::BadRequest("channels are still subscribed"));
+        sub.unsubscribe(&[b"a"]).unwrap();
+        let (mut sub, why) = sub.into_connection().err().expect("a message waits");
+        assert_eq!(why, Error::BadRequest("messages are still in the queue"));
+        // The subscriber that came back lost nothing.
+        assert_eq!(sub.next_message(WAIT), Ok(Some(told(b"a", b"last"))));
+        // Now the server was asked, and the answer was not all it sent: no second try, which could take what
+        // is left for its own answer.
+        let (mut sub, why) = sub.into_connection().err().expect("a byte is unread");
+        assert_eq!(why, Error::Protocol("bytes after the answer to PING"));
+        assert!(!sub.is_usable());
+        assert_eq!(sub.ping(), Err(Error::Unusable));
+        drop(sub);
+        fake.finish();
     });
-    let mut sub = subscriber(&fake);
-    sub.subscribe(&[b"a"]).unwrap();
-    let (mut sub, why) = sub.into_connection().err().expect("a channel is subscribed");
-    assert_eq!(why, Error::BadRequest("channels are still subscribed"));
-    sub.unsubscribe(&[b"a"]).unwrap();
-    let (mut sub, why) = sub.into_connection().err().expect("a message waits");
-    assert_eq!(why, Error::BadRequest("messages are still in the queue"));
-    // The subscriber that came back lost nothing.
-    assert_eq!(sub.next_message(WAIT), Ok(Some(told(b"a", b"last"))));
-    // Now the server was asked, and the answer was not all it sent: no second try, which could take what
-    // is left for its own answer.
-    let (mut sub, why) = sub.into_connection().err().expect("a byte is unread");
-    assert_eq!(why, Error::Protocol("bytes after the answer to PING"));
-    assert!(!sub.is_usable());
-    assert_eq!(sub.ping(), Err(Error::Unusable));
-    drop(sub);
-    fake.finish();
 }
 
 #[test]
 fn something_on_its_way_after_the_last_confirmation_ends_the_way_back() {
-    // A server that sends something after it has confirmed that no channel is left. The client cannot see
-    // what is still on the network, so it asks: the answer to its `PING` has to be the next thing to come.
-    let fake = Fake::start(|p| {
-        assert_eq!(p.read_command(), args(&[b"SUBSCRIBE", b"a"]));
-        p.send(&subscribed(b"a", 1));
-        assert_eq!(p.read_command(), args(&[b"UNSUBSCRIBE", b"a"]));
-        p.send(&unsubscribed(b"a", 0));
-        assert_eq!(p.read_command(), args(&[b"PING"]));
-        // What a later `GET` would have taken for its reply.
-        p.send(&[bulk(b"not yours"), simple("PONG")].concat());
-        wait_for_the_end(p);
-    });
-    let mut sub = subscriber(&fake);
-    sub.subscribe(&[b"a"]).unwrap();
-    sub.unsubscribe(&[b"a"]).unwrap();
-    let (sub, why) = sub.into_connection().err().expect("a reply that nobody asked for");
-    assert_eq!(why, Error::Protocol("a reply that no command of a subscriber has"));
-    assert!(!sub.is_usable());
-    drop(sub);
-    fake.finish();
+    over_sockets(|socket| {
+        // A server that sends something after it has confirmed that no channel is left. The client cannot see
+        // what is still on the network, so it asks: the answer to its `PING` has to be the next thing to come.
+        let fake = socket.start(|p| {
+            assert_eq!(p.read_command(), args(&[b"SUBSCRIBE", b"a"]));
+            p.send(&subscribed(b"a", 1));
+            assert_eq!(p.read_command(), args(&[b"UNSUBSCRIBE", b"a"]));
+            p.send(&unsubscribed(b"a", 0));
+            assert_eq!(p.read_command(), args(&[b"PING"]));
+            // What a later `GET` would have taken for its reply.
+            p.send(&[bulk(b"not yours"), simple("PONG")].concat());
+            wait_for_the_end(p);
+        });
+        let mut sub = subscriber(&fake);
+        sub.subscribe(&[b"a"]).unwrap();
+        sub.unsubscribe(&[b"a"]).unwrap();
+        let (sub, why) = sub.into_connection().err().expect("a reply that nobody asked for");
+        assert_eq!(why, Error::Protocol("a reply that no command of a subscriber has"));
+        assert!(!sub.is_usable());
+        drop(sub);
+        fake.finish();
 
-    // An error in front of the answer: taken alone it is a refused `PING`, which a subscriber survives. Here
-    // it must not: the second try would take the pong that follows for its own.
-    let fake = Fake::start(|p| {
-        assert_eq!(p.read_command(), args(&[b"PING"]));
-        p.send(&[err("ERR not yours"), simple("PONG")].concat());
-        wait_for_the_end(p);
+        // An error in front of the answer: taken alone it is a refused `PING`, which a subscriber survives. Here
+        // it must not: the second try would take the pong that follows for its own.
+        let fake = socket.start(|p| {
+            assert_eq!(p.read_command(), args(&[b"PING"]));
+            p.send(&[err("ERR not yours"), simple("PONG")].concat());
+            wait_for_the_end(p);
+        });
+        let (sub, why) = subscriber(&fake).into_connection().err().expect("the PING was refused");
+        assert_eq!(why, Error::Server("ERR not yours".to_string()));
+        assert!(!sub.is_usable());
+        drop(sub);
+        fake.finish();
     });
-    let (sub, why) = subscriber(&fake).into_connection().err().expect("the PING was refused");
-    assert_eq!(why, Error::Server("ERR not yours".to_string()));
-    assert!(!sub.is_usable());
-    drop(sub);
-    fake.finish();
 }
 
 #[test]
 fn a_call_without_a_channel_sends_nothing() {
-    let fake = Fake::start(|p| {
-        // Nothing arrives but the `PING` of the way back, and the end.
-        assert_eq!(p.read_command(), args(&[b"PING"]));
-        p.send(&simple("PONG"));
-        assert!(p.closed());
+    over_sockets(|socket| {
+        let fake = socket.start(|p| {
+            // Nothing arrives but the `PING` of the way back, and the end.
+            assert_eq!(p.read_command(), args(&[b"PING"]));
+            p.send(&simple("PONG"));
+            assert!(p.closed());
+        });
+        let mut sub = subscriber(&fake);
+        assert_eq!(sub.subscribe(&[]), Err(Error::BadRequest("no channel is named")));
+        assert_eq!(sub.unsubscribe(&[]), Err(Error::BadRequest("no channel is named")));
+        // Nothing is subscribed: there is nothing to say, and a bare `UNSUBSCRIBE` is never sent.
+        assert_eq!(sub.unsubscribe_all(), Ok(()));
+        assert!(sub.is_usable());
+        // A subscriber that never subscribed can be a connection again.
+        drop(sub.into_connection().expect("nothing is subscribed"));
+        fake.finish();
     });
-    let mut sub = subscriber(&fake);
-    assert_eq!(sub.subscribe(&[]), Err(Error::BadRequest("no channel is named")));
-    assert_eq!(sub.unsubscribe(&[]), Err(Error::BadRequest("no channel is named")));
-    // Nothing is subscribed: there is nothing to say, and a bare `UNSUBSCRIBE` is never sent.
-    assert_eq!(sub.unsubscribe_all(), Ok(()));
-    assert!(sub.is_usable());
-    // A subscriber that never subscribed can be a connection again.
-    drop(sub.into_connection().expect("nothing is subscribed"));
-    fake.finish();
 }
 
 // ---- an error of the server ----
 
 #[test]
 fn a_refused_subscribe_is_the_servers_error_and_shifts_nothing() {
-    let fake = Fake::start(|p| {
-        // Before anything is subscribed: a RESP2 server answers the marker with a simple string.
-        assert_eq!(p.read_command(), args(&[b"SUBSCRIBE", b"open", b"secret"]));
-        p.send(&err("NOPERM No permissions to access a channel"));
-        assert_eq!(p.read_command(), args(&[b"PING"]));
-        p.send(&simple("PONG"));
-        assert_eq!(p.read_command(), args(&[b"SUBSCRIBE", b"open"]));
-        p.send(&subscribed(b"open", 1));
-        // With a subscription: a message between the error and the answer to the marker, which is an array now.
-        assert_eq!(p.read_command(), args(&[b"SUBSCRIBE", b"secret"]));
-        p.send(&err("NOPERM No permissions to access a channel"));
-        p.send(&message(b"open", b"in between"));
-        assert_eq!(p.read_command(), args(&[b"PING"]));
-        p.send(&pong());
-        // And a refused `UNSUBSCRIBE`, whose marker is refused as well: still one reply each.
-        assert_eq!(p.read_command(), args(&[b"UNSUBSCRIBE", b"open"]));
-        p.send(&err("ERR first"));
-        assert_eq!(p.read_command(), args(&[b"PING"]));
-        p.send(&err("ERR second"));
-        assert_eq!(p.read_command(), args(&[b"UNSUBSCRIBE", b"open"]));
-        p.send(&unsubscribed(b"open", 0));
-        assert!(p.closed());
+    over_sockets(|socket| {
+        let fake = socket.start(|p| {
+            // Before anything is subscribed: a RESP2 server answers the marker with a simple string.
+            assert_eq!(p.read_command(), args(&[b"SUBSCRIBE", b"open", b"secret"]));
+            p.send(&err("NOPERM No permissions to access a channel"));
+            assert_eq!(p.read_command(), args(&[b"PING"]));
+            p.send(&simple("PONG"));
+            assert_eq!(p.read_command(), args(&[b"SUBSCRIBE", b"open"]));
+            p.send(&subscribed(b"open", 1));
+            // With a subscription: a message between the error and the answer to the marker, which is an array now.
+            assert_eq!(p.read_command(), args(&[b"SUBSCRIBE", b"secret"]));
+            p.send(&err("NOPERM No permissions to access a channel"));
+            p.send(&message(b"open", b"in between"));
+            assert_eq!(p.read_command(), args(&[b"PING"]));
+            p.send(&pong());
+            // And a refused `UNSUBSCRIBE`, whose marker is refused as well: still one reply each.
+            assert_eq!(p.read_command(), args(&[b"UNSUBSCRIBE", b"open"]));
+            p.send(&err("ERR first"));
+            assert_eq!(p.read_command(), args(&[b"PING"]));
+            p.send(&err("ERR second"));
+            assert_eq!(p.read_command(), args(&[b"UNSUBSCRIBE", b"open"]));
+            p.send(&unsubscribed(b"open", 0));
+            assert!(p.closed());
+        });
+        let mut sub = subscriber(&fake);
+        assert_eq!(sub.subscribe(&[b"open", b"secret"]), Err(Error::Server("NOPERM No permissions to access a channel".to_string())));
+        assert!(sub.is_usable());
+        assert!(sub.channels().is_empty());
+        sub.subscribe(&[b"open"]).unwrap();
+        assert_eq!(sub.subscribe(&[b"secret"]), Err(Error::Server("NOPERM No permissions to access a channel".to_string())));
+        assert_eq!(sub.channels(), args(&[b"open"]));
+        assert_eq!(sub.next_message(WAIT), Ok(Some(told(b"open", b"in between"))));
+        assert_eq!(sub.unsubscribe(&[b"open"]), Err(Error::Server("ERR first".to_string())));
+        assert_eq!(sub.channels(), args(&[b"open"]));
+        sub.unsubscribe(&[b"open"]).unwrap();
+        assert!(sub.is_usable());
+        drop(sub);
+        fake.finish();
     });
-    let mut sub = subscriber(&fake);
-    assert_eq!(sub.subscribe(&[b"open", b"secret"]), Err(Error::Server("NOPERM No permissions to access a channel".to_string())));
-    assert!(sub.is_usable());
-    assert!(sub.channels().is_empty());
-    sub.subscribe(&[b"open"]).unwrap();
-    assert_eq!(sub.subscribe(&[b"secret"]), Err(Error::Server("NOPERM No permissions to access a channel".to_string())));
-    assert_eq!(sub.channels(), args(&[b"open"]));
-    assert_eq!(sub.next_message(WAIT), Ok(Some(told(b"open", b"in between"))));
-    assert_eq!(sub.unsubscribe(&[b"open"]), Err(Error::Server("ERR first".to_string())));
-    assert_eq!(sub.channels(), args(&[b"open"]));
-    sub.unsubscribe(&[b"open"]).unwrap();
-    assert!(sub.is_usable());
-    drop(sub);
-    fake.finish();
 }
 
 #[test]
 fn a_confirmation_after_a_refusal_is_not_given_to_the_next_call() {
-    // A server that refuses the command and subscribes one of its channels all the same. The next call names
-    // that channel: without the marker it would take the stray confirmation for its own.
-    let fake = Fake::start(|p| {
-        assert_eq!(p.read_command(), args(&[b"SUBSCRIBE", b"open", b"secret"]));
-        p.send(&err("NOPERM No permissions to access a channel"));
-        p.send(&subscribed(b"open", 1));
-        assert_eq!(p.read_command(), args(&[b"PING"]));
-        p.send(&simple("PONG"));
-        wait_for_the_end(p);
+    over_sockets(|socket| {
+        // A server that refuses the command and subscribes one of its channels all the same. The next call names
+        // that channel: without the marker it would take the stray confirmation for its own.
+        let fake = socket.start(|p| {
+            assert_eq!(p.read_command(), args(&[b"SUBSCRIBE", b"open", b"secret"]));
+            p.send(&err("NOPERM No permissions to access a channel"));
+            p.send(&subscribed(b"open", 1));
+            assert_eq!(p.read_command(), args(&[b"PING"]));
+            // The stray confirmation ends the call before a PONG can be used.
+            wait_for_the_end(p);
+        });
+        let mut sub = subscriber(&fake);
+        assert_eq!(sub.subscribe(&[b"open", b"secret"]), Err(Error::Protocol("a confirmation of a command that the server refused")));
+        assert!(!sub.is_usable());
+        assert_eq!(sub.subscribe(&[b"open"]), Err(Error::Unusable));
+        drop(sub);
+        fake.finish();
     });
-    let mut sub = subscriber(&fake);
-    assert_eq!(sub.subscribe(&[b"open", b"secret"]), Err(Error::Protocol("a confirmation of a command that the server refused")));
-    assert!(!sub.is_usable());
-    assert_eq!(sub.subscribe(&[b"open"]), Err(Error::Unusable));
-    drop(sub);
-    fake.finish();
 }
 
 #[test]
 fn an_answer_that_does_not_fit_the_call_makes_the_subscriber_unusable() {
-    // One case over the socket; `subscribe` decides, and its tests have the others.
-    let fake = Fake::start(|p| {
-        assert_eq!(p.read_command(), args(&[b"SUBSCRIBE", b"a"]));
-        p.send(&subscribed(b"b", 1));
-        wait_for_the_end(p);
+    over_sockets(|socket| {
+        // One case over the socket; `subscribe` decides, and its tests have the others.
+        let fake = socket.start(|p| {
+            assert_eq!(p.read_command(), args(&[b"SUBSCRIBE", b"a"]));
+            p.send(&subscribed(b"b", 1));
+            wait_for_the_end(p);
+        });
+        let mut sub = subscriber(&fake);
+        assert_eq!(sub.subscribe(&[b"a"]), Err(Error::Protocol("a confirmation for a channel that the command does not wait for")));
+        assert!(!sub.is_usable());
+        assert_eq!(sub.next_message(WAIT), Err(Error::Unusable));
+        assert_eq!(sub.ping(), Err(Error::Unusable));
+        assert_eq!(sub.unsubscribe_all(), Err(Error::Unusable));
+        let (sub, why) = sub.into_connection().err().expect("it is unusable");
+        assert_eq!(why, Error::Unusable);
+        drop(sub);
+        fake.finish();
     });
-    let mut sub = subscriber(&fake);
-    assert_eq!(sub.subscribe(&[b"a"]), Err(Error::Protocol("a confirmation for a channel that the command does not wait for")));
-    assert!(!sub.is_usable());
-    assert_eq!(sub.next_message(WAIT), Err(Error::Unusable));
-    assert_eq!(sub.ping(), Err(Error::Unusable));
-    assert_eq!(sub.unsubscribe_all(), Err(Error::Unusable));
-    let (sub, why) = sub.into_connection().err().expect("it is unusable");
-    assert_eq!(why, Error::Unusable);
-    drop(sub);
-    fake.finish();
 }
 
 #[test]
 fn something_that_is_not_a_message_while_waiting_is_a_protocol_error() {
-    let fake = Fake::start(|p| {
-        assert_eq!(p.read_command(), args(&[b"SUBSCRIBE", b"a"]));
-        p.send(&subscribed(b"a", 1));
-        // Nobody asked for this.
-        p.send(&subscribed(b"b", 2));
-        wait_for_the_end(p);
+    over_sockets(|socket| {
+        let fake = socket.start(|p| {
+            assert_eq!(p.read_command(), args(&[b"SUBSCRIBE", b"a"]));
+            p.send(&subscribed(b"a", 1));
+            // Nobody asked for this.
+            p.send(&subscribed(b"b", 2));
+            wait_for_the_end(p);
+        });
+        let mut sub = subscriber(&fake);
+        sub.subscribe(&[b"a"]).unwrap();
+        assert_eq!(sub.next_message(WAIT), Err(Error::Protocol("a confirmation that no command waits for")));
+        assert!(!sub.is_usable());
+        drop(sub);
+        fake.finish();
     });
-    let mut sub = subscriber(&fake);
-    sub.subscribe(&[b"a"]).unwrap();
-    assert_eq!(sub.next_message(WAIT), Err(Error::Protocol("a confirmation that no command waits for")));
-    assert!(!sub.is_usable());
-    drop(sub);
-    fake.finish();
 }
 
 // ---- the queue, and a reader that is slow ----
 
 #[test]
 fn a_full_queue_is_an_error_and_what_it_holds_can_still_be_taken() {
-    let fake = Fake::start(|p| {
-        assert_eq!(p.read_command(), args(&[b"SUBSCRIBE", b"a"]));
-        p.send(&subscribed(b"a", 1));
-        assert_eq!(p.read_command(), args(&[b"SUBSCRIBE", b"b"]));
-        // Three messages before the confirmation, and the queue holds two.
-        p.send(&[message(b"a", b"1"), message(b"a", b"2"), message(b"a", b"3"), subscribed(b"b", 2)].concat());
-        wait_for_the_end(p);
+    over_sockets(|socket| {
+        let fake = socket.start(|p| {
+            assert_eq!(p.read_command(), args(&[b"SUBSCRIBE", b"a"]));
+            p.send(&subscribed(b"a", 1));
+            assert_eq!(p.read_command(), args(&[b"SUBSCRIBE", b"b"]));
+            // Three messages before the confirmation, and the queue holds two.
+            p.send(&[message(b"a", b"1"), message(b"a", b"2"), message(b"a", b"3"), subscribed(b"b", 2)].concat());
+            wait_for_the_end(p);
+        });
+        let mut sub = connect(&fake).into_subscriber(QueueLimits { max_messages: 2, ..QueueLimits::default() });
+        sub.subscribe(&[b"a"]).unwrap();
+        // The caller is told, and the connection is given up: the third message is lost, and not silently.
+        assert_eq!(sub.subscribe(&[b"b"]), Err(Error::TooLarge("the message queue")));
+        assert!(!sub.is_usable());
+        assert_eq!(sub.pending_messages(), 2);
+        assert_eq!(sub.next_message(WAIT), Ok(Some(told(b"a", b"1"))));
+        assert_eq!(sub.next_message(WAIT), Ok(Some(told(b"a", b"2"))));
+        assert_eq!(sub.next_message(WAIT), Err(Error::Unusable));
+        drop(sub);
+        fake.finish();
     });
-    let mut sub = connect(&fake).into_subscriber(QueueLimits { max_messages: 2, ..QueueLimits::default() });
-    sub.subscribe(&[b"a"]).unwrap();
-    // The caller is told, and the connection is given up: the third message is lost, and not silently.
-    assert_eq!(sub.subscribe(&[b"b"]), Err(Error::TooLarge("the message queue")));
-    assert!(!sub.is_usable());
-    assert_eq!(sub.pending_messages(), 2);
-    assert_eq!(sub.next_message(WAIT), Ok(Some(told(b"a", b"1"))));
-    assert_eq!(sub.next_message(WAIT), Ok(Some(told(b"a", b"2"))));
-    assert_eq!(sub.next_message(WAIT), Err(Error::Unusable));
-    drop(sub);
-    fake.finish();
 }
 
 #[test]
 fn waiting_takes_one_message_at_a_time_and_holds_no_queue_of_its_own() {
-    // `next_message` gives each message as it reads it: with a queue for one message, any number can come.
-    let fake = Fake::start(|p| {
-        assert_eq!(p.read_command(), args(&[b"SUBSCRIBE", b"a"]));
-        p.send(&subscribed(b"a", 1));
+    over_sockets(|socket| {
+        // `next_message` gives each message as it reads it: with a queue for one message, any number can come.
+        let fake = socket.start(|p| {
+            assert_eq!(p.read_command(), args(&[b"SUBSCRIBE", b"a"]));
+            p.send(&subscribed(b"a", 1));
+            for n in 0..100u8 {
+                p.send(&message(b"a", &[n; 1000]));
+            }
+            assert!(p.closed());
+        });
+        let mut sub = connect(&fake).into_subscriber(QueueLimits { max_messages: 1, max_message_bytes: 1001 });
+        sub.subscribe(&[b"a"]).unwrap();
         for n in 0..100u8 {
-            p.send(&message(b"a", &[n; 1000]));
+            assert_eq!(sub.next_message(WAIT), Ok(Some(told(b"a", &[n; 1000]))));
+            assert_eq!(sub.pending_messages(), 0);
         }
-        assert!(p.closed());
+        drop(sub);
+        fake.finish();
     });
-    let mut sub = connect(&fake).into_subscriber(QueueLimits { max_messages: 1, max_message_bytes: 1001 });
-    sub.subscribe(&[b"a"]).unwrap();
-    for n in 0..100u8 {
-        assert_eq!(sub.next_message(WAIT), Ok(Some(told(b"a", &[n; 1000]))));
-        assert_eq!(sub.pending_messages(), 0);
-    }
-    drop(sub);
-    fake.finish();
 }
 
 #[test]
 fn a_reader_the_server_gave_up_on_gets_what_was_sent_and_then_the_error_over_both() {
     // Redis closes a subscriber whose unread messages pass `client-output-buffer-limit pubsub`. What it sent
     // before is delivered in order; then the caller is told, and does not wait for ever.
-    over_both(
-        options(),
+    over_tcp_and_tls(
+        &options(),
         |p| {
             assert_eq!(p.read_command(), args(&[b"SUBSCRIBE", b"a"]));
             p.send(&subscribed(b"a", 1));
@@ -708,8 +742,8 @@ fn a_reader_the_server_gave_up_on_gets_what_was_sent_and_then_the_error_over_bot
 
 #[test]
 fn a_wait_that_runs_out_of_time_is_not_an_error_over_both() {
-    over_both(
-        options(),
+    over_tcp_and_tls(
+        &options(),
         |p| {
             assert_eq!(p.read_command(), args(&[b"SUBSCRIBE", b"a"]));
             p.send(&subscribed(b"a", 1));
@@ -734,8 +768,8 @@ fn a_wait_that_runs_out_of_time_is_not_an_error_over_both() {
 
 #[test]
 fn a_message_cut_by_the_deadline_is_read_on_by_the_next_wait_over_both() {
-    over_both(
-        options(),
+    over_tcp_and_tls(
+        &options(),
         |p| {
             assert_eq!(p.read_command(), args(&[b"SUBSCRIBE", b"a"]));
             p.send(&subscribed(b"a", 1));
@@ -821,29 +855,31 @@ fn a_tls_record_cut_by_the_deadline_is_read_on_by_the_next_wait() {
 
 #[test]
 fn ping_is_answered_in_both_forms_and_a_message_before_the_pong_is_kept() {
-    let fake = Fake::start(|p| {
-        // Without a subscription a RESP2 server answers as always.
-        assert_eq!(p.read_command(), args(&[b"PING"]));
-        p.send(&simple("PONG"));
-        assert_eq!(p.read_command(), args(&[b"SUBSCRIBE", b"a"]));
-        p.send(&subscribed(b"a", 1));
-        // With one, with an array; and a message is sent first.
-        assert_eq!(p.read_command(), args(&[b"PING"]));
-        p.send(&[message(b"a", b"before the pong"), pong()].concat());
-        // A refused `PING` is one command with one reply: no marker follows it.
-        assert_eq!(p.read_command(), args(&[b"PING"]));
-        p.send(&err("ERR not now"));
-        assert!(p.closed());
+    over_sockets(|socket| {
+        let fake = socket.start(|p| {
+            // Without a subscription a RESP2 server answers as always.
+            assert_eq!(p.read_command(), args(&[b"PING"]));
+            p.send(&simple("PONG"));
+            assert_eq!(p.read_command(), args(&[b"SUBSCRIBE", b"a"]));
+            p.send(&subscribed(b"a", 1));
+            // With one, with an array; and a message is sent first.
+            assert_eq!(p.read_command(), args(&[b"PING"]));
+            p.send(&[message(b"a", b"before the pong"), pong()].concat());
+            // A refused `PING` is one command with one reply: no marker follows it.
+            assert_eq!(p.read_command(), args(&[b"PING"]));
+            p.send(&err("ERR not now"));
+            assert!(p.closed());
+        });
+        let mut sub = subscriber(&fake);
+        sub.ping().unwrap();
+        sub.subscribe(&[b"a"]).unwrap();
+        sub.ping().unwrap();
+        assert_eq!(sub.next_message(WAIT), Ok(Some(told(b"a", b"before the pong"))));
+        assert_eq!(sub.ping(), Err(Error::Server("ERR not now".to_string())));
+        assert!(sub.is_usable());
+        drop(sub);
+        fake.finish();
     });
-    let mut sub = subscriber(&fake);
-    sub.ping().unwrap();
-    sub.subscribe(&[b"a"]).unwrap();
-    sub.ping().unwrap();
-    assert_eq!(sub.next_message(WAIT), Ok(Some(told(b"a", b"before the pong"))));
-    assert_eq!(sub.ping(), Err(Error::Server("ERR not now".to_string())));
-    assert!(sub.is_usable());
-    drop(sub);
-    fake.finish();
 }
 
 #[test]
@@ -886,23 +922,25 @@ fn a_call_that_is_not_confirmed_in_time_ends_the_subscriber() {
 
 #[test]
 fn a_wait_too_long_to_be_a_time_is_refused_and_changes_nothing() {
-    let fake = Fake::start(|p| {
-        assert_eq!(p.read_command(), args(&[b"PING"]));
-        p.send(&simple("PONG"));
-        assert!(p.closed());
+    over_sockets(|socket| {
+        let fake = socket.start(|p| {
+            assert_eq!(p.read_command(), args(&[b"PING"]));
+            p.send(&simple("PONG"));
+            assert!(p.closed());
+        });
+        let mut sub = subscriber(&fake);
+        assert_eq!(sub.next_message(Duration::MAX), Err(Error::BadRequest("the timeout is too long")));
+        assert!(sub.is_usable());
+        sub.ping().unwrap();
+        drop(sub);
+        fake.finish();
     });
-    let mut sub = subscriber(&fake);
-    assert_eq!(sub.next_message(Duration::MAX), Err(Error::BadRequest("the timeout is too long")));
-    assert!(sub.is_usable());
-    sub.ping().unwrap();
-    drop(sub);
-    fake.finish();
 }
 
 #[test]
 fn a_server_that_is_gone_without_a_word_is_found_by_ping_over_both() {
-    over_both(
-        short(Duration::from_secs(1)),
+    over_tcp_and_tls(
+        &short(Duration::from_secs(1)),
         |p| {
             assert_eq!(p.read_command(), args(&[b"SUBSCRIBE", b"a"]));
             p.send(&subscribed(b"a", 1));
@@ -947,78 +985,81 @@ fn a_connection_lost_in_the_middle_of_a_message_is_an_error_and_never_a_short_me
 
 #[test]
 fn a_connection_lost_while_a_call_waits_is_an_error_and_the_messages_before_it_are_kept() {
-    let fake = Fake::start(|p| {
-        assert_eq!(p.read_command(), args(&[b"SUBSCRIBE", b"a"]));
-        p.send(&subscribed(b"a", 1));
-        assert_eq!(p.read_command(), args(&[b"SUBSCRIBE", b"b"]));
-        p.send(&message(b"a", b"came whole"));
-        p.stream.cut();
-        wait_for_the_end(p);
+    over_sockets(|socket| {
+        let fake = socket.start(|p| {
+            assert_eq!(p.read_command(), args(&[b"SUBSCRIBE", b"a"]));
+            p.send(&subscribed(b"a", 1));
+            assert_eq!(p.read_command(), args(&[b"SUBSCRIBE", b"b"]));
+            p.send(&message(b"a", b"came whole"));
+            p.stream.cut();
+            wait_for_the_end(p);
+        });
+        let mut sub = subscriber(&fake);
+        sub.subscribe(&[b"a"]).unwrap();
+        assert_eq!(sub.subscribe(&[b"b"]), Err(Error::Io(io::ErrorKind::UnexpectedEof)));
+        assert_eq!(sub.channels(), args(&[b"a"]));
+        assert_eq!(sub.next_message(WAIT), Ok(Some(told(b"a", b"came whole"))));
+        assert_eq!(sub.next_message(WAIT), Err(Error::Unusable));
+        drop(sub);
+        fake.finish();
     });
-    let mut sub = subscriber(&fake);
-    sub.subscribe(&[b"a"]).unwrap();
-    assert_eq!(sub.subscribe(&[b"b"]), Err(Error::Io(io::ErrorKind::UnexpectedEof)));
-    assert_eq!(sub.channels(), args(&[b"a"]));
-    assert_eq!(sub.next_message(WAIT), Ok(Some(told(b"a", b"came whole"))));
-    assert_eq!(sub.next_message(WAIT), Err(Error::Unusable));
-    drop(sub);
-    fake.finish();
 }
 
 // ---- the ordinary connection ----
 
 #[test]
 fn the_ordinary_connection_sends_the_bytes_it_sent_before() {
-    // Every byte of a session, written out here by hand. The replies are all sent ahead, so the server only
-    // has to collect.
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let config = Config::new("127.0.0.1", listener.local_addr().unwrap().port()).password("pencil").database(2);
-    let server = std::thread::spawn(move || {
-        let (mut tcp, _) = listener.accept().unwrap();
-        tcp.set_timeout(Duration::from_secs(10));
-        let replies = [
-            simple("OK"),                    // AUTH
-            simple("OK"),                    // SELECT
-            bulk(b"alice"),                  // GET
-            simple("OK"),                    // SET
-            integer(2),                      // DEL
-            integer(43),                     // INCR
-            integer(1),                      // EXPIRE
-            bulk(b"first"),                  // the pipeline
-            integer(7),
-            subscribed(b"news", 1),          // SUBSCRIBE, as a RESP2 server answers it
+    over_sockets(|socket| {
+        // Every byte of a session, written out here by hand. The replies are all sent ahead, so the server only
+        // has to collect.
+        let (sent, received) = std::sync::mpsc::channel();
+        let fake = socket.start(move |p| {
+            let replies = [
+                simple("OK"),                    // AUTH
+                simple("OK"),                    // SELECT
+                bulk(b"alice"),                  // GET
+                simple("OK"),                    // SET
+                integer(2),                      // DEL
+                integer(43),                     // INCR
+                integer(1),                      // EXPIRE
+                bulk(b"first"),                  // the pipeline
+                integer(7),
+                subscribed(b"news", 1),          // SUBSCRIBE, as a RESP2 server answers it
+            ];
+            p.send(&replies.concat());
+            let mut got = Vec::new();
+            p.stream.read_to_end(&mut got).unwrap();
+            sent.send(got).unwrap();
+        });
+        let config = fake.config().password("pencil").database(2);
+        let mut conn = fake.connect(&config, &options()).unwrap();
+        assert_eq!(conn.get("name").unwrap(), Some(b"alice".to_vec()));
+        conn.set("name", b"bob", Some(Duration::from_millis(5000))).unwrap();
+        assert_eq!(conn.del(&["a", "b"]).unwrap(), 2);
+        assert_eq!(conn.incr("counter").unwrap(), 43);
+        assert!(conn.expire("name", 60).unwrap());
+        assert_eq!(conn.pipe(&[&[b"GET", b"a"], &[b"INCR", b"n"]]).unwrap().len(), 2);
+        // Subscribing through `command` is as unsupported as it was: the command goes out as any other, and the
+        // first confirmation of a RESP2 server comes back as its reply. The connection does not know that it is
+        // subscribed; `into_subscriber` is the way.
+        let reply = conn.command(&[b"SUBSCRIBE", b"news"]).unwrap();
+        assert_eq!(reply, value(&subscribed(b"news", 1)));
+        drop(conn);
+        let expected: &[&[u8]] = &[
+            b"*2\r\n$4\r\nAUTH\r\n$6\r\npencil\r\n",
+            b"*2\r\n$6\r\nSELECT\r\n$1\r\n2\r\n",
+            b"*2\r\n$3\r\nGET\r\n$4\r\nname\r\n",
+            b"*5\r\n$3\r\nSET\r\n$4\r\nname\r\n$3\r\nbob\r\n$2\r\nPX\r\n$4\r\n5000\r\n",
+            b"*3\r\n$3\r\nDEL\r\n$1\r\na\r\n$1\r\nb\r\n",
+            b"*2\r\n$4\r\nINCR\r\n$7\r\ncounter\r\n",
+            b"*3\r\n$6\r\nEXPIRE\r\n$4\r\nname\r\n$2\r\n60\r\n",
+            b"*2\r\n$3\r\nGET\r\n$1\r\na\r\n*2\r\n$4\r\nINCR\r\n$1\r\nn\r\n",
+            b"*2\r\n$9\r\nSUBSCRIBE\r\n$4\r\nnews\r\n",
         ];
-        tcp.write_all(&replies.concat()).unwrap();
-        let mut got = Vec::new();
-        tcp.read_to_end(&mut got).unwrap();
-        got
+        fake.finish();
+        let got = received.try_recv().unwrap();
+        assert_eq!(String::from_utf8_lossy(&got), String::from_utf8_lossy(&expected.concat()));
     });
-    let mut conn = Connection::connect(&config, &options()).unwrap();
-    assert_eq!(conn.get("name").unwrap(), Some(b"alice".to_vec()));
-    conn.set("name", b"bob", Some(Duration::from_millis(5000))).unwrap();
-    assert_eq!(conn.del(&["a", "b"]).unwrap(), 2);
-    assert_eq!(conn.incr("counter").unwrap(), 43);
-    assert!(conn.expire("name", 60).unwrap());
-    assert_eq!(conn.pipe(&[&[b"GET", b"a"], &[b"INCR", b"n"]]).unwrap().len(), 2);
-    // Subscribing through `command` is as unsupported as it was: the command goes out as any other, and the
-    // first confirmation of a RESP2 server comes back as its reply. The connection does not know that it is
-    // subscribed; `into_subscriber` is the way.
-    let reply = conn.command(&[b"SUBSCRIBE", b"news"]).unwrap();
-    assert_eq!(reply, value(&subscribed(b"news", 1)));
-    drop(conn);
-    let expected: &[&[u8]] = &[
-        b"*2\r\n$4\r\nAUTH\r\n$6\r\npencil\r\n",
-        b"*2\r\n$6\r\nSELECT\r\n$1\r\n2\r\n",
-        b"*2\r\n$3\r\nGET\r\n$4\r\nname\r\n",
-        b"*5\r\n$3\r\nSET\r\n$4\r\nname\r\n$3\r\nbob\r\n$2\r\nPX\r\n$4\r\n5000\r\n",
-        b"*3\r\n$3\r\nDEL\r\n$1\r\na\r\n$1\r\nb\r\n",
-        b"*2\r\n$4\r\nINCR\r\n$7\r\ncounter\r\n",
-        b"*3\r\n$6\r\nEXPIRE\r\n$4\r\nname\r\n$2\r\n60\r\n",
-        b"*2\r\n$3\r\nGET\r\n$1\r\na\r\n*2\r\n$4\r\nINCR\r\n$1\r\nn\r\n",
-        b"*2\r\n$9\r\nSUBSCRIBE\r\n$4\r\nnews\r\n",
-    ];
-    let got = server.join().unwrap();
-    assert_eq!(String::from_utf8_lossy(&got), String::from_utf8_lossy(&expected.concat()));
 }
 
 // ---- a real server ----

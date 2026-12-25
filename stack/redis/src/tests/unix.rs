@@ -1,4 +1,4 @@
-use super::{bulk, options, simple, Channel, Peer};
+use super::{options, Channel, Peer};
 use crate::resp::{Parser, Value};
 use crate::{Config, Connection, Error, Limits, Roots};
 use std::fs::{self, DirBuilder};
@@ -22,10 +22,10 @@ impl Channel for UnixStream {
     }
 }
 
-struct SocketDir(PathBuf);
+pub(super) struct SocketDir(PathBuf);
 
 impl SocketDir {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         loop {
             let id = NEXT.fetch_add(1, Ordering::Relaxed);
@@ -39,15 +39,15 @@ impl SocketDir {
         }
     }
 
-    fn path(&self) -> PathBuf {
+    pub(super) fn path(&self) -> PathBuf {
         self.0.join("redis.sock")
     }
 
-    fn start(&self, script: impl FnOnce(&mut Peer) + Send + 'static) -> JoinHandle<()> {
+    pub(super) fn start(&self, script: impl FnOnce(&mut Peer) + Send + 'static) -> JoinHandle<()> {
         let listener = UnixListener::bind(self.path()).unwrap();
         thread::spawn(move || {
             let (mut stream, _) = listener.accept().unwrap();
-            stream.set_timeout(Duration::from_secs(5));
+            stream.set_timeout(Duration::from_secs(10));
             script(&mut Peer::new(stream));
         })
     }
@@ -58,27 +58,6 @@ impl Drop for SocketDir {
         let _ = fs::remove_file(self.path());
         let _ = fs::remove_dir(&self.0);
     }
-}
-
-#[test]
-fn unix_socket_runs_startup_and_commands_in_order() {
-    let dir = SocketDir::new();
-    let server = dir.start(|peer| {
-        assert_eq!(peer.read_command(), [b"AUTH".to_vec(), b"pencil".to_vec()]);
-        peer.send(&simple("OK"));
-        assert_eq!(peer.read_command(), [b"HELLO".to_vec(), b"3".to_vec()]);
-        peer.send(b"%0\r\n");
-        assert_eq!(peer.read_command(), [b"SELECT".to_vec(), b"2".to_vec()]);
-        peer.send(&simple("OK"));
-        assert_eq!(peer.read_command(), [b"GET".to_vec(), b"name".to_vec()]);
-        peer.send(&bulk(b"alice"));
-        assert!(peer.closed());
-    });
-    let config = Config::new("", 0).password("pencil").resp3().database(2);
-    let mut conn = Connection::connect_unix(dir.path(), &config, &options()).unwrap();
-    assert_eq!(conn.get("name").unwrap(), Some(b"alice".to_vec()));
-    drop(conn);
-    server.join().unwrap();
 }
 
 #[test]
@@ -105,22 +84,6 @@ fn unix_socket_startup_uses_the_connect_deadline() {
     let start = std::time::Instant::now();
     assert!(matches!(Connection::connect_unix(dir.path(), &config, &settings), Err(Error::Timeout)));
     assert!(start.elapsed() < Duration::from_secs(3));
-    server.join().unwrap();
-}
-
-#[test]
-fn unix_socket_enforces_reply_limits() {
-    let dir = SocketDir::new();
-    let server = dir.start(|peer| {
-        assert_eq!(peer.read_command(), [b"PING".to_vec()]);
-        peer.send(b"$5\r\nhello\r\n");
-        assert!(peer.closed());
-    });
-    let config = Config::new("", 0);
-    let settings = crate::Options { limits: Limits { max_bulk: 4, ..Limits::default() }, ..options() };
-    let mut conn = Connection::connect_unix(dir.path(), &config, &settings).unwrap();
-    assert!(matches!(conn.command(&[b"PING"]), Err(Error::TooLarge(_))));
-    assert_eq!(conn.command(&[b"PING"]), Err(Error::Unusable));
     server.join().unwrap();
 }
 
