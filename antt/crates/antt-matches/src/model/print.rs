@@ -240,6 +240,10 @@ impl Model {
                 format!("(λ {}. {})", self.antt_names(dims), self.antt(body))
             }
             Term::ExtApp(e, dims) => self.antt_applied(self.antt(e), dims),
+            Term::Coe(r, s, i, line, t) => {
+                let [r, s, line, t] = [r, s, line, t].map(|t| self.antt(t));
+                format!("(coe {r} {s} ({}. {line}) {t})", self.antt_name(*i))
+            }
             Term::Sub(ty, faces) => {
                 let rows: Vec<String> = (faces.iter())
                     .map(|(face, value)| {

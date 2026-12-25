@@ -11,7 +11,7 @@
 //! | rule | here | called by |
 //! |---|---|---|
 //! | 14.2, the cube of a path constructor's case | [`case_cube`], [`apply_the_case_cube`] | `split::case` |
-//! | 14.4 (a), a split inside a cube | [`out_of_the_cube`]; [`inside_a_cube`] | `tree::make` and `tree::with_its_recursion_node`; the latter and `split::premises` |
+//! | 14.4 (a), a split inside a cube | [`out_of_the_cube`]; [`inside_a_cube`]; [`behind_a_cube`] | `tree::make` and `tree::with_its_recursion_node`; the latter and `split::premises`; `split::split` |
 //! | 14.5, the face check | [`check`], and [`steps`] for the copies that a step's Ξ makes | whoever has bound a cube, or bound one again |
 //! | 16.6 (b), what rests on an owed face check | [`stood_for`] | [`check`], [`check_each`], [`steps`] |
 //! | 14.6, an absurd subtree | [`absurd_subtree`], [`applied`] | `tree::make` |
@@ -24,15 +24,15 @@
 //! where two faces overlap, by its own rule for a system.
 
 use crate::depend;
-use crate::deriv::Step;
+use crate::deriv::{Behind, NodeAt, Split, SplitForm, Step};
 use crate::judge::{self, Formed};
 use crate::lower;
 use crate::sem::{
-    Ask, Asked, At, Client, ConDecl, ExtAt, FaceKind, Hint, Premise, Rule, Sem, SortOf, Subject,
-    Tm, Typed, Types, V, Var,
+    Ask, Asked, At, Bound, Client, ConDecl, ExtAt, FaceKind, FieldDecl, Hint, Premise, Rule, Sem,
+    Sort, SortOf, Subject, Tm, Typed, Types, V, Var,
 };
 use crate::state::{
-    Cube, CubeOrigin, Entry, EquationAt, Face, Label, Role, State, Trail, Variable,
+    Cube, CubeOrigin, Entry, EquationAt, Face, Label, Role, Standing, State, Trail, Variable,
 };
 use crate::stop::{Asking, settle};
 use crate::unify;
@@ -218,7 +218,8 @@ pub fn out_of_the_cube<S: Sem>(
 ///
 /// **14.4 (a):** every face of every cube of Δ₁ is a neighbor's. At a face of another kind the value is
 /// a variable applied, a composition or the goal's own boundary, and the emitted term there is an
-/// eliminator stuck on x: 14.5 would refuse that term. It is asked once [`out_of_the_cube`] has done what it can. It reads declarations and the origin of a cube, and its "no" only refuses. It is
+/// eliminator stuck on x: 14.5 would refuse that term. It is asked once [`out_of_the_cube`] has done what it can; at a split
+/// and an `ind` node [`behind_a_cube`] is asked, which can admit another term. It reads declarations and the origin of a cube, and its "no" only refuses. It is
 /// not asked in an absurd subtree (14.6), and need not be told one: [`absurd_subtree`] has acted first,
 /// and has left no face before x.
 pub fn inside_a_cube<S: Sem>(s: &mut S, st: &State<S::T>, x: Var<S>, at: At<S>) -> Made<S, ()> {
@@ -238,6 +239,138 @@ pub fn inside_a_cube<S: Sem>(s: &mut S, st: &State<S::T>, x: Var<S>, at: At<S>) 
         return Err(st.refused(s, why, at).into());
     }
     Ok(())
+}
+
+/// Whether [`inside_a_cube`]'s no can be met by a term that goes into the cube's type ([`crate::lower::behind`]), and what it binds. None: x stands behind no such cube.
+///
+/// It can if x's type has no index (at an indexed type a `coe` does not compute at a constructor, though it be a constant line) and stands in no `mutual`
+/// signature, it has no path constructor (there a `coe` comes to a composition), no constructor has a function to a recursive call where x is recursed on, x's type
+/// names no variable between the cube and x, and nothing from the cube on stays (15.2). Every no only refuses.
+pub fn behind_a_cube<S: Sem>(
+    s: &mut S,
+    st: &State<S::T>,
+    x: Var<S>,
+    (sort, indices, node): (Sort<S>, usize, Option<&NodeAt<S::T>>),
+    at: At<S>,
+) -> Made<S, Option<Behind<S::T>>> {
+    let position = st.position(x).expect("x is live (3.4)");
+    if first_that_bars(&st.delta[..position]).is_none() {
+        return Ok(None);
+    }
+    // A cube before that one, whose faces are neighbors', is bound anew too: a neighbor's case can have moved x, and its eliminator does not convert with this one.
+    let first = (st.delta[..position].iter().position(has_a_face)).expect("one that bars has one");
+    let ty = st.variable(x).expect("a live variable").bound.ty;
+    let about = [Typed::a_type(ty)];
+    let by = Asked::new(Rule::InsideACube, Premise::Declared);
+    let declared = st.asked(s.declared(sort, at), s, by, &about, at)?;
+    let plain = |field: &FieldDecl| field.recursive.is_none_or(|it| it.binders == 0);
+    let carries = |c: &ConDecl<S::T>| node.is_none() || c.fields.iter().all(plain);
+    let stays = (first..st.delta.len()).any(|i| st.standing(i) == Standing::Stays);
+    if indices > 0
+        || declared.path_constructors
+        || declared.mutual()
+        || stays
+        || !declared.cons.iter().all(carries)
+    {
+        return inside_a_cube(s, st, x, at).map(|()| None);
+    }
+    let before = &st.delta[first..position];
+    let by = Asked::new(Rule::InsideACube, Premise::Stays);
+    let variables = before.iter().filter(|entry| entry.as_cube().is_none());
+    let variables = Vec::from_iter(variables.map(Entry::key));
+    if let Some(first) = variables.first() {
+        let others = st.delta.iter().map(Entry::key);
+        let others = Vec::from_iter(others.filter(|y| !variables.contains(y)));
+        let lives = judge::type_lives_before(s, ty, *first, by, &judge::all_but(st, &others));
+        if st.asked(lives, s, by, &about, at)?.is_err() {
+            return inside_a_cube(s, st, x, at).map(|()| None);
+        }
+    }
+    // x is carried along each of the dimensions: whether its type varies along one is a question whose no an instance could turn. Not along the reach's, before
+    // which x's parameters live (11.5, 1): each hypothesis is stated at every one of those.
+    let reach = node.map_or(&[][..], |node| &node.reach);
+    let cubes = before.iter().filter_map(Entry::as_cube);
+    let cubes = cubes.filter(|cube| !reach.contains(&cube.dims[0].0));
+    let along = cubes.flat_map(|c| c.dims.iter().map(|i| i.0)).collect();
+    Ok(Some(Behind {
+        before: before.to_vec(),
+        along,
+        head: Default::default(),
+        methods: Default::default(),
+    }))
+}
+
+/// What a case of a split behind a cube knows of its calls on a face of that cube: a hypothesis at a field l is there nₖ at x := l. Its type does not say so.
+pub struct CallsBehind<'a, T: Types> {
+    split: &'a Split<T>,
+    /// Each hypothesis with its field.
+    calls: Vec<(Bound<T>, Bound<T>)>,
+}
+
+impl<'a, T: Types> CallsBehind<'a, T> {
+    /// Of the case with these fields, and hypotheses by the positions of theirs.
+    pub fn new(
+        split: &'a Split<T>,
+        fields: &[Bound<T>],
+        hypotheses: &[(usize, Bound<T>)],
+    ) -> Option<Self> {
+        let p = split.parts();
+        let there = p.behind.is_some() && p.form == SplitForm::Ind;
+        let calls = hypotheses.iter().map(|&(k, h)| (h, fields[k])).collect();
+        (there && !hypotheses.is_empty()).then_some(CallsBehind { split, calls })
+    }
+
+    /// `body`, with what each hypothesis is on the `k`-th face of `cube`, which is assumed.
+    fn on<S: Sem<T = T>>(
+        &self,
+        s: &mut S,
+        (cube, k): (&Cube<T>, usize),
+        mut body: Tm<S>,
+    ) -> Ask<Tm<S>> {
+        let p = self.split.parts();
+        let before = p.behind.iter().flat_map(|behind| &behind.before);
+        let as_it_stood = before
+            .filter_map(Entry::as_cube)
+            .find(|was| was.dims[0].0 == cube.dims[0].0);
+        let Some(as_it_stood) = as_it_stood else {
+            return Ok(body);
+        };
+        let xi = [&p.reach[..], &p.frame.xi].concat();
+        for (h, l) in &self.calls {
+            let demanded = as_it_stood.faces[k].value;
+            let value = lower::value_over(s, &[(p.x.var, l.value)], &xi, demanded)?;
+            let ty = s.quote_type(h.ty)?;
+            body = s.let_in(h.var, ty, value, body);
+        }
+        Ok(body)
+    }
+}
+
+/// A face that is not met beneath a call behind a cube ([`State::calls_behind`]): the text can be right all the same, since here nothing knows what the call is on the face. So the
+/// refusal is 14.4's, of the argument that the call descends on.
+fn unless_by_a_call<S: Sem>(
+    s: &mut S,
+    st: &State<S::T>,
+    cube: &Cube<S::T>,
+    ended: Ended<S::T, S::Here>,
+) -> Ended<S::T, S::Here> {
+    let of_another_kind = |face: &&Face<S::T>| !matches!(face.kind, FaceKind::Neighbor(_));
+    match (
+        st.calls_behind,
+        cube.faces.iter().find(of_another_kind),
+        ended,
+    ) {
+        (Some((x, at)), Some(face), Ended::Refused(failed)) if failed.is_a_face_not_met() => {
+            let why = Why::SplitInsideACube {
+                x,
+                cube: cube.origin,
+                face: face.face,
+                kind: face.kind,
+            };
+            st.refused(s, why, at).into()
+        }
+        (_, _, ended) => ended,
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -267,7 +400,7 @@ pub fn check<S: Sem>(
     body: Tm<S>,
     at: At<S>,
 ) -> Made<S, Tm<S>> {
-    let (met, owed) = s.the_faces_of_a_node(|s| check_one(s, st, cube, &body, at));
+    let (met, owed) = s.the_faces_of_a_node(|s| check_one(s, st, cube, &body, None, at));
     met?;
     match owed {
         true => {
@@ -278,13 +411,13 @@ pub fn check<S: Sem>(
     }
 }
 
-/// Ξ for [`stood_for`]: `cube`, and every movable entry of the state after it.
+/// Ξ for [`stood_for`]: `cube`, and every movable entry of the state after it, with a cube that has a face and stays (3.4, 3).
 fn from_the_cube_on<T: Types>(st: &State<T>, cube: &Cube<T>) -> Vec<Entry<T>> {
     let position = (st.position(cube.dims[0].0))
         .expect("the cube stands in the state at which the subtree beneath it began");
     let after = st.movable_after(position, &[]);
     (st.delta[position..].iter().enumerate())
-        .filter(|(i, entry)| *i == 0 || after.contains(&entry.key()))
+        .filter(|(i, entry)| *i == 0 || has_a_face(entry) || after.contains(&entry.key()))
         .map(|(_, entry)| entry.clone())
         .collect()
 }
@@ -321,6 +454,7 @@ fn check_one<S: Sem>(
     st: &State<S::T>,
     cube: &Cube<S::T>,
     body: &Tm<S>,
+    calls: Option<&CallsBehind<'_, S::T>>,
     at: At<S>,
 ) -> Made<S, ()> {
     // `Δc⁺ , ī`, for a refusal: the fields and hypotheses of the case in hand, and the cube.
@@ -338,7 +472,8 @@ fn check_one<S: Sem>(
             .collect()
     };
     // (With the state in hand a refusal is told among Δ's own binders.)
-    met(s, &st.label, st.goal, cube, body, entries, at).map_err(|ended| match ended {
+    let made = met(s, &st.label, st.goal, (cube, calls), body, entries, at);
+    made.map_err(|ended| match unless_by_a_call(s, st, cube, ended) {
         Ended::Refused(failed) => Ended::Refused(st.told_here(failed)),
         stopped @ Ended::Stopped(_) => stopped,
     })
@@ -356,6 +491,18 @@ pub fn check_each<S: Sem>(
     body: Tm<S>,
     at: At<S>,
 ) -> Made<S, Tm<S>> {
+    check_each_knowing(s, start, bound, body, None, at)
+}
+
+/// [`check_each`], in the case of a split behind some of those cubes.
+pub fn check_each_knowing<S: Sem>(
+    s: &mut S,
+    start: &State<S::T>,
+    bound: &[Entry<S::T>],
+    body: Tm<S>,
+    calls: Option<&CallsBehind<'_, S::T>>,
+    at: At<S>,
+) -> Made<S, Tm<S>> {
     let cubes: Vec<&Cube<S::T>> = (bound.iter().filter(|entry| has_a_face(entry)))
         .map(|entry| {
             (start.position(entry.key()))
@@ -364,7 +511,7 @@ pub fn check_each<S: Sem>(
         })
         .collect();
     let (met, owed) = s.the_faces_of_a_node(|s| {
-        (cubes.iter()).try_for_each(|cube| check_one(s, start, cube, &body, at))
+        (cubes.iter()).try_for_each(|cube| check_one(s, start, cube, &body, calls, at))
     });
     met?;
     match (owed, cubes.first()) {
@@ -381,13 +528,13 @@ fn met<S: Sem>(
     s: &mut S,
     label: &Label<S::T>,
     goal: V<S>,
-    cube: &Cube<S::T>,
+    (cube, calls): (&Cube<S::T>, Option<&CallsBehind<'_, S::T>>),
     body: &Tm<S>,
     entries: impl Fn() -> Vec<WhyEntry<S::T>>,
     at: At<S>,
 ) -> Made<S, ()> {
     let by = Asked::new(Rule::Face, Premise::Conversion);
-    for face in &cube.faces {
+    for (k, face) in cube.faces.iter().enumerate() {
         let demanded = Typed {
             value: face.value,
             ty: goal,
@@ -397,7 +544,13 @@ fn met<S: Sem>(
             if !s.assume(face.face)? {
                 return Ok(None);
             }
-            let value = s.eval(body)?;
+            let value = match calls {
+                Some(calls) => {
+                    let body = calls.on(s, (cube, k), body.clone())?;
+                    s.eval(&body)?
+                }
+                None => s.eval(body)?,
+            };
             // The body's value first, being the text's (19.3).
             match judge::converts(s, value, face.value, goal) {
                 Ok(answer) => Ok(answer.err()),
@@ -469,7 +622,11 @@ pub fn steps<S: Sem>(
                             kind: EntryKind::Cube,
                         }]
                     };
-                    met(s, label, goal, copy, &body, entries, at)
+                    let made = met(s, label, goal, (copy, None), &body, entries, at);
+                    made.map_err(|ended| match before {
+                        Some((before, _)) => unless_by_a_call(s, before, copy, ended),
+                        None => ended,
+                    })
                 })
             });
             all_met.map_err(|ended| match (ended, before) {
@@ -616,6 +773,8 @@ pub fn applied<S: Sem>(s: &mut S, into: &IntoTheCubes<S::T>, m: Tm<S>) -> Tm<S> 
     lower::apply_over(s, m, Vec::new(), &into.applied_to)
 }
 
+#[cfg(test)]
+mod behind;
 #[cfg(test)]
 mod fixtures;
 #[cfg(test)]

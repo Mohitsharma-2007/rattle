@@ -1,0 +1,20 @@
+-- expect: reject [BoundaryMismatch] f
+-- code: match-face-not-met f
+-- Copyright 2026 Open Rattle contributors
+-- SPDX-License-Identifier: Apache-2.0
+-- At `d1 n` the clause gives `zero`, where the result type's boundary gives `u (d1 n)` (matches §14.4 (a), §14.5).
+data ℕ : Type 0 where
+  zero : ℕ
+  suc : ℕ → ℕ
+
+data S : Type 0 where
+  base : S
+  loop : (i : 𝕀) → S [ i = 0 ↦ base | i = 1 ↦ base ]
+
+data D (s : S) : Type 0 where
+  d0 : D s
+  d1 : ℕ → D s
+
+f : (u : D base → ℕ) (i : 𝕀) → (D (loop i) → ℕ) [ i = 0 ↦ u ]
+f u i d0 = u d0
+f u i (d1 n) = zero

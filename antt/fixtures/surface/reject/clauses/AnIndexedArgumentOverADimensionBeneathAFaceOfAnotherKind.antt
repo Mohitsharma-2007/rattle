@@ -1,0 +1,19 @@
+-- expect: reject [NotYetSupported] f
+-- code: match-split-inside-a-cube f
+-- Copyright 2026 Open Rattle contributors
+-- SPDX-License-Identifier: Apache-2.0
+-- The argument's type names the dimension, so it is not matched as if it were declared first, and it has an index: there a coercion is stuck at `fcoe`
+-- (matches §14.4 (a)). Every value of `f` is right.
+data ℕ : Type 0 where
+  zero : ℕ
+  suc : ℕ → ℕ
+
+data S : Type 0 where
+  base : S
+  loop : (i : 𝕀) → S [ i = 0 ↦ base | i = 1 ↦ base ]
+
+data E (s : S) : ℕ → Type 0 where
+  e : (n : ℕ) → E s n
+
+f : (i : 𝕀) → (E (loop i) zero → ℕ) [ i = 0 ↦ λ _. zero ]
+f i (e n) = zero

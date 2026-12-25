@@ -28,7 +28,7 @@
 use std::rc::Rc;
 
 use crate::judge::{AllStay, HangsPast, LivesBefore, OneElement, Shut, Witnessed};
-use crate::sem::{Bound, Side, Subject, Tele, Typed, Types};
+use crate::sem::{Bound, ElimHead, Side, Subject, Tele, Typed, Types};
 use crate::state::{Cube, Entry, EquationAt, Member, NodeId, Served, State};
 use crate::text::ClauseId;
 
@@ -529,6 +529,8 @@ pub struct SplitParts<T: Types> {
     pub frame: Frame<T>,
     /// Those of them that the term does not bind again (5.4).
     pub kept: Vec<T::Var>,
+    /// Where x stands behind a cube with a face that is no neighbor's (14.4 (a)).
+    pub behind: Option<Behind<T>>,
     /// The steps that the equations of each case so far have taken, but for the cases whose cube was put behind them (14.2).
     pub taken: std::cell::RefCell<Vec<(T::Con, Vec<Taken>)>>,
 }
@@ -555,6 +557,18 @@ impl<T: Types> Split<T> {
         let entries = self.0.frame.xi.iter();
         (entries.filter(|e| !self.0.kept.contains(&e.key())).cloned()).collect()
     }
+}
+
+/// What the term of a split behind a cube is made of besides (14.4 (a)).
+pub struct Behind<T: Types> {
+    /// κ, and what stands between it and x: the term binds them anew.
+    pub before: Vec<Entry<T>>,
+    /// The dimensions of those cubes, in order: x is carried along each.
+    pub along: Vec<T::Var>,
+    /// The term's own motive: a [`Split`] is wanted for it.
+    pub head: std::cell::OnceCell<ElimHead<T>>,
+    /// The term's methods so far, each with its constructor's position. (The split's cases go by the ordinary ones.)
+    pub methods: std::cell::RefCell<Vec<(usize, T::Tm)>>,
 }
 
 /// What 11.3 to 11.5 found for a recursion node, with the yeses of 11.5's premises: made by

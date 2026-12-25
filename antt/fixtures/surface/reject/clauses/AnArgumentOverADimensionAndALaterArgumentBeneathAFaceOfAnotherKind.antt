@@ -1,0 +1,18 @@
+-- expect: reject [NotYetSupported] f
+-- code: match-split-inside-a-cube f
+-- Copyright 2026 Open Rattle contributors
+-- SPDX-License-Identifier: Apache-2.0
+-- The last argument's type names the dimension, and `n`, which stands between the two (matches §14.4 (a)). Every value of `f` is right.
+data ℕ : Type 0 where
+  zero : ℕ
+  suc : ℕ → ℕ
+
+data S : Type 0 where
+  base : S
+  loop : (i : 𝕀) → S [ i = 0 ↦ base | i = 1 ↦ base ]
+
+data E (s : S) (n : ℕ) : Type 0 where
+  e : E s n
+
+f : (i : 𝕀) → ((n : ℕ) → E (loop i) n → ℕ) [ i = 0 ↦ λ _ _. zero ]
+f i n e = zero

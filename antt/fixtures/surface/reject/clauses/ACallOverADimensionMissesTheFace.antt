@@ -1,0 +1,24 @@
+-- expect: reject [BoundaryMismatch] f
+-- code: match-face-not-met f
+-- Copyright 2026 Open Rattle contributors
+-- SPDX-License-Identifier: Apache-2.0
+-- On the face `i = 0` the call `f i l` is `length l`, so the last clause gives one more than `length (cons a l)` (matches §14.4 (a), §14.5).
+data ℕ : Type 0 where
+  zero : ℕ
+  suc : ℕ → ℕ
+
+data S : Type 0 where
+  base : S
+  loop : (i : 𝕀) → S [ i = 0 ↦ base | i = 1 ↦ base ]
+
+data L (s : S) : Type 0 where
+  nil : L s
+  cons : ℕ → L s → L s
+
+abbrev length : L base → ℕ
+length nil = zero
+length (cons a l) = suc (length l)
+
+f : (i : 𝕀) → (L (loop i) → ℕ) [ i = 0 ↦ length ]
+f i nil = zero
+f i (cons a l) = suc (suc (f i l))

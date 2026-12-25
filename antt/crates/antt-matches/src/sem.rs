@@ -544,6 +544,15 @@ pub trait Sem: Sized {
     fn ext_lam(&mut self, dims: &[Var<Self>], body: Tm<Self>) -> Tm<Self>;
     /// `e @ r₁ … rₙ`: all the dimensions of one extension type at once.
     fn ext_app(&mut self, e: Tm<Self>, dims: Vec<Tm<Self>>) -> Tm<Self>;
+    /// `coe from to (dim. line) t`: `t`, of `line` at `from`, carried to `line` at `to`. The identity where the two are one.
+    fn coe(
+        &mut self,
+        from: Tm<Self>,
+        to: Tm<Self>,
+        dim: Var<Self>,
+        line: Tm<Self>,
+        t: Tm<Self>,
+    ) -> Tm<Self>;
     /// Application; at a dimension too, where `f` is a function from 𝕀.
     fn app(&mut self, f: Tm<Self>, args: Vec<Tm<Self>>) -> Tm<Self>;
     /// `elim_X {ℓ̄ κ} ps P m̄ ē x` (5.1, 9.4).
