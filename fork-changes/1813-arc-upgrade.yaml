@@ -12,3 +12,4 @@ files:
   - {"path": "rattle/library/third_party/rust/std/src/sync/arc/weak.rt", "change": "edited", "why": "A `sync::Weak` is seen as an `Option` of its `Arc`'s value, and `upgrade` says which value it gives (#1813)"}
   - {"path": "rattle/library/std/proofs/Agreeing.antt", "change": "edited", "why": "A type may recur through a `sync::Weak` that reads its value (#1813)"}
   - {"path": "rattle/library/std/specs/Lemmas/Threadless.antt", "change": "edited", "why": "Follow the new shape of a `sync::Weak`'s definition (#1813)"}
+  - {"path": "rattle/library/std/README.md", "change": "edited", "why": "An `Arc`'s `upgrade` is no longer among the gaps (#1813)"}
