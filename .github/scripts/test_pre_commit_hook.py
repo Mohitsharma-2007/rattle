@@ -42,6 +42,10 @@ class Hook(unittest.TestCase):
     def fake_actionlint(self, path):
         path.write_text(
             "#!/bin/sh\n"
+            "if [ ! -e .git ]; then\n"
+            "  echo \"fake actionlint: no project was found in any parent directories of '$PWD'\" >&2\n"
+            "  exit 3\n"
+            "fi\n"
             "if grep -q '^  broken' .github/workflows/ci.yml 2>/dev/null; then\n"
             "  echo 'fake actionlint: the staged workflow is broken' >&2\n"
             "  exit 1\n"

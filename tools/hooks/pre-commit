@@ -18,7 +18,14 @@ if git diff --cached --name-only | grep -q '^\.github/workflows/' && command -v 
   if tmp=$(mktemp -d); then
     trap 'rm -rf "$tmp"' EXIT
     if git checkout-index --prefix="$tmp/" -a; then
-      (cd "$tmp" && actionlint) || fail=1
+      # actionlint needs a .git entry beside .github/workflows to take $tmp as
+      # its project root; without it, it fails or walks up to the real repo.
+      if mkdir "$tmp/.git"; then
+        (cd "$tmp" && actionlint) || fail=1
+      else
+        echo "pre-commit: could not make the staged tree look like a project root for actionlint" >&2
+        fail=1
+      fi
     else
       echo "pre-commit: could not write the staged files for actionlint" >&2
       fail=1
