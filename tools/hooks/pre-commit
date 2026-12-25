@@ -13,7 +13,23 @@ if [ -f "$top/.github/scripts/windows_paths.py" ]; then python3 -B "$top/.github
 # build-output-committed: no executable build output or huge file in what is staged
 if [ -f "$top/.github/scripts/tracked_binaries.py" ]; then python3 -B "$top/.github/scripts/tracked_binaries.py" >/dev/null || fail=1; fi
 # workflow-lint-only-in-ci: a staged workflow passes actionlint (and its shellcheck) before it is pushed
-if git diff --cached --name-only | grep -q '^\.github/workflows/' && command -v actionlint >/dev/null; then (cd "$top" && actionlint) || fail=1; fi
+if git diff --cached --name-only | grep -q '^\.github/workflows/' && command -v actionlint >/dev/null; then
+  # Lint the staged tree, not unstaged repairs in the working tree.
+  if tmp=$(mktemp -d); then
+    trap 'rm -rf "$tmp"' EXIT
+    if git checkout-index --prefix="$tmp/" -a; then
+      (cd "$tmp" && actionlint) || fail=1
+    else
+      echo "pre-commit: could not write the staged files for actionlint" >&2
+      fail=1
+    fi
+    rm -rf "$tmp"
+    trap - EXIT
+  else
+    echo "pre-commit: could not make a temporary folder for actionlint" >&2
+    fail=1
+  fi
+fi
 # key-in-repo: no key, token or key file in what is staged
 if [ -f "$top/.github/scripts/no_secrets.py" ]; then python3 -B "$top/.github/scripts/no_secrets.py" --staged || fail=1; fi
 exit $fail

@@ -423,6 +423,8 @@ enforcement:
   workflow-lint-only-in-ci:
   - workflow:.github/workflows/antt.yml::The quick checks of the whole tree (tree_checks.py)
   - gate:tools/hooks/pre-commit
+  - test:.github/scripts/test_pre_commit_hook.py::test_a_staged_broken_workflow_is_refused_when_only_the_working_copy_is_repaired
+  - test:.github/scripts/test_pre_commit_hook.py::test_a_staged_good_workflow_passes_when_the_working_copy_is_broken
 # key -> cause, prevention, guards; a fix commit adds or cites one with a Mistake: KEY trailer
 lessons:
   a-check-ran-a-file-nobody-owns:
@@ -855,5 +857,5 @@ lessons:
     guards: [tools/hooks/pre-push runs test_pr_closed.py and test_ci_queue.py when the push touches .github/workflows/, repo checks job in antt.yml]
   workflow-lint-only-in-ci:
     cause: '#1129 and the platform gate split $CRATES and $LABELS into words on purpose, unquoted; actionlint''s shellcheck runs only in the repo checks job, which nobody ran before landing, so main failed repo checks and every open pull request with it (22 Dec 2026)'
-    prevention: deliberate splitting carries a shellcheck disable=SC2086 line that says why; the pre-commit hook runs actionlint on any staged workflow when actionlint is installed
-    guards: [actionlint step of the repo checks job, tools/hooks/pre-commit]
+    prevention: deliberate splitting carries a shellcheck disable=SC2086 line that says why; the pre-commit hook runs actionlint on the staged tree, written to a temporary folder, when a workflow is staged and actionlint is installed
+    guards: [actionlint step of the repo checks job, tools/hooks/pre-commit, .github/scripts/test_pre_commit_hook.py]
