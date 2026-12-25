@@ -173,7 +173,7 @@ pub fn first_that_bars<T: Types>(entries: &[Entry<T>]) -> Option<usize> {
 }
 
 /// Where a cube of Δ₁ has a face that is no neighbor's, x is moved in front of the first such cube, and with it the variables between the two on which
-/// its type hangs, if their types live before the cube. A node on x then binds the cube again (14.3). If not, x stays behind the cube, and [`inside_a_cube`] refuses.
+/// its type hangs, if the types of all of them live before the cube. A node on x then binds the cube again (14.3). If not, none is moved, and [`inside_a_cube`] refuses.
 pub fn out_of_the_cube<S: Sem>(
     s: &mut S,
     st: &mut State<S::T>,
@@ -196,17 +196,21 @@ pub fn out_of_the_cube<S: Sem>(
     let hung_on = depend::those_it_hangs_on(s, st, Subject::Type(ty), between.clone(), &[]);
     let hung_on = st.asked(hung_on, s, by, &[Typed::a_type(ty)], at)?;
     let to_move = between.into_iter().filter(|y| hung_on.contains(y));
+    // Each is asked with the earlier ones in front of the cube already, so they are moved in a copy, which counts if x is moved too.
+    let mut there = st.copied(s);
     for (moved, y) in to_move.chain([x]).enumerate() {
-        let ty = type_of(st, y);
-        let lives = judge::type_lives_before(s, ty, kappa, by, &judge::whole_from(st, kappa));
-        let Ok(yes) = st.asked(lives, s, by, &[Typed::a_type(ty)], at)? else {
-            break;
+        let ty = type_of(&there, y);
+        let from_the_cube_on = judge::whole_from(&there, kappa);
+        let lives = judge::type_lives_before(s, ty, kappa, by, &from_the_cube_on);
+        let Ok(yes) = there.asked(lives, s, by, &[Typed::a_type(ty)], at)? else {
+            return Ok(());
         };
-        unify::put_the_witnesses(s, st, at, &[y], &[yes], Client::LeftOut, by.rule)?;
-        st.leaves_before(kappa, &[y]);
-        let entry = st.delta.remove(st.position(y).expect("it is live"));
-        st.delta.insert(first + moved, entry);
+        unify::put_the_witnesses(s, &mut there, at, &[y], &[yes], Client::LeftOut, by.rule)?;
+        there.leaves_before(kappa, &[y]);
+        let entry = (there.delta).remove(there.position(y).expect("it is live"));
+        there.delta.insert(first + moved, entry);
     }
+    *st = there;
     Ok(())
 }
 
@@ -616,3 +620,5 @@ pub fn applied<S: Sem>(s: &mut S, into: &IntoTheCubes<S::T>, m: Tm<S>) -> Tm<S> 
 mod fixtures;
 #[cfg(test)]
 mod laws;
+#[cfg(test)]
+mod moves;
