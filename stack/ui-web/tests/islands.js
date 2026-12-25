@@ -3,7 +3,6 @@
 // failed, and goes on to the folder that the answer names.
 const code = new URLSearchParams(location.search).get("code");
 const {islands} = await import(`/${code}/islands.js`);
-const {chunk} = await import(`/${code}/lazy.js`);
 
 function check(ok, message) {
     if (!ok) throw new Error(message);
@@ -32,7 +31,7 @@ async function settled(root, options = {}) {
         if (said.length === expected) done();
     };
     const stop = islands(root, {
-        files: ["islands.wasm", "odd.wasm", "text.wasm", "gone.wasm"],
+        files: ["islands.wasm", "again.wasm", "odd.wasm", "text.wasm", "gone.wasm"],
         report: (_, why) => { throw new Error("repaired: " + why); },
         onReady: (name, host) => note(host, "ready " + name),
         onError: (name, error, host) => note(host, String(error.message)),
@@ -71,6 +70,14 @@ const tests = {
         stop();
     },
 
+    async a_page_of_islands_registers_no_lazy_tag() {
+        const [part, host] = copies(1);
+        const {stop, how} = await settled(part);
+        check(how(host) === "ready counter", how(host));
+        check(customElements.get("ui-lazy") === undefined, "ui-lazy is registered");
+        stop();
+    },
+
     async two_of_a_kind_share_the_file_and_no_state() {
         const [part, first, second] = copies(2);
         const {stop} = await settled(part);
@@ -106,6 +113,21 @@ const tests = {
             check(broken.outerHTML === before && broken.querySelector("button") === button, `${attribute}=${value} changed the HTML`);
             check(how(good) === "ready counter", "the next island: " + how(good));
             counts(good, 41);
+            stop();
+        }
+    },
+
+    async a_download_that_failed_is_tried_again() {
+        const real = window.fetch;
+        window.fetch = async () => {
+            window.fetch = real;
+            return new Response("", {status: 503});
+        };
+        for (const wanted of ["HTTP 503", "ready counter"]) {
+            const [part, host] = copies(1);
+            host.setAttribute("data-ui-src", "again.wasm");
+            const {stop, how} = await settled(part);
+            check(how(host).includes(wanted), `not ${wanted}: ${how(host)}`);
             stop();
         }
     },
@@ -215,7 +237,8 @@ const tests = {
         const said = [];
         const note = (name, error) => said.push(String(error?.message ?? name));
         islands(other, {onReady: note, onError: note})();
-        await chunk(new URL(`/${code}/islands.wasm`, location.href).href);
+        // Another island of the same file has started by now.
+        (await settled(copies(1)[0])).stop();
         await new Promise(done => setTimeout(done, 20));
         check(!said.length && waiting.outerHTML === original, "an island started after stop: " + said);
         waiting.querySelector("button").click();

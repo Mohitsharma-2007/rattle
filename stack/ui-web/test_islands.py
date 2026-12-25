@@ -27,11 +27,15 @@ from test import browser
 
 LABEL = """Likes "'><b>&amp;</b></script><script>window.broken = 1</script><!-- \\ \u2028 名"""
 TEXT = b"Static text 7f3a"
-SCRIPTS = ("element.js", "hydrate.js", "islands.js", "lazy.js")
+# With src/ui.js, what a page of islands serves. A planted fault may import the others.
+SCRIPTS = ("hydrate.js", "islands.js")
+OTHERS = ("element.js", "lazy.js")
 
 RUNS = "the_served_page_runs_its_one_island"
+NO_TAG = "a_page_of_islands_registers_no_lazy_tag"
 TWO = "two_of_a_kind_share_the_file_and_no_state"
 FAILS = "an_island_that_fails_keeps_its_html_and_the_next_one_runs"
+AGAIN = "a_download_that_failed_is_tried_again"
 ENDS = "an_island_that_ends_while_it_starts_keeps_its_html"
 THROWS = "a_callback_that_throws_is_the_pages_error"
 NAMES = "only_a_function_named_for_an_island_is_called"
@@ -39,10 +43,12 @@ FILES = "only_a_file_beside_the_loader_is_fetched"
 NESTED = "an_island_inside_another_is_refused_and_the_outer_one_runs"
 EMITS = "what_an_island_emits_reaches_the_page"
 STOPS = "stop_ends_the_running_ones_and_those_still_loading"
-ALL = {RUNS, TWO, FAILS, ENDS, THROWS, NAMES, FILES, NESTED, EMITS, STOPS}
+ALL = {RUNS, NO_TAG, TWO, FAILS, AGAIN, ENDS, THROWS, NAMES, FILES, NESTED, EMITS, STOPS}
 
 # (what is wrong, the text of islands.js, what stands there instead, every test that has to fail)
 FAULTS = [
+    ("lazy.js is imported", 'import {hydrate} from "./hydrate.js";', 'import {hydrate} from "./hydrate.js"; import "./lazy.js";', {NO_TAG}),
+    ("a failed download is kept", "modules.delete(url)", "{}", {AGAIN}),
     ("any name goes to the exports", "if (!isName(name)) throw new Error(missing);", "", {NAMES}),
     ("a name may have capitals", "/^[a-z][a-z0-9_]*$/", "/^[a-z][a-z0-9_]*$/i", {NAMES}),
     ("what is no function is called", 'typeof resume !== "function"', "resume === null", {NAMES}),
@@ -58,7 +64,7 @@ FAULTS = [
      '[root.querySelector("[data-ui-island]")]', {TWO, FAILS, NESTED}),
     ("a failure clears the tag", "if (!stopped) onError", "host.replaceChildren(); if (!stopped) onError", {FAILS, ENDS}),
     ("an app that ends while it starts takes the HTML along", "if (drawn && host.innerHTML !== drawn.innerHTML)", "if (false)", {ENDS}),
-    ("a failure is not told", "if (!stopped) onError(name, error, host);", "", {FAILS, ENDS, NAMES, FILES, NESTED}),
+    ("a failure is not told", "if (!stopped) onError(name, error, host);", "", {FAILS, AGAIN, ENDS, NAMES, FILES, NESTED}),
     ("each island fetches the file", "import.meta.url).href", 'import.meta.url).href + "?" + Math.random()', {TWO}),
     ("what an island emits is lost", "host.dispatchEvent(", "void (", {EMITS}),
     ("an island starts after stop", "if (stopped) return;", "", {STOPS}),
@@ -167,9 +173,10 @@ def run(directory):
         folder = site / code
         folder.mkdir()
         shutil.copyfile(HERE / "src/ui.js", folder / "ui.js")
-        for name in SCRIPTS:
+        for name in (*SCRIPTS, *(OTHERS if i else ())):
             shutil.copyfile(HERE / name, folder / name)
         (folder / "islands.wasm").write_bytes(island)
+        (folder / "again.wasm").write_bytes(island)
         (folder / "odd.wasm").write_bytes(odd())
         (folder / "text.wasm").write_text("not Wasm", encoding="utf-8")
         if i:

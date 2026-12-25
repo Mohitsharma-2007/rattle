@@ -524,8 +524,8 @@ pub extern "C" fn island_counter() -> usize {
 
 The page can be in the same source. No export calls the functions that draw
 it, so the linker leaves them out. `/page.js` is yours and starts the islands.
-Serve [`islands.js`](islands.js), `lazy.js`, `element.js`, `hydrate.js`, `ui.js` and
-`islands.wasm` in one folder:
+Serve [`islands.js`](islands.js), `hydrate.js`, `ui.js` and `islands.wasm` in one
+folder:
 
 ```js
 import {islands} from "./islands.js";
