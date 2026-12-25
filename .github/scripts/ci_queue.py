@@ -251,7 +251,17 @@ def sweep(repo, dry_run, own=None, now=None, api=gh, pages=gh_pages, sleep=time.
         jobs = api(f"repos/{repo}/actions/runs/{run['id']}/jobs?per_page=100", check=False)
         return True if jobs is None else started(jobs.get("jobs", []))
 
-    todo = plan(runs, open_prs, closed_prs, repo, now or dt.datetime.now(dt.timezone.utc), has_started, own)
+    now = now or dt.datetime.now(dt.timezone.utc)
+    todo = plan(runs, open_prs, closed_prs, repo, now, has_started, own)
+    # Said every time: a run that nothing can end must not be left to be found by someone counting the queue.
+    scans = [r for r in runs if r.get("status") != "completed" and kind(r, repo) == "scan"]
+    stuck = [r for r in scans if now - when(r["created_at"]) > GHOST_AFTER]
+    if stuck:
+        log(f"::warning::{len(stuck)} old code-scanning run(s) cannot be cancelled or deleted: ask GitHub Support to remove them")
+    back_on = len(scans) - len(stuck)
+    if back_on:
+        log(f"::error::{back_on} new run(s) of code scanning's default setup: turn it off in Settings, Code security "
+            "(MISTAKES.yaml stuck-scan-runs-left-unsaid)")
     by_id = {r["id"]: r for r in runs}
     log(f"sweep: {len(runs)} run(s) waiting or running, {len(todo)} nobody waits for"
         + (f"; cancelling the first {MAX_CANCELS}" if len(todo) > MAX_CANCELS else ""))
@@ -272,7 +282,7 @@ def sweep(repo, dry_run, own=None, now=None, api=gh, pages=gh_pages, sleep=time.
             api(f"repos/{repo}/actions/caches/{cache['id']}", "-X", "DELETE", check=False)
     forced = {run_id for run_id, _, force in todo if force is True}
     if dry_run or not forced:
-        return 0
+        return 1 if back_on else 0
     # A cancelled run still waits for a runner when a job of it says
     # `if: always()` (ci-ok does, so a cancelled run reports as failed, not
     # as skipped). For a run no open pull request needs, that wait is waste.
@@ -281,7 +291,7 @@ def sweep(repo, dry_run, own=None, now=None, api=gh, pages=gh_pages, sleep=time.
         if run["id"] in forced:
             log(f"sweep: {run['id']} still waits after the cancel; force-cancelling")
             api(f"repos/{repo}/actions/runs/{run['id']}/force-cancel", "-X", "POST", check=False)
-    return 0
+    return 1 if back_on else 0
 
 
 def main(argv):
