@@ -33,6 +33,16 @@
 //! a 101 that names websocket and upgrade, answers our key, agrees to the
 //! extension offered (or names no extension when none was offered) and has
 //! at most one subprotocol of ours.
+//!
+//! Over HTTP/2 the handshake is another request (RFC 8441 section 4): a
+//! `CONNECT` whose `:protocol` is `websocket`. A caller that speaks HTTP/2
+//! hands it over as a `Request` whose method is `CONNECT` and that has one
+//! field named `:protocol` (a name that no HTTP/1.1 request can carry, since
+//! it is not a token). Such a request has no `Upgrade`, `Connection` or
+//! `Sec-WebSocket-Key` (section 5): those three conditions are left out, and
+//! every other one is the same code. Its answer is a `101` without
+//! `Upgrade`, `Connection` and `Sec-WebSocket-Accept`, which the caller
+//! sends as the `200` that HTTP/2 has in its place.
 
 use crate::base64;
 use crate::sha1::sha1;
@@ -44,6 +54,10 @@ const GUID: &str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 
 /// The one version of the protocol that this crate speaks.
 pub const VERSION: &str = "13";
+
+/// The name of the field that says a `CONNECT` of HTTP/2 is a handshake
+/// (RFC 8441 section 4), when its value is `websocket`.
+const PROTOCOL: &str = ":protocol";
 
 /// Why a handshake was refused, and so the answer to send instead.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -100,7 +114,9 @@ impl Refusal {
 /// Before sending `response`, look at `origin`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Handshake {
-    accept: String,
+    /// The `Sec-WebSocket-Accept` value. None for the `CONNECT` of HTTP/2,
+    /// which has no key to answer.
+    accept: Option<String>,
     origin: Option<String>,
     offered: Vec<String>,
     protocol: Option<String>,
@@ -156,13 +172,15 @@ impl Handshake {
     }
 
     /// The `101` answer that completes the handshake. Once it is written the
-    /// connection carries frames.
+    /// connection carries frames. For the `CONNECT` of HTTP/2 it has no
+    /// `Upgrade`, `Connection` or `Sec-WebSocket-Accept` (RFC 8441 section
+    /// 5), and the server sends it with the status 200.
     pub fn response(&self) -> Response {
         let built = || -> Result<Response, BadHeader> {
-            let mut response = Response::new(101)
-                .header("Upgrade", "websocket")?
-                .header("Connection", "Upgrade")?
-                .header("Sec-WebSocket-Accept", &self.accept)?;
+            let mut response = Response::new(101);
+            if let Some(accept) = &self.accept {
+                response = response.header("Upgrade", "websocket")?.header("Connection", "Upgrade")?.header("Sec-WebSocket-Accept", accept)?;
+            }
             if let Some(protocol) = &self.protocol {
                 response = response.header("Sec-WebSocket-Protocol", protocol)?;
             }
@@ -176,7 +194,9 @@ impl Handshake {
     }
 }
 
-/// Reads a client's handshake request. `protocols` are the subprotocols the
+/// Reads a client's handshake request: the `GET` of RFC 6455, or the
+/// `CONNECT` with a `:protocol` field of `websocket` that HTTP/2 has in its
+/// place (RFC 8441). `protocols` are the subprotocols the
 /// caller supports: one of them is chosen if the client offered it. No
 /// extension is negotiated: use `accept_deflate` to offer
 /// `permessage-deflate`.
@@ -201,7 +221,11 @@ pub fn accept_deflate(request: &Request, protocols: &[&str]) -> Result<Handshake
 
 fn accept_inner(request: &Request, protocols: &[&str], deflate: bool) -> Result<Handshake, Refusal> {
     let bad = Refusal::Malformed;
-    if request.method != "GET" {
+    // The handshake of HTTP/2 (RFC 8441 section 4): it has no `Upgrade`, no
+    // `Connection` and no key (section 5). Everything else is read below as
+    // for the `GET`.
+    let connect = request.method == "CONNECT" && single(&request.headers, PROTOCOL)? == Some("websocket");
+    if !connect && request.method != "GET" {
         return Err(Refusal::NotGet);
     }
     if request.version < (1, 1) {
@@ -215,10 +239,10 @@ fn accept_inner(request: &Request, protocols: &[&str], deflate: bool) -> Result<
         Some(host) if !host.is_empty() => {}
         _ => return Err(bad("a WebSocket handshake needs one Host")),
     }
-    if !items(&request.headers, "upgrade").any(|item| item.eq_ignore_ascii_case("websocket")) {
+    if !connect && !items(&request.headers, "upgrade").any(|item| item.eq_ignore_ascii_case("websocket")) {
         return Err(bad("the Upgrade field does not name websocket"));
     }
-    if !items(&request.headers, "connection").any(|item| item.eq_ignore_ascii_case("upgrade")) {
+    if !connect && !items(&request.headers, "connection").any(|item| item.eq_ignore_ascii_case("upgrade")) {
         return Err(bad("the Connection field does not name Upgrade"));
     }
     match single(&request.headers, "sec-websocket-version")? {
@@ -227,9 +251,13 @@ fn accept_inner(request: &Request, protocols: &[&str], deflate: bool) -> Result<
         Some(VERSION) => {}
         Some(_) => return Err(Refusal::Version),
     }
-    let key = match single(&request.headers, "sec-websocket-key")? {
-        Some(key) if base64::decode_canonical(key).is_some_and(|bytes| bytes.len() == 16) => key,
-        _ => return Err(bad("the Sec-WebSocket-Key is not the base64 of 16 bytes")),
+    let accept = if connect {
+        None
+    } else {
+        match single(&request.headers, "sec-websocket-key")? {
+            Some(key) if base64::decode_canonical(key).is_some_and(|bytes| bytes.len() == 16) => Some(accept_value(key)),
+            _ => return Err(bad("the Sec-WebSocket-Key is not the base64 of 16 bytes")),
+        }
     };
     let origin = single(&request.headers, "origin")?.map(str::to_string);
 
@@ -253,7 +281,7 @@ fn accept_inner(request: &Request, protocols: &[&str], deflate: bool) -> Result<
         None
     };
 
-    Ok(Handshake { accept: accept_value(key), origin, offered, protocol, extensions })
+    Ok(Handshake { accept, origin, offered, protocol, extensions })
 }
 
 /// The `Sec-WebSocket-Accept` that answers `key` (section 4.2.2).
