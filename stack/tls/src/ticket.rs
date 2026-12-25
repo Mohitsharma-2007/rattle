@@ -62,8 +62,9 @@
 //! # Bounds
 //!
 //! A ticket is 74 bytes and the server name (at most 253 bytes). Opening one costs one AEAD over at most the
-//! ticket's length, and a ticket whose key name is not that of a key at hand costs nothing. The lock is held for the
-//! bookkeeping only, never for the cipher. A ticket that a client keeps is at most 2^16 - 1 bytes, and one is kept.
+//! ticket's length, and a ticket whose key name is not that of a key at hand costs nothing. A ticket is opened
+//! outside of the lock, and sealed while it is held. A ticket that a client keeps is at most 2^16 - 1 bytes, and one is
+//! kept.
 //!
 //! The comparison of the tag is `crypto::aead`'s, in constant time. Nothing else here depends on a secret.
 //!
