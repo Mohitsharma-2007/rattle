@@ -251,6 +251,15 @@ fn get_is_answered(wire: &mut Wire, stream: u32) -> Vec<Frame> {
     frames
 }
 
+/// The window of `stream` gets the `n` bytes back that its handler has read and echoed: in `frames`, which end with
+/// the echo, or right after them. (The connection's thread looks at what was read first and at what was written then,
+/// so when a handler does both in between, the echo goes out and the update follows on the next look.)
+fn stream_window_is_given_back(wire: &mut Wire, frames: &[Frame], stream: u32, n: u32) {
+    if !frames.contains(&update(stream, n)) {
+        assert_eq!(until(wire, |_| true), [update(stream, n)]);
+    }
+}
+
 /// All the places of the connection's streams are free: `MAX_STREAMS` requests are open at once, and none is
 /// refused. (A WebSocket whose bytes were not all released would still hold one.)
 fn every_stream_is_free(wire: &mut Wire, first: u32) {
@@ -303,19 +312,16 @@ fn the_example_of_rfc_8441_is_answered_200_and_its_bytes_go_both_ways() {
     // The bytes that came before the answer were handed over with it. The connection's window has them back, and
     // the stream's window too, now that the handler has them.
     let frames = until(&mut wire, |f| matches!(f, Frame::Data { .. }));
-    assert!(frames.contains(&update(0, 5)) && frames.contains(&update(1, 5)), "{frames:?}");
+    assert!(frames.contains(&update(0, 5)), "{frames:?}");
     assert_eq!(frames.last(), Some(&data(1, b"early")));
+    stream_window_is_given_back(&mut wire, &frames, 1, 5);
     // Bytes of the tunnel: the connection's window is given back as they come, the stream's as they are read.
     wire.client.frame(data(1, b"hello"));
     wire.send();
-    let mut frames = until(&mut wire, |f| matches!(f, Frame::Data { .. }));
-    assert_eq!(frames.remove(0), update(0, 5));
+    let frames = until(&mut wire, |f| matches!(f, Frame::Data { .. }));
+    assert_eq!(frames[0], update(0, 5));
     assert_eq!(frames.last(), Some(&data(1, b"hello")));
-    // (The handler has read them by now, since it has answered: whichever came first, the stream's window is open.)
-    wire.client.frame(Frame::Ping { ack: false, data: [4; 8] });
-    wire.send();
-    frames.extend(until(&mut wire, |f| matches!(f, Frame::Ping { ack: true, .. })));
-    assert!(frames.contains(&update(1, 5)), "{frames:?}");
+    stream_window_is_given_back(&mut wire, &frames, 1, 5);
     // The client ends its side, the handler returns, and the server ends its own (RFC 9113 section 8.5).
     wire.client.frame(Frame::Data { stream: 1, end_stream: true, data: Vec::new() });
     wire.send();
