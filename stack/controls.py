@@ -12823,6 +12823,14 @@ CONTROLS = [
     ("uuid", "uuid/src/lib.rs",
      "if next_rand >= (1u128 << 74) {", "if next_rand >= (1u128 << 75) {",
      "the_generator_reports_exhaustion_and_keeps_its_state"),
+    # uuid (#1987): the URN prefix case guard and the exact-brace guard in parse_any
+    ("uuid", "uuid/src/lib.rs",
+     "b[..9].eq_ignore_ascii_case(b\"urn:uuid:\")", "b[..9] == b\"urn:uuid:\"[..]",
+     "parse_any_reads_wrapped_forms_in_mixed_case"),
+    ("uuid", "uuid/src/lib.rs",
+     "        if b.len() == 38 && b[0] == b'{' && b[37] == b'}' {\n            return Uuid::parse(&text[1..37]);",
+     "        if b.len() >= 37 && (b[0] == b'{' || b[b.len() - 1] == b'}') {\n            return Uuid::parse(text.trim_matches(|c| c == '{' || c == '}'));",
+     "parse_any_refuses_a_missing_or_extra_brace"),
     # csv (#1184): the formula guard and the field limit
     ("csv", "csv/src/writer.rs",
      "Some('=' | '+' | '-' | '@' | '\\t' | '\\r')", "Some('=' | '+' | '-' | '\\t' | '\\r')",
