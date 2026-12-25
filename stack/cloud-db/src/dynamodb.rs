@@ -146,7 +146,7 @@ impl Table {
 
     fn call(&self, action: &str, mut asked: Vec<(String, Value)>) -> Result<Value, Error> {
         asked.push(field("TableName", Value::String(self.name.clone())));
-        match self.api.call(&format!("DynamoDB_20120810.{action}"), &Value::Object(asked))? {
+        match self.api.call(&format!("DynamoDB_20120810.{action}"), &Value::Object(asked.into()))? {
             answer @ Value::Object(_) => Ok(answer),
             _ => Err(Error::Unreadable),
         }
@@ -175,9 +175,9 @@ impl Expression {
 
     /// The fields of the request, with `text` as the expression. The service refuses an empty list of values.
     fn fields(self, kind: &str, text: String) -> Vec<(String, Value)> {
-        let mut fields = vec![field(kind, Value::String(text)), field("ExpressionAttributeNames", Value::Object(self.names))];
+        let mut fields = vec![field(kind, Value::String(text)), field("ExpressionAttributeNames", Value::Object(self.names.into()))];
         if !self.values.is_empty() {
-            fields.push(field("ExpressionAttributeValues", Value::Object(self.values)));
+            fields.push(field("ExpressionAttributeValues", Value::Object(self.values.into())));
         }
         fields
     }
@@ -206,7 +206,7 @@ fn write(value: &Attribute) -> Value {
         Attribute::NumberSet(all) => ("NS", texts(all)),
         Attribute::BytesSet(all) => ("BS", Value::Array(all.iter().map(|bytes| Value::String(base64::encode(bytes))).collect())),
     };
-    Value::Object(vec![field(name, value)])
+    Value::Object(vec![field(name, value)].into())
 }
 
 /// The other way. `None` for a type that is not known here.

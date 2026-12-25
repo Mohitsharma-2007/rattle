@@ -208,7 +208,7 @@ impl Manifest {
             .filter(|(name, _)| module(name))
             .map(|(name, hashed)| (format!("{prefix}/{name}"), Value::String(format!("{prefix}/{hashed}"))))
             .collect();
-        Some(json::encode(&Value::Object(vec![("imports".to_owned(), Value::Object(imports))])))
+        Some(json::encode(&Value::Object(vec![("imports".to_owned(), Value::Object(imports))].into())))
     }
 
     /// The manifest as JSON: an object from each name to its hashed path.

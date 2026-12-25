@@ -43,7 +43,8 @@ class Chrome:
         os.close(from_chrome_w)
         self.buffer = b""
         self.next_id = 0
-        target = self.send("Target.createTarget", {"url": "about:blank"})["targetId"]
+        # The first answer waits for the whole browser to start, which a busy CI machine took over 30 s for.
+        target = self.send("Target.createTarget", {"url": "about:blank"}, timeout=120)["targetId"]
         self.session = self.send("Target.attachToTarget", {"targetId": target, "flatten": True})["sessionId"]
 
     def send(self, method, params=None, session=None, timeout=30):

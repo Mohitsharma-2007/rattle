@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use core::marker::Owns;
-use crate::fs::AsPath;
-use crate::fs::file::AT_FDCWD;
+use crate::fs::{AsPath, File};
+use crate::fs::file::{AT_FDCWD, CREATING, READING};
 use crate::fs::path::{Terminated, done};
 use crate::fs::remove::AT_REMOVEDIR;
 use crate::intrinsics;
@@ -12,6 +12,8 @@ use crate::io;
 /// Calls by path, as a session of their own. So a thread that has one can remove or rename a file and say
 /// that it did, though a closure has no `io` clauses. A function that has them uses `File::remove` and the like.
 /// Each path is taken from the working directory, unless it is absolute.
+///
+/// It can also open one file, as `open` and `create` say.
 pub struct PathSession {}
 
 unsafe impl<level l> Owns for PathSession logic l {
@@ -121,6 +123,65 @@ impl PathSession {
         let name = Terminated::new(path);
         let answer = self.call_create_dir(name.string());
         name.outcome(done(answer))
+    }
+
+    /// Opens a file to read, as `File::open` does. The session is then that file's own, so it can make no other call
+    /// by path. If this fails, it gives the session back with the error, to try again.
+    #[partial]
+    pub fn open<P: AsPath + Drop>(self, path: P) -> Result<File, (Self, io::Error)>
+        panics_only_if {
+            P-AsPath.to_path-allows this-call (record { now = path }) panic ⊎ P-Drop.drop-allows this-call path panic
+        }
+        requires is_path { specs.fs.IsPath (P-AsPath.text path) }
+        requires agree { specs.fs.Agree PathSession-ghosts.allows File-ghosts.allows }
+        requires allowed {
+            specs.fs.MayDo PathSession-ghosts.allows self (specs.fs.IsOpen (P-AsPath.text path ++ [ 0 ]))
+        }
+        ensures {
+            specs.fs.OpensIn (λ session error. (session, error)) self
+              (specs.fs.IsOpen (P-AsPath.text path ++ [ 0 ])) result
+        }
+    {
+        self.open_with(Terminated::new(path), READING, 0)
+    }
+
+    /// Opens a file to write, as `File::create` does, and as `open` does it here. It empties the file if there is one.
+    #[partial]
+    pub fn create<P: AsPath + Drop>(self, path: P) -> Result<File, (Self, io::Error)>
+        panics_only_if {
+            P-AsPath.to_path-allows this-call (record { now = path }) panic ⊎ P-Drop.drop-allows this-call path panic
+        }
+        requires is_path { specs.fs.IsPath (P-AsPath.text path) }
+        requires agree { specs.fs.Agree PathSession-ghosts.allows File-ghosts.allows }
+        requires allowed {
+            specs.fs.MayDo PathSession-ghosts.allows self (specs.fs.IsCreate (P-AsPath.text path ++ [ 0 ]))
+        }
+        ensures {
+            specs.fs.OpensIn (λ session error. (session, error)) self
+              (specs.fs.IsCreate (P-AsPath.text path ++ [ 0 ])) result
+        }
+    {
+        self.open_with(Terminated::new(path), CREATING, 0o666)
+    }
+
+    #[partial]
+    fn open_with(self, name: Terminated, flags: u32, mode: u32) -> Result<File, (Self, io::Error)>
+        requires is_string { specs.fs.IsString name.string × (specs.fs.may_open flags mode ≡ true) }
+        requires is_path { name.refusal ≡ None }
+        requires agree { specs.fs.Agree PathSession-ghosts.allows File-ghosts.allows }
+        requires allowed {
+            specs.fs.MayDo PathSession-ghosts.allows self (specs.fs.IsOpenWith flags mode name.string)
+        }
+        ensures {
+            specs.fs.OpensIn (λ session error. (session, error)) self
+              (specs.fs.IsOpenWith flags mode name.string) result
+        }
+        panics_only_if { ⊥ }
+    {
+        match self.call_open(name.string(), flags, mode) {
+            Ok(file) => Ok(file),
+            Err(refused) => Err((refused.session, name.error(refused.errno))),
+        }
     }
 
     #[partial]

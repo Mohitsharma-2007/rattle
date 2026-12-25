@@ -37,7 +37,7 @@ pub(super) const O_TRUNC: u32 = 0o1000;
 pub(super) const READING: u32 = 0x8_0100;
 
 /// That, and `O_WRONLY | O_CREAT | O_TRUNC`.
-const CREATING: u32 = 0x8_0341;
+pub(super) const CREATING: u32 = 0x8_0341;
 
 /// An open file, which closes when it is dropped. Under a claim, a contract sees every call on it.
 pub struct File {

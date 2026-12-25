@@ -249,6 +249,19 @@ class Names(unittest.TestCase):
             ''')
         self.assertEqual(modules, [((), "one"), ((), "two"), (("inline",), "three")])
 
+    def test_a_raw_name_is_read_without_its_mark(self):
+        blocks, modules = self.blocks('''\
+            mod r#match;
+            pub(crate) mod r#plain ;
+            mod r#loop {
+                mod r#in;
+                /// Deep.
+                pub fn r#move() {}
+            }
+            ''')
+        self.assertEqual(modules, [((), "match"), ((), "plain"), (("loop",), "in")])
+        self.assertEqual(blocks, [(5, ("loop", "move"))])
+
     def test_a_test_is_named_like_rustdoc_names_it(self):
         test = cargo_rattle.DocTest("c", "src/lib.rt", 5, ("inner", "twice"), set(), "")
         self.assertEqual(test.name, "src/lib.rt - inner::twice (line 5)")
@@ -280,6 +293,15 @@ class Collect(unittest.TestCase):
         names = [t.name for t in cargo_rattle.collect_doc_tests(self.package)["tiny"]]
         self.assertEqual(names, ["src/lib.rt - (line 1)", "src/outer.rt - outer::f (line 2)",
                                  "src/outer/deep.rt - outer::deep::g (line 1)"])
+
+    def test_examples_in_a_module_with_a_raw_name_are_found(self):
+        example = "/// ```\n/// let a = 1;\n/// ```\npub fn f() {}\n"
+        write(self.package, {"Rattle.json": MANIFEST, "src/lib.rt": "pub mod r#loop;\npub mod r#plain;\n",
+                             "src/loop.rt": "pub mod r#in;\n" + example, "src/loop/in.rt": example,
+                             "src/plain/mod.rt": example})
+        names = [t.name for t in cargo_rattle.collect_doc_tests(self.package)["tiny"]]
+        self.assertEqual(names, ["src/loop.rt - loop::f (line 2)", "src/loop/in.rt - loop::in::f (line 1)",
+                                 "src/plain/mod.rt - plain::f (line 1)"])
 
     def test_a_package_without_examples_has_no_tests(self):
         write(self.package, {"Rattle.json": MANIFEST,
@@ -408,6 +430,36 @@ class Running(unittest.TestCase):
     def test_no_run_still_fails_when_the_example_does_not_compile(self):
         self.lib(("no_run", "COMPILE_ERROR"))
         self.assertEqual(self.run_doc()[0], 101)
+
+    def test_the_no_run_option_builds_every_example_and_runs_none(self):
+        self.lib(("", "FAIL"), ("should_panic", "PANIC"), ("no_run", "HANG"), ("compile_fail", "COMPILE_ERROR"),
+                 ("ignore", "COMPILE_ERROR"))
+        code, out, err = self.run_doc("--no-run")
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual([c.split()[0] for c in self.calls()], ["build"] * 4)
+        self.assertIn("building, not running, 5 doc tests\n", out)
+        for name, verdict in (("f0 (line 1)", "built"), ("f1 (line 5)", "built"), ("f2 (line 9)", "built"),
+                              ("f3 (line 13)", "ok"), ("f4 (line 17)", "ignored")):
+            self.assertIn("test src/lib.rt - %s ... %s\n" % (name, verdict), out)
+        self.assertIn("build result: ok. 3 built and not run; 1 refused by the compiler, as marked; "
+                      "0 failed; 1 ignored; 0 filtered out", out)
+        self.assertNotIn("passed", out)
+
+    def test_the_no_run_option_still_fails_for_what_the_build_shows(self):
+        self.lib(("", "COMPILE_ERROR"), ("compile_fail", "fine"), ("", "fine"))
+        code, out, _ = self.run_doc("--no-run")
+        self.assertEqual(code, 101)
+        self.assertIn("error: the stand-in refuses this", out)
+        self.assertIn("marked `compile_fail`, and it compiled", out)
+        self.assertIn("build result: FAILED. 1 built and not run; 0 refused by the compiler, as marked; 2 failed", out)
+        self.assertNotIn("run", [c.split()[0] for c in self.calls()])
+
+    def test_the_no_run_option_with_no_compiler_is_refused(self):
+        self.lib(("", "assert!(true);"))
+        with _cwd(self.package), no_compiler_around():
+            code, _, err = run_cargo_rattle("test", "--doc", "--no-run")
+        self.assertEqual(code, 1)
+        self.assertIn("no Rattle compiler found to build 1 doc test", err)
 
     def test_should_panic_passes_on_a_panic_and_fails_on_anything_else(self):
         self.lib(("should_panic", "PANIC"), ("should_panic", "FAIL"), ("should_panic", "ok"))

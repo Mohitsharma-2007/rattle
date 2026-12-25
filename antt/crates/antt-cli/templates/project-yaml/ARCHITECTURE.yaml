@@ -1,0 +1,18 @@
+# The modules of the project, what each owns, and which way the dependencies
+# point.
+# Enforced by: check_project_yaml.py (shape); a dependency test that fails
+# when a module imports one listed below it
+schema: architecture-v1
+document: ARCHITECTURE
+purpose: "The modules of the project, what each owns, and which way the dependencies point."
+enforced_by: "check_project_yaml.py (shape); a dependency test that fails when a module imports one listed below it"
+row_shapes:
+  modules: [id, path, owns, depends_on]
+# style: one paragraph on the overall shape
+style: null
+modules: []
+# modules row:
+# - id: kebab-case module id
+#   path: its folder
+#   owns: the one responsibility it has
+#   depends_on: module ids it may use; never one that uses it

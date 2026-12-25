@@ -1,0 +1,14 @@
+# Open work only. Delete a row when its done_when command succeeds.
+schema: todo
+document: TODO
+enforced_by: "check_project_yaml.py (shape); a scheduled job runs each done_when command"
+row_shapes:
+  items: [id, task, done_when, refs]
+rule: Each row is open work with one done_when probe and live refs.
+items: []
+# Row shape:
+# - id: kebab-case-id
+#   task: what to do, readable without this session's context
+#   done_when:
+#     command: a shell command that exits 0 once the work is done
+#   refs: [paths, issue links]

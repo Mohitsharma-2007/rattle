@@ -137,6 +137,14 @@ unpacks again what differs (`--offline` forbids to fetch). Bazel
 refuses a manifest that has both `crates` and `packages`, so a package that uses `packages` this way is
 built here and not by `rattle_binary`; Bazel and these commands do not read each other's files.
 
+**Archives from a folder.** `build`, `run`, `check` and `coverage` take `--archives DIR`, as `vendor`
+does. An archive that lies in `DIR` as `NAME-VERSION.zip` is used, and not downloaded. It has to pass the
+checks of a downloaded one, and one that fails them stops the build: no download replaces it. So with
+`--offline --archives DIR` you can build with a package before its archive is uploaded. An archive that
+`DIR` lacks is downloaded, or refused with `--offline`. `test` has neither option: the programs of `tests/`
+use what a build left in `target/packages`, and what is not there is downloaded. `bench`, `fuzz` and the
+doc tests cannot use the crates of other packages at all.
+
 **Build.** `build` makes every program (`--bin NAME` one, `--lib` the libraries) in `target/debug`,
 or `target/release` with `--release`, which passes `-O3` (not on Windows: the Windows compiler has
 only its baseline generator and refuses `-O3`, so `--release` stops there before it starts). A program
@@ -154,7 +162,7 @@ computer, is built again. Where that key cannot be kept, every build runs. The c
 that ends has no use for it. A library is built by the compiler's steps (`interface`, `bodies`,
 `object`) into `target/debug/NAME.rti` and its companions. `check` runs `interface` and `bodies` only,
 into `target/check`: it reads the code and checks its types, which is what a type error needs, and
-makes no program. `clean` removes `target` (`--release`: only `target/release`) and says how much; a
+makes no program. A crate may name the same crates there as in `build`. `clean` removes `target` (`--release`: only `target/release`) and says how much; a
 `target` that is a link is unlinked and what it points to is left alone.
 
 **Several programs, examples and tests.** As Cargo does, the commands find these in the package's folders,
@@ -873,7 +881,8 @@ fn main() {
 
 `--test NAME` runs only that program, and FILTER keeps those whose name contains it. This differs from
 Cargo, whose `tests/` files hold `#[test]` functions: only Bazel's harness runs those, so a file there that
-has one is refused, since nothing would run it. A `tests/` with a `BUILD.bazel` of its own belongs to Bazel
+has one is refused, wherever in the file or in its modules it stands, since nothing would run it. (One that a
+`cfg_attr` gives is not seen.) A warning names a file that the tool cannot read as Rattle. A `tests/` with a `BUILD.bazel` of its own belongs to Bazel
 and is not read. `test` does not build the examples, as Cargo's does. In a workspace the selected members'
 tests run.
 
@@ -905,7 +914,7 @@ Checked once for real, on 2026-12-21: with Bazel 9.3.1 and a compiler built from
 ### Doc tests
 
 ```console
-$ cargo rattle test --doc [FILTER] [--compiler DIR] [-j N]
+$ cargo rattle test --doc [FILTER] [--no-run] [--compiler DIR] [-j N]
 $ cargo rattle test --no-doc
 ```
 
@@ -913,7 +922,8 @@ As `cargo test` does with rustdoc, `test` also runs the code examples in the doc
 (`///` and `//!`, and `/** */` and `/*! */` that start their line) of the libraries of the package that you are in, after the test targets
 pass (`--no-run` and `--target` skip them). The package is the nearest folder at or above you with a
 `Rattle.json`; its libraries are the `crates` that have a `src/lib.rt` (or `lib.rs`).
-`--doc` runs only the examples and needs no Bazel.
+`--doc` runs only the examples and needs no Bazel. With `--no-run` it builds them and runs none: the
+summary is then `build result: ok. N built and not run; ...`, and the exit status is 101 if one does not compile.
 
 Each example is built as a program of its own that depends on the library (and on the
 library's other crates of the package), with `rattle build --unproved`, and run. The compiler
@@ -1350,6 +1360,10 @@ is a folder that each test fills.
 that `--submit` is refused for another registry.
 `tests/test_remove.py` covers `remove`: both tables, the refusals (each leaves the file as it was), what is
 needed by a package that stays, the three sources of that, `--dry-run`, and workspace members.
+
+`tests/test_index_round_trip.py` takes a package the whole way through an index that is a folder: `new --lib`,
+`publish`, the validator's checks of that change (`.github/scripts/crate_index.py`), `search`, `add NAME`, and a
+build with `--offline --archives`; with `RATTLE_COMPILER` set the program also runs.
 
 `tests/test_search.py` covers `search`: what matches and in which order, the display, the
 cleaning of text, and both sources (a folder, and a `search.json` that a fake serves).

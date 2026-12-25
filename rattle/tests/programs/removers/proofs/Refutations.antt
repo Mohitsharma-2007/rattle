@@ -6,11 +6,13 @@
 from Prim.Native.Nat use ℕ
 from Prim.Native.String use String
 from Rattle.removers.specs use EachItsOwn, removes, starts
-from Rattle.std.specs.System.Files use is_among, misused, next_stage, stage_in, started
+from Rattle.std.specs.System.Files use
+    Stage, is_among, may_follow_start, misused, next_stage, open_as, over, stage_in, started
 from RattleDenotation.Platform use Exchange
 from RattleDescriptions.Io.Sessions use Log, a_start, no_calls, then_call
+from RattleGuarantees.Calls use is_named
 from RattleIntegers.Integer use negsuc, pos, ℤ
-from std.Bool use Bool, false
+from std.Bool use Bool, cond, false
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 
@@ -113,11 +115,21 @@ renames_to_elsewhere = refl
 renames_from_elsewhere : stage_in 1 [ a_start, rename 3 here (pos 0) ] ≡ misused
 renames_from_elsewhere = refl
 
--- In a started session the request alone decides whether it may go on.
+-- In a started session the request alone decides whether it may go on, unless it is an `openat`.
 -- This includes both directory operations. The history still records the actual answer.
 same_stage_for_any_result : (attempt : Exchange) (answer : ℤ)
+    → is_named "openat" attempt.request.name ≡ false
     → next_stage started (record attempt { result = answer }) ≡ next_stage started attempt
-same_stage_for_any_result _ _ = refl
+same_stage_for_any_result attempt answer no_open = settled answer ∙ sym (settled attempt.result)
+  where
+    settled : (result : ℤ)
+        → next_stage started (record attempt { result = result })
+          ≡ cond (may_follow_start attempt) started misused
+    settled result =
+        ap
+          (λ b. cond b (elim result as (λ _. Stage) [ pos own ↦ open_as own | _ ↦ started ])
+            (cond (may_follow_start attempt) started misused))
+          no_open
 
 -- Linux answered ENOENT. The failed attempt stays in the same session as the next call.
 after_failed_removal :
@@ -143,9 +155,42 @@ status_here = refl
 describes_a_descriptor : stage_in 1 [ a_start, call "newfstatat" [ 3, 0x1000 ] 0 ] ≡ misused
 describes_a_descriptor = refl
 
--- It has no file of its own, so it opens none and closes none.
-opens_a_file : stage_in 1 [ a_start, call "openat" [ here, 0x100, 0 ] 3 ] ≡ misused
+-- It may open a file, though EachItsOwn does not allow it. Then the session is that file's, up to its `close`.
+abbrev opening : ℤ → Exchange
+opening answer = record {
+  request = record { name = "openat"; arguments = [ here, 0x100, 0 ]; sent = [ [ 97, 0 ] ] };
+  received = [];
+  result = answer;
+}
+
+opens_a_file : stage_in 1 [ a_start, removal here, opening (pos 3) ] ≡ open_as 3
 opens_a_file = refl
+
+closes_its_file : stage_in 1 [ a_start, opening (pos 3), call "close" [ 3 ] 0 ] ≡ over
+closes_its_file = refl
+
+-- A failed open leaves it as it was, so it may try another.
+opens_at_last : stage_in 1 [ a_start, opening (negsuc 1), removal here, opening (pos 3) ] ≡ open_as 3
+opens_at_last = refl
+
+removes_while_open : stage_in 1 [ a_start, opening (pos 3), removal here ] ≡ misused
+removes_while_open = refl
+
+prints_while_open : stage_in 1 [ a_start, opening (pos 3), call "write" [ 1 ] 1 ] ≡ misused
+prints_while_open = refl
+
+opens_two_files : stage_in 1 [ a_start, opening (pos 3), opening (pos 4) ] ≡ misused
+opens_two_files = refl
+
+opens_again_after_closing :
+    stage_in 1 [ a_start, opening (pos 3), call "close" [ 3 ] 0, opening (pos 3) ] ≡ misused
+opens_again_after_closing = refl
+
+-- Session 0 still opens nothing.
+opens_in_session_0 : stage_in 0 [ opening (pos 3) ] ≡ misused
+opens_in_session_0 = refl
+
+-- It closes no file that it didn't open.
 
 closes_output : stage_in 1 [ a_start, call "close" [ 1 ] 0 ] ≡ misused
 closes_output = refl

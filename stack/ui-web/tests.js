@@ -735,6 +735,46 @@ async function rust_calls_javascript_and_hears_back(wasm) {
     check(log()[6] === "max failed Cannot", "a missing function fails with its reason: " + log());
     unmount();
     host.remove();
+
+    // A tick waiting on its timer is cleared when the app is unmounted.
+    const tickHost = document.createElement("section");
+    document.body.append(tickHost);
+    const realSetTimeout = globalThis.setTimeout;
+    const realClearTimeout = globalThis.clearTimeout;
+    const waiting = new Map();
+    let nextTimer = 1;
+    globalThis.setTimeout = (fn, ms, ...args) => {
+        const id = nextTimer++;
+        const timer = realSetTimeout(() => {
+            waiting.delete(id);
+            fn(...args);
+        }, ms);
+        waiting.set(id, timer);
+        return id;
+    };
+    globalThis.clearTimeout = (id) => {
+        const timer = waiting.get(id);
+        if (timer !== undefined) {
+            waiting.delete(id);
+            realClearTimeout(timer);
+        } else {
+            realClearTimeout(id);
+        }
+    };
+    try {
+        const stopTicks = mount(tickHost, new WebAssembly.Instance(wasm).exports);
+        tickHost.querySelector("#tick").click();
+        for (let i = 0; i < 10 && waiting.size === 0; i++) await Promise.resolve();
+        check(waiting.size === 1, "the tick snippet scheduled one timer: " + waiting.size);
+        stopTicks();
+        check(waiting.size === 0, "unmount cleared the waiting tick timer");
+        await new Promise(done => realSetTimeout(done, 30));
+        check(waiting.size === 0, "a timer came back after unmount");
+    } finally {
+        globalThis.setTimeout = realSetTimeout;
+        globalThis.clearTimeout = realClearTimeout;
+        tickHost.remove();
+    }
 }
 
 // Every standard event reaches the app with its typed data: the example

@@ -1,0 +1,29 @@
+# What CI leftovers the project's collector removes on its own (runs nobody
+# waits for, caches of closed pull requests), so no one clears the run queue
+# by hand. Each rule names the test that proves the collector does it.
+# Enforced by: check_project_yaml.py (shape); the project's collector tests
+# fail a rule with no test or a limit the collector does not read
+schema: gc-v1
+document: GC
+purpose: "What CI leftovers the collector removes on its own, and the test that proves each rule."
+enforced_by: "check_project_yaml.py (shape); the collector's tests fail a rule with no test or a limit it does not read"
+row_shapes:
+  rules: [id, removes, action, test]
+  schedulers: [id, where, runs]
+# collector: the command that sweeps, e.g. python3 .github/scripts/ci_queue.py sweep
+collector: null
+schedulers: []
+# schedulers row:
+# - id: kebab-case id
+#   where: the workflow file, or the desktop tool that runs the collector
+#   runs: how often, and with which credential
+limits: {}
+# limits: integers the collector reads, e.g. max_cancels: 100
+rules: []
+# rules row:
+# - id: kebab-case id
+#   removes: what it removes
+#   action: cancel, force-cancel or delete
+#   test: the test that proves it
+never: []
+# never: what the collector must never remove, one line each

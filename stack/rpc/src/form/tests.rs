@@ -127,7 +127,7 @@ fn a_form_with_a_file_reaches_the_function_the_same_with_or_without_a_script() {
         assert_eq!(reply.status, 303);
 
         // A script: form.js posts the same form and gets the answer.
-        assert_eq!(send_from_script(&format!("{origin}{path}")), json::encode(&json::Value::Object(vec![("ok".to_string(), json::Value::String(said.clone()))])));
+        assert_eq!(send_from_script(&format!("{origin}{path}")), json::encode(&json::Value::Object(vec![("ok".to_string(), json::Value::String(said.clone()))].into())));
 
         // And from Rust, as a script would.
         assert_eq!(save_profile::submit(t, &profile()), Ok(said.clone()));

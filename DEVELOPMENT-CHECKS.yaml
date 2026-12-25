@@ -36,20 +36,24 @@ scripts:
   naming.py: Enforces NAMING.yaml (Rust or plain names only).
   outside_projects.py: Builds public projects with the last compiler and the new one before a release, and holds it when one is worse (outside-projects.yml).
   plan.py: Fails a second order of work, and an open row, goal or chore left on a closed issue.
+  landing_proofs.py: Says which crates' proofs a pull request needs before it lands, which of them have passed, and which are due on main at night.
   nightly.py: Keeps one issue for each scheduled workflow while its newest run on main is red, and tells a long daily job whether main has a commit it has not passed on (nightly.yml).
   no_secrets.py: Refuses a change that adds a key, token or key file.
   platform_lanes.py: Decides whether a pull request builds the Linux arm64 and Windows lanes (main always does).
   pr_box.py: Holds a pull request, and every long CI job, until its description has the line tools/check.py prints.
   project_yaml.py: Keeps the project YAML templates, their samples and antt's copy in step.
+  rattle_compiler.py: Gets the pinned Rattle compiler for a runner's system, names the systems the stack is built for with it, checks .github/rattle-compiler.json, and moves its pin by a pull request.
   rattle_refs.py: Fails a link, mount, Bazel label or module in Rattle's build files that names nothing in the tree.
   prove_crates.py: Proves named crates at a named commit for prove-crates.yml, and lists each as passed, failed or NOT RUN.
   redtest_checklist.py: Writes or checks REDTEST-CHECKLIST.yaml.
   review_hold.py: Says which requests for changes still hold a pull request, whoever wrote it and however it is merged.
   root_yaml.py: Fails a root YAML document that repeats a key or an id, or lacks a field its row_shapes names, and a folder with no lane in AUDIT.yaml.
   same_bytes.py: Compares the compilers that two bootstraps of one commit made, for the weekly build from source.
+  rustc_uses.py: Lets the calls of rustc and cargo outside antt/ only become fewer, keeps the list of where each runs (.github/rustc-places.json), and lets rustc leave the stack's build only with proof.
   site_assets.py: Versions stylesheet and script links by content hash.
   site_faq.py: Keeps the FAQ markup and the visible questions equal.
   skill_models.py: Checks that the shipped skills keep their specialist step.
+  source_language.py: Refuses a file, crate or hidden test that rustc alone would build where we write Rattle.
   source_build.py: Says which compilers a bootstrap.yml run holds, and finds the passed run that built a commit's from source (last-compiler.yml, outside_projects.py).
   stack_browser.py: Runs the browser tests of stack/ that it is given in headless Chrome, then one planted bug that they must catch.
   stack_scope.py: Picks the stack crates whose negative controls a pull request runs, on how many parts, and its browser tests (main runs all).
@@ -57,6 +61,7 @@ scripts:
   support_matrix.py: Renders the support grid into the site as text and into the README as drawings.
   table_svg.py: Draws one table as an SVG that shrinks with the page (support_matrix.py uses it).
   tracked_binaries.py: Refuses an executable build output or a file over 8 MB in the index.
-  trusted_base.py: Fails a trusted-base change with no soundness section, and any pull request that a request for changes still holds.
+  tree_checks.py: Holds the one list of the quick checks of the whole tree, and runs it on a checkout or on the tree that a merge would make.
+  trusted_base.py: Fails a trusted-base change with no soundness section, and any pull request that a request for changes or a missing proof run still holds.
   windows_paths.py: Refuses paths Git for Windows cannot check out.
   workflow_limits.py: Fails a workflow job with no time limit, a workflow with no concurrency group, and a missing codeql.yml or one that runs on pull requests, and a gate in trusted-base.yml that an earlier gate's failure would skip.

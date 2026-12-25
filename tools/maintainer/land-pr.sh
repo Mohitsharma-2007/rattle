@@ -12,7 +12,8 @@
 #      commit status, which lets trusted-base pass on the owner's paths), wait
 #      until ci-ok and trusted-base pass on it, read the reviews once more, and
 #      merge that commit with a merge commit. It never merges over a required
-#      check or a standing request for changes (review_hold.py);
+#      check or a standing request for changes (review_hold.py). When main
+#      moved meanwhile, step 4 runs once more on the tree the merge makes;
 #   6. publish the web page to Cloudflare Pages when the PR changed it.
 # Any other conflict stops the script for a person to resolve.
 #
@@ -120,13 +121,7 @@ if ! git diff --quiet REDTEST-CHECKLIST.yaml; then
   git commit -q -m "REDTEST-CHECKLIST.yaml: regenerate for #$pr" -m "No-lesson: routine reconcile when landing a PR" REDTEST-CHECKLIST.yaml
 fi
 
-python3 -B .github/scripts/windows_paths.py >/dev/null
-python3 -B .github/scripts/fork_changes.py refs/upstream/main
-python3 -B .github/scripts/md_links.py >/dev/null
-python3 -B .github/scripts/skill_models.py
-python3 -B .github/scripts/naming.py --check >/dev/null
-python3 -B .github/scripts/mistakes.py >/dev/null
-python3 -B .github/scripts/redtest_checklist.py --check >/dev/null
+python3 -B .github/scripts/tree_checks.py --base origin/main --upstream refs/upstream/main
 [ ! -f antt/tools/american/american.py ] || python3 -B antt/tools/american/american.py --check >/dev/null
 
 head=$(git rev-parse HEAD)
@@ -153,6 +148,16 @@ fi
 if ! python3 -B "$review_hold" "$repo" "$pr" "$head" "$roles" >&2; then
   git branch -D "land-$pr" >/dev/null
   echo "land-pr: #$pr is not merged: its reviews hold it, or could not be read" >&2; exit 1
+fi
+# main may have moved while the checks ran, and two changes that are green apart can
+# be red together (MISTAKES: green-apart-red-together). So the quick checks run once
+# more on the tree that this merge makes, unless that is the one they ran on above.
+git fetch -q origin main
+if [ "$(git rev-parse origin/main)" != "$main_before" ] &&
+   ! PR_BODY=$(gh pr view "$pr" -R "$repo" --json body --jq .body) \
+     python3 -B .github/scripts/tree_checks.py --merge origin/main "$head" --upstream refs/upstream/main >&2; then
+  git branch -D "land-$pr" >/dev/null
+  echo "land-pr: #$pr is not merged: main moved, and the quick checks fail on the two together" >&2; exit 1
 fi
 # Never with administrator rights: those pass over the required checks
 # (MISTAKES: admin-merge-skips-every-check). GitHub refuses when the head moved.

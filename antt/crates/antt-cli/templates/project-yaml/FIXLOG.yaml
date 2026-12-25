@@ -1,0 +1,16 @@
+# Bugs fixed, with the cause and the test that now catches it.
+# Enforced by: check_project_yaml.py (shape); each fix names a test that
+# exists
+schema: fixlog-v1
+document: FIXLOG
+purpose: "Bugs fixed, with the cause and the test that now catches it."
+enforced_by: "check_project_yaml.py (shape); each fix names a test that exists"
+row_shapes:
+  fixes: [id, bug, cause, test, commit]
+fixes: []
+# fixes row:
+# - id: kebab-case id
+#   bug: what went wrong
+#   cause: why
+#   test: the test that now fails if it returns
+#   commit: the fix commit

@@ -210,7 +210,7 @@ impl App for Dial {
         };
         *value = turned as i64;
         if name == "turn" {
-            emit::emit("value-change", Value::Object(vec![("value".into(), Value::Number(turned))])).unwrap();
+            emit::emit("value-change", Value::Object(vec![("value".into(), Value::Number(turned))].into())).unwrap();
             if turned > 5.0 {
                 emit::emit("value-change", Value::Null).unwrap();
             }

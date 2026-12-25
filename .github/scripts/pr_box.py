@@ -9,6 +9,10 @@ line for the pull request's description, and it names the commit it passed on:
 
     - [x] My checks are green: `tools/check.py` passed at `0123456789ab`
 
+or, when its author left to CI what CI runs anyway, one that says so:
+
+    - [x] My checks are green: `tools/check.py --before-ci` passed at `0123456789ab` (CI runs the tests)
+
 Until the description has that ticked line, naming a commit of this pull
 request, no long job starts (antt.yml's `changes`, and the first job of each
 other long workflow) and trusted-base fails, so nothing can merge. Adding the
@@ -61,7 +65,11 @@ QUESTION = """query($owner: String!, $name: String!, $number: Int!) {
     files(first: 100) { nodes { path } }
     comments(last: 100) { nodes { body author { login } } }
     reviews(last: 100, states: APPROVED) { nodes { author { login } } } } } }"""
-LINE = re.compile(r"^\s*[-*+]\s+\[[xX]\]\s(?![^\n]*\b(?:red|not|failed|fails)\b)[^\n]*" + re.escape(COMMAND) + r"[^\n]*?\bpassed at `?([0-9a-f]{12,40})\b", re.M)
+BEFORE_CI = "--before-ci"
+# Any other option of the command runs only a part, or nothing. The command ends at its
+# backtick: what the author adds after it may name options of other commands.
+LINE = re.compile(r"^\s*[-*+]\s+\[[xX]\]\s(?![^\n]*\b(?:red|not|failed|fails)\b)[^\n]*" + re.escape(COMMAND)
+                  + rf"(?![^\n`]*\s--(?!{BEFORE_CI[2:]}\b)[a-z])" + r"[^\n]*?\bpassed at `?([0-9a-f]{12,40})\b", re.M)
 
 # The box in any state: not ticked, ticked with no commit, or answered with a failure.
 ANSWER = re.compile(r"^\s*[-*+]\s+\[[ xX]\]\s[^\n]*" + re.escape(COMMAND), re.M)
@@ -99,9 +107,15 @@ def agent_problem(body):
     return None
 
 
-def receipt(commit):
-    """The line tools/check.py prints for the pull request's description."""
-    return f"- [x] My checks are green: `{COMMAND}` passed at `{commit}`"
+def receipt(commit, before_ci=False, main=None):
+    """The line tools/check.py prints for the pull request's description; it names what was run.
+
+    main is the commit of main that was merged with commit for the run, if it was.
+    """
+    command = f"{COMMAND} {BEFORE_CI}" if before_ci else COMMAND
+    notes = [f"merged with main at `{main}`"] if main else []
+    notes += ["CI runs the tests"] if before_ci else []
+    return f"- [x] My checks are green: `{command}` passed at `{commit}`" + (f" ({'; '.join(notes)})" if notes else "")
 
 
 def named(body):
@@ -153,8 +167,8 @@ def problem(pr):
     shas, commits = named(pr.get("body")), pr["commits"]
     if not shas:
         if ANSWER.search(shown(pr.get("body"))):
-            return ("The description does not say that your checks are green (the box is not ticked, names no commit, "
-                    f"or says they failed). Please check yourself and make sure they are green first. {how}")
+            return ("The description does not say that your checks are green (the box is not ticked, names no commit "
+                    f"or only a part of the checks, or says they failed). Please check yourself and make sure they are green first. {how}")
         return f"The description does not show that you ran the checks. {how}"
     if len(commits) < LISTED and not any(c.startswith(s) for s in shas for c in commits):
         return f"The commit in the {COMMAND} line ({shas[0]}) is not in this pull request. {how}"

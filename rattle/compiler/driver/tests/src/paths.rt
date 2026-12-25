@@ -55,6 +55,21 @@ fn a_path_stays_in_the_crate() {
 }
 
 #[test]
+fn a_raw_path_is_plain() {
+    let files = [
+        (ROOT, "#[path = r\"a.rs\"] mod a;"),
+        ("src/a.rs", ""),
+    ];
+    assert_eq!(load_error(&files), "");
+
+    let escaped = [
+        (ROOT, "#[path = r\"a\\b.rs\"] mod a;"),
+        ("src/a/b.rs", ""),
+    ];
+    assert_eq!(load_error(&escaped), "PathOutside");
+}
+
+#[test]
 fn a_path_leads_to_no_contract() {
     let chosen = "#[cfg_attr(unix, path = \"b.rt\")] mod a;";
     assert_eq!(

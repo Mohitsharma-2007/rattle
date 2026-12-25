@@ -1,0 +1,46 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! Raw strings work in attributes and ABI positions.
+
+#![dialect(Rust)]
+#![edition = r"2026"]
+#![targets(r"x86_64-linux")]
+
+#[rust_path = r"std"]
+extern r"Rust" {
+    #[rust_name = r"string::String"]
+    type Text: Drop;
+
+    #[rust_name = r"string::String::from"]
+    fn raw_text(start: &str) -> Text;
+}
+
+unsafe extern r"C" {
+    #[link_name = r"abs"]
+    safe fn raw_abs(value: i32) -> i32;
+}
+
+#[unsafe(export_name = r"raw_exported")]
+extern r"C" fn exported() {}
+
+extern r"C" fn added(value: i32) -> i32 {
+    value + 1
+}
+
+#[test]
+#[should_panic = r"boom"]
+fn raw_message() {
+    panic!("boom")
+}
+
+#[test]
+#[should_panic(expected = r"a\nb")]
+fn raw_escape_message() {
+    panic!("a\\nb")
+}
+
+fn main() {
+    assert_eq!(added(1), 2);
+    assert_eq!(raw_abs(-3), 3);
+}

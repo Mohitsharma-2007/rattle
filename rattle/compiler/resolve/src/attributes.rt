@@ -9,7 +9,7 @@ use crate::error::Outcome;
 use crate::resolver::{declares_form, refuse_form};
 use crate::{Error, Feature, ForeignError};
 use base::Span;
-use syntax::escapes::{Escapes, unescape};
+use syntax::escapes::bytes_of;
 use syntax::{
     Attribute, Clause, Enum, Expr, ExprKind, Fields, Function, GenericKind, Item, ItemKind, List,
     Literal, Path,
@@ -292,10 +292,8 @@ pub(crate) fn linked_library<'s>(attribute: Attribute<'s>) -> Outcome<&'s str> {
 }
 
 pub(crate) fn string_in(value: Expr<'_>) -> Option<&str> {
-    if let ExprKind::Literal(token) = value.kind()
-        && let Ok(Literal::String(text)) = token.value()
-    {
-        return Some(text);
+    if let ExprKind::Literal(token) = value.kind() {
+        return token.string();
     }
     None
 }
@@ -563,7 +561,7 @@ pub(crate) fn has_io_clause(item: Item<'_>) -> bool {
 /// For `#[should_panic]`, `#[should_panic = "text"]` or `#[should_panic(expected = "text")]`.
 fn expected_message(attribute: Attribute<'_>) -> Option<Vec<u8>> {
     let arguments = attribute.arguments();
-    let literal = match (attribute.value(), arguments.len()) {
+    let message = match (attribute.value(), arguments.len()) {
         (None, 0) if !attribute.has_arguments() => return Some(Vec::new()),
         (Some(value), 0) if !attribute.has_arguments() => value,
         (None, 1) => match arguments.get(0)?.kind() {
@@ -576,7 +574,10 @@ fn expected_message(attribute: Attribute<'_>) -> Option<Vec<u8>> {
         },
         _ => return None,
     };
-    unescape(string_in(literal)?.as_bytes(), Escapes::Characters)
+    match message.kind() {
+        ExprKind::Literal(token) if token.string().is_some() => bytes_of(token.value().ok()?),
+        _ => None,
+    }
 }
 
 fn check_should_panic(attribute: Attribute<'_>) -> Outcome<()> {

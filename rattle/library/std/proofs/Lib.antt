@@ -160,6 +160,8 @@ pub from Rattle.std.crate.proofs.System.Fs.PathSessions {𝓁} use
     fs-session-impl-PathSession-call_remove-by_hand,
     fs-session-impl-PathSession-call_rename-by_hand, fs-session-impl-PathSession-end-by_hand,
     fs-session-path_session-io-by_hand
+pub from Rattle.std.crate.proofs.System.Fs.SessionOpening {𝓁} use
+    fs-file-calls-impl-PathSession-call_open-by_hand
 pub from Rattle.std.crate.proofs.System.Fs.Streams {𝓁} use
     io-session-impl-Drop-for-StdoutSession-drop-by_hand,
     io-session-impl-StdoutSession-call_write-by_hand, io-session-stdout_session-io-by_hand,

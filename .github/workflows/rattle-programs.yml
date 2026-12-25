@@ -6,6 +6,11 @@
 # through Bazel most of these programs are proved as well, which takes more than
 # a free runner has.
 #
+# A second job runs the tests of the compiler's own crates and of the standard
+# library: each `rattle_test` (the #[test] functions of a crate) and each
+# `errors_test` (a file that has to be refused, with the exact message). Those
+# too ran nowhere but through Bazel (rattle/tests/checks/run.py).
+#
 # Once a week bootstrap.yml builds the compiler from source and then calls this
 # workflow: that run has the compiler of exactly this commit. It can also be
 # started by hand. On a pull request it runs only when that changes this lane.
@@ -24,6 +29,7 @@ on:
   pull_request:
     paths:
       - ".github/workflows/rattle-programs.yml"
+      - "rattle/tests/checks/**"
       - "rattle/tests/windows/programs/**"
       - "rattle/tests/windows/std/compare.py"
       - "rattle/tests/unproved/*.sh"
@@ -95,7 +101,7 @@ jobs:
           EVENT: ${{ github.event_name }}
           KEY: ${{ steps.sources.outputs.key }}
         run: |
-          said="no program of rattle/tests runs: the compiler of these sources ($KEY) is not in the cache. bootstrap.yml builds main's after each push that changes the compiler"
+          said="no test of rattle/ runs: the compiler of these sources ($KEY) is not in the cache. bootstrap.yml builds main's after each push that changes the compiler"
           echo "$said" >> "$GITHUB_STEP_SUMMARY"
           if [ "$EVENT" = pull_request ]; then echo "::notice::$said"; else echo "::error::$said"; exit 1; fi
 
@@ -106,12 +112,15 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: The compiler needs a CPU with AVX2, as rattle/README.md says
+      - &processor
+        name: The compiler needs a CPU with AVX2, as rattle/README.md says
         run: grep -q avx2 /proc/cpuinfo || { echo "::error::this runner lacks the AVX2 rattle/README.md requires"; exit 1; }
-      - name: Restore the compiler
+      - &compiler
+        name: Restore the compiler
         id: compiler
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -159,10 +168,38 @@ jobs:
           (cd antt && { rustup show active-toolchain || rustup toolchain install; } && rustup target add x86_64-unknown-linux-musl)
           bash rattle/tests/wasm/run.sh rattle/build/rattle "$RUNNER_TEMP/wasm" | tee wasm.txt
           { echo; echo "rattle/tests/wasm: $(tail -n 1 wasm.txt)."; } >> "$GITHUB_STEP_SUMMARY"
-      # Its other tests use a stand-in for the compiler (tools/check.py). A test that is skipped fails this step.
+      # Its other tests use a stand-in for the compiler (the stack job of antt.yml). A test that is skipped fails this step.
       - name: Test cargo rattle with this compiler
         if: ${{ !cancelled() && steps.compiler.outcome == 'success' }}
         run: |
           set -o pipefail
           python3 -B stack/cargo-rattle/tests/real_compiler.py rattle/build/rattle "$RUNNER_TEMP/cargo-rattle" | tee cargo-rattle.txt
           { echo; echo "cargo rattle, $(tail -n 1 cargo-rattle.txt)."; } >> "$GITHUB_STEP_SUMMARY"
+
+  crates:
+    needs: [ready, compiler]
+    if: needs.compiler.outputs.found == 'true'
+    name: unit tests and error messages of rattle
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - *checkout
+      - *processor
+      - *compiler
+      - name: Install the pinned toolchain
+        working-directory: antt
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustup target add x86_64-unknown-linux-musl
+      # Three crates of the compiler are computed from other sources, one of them by antt. Like bootstrap.sh, with a
+      # compiler given: antt has little to do, so it isn't worth optimizing fully.
+      - name: Write the sources that are computed
+        working-directory: rattle
+        run: |
+          source bootstrap/steps.sh
+          build_antt antt --config profile.release.lto=false --config profile.release.codegen-units=16
+          generate_sources
+      - name: Run each rattle_test and errors_test
+        run: |
+          python3 -B rattle/tests/checks/run.py --jobs 3 --summary "$GITHUB_STEP_SUMMARY" \
+            rattle/build/rattle "$RUNNER_TEMP/checks"

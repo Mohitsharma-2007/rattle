@@ -92,7 +92,10 @@ fn a_fetch_result_reads_as_a_whole_status_and_a_body() {
 
 #[test]
 fn ticks_count_up_to_the_last_and_return_it() {
-    assert_eq!(ticks_snippet(10, 3), "for (let i = 1; i <= 3; i++) {\n  await new Promise(done => setTimeout(done, 10));\n  channel.send(i);\n}\nreturn 3;");
+    assert_eq!(
+        ticks_snippet(10, 3),
+        "const sleep = ms => new Promise(done => {\n  if (channel.signal.aborted) return done();\n  let timer;\n  const stop = () => { clearTimeout(timer); done(); };\n  timer = setTimeout(() => { channel.signal.removeEventListener(\"abort\", stop); done(); }, ms);\n  channel.signal.addEventListener(\"abort\", stop, {once: true});\n});\nfor (let i = 1; i <= 3; i++) {\n  await sleep(10);\n  if (channel.signal.aborted) break;\n  channel.send(i);\n}\nreturn 3;"
+    );
 }
 
 #[test]

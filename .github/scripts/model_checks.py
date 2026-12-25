@@ -20,6 +20,7 @@ nothing on a GPU or on Windows.
 """
 from __future__ import annotations
 
+import posixpath
 import re
 import shutil
 import subprocess
@@ -45,12 +46,14 @@ MODELS = {
         ("WinUser/State.lean", "value % 4 == 0 && value != 0", "value != 0")),
 }
 
-ERROR = re.compile(r"^error: (?:\S*/)?((?:\w+/)*\w+\.lean):\d+", re.M)
+ERROR = re.compile(r"^error: (\S+?\.lean):\d+", re.M)
 
 
 def seen_elsewhere(said, planted):
-    """The files other than the planted one in which lake reports an error."""
-    return sorted({f for f in ERROR.findall(said) if not f.endswith(planted) and not planted.endswith(f)})
+    """The whole normalized paths, relative to the model folder, of other files where lake reports an error."""
+    planted = posixpath.normpath(planted)
+    found = {posixpath.normpath(f) for f in ERROR.findall(said)}
+    return sorted(f for f in found if f != planted)
 
 
 def run(command, folder):

@@ -81,7 +81,7 @@ impl Chat {
             }
             fields.push((name.clone(), value.clone()));
         }
-        Ok(json::encode(&Value::Object(fields)))
+        Ok(json::encode(&Value::Object(fields.into())))
     }
 }
 
@@ -168,6 +168,9 @@ pub(crate) fn stop(choice: &Value) -> Option<Stop> {
 
 /// The text of a message, or of the piece of one that a stream sends.
 pub(crate) fn text(message: &Value) -> Result<&str, Error> {
+    if !matches!(message, Value::Object(_)) {
+        return Err(Error::Malformed("the message or delta is not an object"));
+    }
     match message.get("content") {
         None | Some(Value::Null) => Ok(""),
         Some(Value::String(text)) => Ok(text),

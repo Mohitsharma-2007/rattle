@@ -1,0 +1,14 @@
+# Every CI and release workflow, what it runs and when.
+# Enforced by: check_project_yaml.py (shape); a workflow lint that fails on a
+# workflow not listed here
+schema: cicd-v1
+document: CICD
+purpose: "Every CI and release workflow, what it runs and when."
+enforced_by: "check_project_yaml.py (shape); a workflow lint that fails on a workflow not listed here"
+row_shapes:
+  workflows: [file, runs_on, does]
+workflows: []
+# workflows row:
+# - file: the workflow path
+#   runs_on: events that start it
+#   does: what it checks or ships

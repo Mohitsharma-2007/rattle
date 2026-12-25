@@ -926,6 +926,13 @@ mod shutdown {
         }
     }
 
+    /// Waits until the accept loop has ended and its listener is closed.
+    fn closed(stopper: &Stopper) {
+        let shared = &*stopper.0;
+        let (state, _) = shared.changed.wait_timeout_while(shared.state(), LONG, |state| state.accepting).unwrap();
+        assert!(!state.accepting, "the listener stayed open");
+    }
+
     /// What a client of a stopped server may see: a refused connection, or
     /// one that answers 503 or closes, but never one that hangs.
     fn refused_not_hanging(address: SocketAddr) {
@@ -1098,18 +1105,10 @@ mod shutdown {
         busy.write_all(b"GET /slow HTTP/1.1\r\nHost: a\r\n\r\n").unwrap();
         began.recv().unwrap();
         let stopped = stop_in_thread(&stopper, LONG);
-        begun(&stopper);
-        // `serve` returns once its listener is closed and the drain is done,
-        // so wait for the listener's end by asking until the system refuses.
-        let limit = Instant::now() + LONG;
-        loop {
-            refused_not_hanging(address);
-            if TcpStream::connect_timeout(&address, LONG).is_err() {
-                break;
-            }
-            assert!(Instant::now() < limit, "the listener stayed open");
-            std::thread::yield_now();
-        }
+        // Only now a client: one that came earlier could end the loop in place of `stop`'s own connection, which is
+        // the case of `a_client_that_comes_before_the_wake_up_ends_the_loop_as_well`.
+        closed(&stopper);
+        refused_not_hanging(address);
         release.send(()).unwrap();
         let mut out = String::new();
         busy.read_to_string(&mut out).unwrap();

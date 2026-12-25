@@ -1,0 +1,14 @@
+# How each claim the project makes is verified, and the latest evidence.
+# Enforced by: check_project_yaml.py (shape); each claim names a test or a
+# receipt in AUDIT-EVIDENCE.yaml
+schema: verification-v1
+document: VERIFICATION
+purpose: "How each claim the project makes is verified, and the latest evidence."
+enforced_by: "check_project_yaml.py (shape); each claim names a test or a receipt in AUDIT-EVIDENCE.yaml"
+row_shapes:
+  claims: [id, claim, verified_by]
+claims: []
+# claims row:
+# - id: kebab-case id
+#   claim: what the project says
+#   verified_by: the test or receipt

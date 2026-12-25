@@ -1,0 +1,22 @@
+# Audit lanes over every source area, and open findings only. Every tracked
+# source path belongs to one lane.
+schema: audit
+document: AUDIT
+enforced_by: "the audit runs each lane; check_project_yaml.py (shape)"
+row_shapes:
+  lanes: [id, paths, inspect]
+  findings: [id, lane, summary, todo]
+purpose: Lanes over every source area with what each lane inspects; open findings only, each bound to TODO, MISTAKES
+  and a lane.
+lanes: []
+# Lane shape:
+# - id: app
+#   paths: [src]
+#   inspect:
+#   - what a reviewer checks in this area
+findings: []
+# Finding shape:
+# - id: kebab-case-id
+#   lane: app
+#   summary: the defect, with file references
+#   todo: the TODO.yaml id that fixes it

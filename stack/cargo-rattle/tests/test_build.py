@@ -756,6 +756,35 @@ class Build(Base):
         self.run_in(folder, "check", "--compiler", str(self.compiler))
         self.assertEqual(len(self.fake.calls), 6)  # three crates, two steps; fresh the second time
 
+    def named(self, command):
+        """The crates of the standard library whose interfaces one command names."""
+        given = [Path(command[at + 1]) for at, word in enumerate(command) if word == "--interface"]
+        layouts = [Path(command[at + 1]) for at, word in enumerate(command) if word == "--codegen-interface"]
+        self.assertEqual([file.with_suffix(".rtc") for file in given], layouts)
+        return [file.stem for file in given if file.parent == self.compiler / "std"]
+
+    def test_check_names_the_same_library_crates_as_build(self):
+        folder = self.two_crates()
+        for app, below in ((["std"], ["std"]), (["std", "os"], ["std"]), (["std"], ["std", "os", "heap"]),
+                           (["std", "alloc", "access"], ["global"]), ([], [])):
+            with self.subTest(app=app, below=below):
+                self.change(folder, lambda crates: (crates["app"].update(deps=app + ["app_a"]),
+                                                    crates["app_a"].update(deps=below)))
+                self.fake.calls.clear()
+                for command in ("build", "check"):
+                    code, _, err = self.run_in(folder, command, "--compiler", str(self.compiler))
+                    self.assertEqual(code, 0, err)
+                build, = self.fake.commands("build")
+                listed = dict(word.split("=", 1) for word in build if word.startswith(("app=", "app_a=")))
+                for step in ("interface", "bodies"):
+                    for command in self.fake.commands(step):
+                        name = command[command.index("--crate-name") + 1]
+                        if name in listed:
+                            self.assertEqual(self.named(command), [
+                                crate for crate in listed[name].split(",")[1:] if crate in STD], (name, step))
+                self.assertEqual(listed["app"].split(",")[1:3], ["core", "std"])
+                self.assertTrue(set(app) - {"app_a"} <= set(listed["app"].split(",")))
+
     def test_a_failed_check_exits_101(self):
         folder = self.project()
         self.fake.fail_on = "bodies"
@@ -831,6 +860,67 @@ class Build(Base):
         manifest["crates"]["hello"]["deps"] = ["std", "extra"]
         write(folder / "Rattle.json", json.dumps(manifest))
         return folder
+
+    def test_archives_holds_the_archive_of_an_https_package_and_offline_then_asks_no_server(self):
+        entry = self.packed("1.2.3", "pub fn good() {}\n")
+        entry["url"] = "https://example.com/extra-1.2.3.zip"
+        folder = self.with_package(entry)
+        shelf = self.work / "shelf"
+        with mock.patch.object(cargo_rattle.urllib.request, "urlopen", side_effect=AssertionError("network")):
+            code, _, err = self.build(folder, "--offline")
+            self.assertEqual(code, 1)
+            self.assertIn("its archive is not here", err)
+            # other bytes under the archive's name are refused, and nothing is built
+            write(shelf / "extra-1.2.3.zip", "not the archive")
+            code, _, err = self.build(folder, "--offline", "--archives", str(shelf))
+            self.assertEqual(code, 1)
+            self.assertIn("sha256", err)
+            self.assertEqual(self.fake.calls, [])
+            shutil.copy(self.tmp / "extra-1.2.3.zip", shelf / "extra-1.2.3.zip")
+            code, _, err = self.build(folder, "--offline", "--archives", str(shelf))
+            self.assertEqual(code, 0, err)
+            self.assertEqual((folder / "target/packages/extra-1.2.3/src/lib.rt").read_text(), "pub fn good() {}\n")
+            command, = self.fake.commands("build")
+            self.assertIn("extra=target/packages/extra-1.2.3/src/lib.rt,core,alloc,std", command)
+            self.assertIn("Unpacking extra v1.2.3", err)
+            self.assertNotIn("Downloading", err)
+            # `test` has no such option: it uses what that build left in `target`, and asks no server
+            write(folder / "tests/api.rt", "fn main() {}\n")
+            code, out, err = self.run_in(folder, "test", "--no-run", "--compiler", str(self.compiler))
+            self.assertEqual(code, 0, out + err)
+
+    def test_check_run_and_coverage_take_archives_too_and_a_path_from_the_folder_you_are_in(self):
+        entry = self.packed("1.2.3", "pub fn good() {}\n")
+        entry["url"] = "https://example.com/extra-1.2.3.zip"
+        folder = self.with_package(entry)
+        with mock.patch.object(cargo_rattle.urllib.request, "urlopen", side_effect=AssertionError("network")):
+            # the stand-in's program is a shell script, which Windows cannot start
+            for command in ("check",) + (("run", "coverage") if os.name != "nt" else ()):
+                shutil.rmtree(folder / "target", ignore_errors=True)
+                code, out, err = self.run_in(folder, command, "--compiler", str(self.compiler), "--offline",
+                                             "--archives", os.path.relpath(self.tmp, folder))
+                self.assertEqual(code, 0, out + err)
+                self.assertTrue((folder / "target/packages/extra-1.2.3/src/lib.rt").is_file())
+
+    def test_an_archive_from_archives_has_to_pass_the_checks_of_a_downloaded_one(self):
+        entry = self.packed("1.2.3", "pub fn good() {}\n")
+        entry["url"] = "https://example.com/extra-1.2.3.zip"
+        shelf = self.work / "shelf"
+        # its sha256 is the entry's, and inside is another version
+        other = self.packed("1.2.4", "pub fn other() {}\n")
+        shelf.mkdir()
+        shutil.copy(self.tmp / "extra-1.2.4.zip", shelf / "extra-1.2.3.zip")
+        folder = self.with_package({**entry, "sha256": other["sha256"]})
+        code, _, err = self.build(folder, "--offline", "--archives", str(shelf))
+        self.assertEqual(code, 1)
+        self.assertIn("its manifest says", err)
+        self.assertFalse((folder / "target/packages").exists())
+        # a folder that is not there, and a file in its place, hold no archive
+        for nothing in (self.work / "missing", write(self.work / "file")):
+            code, _, err = self.build(folder, "--offline", "--archives", str(nothing))
+            self.assertEqual(code, 1)
+            self.assertIn("its archive is not here", err)
+        self.assertEqual(self.fake.calls, [])
 
     def test_a_package_folder_in_target_is_never_trusted(self):
         # As a cloned project could ship it: the right name and version, and other code.
@@ -1201,6 +1291,18 @@ class RealCompiler(unittest.TestCase):
                 "app_shout": {"path": "crates/app_shout", "deps": ["std"]}}}))
             done = self.cargo(folder, "run")
             self.assertEqual((done.returncode, done.stdout), (0, "HELLO, TWO CRATES\n"), done.stderr)
+
+    def test_check_and_build_agree_on_the_crates_of_the_standard_library(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / "app"
+            self.assertEqual(self.cargo(Path(tmp), "new", "app").returncode, 0)
+            for name, status in (("os", 0), ("heap", 0), ("alloc", 101)):
+                write(folder / "src/main.rt", "use %s as below;\nfn main() {}\n" % name)
+                write(folder / "Rattle.json", json.dumps({"name": "app", "version": "0.1.0", "crates": {
+                    "app": {"path": ".", "deps": ["std"] + [name] * (status == 0)}}}))
+                for command in ("build", "check"):
+                    done = self.cargo(folder, command)
+                    self.assertEqual(done.returncode, status, (name, command, done.stderr))
 
 
 if __name__ == "__main__":

@@ -208,6 +208,27 @@ fn a_passing_problem_is_tried_again_but_not_for_ever() {
 }
 
 #[test]
+fn shutdown_during_a_retry_wait_sends_nothing_more() {
+    const BUSY: (u16, &str) = (503, "");
+    let (address, got) = collector(&[BUSY]);
+    let registry = Registry::new();
+    let exporter = Exporter::start(Settings {
+        interval: Duration::from_millis(1),
+        retry: Duration::from_secs(2),
+        ..settings(&address)
+    }, &registry).unwrap();
+    Sink::new(exporter.copy(io::sink())).write_line(r#"{"time":"2026-12-23T09:30:00.125Z","level":"info","msg":"a"}"#);
+    let first = got.recv_timeout(Duration::from_secs(10)).unwrap();
+    assert_eq!(first.path, "/v1/logs");
+    // The worker has the 503 and is waiting its two-second retry.
+    std::thread::sleep(Duration::from_millis(250));
+    let _ = exporter.shutdown(Duration::from_millis(200));
+    std::thread::sleep(Duration::from_millis(100));
+    let more = got.try_iter().filter(|got| got.path == "/v1/logs").count();
+    assert_eq!(more, 0, "shutdown sent another request while a retry waited");
+}
+
+#[test]
 fn a_line_that_is_no_log_line_is_counted() {
     let ((address, _got), registry) = (collector(&[(200, "")]), Registry::new());
     let exporter = Exporter::start(settings(&address), &registry).unwrap();
@@ -284,7 +305,7 @@ fn the_line_of_a_request_becomes_a_span() {
     let failed = otlp::span(&with(500, r#","parent_id":"b7ad6b7169203331""#)).unwrap();
     assert_eq!((at(&failed, "/status/code"), at(&failed, "/parentSpanId")), ("2".to_string(), r#""b7ad6b7169203331""#.to_string()));
     let Value::Object(mut fields) = with(200, "") else { unreachable!() };
-    fields[2].1 = Value::String("lookup".to_string());
+    *fields.value_mut(2).expect("three fields") = Value::String("lookup".to_string());
     assert_eq!(otlp::span(&Value::Object(fields)), None);
 }
 

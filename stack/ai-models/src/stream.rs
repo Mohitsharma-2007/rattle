@@ -58,11 +58,17 @@ impl Stream {
         self.usage
     }
 
-    /// Waits for more bytes and reads the events in them.
-    fn fill(&mut self) -> Result<(), Error> {
+    /// The time for the whole stream has not passed.
+    fn check_deadline(&self) -> Result<(), Error> {
         if Instant::now() >= self.deadline {
             return Err(Error::Timeout);
         }
+        Ok(())
+    }
+
+    /// Waits for more bytes and reads the events in them.
+    fn fill(&mut self) -> Result<(), Error> {
+        self.check_deadline()?;
         let mut buf = [0u8; 4096];
         let n = self.body.read(&mut buf).map_err(|e| match e.kind() {
             ErrorKind::TimedOut | ErrorKind::WouldBlock => Error::Timeout,
@@ -70,6 +76,8 @@ impl Stream {
             ErrorKind::InvalidData => Error::Malformed("the chunked coding"),
             kind => Error::Connection(client::Error::Io(kind)),
         })?;
+        // A read may have waited right up to the limit, so look again.
+        self.check_deadline()?;
         if n == 0 {
             return self.end();
         }

@@ -1,0 +1,14 @@
+# Which files may be changed by whom, and which only by a generator.
+# Enforced by: check_project_yaml.py (shape); CI fails when a generated file
+# differs from its generator's output
+schema: modification-policy-v1
+document: MODIFICATION-POLICY
+purpose: "Which files may be changed by whom, and which only by a generator."
+enforced_by: "check_project_yaml.py (shape); CI fails when a generated file differs from its generator's output"
+row_shapes:
+  paths: [path, changed_by, why]
+paths: []
+# paths row:
+# - path: the file or glob
+#   changed_by: people, a generator, or nobody
+#   why: the reason

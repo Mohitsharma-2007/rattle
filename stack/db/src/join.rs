@@ -122,7 +122,7 @@ fn key(on: &Expr, columns: &[ColumnDef], offset: usize) -> Option<(usize, usize)
     let at = |name: &str| columns.iter().position(|c| c.name == name);
     let (a, b) = (at(a)?, at(b)?);
     let (old, new) = if a < b { (a, b) } else { (b, a) };
-    (old < offset && new >= offset && columns[old].ty == columns[new].ty).then_some((old, new - offset))
+    (old < offset && new >= offset && columns[old].ty == columns[new].ty).then(|| (old, new - offset))
 }
 
 /// A SELECT on one table, with or without an alias: the qualified names are

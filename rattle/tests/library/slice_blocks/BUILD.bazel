@@ -99,3 +99,11 @@ program_test(
     root = "chunks_back.rt",
     deps = ["//library/std"],
 )
+
+program_test(
+    name = "operands",
+    srcs = ["operands.rs"],
+    output = "operands.stdout",
+    root = "operands.rs",
+    deps = ["//library/std"],
+)

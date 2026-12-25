@@ -1,6 +1,6 @@
 # postgres
 
-A blocking PostgreSQL client for the Rattle back end, on `std::net`. It connects, signs in with SCRAM-SHA-256, runs statements through the extended query protocol, copies data in and out in text format, listens on channels and delivers their notifications (`LISTEN`/`NOTIFY`), and ends the session in order. Every decision lives in pure modules with no I/O (`message`, `frontend`, `scram`, `login`, `exchange`, `copy`, `row`, `param`, `value`, `reuse`, `upgrade`, `notify`), so they can be proved; what remains in `lib.rs` is a small amount of trusted I/O (the socket, the deadlines, the system's random bytes on Unix). Tracking: [#282](https://github.com/openrattleorg/rattle/issues/282).
+A blocking PostgreSQL client for the Rattle back end, on `std::net`. It connects, signs in with SCRAM-SHA-256, runs statements through the extended query protocol, copies data in and out in text format, listens on channels and delivers their notifications (`LISTEN`/`NOTIFY`), and ends the session in order. Every decision lives in pure modules with no I/O (`message`, `frontend`, `scram`, `binding`, `login`, `exchange`, `copy`, `row`, `param`, `value`, `reuse`, `upgrade`, `notify`), so they can be proved; what remains in `lib.rs` is a small amount of trusted I/O (the socket, the deadlines, the system's random bytes on Unix). Tracking: [#282](https://github.com/openrattleorg/rattle/issues/282).
 
 **TLS is on only when you ask for it** (`Config::tls`, below). Without it everything, the password proof included, crosses the network readable, so use that on a private network, never across the internet. A server that asks for a clear-text or an MD5 password is refused with an error that says why, and the password is never sent.
 
@@ -203,7 +203,38 @@ SCRAM-SHA-256 as in RFC 5802 with the details of RFC 7677 and the PostgreSQL doc
 - the iteration count is at most `Options::max_iterations` (default 600,000; PostgreSQL uses 4,096), before any hashing is done, so a server cannot keep us busy;
 - the server's signature is right, compared in constant time. After SCRAM has started, `AuthenticationOk` counts only once that has happened: a server that says "ok" without proving it knows the password is an error.
 
-Not done: SASLprep (RFC 4013/7613). The password is used as its UTF-8 bytes. For an ASCII password that is identical. For one with characters that SASLprep would change (such as a no-break space or a compatibility form), the proof differs from the server's and sign-in fails with `28P01`; it never succeeds wrongly. The user name is sent empty in the SCRAM message, as libpq does: PostgreSQL takes it from the start-up message. Channel binding (`SCRAM-SHA-256-PLUS`) is not done: the client never asks for it, so it sends `n,,` as before. With TLS and a checked certificate the server is already known; binding would also tie the password proof to this TLS connection.
+Not done: SASLprep (RFC 4013/7613). The password is used as its UTF-8 bytes. For an ASCII password that is identical. For one with characters that SASLprep would change (such as a no-break space or a compatibility form), the proof differs from the server's and sign-in fails with `28P01`; it never succeeds wrongly. The user name is sent empty in the SCRAM message, as libpq does: PostgreSQL takes it from the start-up message.
+
+### Channel binding
+
+Over TLS the password proof is bound to the certificate that the server presented: `SCRAM-SHA-256-PLUS` with `tls-server-end-point` (RFC 5802 section 6, RFC 5929 section 4; module `binding`). The certificate check trusts every CA in your roots. Binding is for the case where one of them, or someone who got a certificate from one, puts another server in the middle: that server can pass the client's proof on, but the proof carries the hash of the wrong certificate, and PostgreSQL refuses it. **Only `Tls::require_channel_binding` makes sure of that.** By default the client also signs in to a server that offers no binding, and someone in the middle can often arrange that (below).
+
+| The server offers | The client (as libpq's `channel_binding=prefer`) | With `Tls::require_channel_binding` (libpq's `require`) |
+|---|---|---|
+| `SCRAM-SHA-256-PLUS` | uses it and sends `p=tls-server-end-point,,` and the hash | the same |
+| `SCRAM-SHA-256` only | signs in and sends `y,,`: "I can do it and saw no offer" | `Error::Auth`, and nothing of the password is sent |
+| no password check (`trust`) | goes on | `Error::Auth` |
+
+```rust
+let mut tls = postgres::Tls::new(roots);
+tls.require_channel_binding = true;
+let config = Config::new("db.example.com", 5432, "app").password(&secret).with_tls(tls);
+```
+
+Who notices what:
+
+- **A wrong certificate: the server.** It compares the hash with that of its own certificate and answers with an error (`28000`, `SCRAM channel binding check failed`), which is `Error::Server` here. The client can't tell by itself.
+- **An offer that somebody took out on the way: the server too.** It offered the binding, sees `y,,`, and refuses (`28000`, `SCRAM channel binding negotiation error`). The flag is under the proof, so changing it on the way makes the proof wrong.
+- **The client alone can't tell** a hidden offer from a server that has none (PostgreSQL before 11, some poolers).
+- **Nobody notices, by default,** in two cases. PostgreSQL offers binding, and refuses `y,,`, only on a connection that has TLS itself. So someone in the middle with a certificate that your roots trust can go on to it without TLS: the server truly offers no binding, takes `y,,`, and the sign-in works if `pg_hba.conf` lets that user in without TLS (a `host` line does; `hostssl` lines alone don't). Or they say that no password is needed and never ask the real server.
+- **`require_channel_binding` ends both**: the client refuses any sign-in that isn't bound. Set it if your server does binding (PostgreSQL 11 and later, reached over TLS).
+
+What binding doesn't do: it doesn't help when the server's own private key is stolen, because the certificate is then the right one; and whoever receives a proof can still try passwords against it offline, so the password has to be a strong one.
+
+- **The hash** is the one of the certificate's signature algorithm: SHA-256, SHA-384 or SHA-512, with ECDSA or RSA PKCS#1 v1.5.
+- **A certificate with any other signature algorithm** ends the sign-in when the server offers binding. The client doesn't go on without it, because whoever chose the certificate could then turn the binding off. You won't meet this today: `x509` verifies no Ed25519, RSASSA-PSS, MD5 or SHA-1 signature, so the certificate check has already refused such a certificate. Compared with libpq: it fails for Ed25519 too (RFC 5929 leaves the binding undefined there), it can do RSASSA-PSS, and it follows the RFC's rule that SHA-256 replaces MD5 and SHA-1, which is left out here.
+- **Behind a proxy that ends TLS itself** and opens its own TLS connection to PostgreSQL, the certificates differ and the sign-in fails, as it should: the proxy is in the middle. (One that goes on without TLS is the first case above: the sign-in works unless binding is required.) There is no setting to turn binding off (libpq has `channel_binding=disable`).
+- **Without TLS** there is nothing to bind to: the client sends `n,,` and does not take an offer of `SCRAM-SHA-256-PLUS`. (libpq ends the sign-in when it sees that offer without TLS.)
 
 ## Base64 for SCRAM
 
@@ -240,10 +271,10 @@ Looking up a host name has no deadline (`std` cannot bound it); an address needs
 
 ## Not here yet
 
-Channel binding, a client certificate (`sslcert`, `sslkey`), a certificate revocation list, the system's root store, TLS with AES-256-GCM, `sslmode=require`/`prefer`/`verify-ca` (see above), binary formats (including binary COPY), parameters in COPY statements, `COPY BOTH` (streaming replication), cancelling a statement, prepared statements that live beyond one call, `Parse` with parameter types, sending several statements in one call, the other authentication methods (Kerberos, GSS, SSPI, clear-text, MD5).
+Turning channel binding off (see above), a client certificate (`sslcert`, `sslkey`), a certificate revocation list, the system's root store, TLS with AES-256-GCM, `sslmode=require`/`prefer`/`verify-ca` (see above), binary formats (including binary COPY), parameters in COPY statements, `COPY BOTH` (streaming replication), cancelling a statement, prepared statements that live beyond one call, `Parse` with parameter types, sending several statements in one call, the other authentication methods (Kerberos, GSS, SSPI, clear-text, MD5).
 
 ```sh
 stack/test.sh postgres
 ```
 
-The tests run a scripted fake server over loopback for the order of messages and for servers that misbehave. They also use the example of RFC 7677. The pool's tests use a fake server that takes many connections. For TLS (`src/tests/secure.rs`) the fake server speaks `SSLRequest` and then TLS with `tls::ServerConnection`, with certificates that the tests build and sign themselves: a good chain, a wrong name, an unknown root, no roots, a forged signature, an expired certificate, `N`, bytes after the `S`, direct negotiation with and without the ALPN name, a cut without `close_notify` and a silent server. Real runs against an official `postgres` image, with and without `ssl=on`, are done by hand for now (see the PR): `a_pool_against_a_real_server_shares_few_sessions_and_drops_bad_ones` is `#[ignore]`d and runs with `PGHOST` (and `PGPORT`) set, a role `alice` with the password `pencil` and a database `shop`, as `postgres-tests --ignored`.
+The tests run a scripted fake server over loopback for the order of messages and for servers that misbehave. They also use the example of RFC 7677. The pool's tests use a fake server that takes many connections. For TLS (`src/tests/secure.rs`) the fake server speaks `SSLRequest` and then TLS with `tls::ServerConnection`, with certificates that the tests build and sign themselves: a good chain, a wrong name, an unknown root, no roots, a forged signature, an expired certificate, `N`, bytes after the `S`, direct negotiation with and without the ALPN name, a cut without `close_notify` and a silent server; and for channel binding a certificate that matches, another valid certificate in the middle, a server that doesn't offer it, an offer that was taken out, and both refusals of `require_channel_binding`. Real runs against an official `postgres` image, with and without `ssl=on`, are done by hand for now (see the PR): `a_pool_against_a_real_server_shares_few_sessions_and_drops_bad_ones` is `#[ignore]`d and runs with `PGHOST` (and `PGPORT`) set, a role `alice` with the password `pencil` and a database `shop`, as `postgres-tests --ignored`. `a_real_server_takes_the_bound_password` needs the same with `ssl=on`, and `PGSSLROOTCERT`, the root certificate in DER; `PGHOST` has to be a name or an address in the server's certificate.

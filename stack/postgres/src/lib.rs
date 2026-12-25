@@ -9,12 +9,14 @@
 //! TCP, or TLS 1.3 when `Config::tls` gives the roots to trust (`SSLRequest`, or
 //! `sslnegotiation=direct`): the certificate is always checked, against the
 //! roots and the host name, and a server that does not do TLS is an error,
-//! never a fall back to plain text. Without `Config::tls` the connection is
+//! never a fall back to plain text. Over TLS the password proof is bound to that
+//! certificate when the server offers it (`binding`), and
+//! `Tls::require_channel_binding` insists on it. Without `Config::tls` the connection is
 //! plain: use that on a private network only. Clear-text and MD5 password
 //! requests are refused.
 //!
 //! Everything it decides is in the pure modules: `message` decodes what the
-//! server sends, `frontend` writes what we send, `scram` and `login` sign
+//! server sends, `frontend` writes what we send, `scram`, `binding` and `login` sign
 //! in, `exchange` reads one answer, `copy` runs the COPY operations, `row`
 //! and `param` are the values, `notify` quotes channel names and holds the
 //! notifications in a bounded queue, and `value` is the text form of the rest
@@ -48,6 +50,7 @@
 //! them today; contracts come when a file is renamed to `.rt`.
 
 pub mod base64;
+pub mod binding;
 pub mod copy;
 pub mod error;
 pub mod exchange;
@@ -128,11 +131,16 @@ pub struct Tls {
     /// `sslnegotiation=direct` (PostgreSQL 17 and later): the TLS handshake starts at once, with ALPN `postgresql`,
     /// and no `SSLRequest` is sent. Otherwise `SSLRequest` is sent first, as before.
     pub direct: bool,
+    /// `channel_binding=require`: sign in only with a password that is bound to the server's certificate
+    /// (`SCRAM-SHA-256-PLUS`), and refuse a server that does not offer that or asks for no password. Otherwise
+    /// (`prefer`) it is used when the server offers it, and someone in the middle whose certificate `roots` trust can
+    /// still get around it (see the README).
+    pub require_channel_binding: bool,
 }
 
 impl Tls {
     pub fn new(roots: Arc<Roots>) -> Tls {
-        Tls { roots, server_name: None, direct: false }
+        Tls { roots, server_name: None, direct: false, require_channel_binding: false }
     }
 }
 
@@ -179,6 +187,7 @@ impl std::fmt::Debug for Tls {
             .field("roots", &self.roots.len())
             .field("server_name", &self.server_name)
             .field("direct", &self.direct)
+            .field("require_channel_binding", &self.require_channel_binding)
             .finish()
     }
 }
@@ -478,6 +487,7 @@ impl Connection {
         let _ = stream.set_nodelay(true);
         // TLS comes first and carries everything else: the start-up message, which names the user, and the
         // password proof only go out once the server's certificate has been checked.
+        let mut login = Login::new(config.password.clone(), options.nonce, options.max_iterations);
         let transport = match (secure, &config.tls) {
             (Some(secure), Some(tls)) => {
                 let mut stream = stream;
@@ -490,6 +500,8 @@ impl Connection {
                         if tls.direct && stream.alpn().as_deref() != Some(ALPN) {
                             return Err(Error::Protocol("the server did not agree to the ALPN name postgresql"));
                         }
+                        let certificate = stream.peer_certificate().ok_or(Error::Protocol("the server presented no certificate"))?;
+                        login = login.over_tls(certificate.to_vec(), tls.require_channel_binding);
                         Transport::Tls(Box::new(stream))
                     }
                     Err(tls::stream::ConnectError::Tls(e)) => return Err(Error::Tls(e)),
@@ -501,7 +513,6 @@ impl Connection {
         let mut wire = Wire { transport, decoder: Decoder::new(options.max_message) };
         wire.write(&startup, deadline)?;
         let mut notifications = notify::Queue::new(options.max_notifications, options.max_notification_bytes);
-        let mut login = Login::new(config.password.clone(), options.nonce, options.max_iterations);
         let tx = loop {
             let message = match wire.read_message(deadline)? {
                 Backend::Notification { pid, channel, payload } => {

@@ -22,7 +22,8 @@
 //!   identifier) in a critical extension is `UnsupportedConstraint` whatever the names are; in a
 //!   non-critical one it is left out (`a_critical_constraint_of_another_kind_is_not_trusted`).
 //! - At most 250,000 comparisons of a name with a subtree for one call, and then `TooMuchWork`
-//!   (`the_comparisons_have_a_budget`).
+//!   (`the_comparisons_have_a_budget`). A name and a subtree of two kinds count as well
+//!   (`a_name_and_a_subtree_of_two_kinds_are_a_comparison`).
 //!
 //! The names and the constraints are public data. The code is plain and makes no constant-time claim.
 
@@ -41,11 +42,9 @@ pub(crate) fn apply(nc: &NameConstraints<'_>, critical: bool, cert: &Certificate
     let permits_ip = nc.permitted.iter().any(|g| matches!(g, GeneralName::IpAddress(_)));
     for name in cert.extensions.subject_alt_name.iter().flatten().filter(|n| supported(n)) {
         for excluded in &nc.excluded {
-            if same_kind(name, excluded) {
-                spend(used)?;
-                if within(name, excluded, true) {
-                    return Err(VerifyError::ConstraintViolated);
-                }
+            spend(used)?;
+            if within(name, excluded, true) {
+                return Err(VerifyError::ConstraintViolated);
             }
         }
         let limited = if matches!(name, GeneralName::DnsName(_)) { permits_dns } else { permits_ip };
@@ -54,12 +53,10 @@ pub(crate) fn apply(nc: &NameConstraints<'_>, critical: bool, cert: &Certificate
         }
         let mut found = false;
         for permitted in &nc.permitted {
-            if same_kind(name, permitted) {
-                spend(used)?;
-                if within(name, permitted, false) {
-                    found = true;
-                    break;
-                }
+            spend(used)?;
+            if within(name, permitted, false) {
+                found = true;
+                break;
             }
         }
         if !found {
@@ -77,12 +74,9 @@ fn spend(used: &mut usize) -> Result<(), VerifyError> {
     Ok(())
 }
 
-fn same_kind(a: &GeneralName<'_>, b: &GeneralName<'_>) -> bool {
-    matches!((a, b), (GeneralName::DnsName(_), GeneralName::DnsName(_)) | (GeneralName::IpAddress(_), GeneralName::IpAddress(_)))
-}
-
 /// Whether `name` is in the subtree `constraint`. For a wildcard name, whether one of the names
 /// that it stands for is (`any`), or all of them are (not `any`, for a permitted subtree).
+/// A name is in no subtree of another kind.
 fn within(name: &GeneralName<'_>, constraint: &GeneralName<'_>, any: bool) -> bool {
     match (name, constraint) {
         (GeneralName::DnsName(n), GeneralName::DnsName(c)) => dns_within(n, c, any),

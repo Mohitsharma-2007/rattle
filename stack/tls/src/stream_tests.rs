@@ -148,6 +148,7 @@ mod tests {
         });
         let mut stream = connect(address).unwrap();
         assert_eq!(stream.alpn(), Some(b"h2".to_vec()));
+        assert_eq!(stream.peer_certificate(), Some(&server_harness::chain()[0][..]));
         let data: Vec<u8> = (0..100_000u32).map(|i| (i % 251) as u8).collect();
         stream.write_all(&data).unwrap();
         stream.close().unwrap();

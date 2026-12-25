@@ -1,0 +1,15 @@
+# Performance budgets and the measurements against them.
+# Enforced by: check_project_yaml.py (shape); a benchmark job fails when a
+# budget is missed
+schema: performance-v1
+document: PERFORMANCE
+purpose: "Performance budgets and the measurements against them."
+enforced_by: "check_project_yaml.py (shape); a benchmark job fails when a budget is missed"
+row_shapes:
+  budgets: [id, metric, budget, last]
+budgets: []
+# budgets row:
+# - id: kebab-case id
+#   metric: what is measured, with its unit
+#   budget: the limit
+#   last: the last measurement and its commit

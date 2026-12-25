@@ -1,0 +1,18 @@
+# For a shared module the project publishes: its name, version, and the
+# projects that use it.
+# Enforced by: check_project_yaml.py (shape); the release workflow checks the
+# version here matches the tag
+schema: module-v1
+document: MODULE
+purpose: "For a shared module the project publishes: its name, version, and the projects that use it."
+enforced_by: "check_project_yaml.py (shape); the release workflow checks the version here matches the tag"
+row_shapes:
+  consumers: [project, pinned]
+# name: the module's name
+name: null
+# version: the current version
+version: null
+consumers: []
+# consumers row:
+# - project: the project that uses it
+#   pinned: the version it pins

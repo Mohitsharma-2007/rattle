@@ -1,0 +1,14 @@
+# User-visible changes per release, newest first.
+# Enforced by: check_project_yaml.py (shape); the release workflow refuses a
+# tag with no entry here
+schema: changelog-v1
+document: CHANGELOG
+purpose: "User-visible changes per release, newest first."
+enforced_by: "check_project_yaml.py (shape); the release workflow refuses a tag with no entry here"
+row_shapes:
+  releases: [version, date, changes]
+releases: []
+# releases row:
+# - version: the version
+#   date: YYYY-MM-DD
+#   changes: list of user-visible changes

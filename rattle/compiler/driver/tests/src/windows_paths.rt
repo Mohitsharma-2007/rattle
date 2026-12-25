@@ -36,7 +36,7 @@ fn a_backslash_becomes_a_slash() {
 
 #[test]
 fn a_path_with_slashes_is_not_changed() {
-    for path in ["C:/x/y/lib.rt", "lib.rt", "./src/lib.rt", "../a.rt", "/x/lib.rt", "//server/share/lib.rt", ""] {
+    for path in ["C:/x/y/lib.rt", "lib.rt", "./src/lib.rt", "../a.rt", "/x/lib.rt", ""] {
         assert_eq!(slashed(path), path);
     }
     // Not a drive: no letter before the colon.
@@ -66,6 +66,7 @@ fn two_separators_at_the_start_are_refused() {
         "\\\\?\\UNC\\server\\share\\lib.rt",
         "\\/server/share/lib.rt",
         "/\\server\\share\\lib.rt",
+        "//server/share/lib.rt",
     ] {
         let message = refusal(path);
         assert!(message.starts_with("error: "), "{message}");

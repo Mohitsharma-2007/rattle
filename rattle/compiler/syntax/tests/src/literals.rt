@@ -102,10 +102,13 @@ fn underscores_can_follow_a_code_points_digits() {
 
 #[test]
 fn tabs_and_line_breaks_must_be_escaped() {
-    for raw in ["'\t'", "'\n'", "'\r\n'"] {
+    for raw in ["'\t'", "'\n'", "'\r'"] {
         check(raw, &raw[1..raw.len() - 1]);
         assert_eq!(escapes::character(raw[1..raw.len() - 1].as_bytes()), None, "{raw:?}");
     }
+    // Two characters between the quotes start no literal at all.
+    assert!(syntax::parse_body("{ '\r\n' }").is_err());
+    assert_eq!(escapes::character(b"\r\n"), None);
     assert_eq!(escapes::character(br"\t"), Some('\t'));
     assert_eq!(escapes::character(br"\n"), Some('\n'));
     check("b'\t'", "InvalidByte");

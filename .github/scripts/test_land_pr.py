@@ -14,6 +14,7 @@ MAINTAINER = ROOT / "tools/maintainer"
 LAND = MAINTAINER / "land-pr.sh"
 sys.path.insert(0, str(MAINTAINER))
 import ci_ok  # noqa: E402
+from test_tree_checks import with_one_check  # noqa: E402
 
 
 class Order(unittest.TestCase):
@@ -116,6 +117,7 @@ case "$*" in
   *mergeCommit*) git rev-parse origin/main ;;
   *pulls/7/reviews*) echo "[${REVIEWS:-[]}]" ;;
   *issues/7/timeline*) echo '[[]]' ;;
+  *context=owner-approved*) sh -c "${MEANWHILE:-:}" ;;
   *compare/*) echo '[{"total_commits": 0, "commits": []}]' ;;
   *--slurp*pulls/7) echo '[{"user": {"login": "author"}, "base": {"sha": "0"}}]' ;;
   *actions/jobs/*/rerun*) : > "$GH_LOG.again" ;;
@@ -280,6 +282,29 @@ class Landing(unittest.TestCase):
         self.git("switch", "-q", "main")
         out, merges = self.land(green="all", REVIEWS=self.REQUEST)
         self.assertEqual((merges, out.returncode), ([], 1), out.stderr)
+
+    def test_main_that_moved_while_the_checks_ran_is_checked_with_the_pull_request(self):
+        """#1583 and #1608 were green apart; together they made main red (MISTAKES: green-apart-red-together)."""
+        with_one_check(self.work)   # refuses a tree with both b, which the pull request has, and c
+        self.commit("the check")
+        self.git("push", "-q", "origin", "main")
+        self.git("switch", "-q", "topic")
+        self.git("merge", "-q", "main", "-m", "main")
+        self.reviewed = self.git("rev-parse", "HEAD")
+        self.git("push", "-q", "origin", "topic")
+        self.git("switch", "-q", "main")
+        other = self.top / "other"
+        self.git("clone", "-q", "https://github.com/openrattleorg/rattle.git", str(other), cwd=self.top)
+        push = "cd '%s' && git pull -q && echo 1 > %s && git add -A && git commit -qm more && git push -q origin main"
+        # A change to main that goes well with it holds nothing up.
+        out, merges = self.land(green="all", MEANWHILE=push % (other, "d"))
+        self.assertEqual((len(merges), out.returncode), (1, 0), out.stderr)
+        self.log.unlink()
+        out, merges = self.land(green="all", MEANWHILE=push % (other, "c"))
+        self.assertEqual((merges, out.returncode), ([], 1), out.stderr)
+        self.assertIn("FAILED   not both", out.stderr)
+        self.assertIn("main moved", out.stderr)
+        self.assertEqual(self.git("branch", "--list", "land-*"), "")
 
     def test_no_landing_merges_with_administrator_rights(self):
         """22 of 60 merges passed a red or missing ci-ok this way (MISTAKES: admin-merge-skips-every-check)."""

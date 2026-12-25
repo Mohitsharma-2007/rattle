@@ -106,6 +106,7 @@ workflows:
   pages.yml: no-pr
   plan-drift.yml: no-pr
   prove-crates.yml: no-pr
+  prove-main.yml: no-pr
   release.yml: no-pr
   release-stale-claims.yml: no-pr
   upstream-sync.yml: no-pr

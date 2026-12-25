@@ -273,6 +273,26 @@ class Command(Base):
         self.assertIn("SF:%s\nDA:4,1\nDA:5,0\nDA:6,1\n" % (folder / "src/main.rt"), lcov)
 
     @unittest.skipUnless(POSIX, "the stand-in's program is a shell script")
+    def test_a_module_with_a_raw_name_is_counted_as_without_it(self):
+        reports = []
+        for mark in ("", "r#"):  # the compiler refuses `mod loop;`: only the reports are compared here
+            folder = self.project("app" + mark.strip("#"))
+            write(folder / "src/main.rt", "mod @math;\nmod @loop;\nmod @inline { mod @in; }\nfn main() {\n    a();\n}\n"
+                  .replace("@", mark))
+            write(folder / "src/math.rt", "mod @deep;\npub fn b() {\n    c();\n}\n".replace("@", mark))
+            for name in ("math/deep", "loop/mod", "inline/in"):
+                write(folder / "src" / (name + ".rt"), "pub fn d() {\n    e();\n}\n")
+            self.fake.program_text = "printf '0\\n' >> '%s'" % (folder / "target/coverage/ran.txt")
+            code, out, err = self.coverage(folder)
+            self.assertEqual(code, 0, err)
+            reports.append(out)
+        self.assertEqual(reports[0], reports[1])
+        self.assertEqual([line.split() for line in reports[1].splitlines()[1:]], [
+            ["src/inline/in.rt", "1", "1", "0.0%", "2"], ["src/loop/mod.rt", "1", "1", "0.0%", "2"],
+            ["src/main.rt", "1", "0", "100.0%"], ["src/math.rt", "1", "1", "0.0%", "3"],
+            ["src/math/deep.rt", "1", "1", "0.0%", "2"], ["Total", "5", "4", "20.0%"]])
+
+    @unittest.skipUnless(POSIX, "the stand-in's program is a shell script")
     def test_counts_come_before_the_table_and_the_note_only_with_them(self):
         folder = self.app()
         self.fake.program_text = "printf 'start\\n0+40\\n1\\n' >> '%s'" % (folder / "target/coverage/ran.txt")
@@ -373,6 +393,14 @@ class Command(Base):
         root, = [part for part in command if part.startswith("tiny=")]
         self.assertIn("target/packages/tiny-", root)
         self.assertNotIn("rattle_coverage_marks", (folder / root[5:].split(",")[0]).read_text())
+
+    @unittest.skipUnless(POSIX, "the stand-in's program is a shell script")
+    def test_a_module_that_a_program_leaves_out_is_not_counted(self):
+        folder = self.app()
+        write(folder / "src/main.rt", "#[cfg(test)]\nmod unused;\n" + self.MAIN)
+        _, out, err = self.coverage(folder)
+        self.assertIn("src/b.rt", out, err)
+        self.assertNotIn("src/unused.rt", out)
 
     @unittest.skipUnless(POSIX, "the stand-in's program is a shell script")
     def test_what_is_not_counted_is_said(self):

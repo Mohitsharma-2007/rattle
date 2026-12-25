@@ -629,8 +629,7 @@ impl<'a, 't> Scoper<'a, 't> {
                 let of = item.map_or("", |it| antt_text::show::first_name(it.name.text));
                 let of = self.asked.named(&table, of).first().map(|it| it.global);
                 let con = |it: &&Import| {
-                    of.map(|sort| GlobalKind::Con { sort })
-                        == Some(self.globals.get(it.global).kind)
+                    of.and_then(|sort| self.globals.looks().con_of(sort, own)) == Some(it.global)
                 };
                 rows.retain(|it| behind == Some(false) || behind.is_some() && (!plain || con(it)));
                 fixity = rows.first().and_then(|it| it.fixity);
