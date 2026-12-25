@@ -7,5 +7,7 @@ load("//tests:defs.bzl", "program_test")
 program_test(
     name = "unions",
     output = "expected.txt",
+    # It has forms that proofs don't support yet.
+    proved = False,
     deps = ["//library/std"],
 )

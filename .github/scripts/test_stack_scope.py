@@ -47,6 +47,12 @@ class Scope(unittest.TestCase):
     def test_a_leaf_change_stays_in_its_crate(self):
         self.assertEqual(S.scope(["stack/server/src/a.rs", "stack/tls/tests/t.rs"], GRAPH), {"server", "tls"})
 
+    def test_the_try_it_page_runs_its_browser_test_and_no_control(self):
+        files = ["stack/playground/page.js", "stack/playground/examples/hello/src/main.rt"]
+        self.assertEqual(S.plan(files, GRAPH, PER), ([], False, [1]))
+        self.assertEqual(S.browser_plan(files, GRAPH, {"playground/test.py": {"playground"}, "docs/test.py": {"docs"}}),
+                         ["playground/test.py"])
+
     def test_files_outside_stack_reach_nothing(self):
         self.assertEqual(S.scope(["antt/src/lib.rs", "README.md"], GRAPH), set())
 

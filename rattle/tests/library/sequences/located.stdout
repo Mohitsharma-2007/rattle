@@ -1,0 +1,10 @@
+Some(0..3) Some(1..2)
+Some(3..3) Some(0..0)
+None None
+None None
+one Some(0..3)
+two Some(5..8)
+three Some(10..15)
+Some(0..15) Some(15..15)
+None
+None

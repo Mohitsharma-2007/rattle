@@ -58,7 +58,7 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha }}
         run: |
           # The base's copy decides, never the pull request's own.
-          for f in scripts/ci_slots.py ci-budget.yaml; do
+          for f in scripts/ci_slots.py scripts/red_runs.py scripts/review_hold.py ci-budget.yaml; do
             mkdir -p "$RUNNER_TEMP/slots/$(dirname "$f")"
             gh api -H "Accept: application/vnd.github.raw" "repos/$GH_REPO/contents/.github/$f?ref=$BASE" > "$RUNNER_TEMP/slots/$f" || { echo "::notice::ci_slots.py is not on the base yet"; exit 0; }
           done

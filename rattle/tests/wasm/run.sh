@@ -14,7 +14,7 @@ cd "$(dirname "$0")/../.."
 source bootstrap/steps.sh
 
 exports=()
-for it in count run stops read copy; do exports+=("$it=wasm_cases::$it"); done
+for it in count run stops read read_turns copy; do exports+=("$it=wasm_cases::$it"); done
 writer=compiler/backend/wasm/dev:wasm_dev
 writes=$out/writer native=$out/native web=$out/web
 mkdir -p "$writes" "$native" "$web"

@@ -51,6 +51,8 @@ pub enum Helper {
     CopyWords(u32),
     /// Copies as many bytes as its last argument says, which isn't 0.
     CopyBytes,
+    /// Copies any number of bytes, all read before any is written.
+    Move,
 }
 
 const W: Kind = Kind::I64;
@@ -80,6 +82,7 @@ impl Helper {
             Helper::CopyBytes => 11,
             Helper::Reciprocal(s) => 12 + size(s),
             Helper::NarrowSigned => 20,
+            Helper::Move => 21,
             Helper::Round(f) => 14 + float(f),
             Helper::ToInteger(f, s) => 16 + 2 * float(f) + size(s),
             Helper::ShiftLanes(op, w) => {
@@ -122,6 +125,7 @@ impl Helper {
             }
             Helper::CopyWords(_) => Signature::new(&[W, W], &[]),
             Helper::CopyBytes => Signature::new(&[W, W, Kind::I32], &[]),
+            Helper::Move => Signature::new(&[W, W, W], &[]),
         }
     }
 
@@ -195,6 +199,19 @@ impl Helper {
                 }
                 code.get(2);
                 code.with(COPY, 0);
+            }
+            // The addresses of a copy of nothing may be any number.
+            Helper::Move => {
+                code.get(2);
+                code.i64(0);
+                code.test(W, NE);
+                let _ = code.open(IF);
+                for at in 0..3 {
+                    code.get(at);
+                    code.help(Helper::Narrow);
+                }
+                code.with(COPY, 0);
+                code.close();
             }
         }
         Written { signature: self.signature(), locals, code }

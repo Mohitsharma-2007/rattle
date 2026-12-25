@@ -274,7 +274,7 @@ rows:
     rust: "play.rust-lang.org"
     openrattle: "No"
     issue: 1370
-    reason: "The proof checker runs in the browser; the compiler does not yet."
+    reason: "stack/playground is a page of recorded examples. Neither the compiler nor antt runs in the browser."
   - id: compiler-debug-info
     area: compiler
     feature: "Debug information: line tables and unwind tables"

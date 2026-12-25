@@ -57,8 +57,12 @@ fn open(mode: Mode) -> Session {
 }
 
 pub(crate) fn build(session: &mut Session, files: &Memory) -> Result<Vec<u8>, String> {
+    build_from(session, files, ROOT)
+}
+
+pub(crate) fn build_from(session: &mut Session, files: &Memory, root: &str) -> Result<Vec<u8>, String> {
     let pool = Pool::new(1);
-    if let Err(error) = session.load(files, ROOT, &pool) {
+    if let Err(error) = session.load(files, root, &pool) {
         return Err(format!("{error:?}"));
     }
     let batches = session

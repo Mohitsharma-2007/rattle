@@ -1,0 +1,13 @@
+# Copyright 2026 Open Rattle contributors
+# SPDX-License-Identifier: Apache-2.0
+
+files:
+  - {"path": "antt/crates/antt-elab/src/matter/scope.rs", "change": "edited", "why": "R111: add typed `Finding::GlobCoversALibrary` for a body or block `use` path whose first name was brought by a header glob and also names a library"}
+  - {"path": "antt/crates/antt-elab/src/scope.rs", "change": "edited", "why": "R111: record module and item names brought into the header by a glob (`glob_modules`, `glob_items`)"}
+  - {"path": "antt/crates/antt-elab/src/scope/exports.rs", "change": "edited", "why": "R111: add `Asked::probe_library_root` so a body `use` path checks whether its leading name exists as a library even before it is read"}
+  - {"path": "antt/crates/antt-elab/src/scope/glob.rs", "change": "edited", "why": "R111: populate `glob_modules` and `glob_items` and emit typed `Finding::GlobCoversALibrary` in `covers_no_library`"}
+  - {"path": "antt/crates/antt-elab/src/scope/late_lines.rs", "change": "edited", "why": "R111: refuse unrooted body and block `use` paths whose first name was brought by a header glob and also names a library or mount at the roots"}
+  - {"path": "antt/crates/antt-elab/src/scope/means.rs", "change": "edited", "why": "R111: make `Scoper::is_a_library` `pub(super)` for `late_lines`"}
+  - {"path": "antt/docs/elaborator/codes/Scope-d-l.md", "change": "edited", "why": "R111: regenerate elaborator codes documentation for `Finding::GlobCoversALibrary`"}
+  - {"path": "antt/docs/packaging.md", "change": "edited", "why": "R111: a glob's name covers no library in a `use` line below the header either"}
+  - {"path": "antt/docs/primer-language.md", "change": "edited", "why": "R111: say that such a `use` line below the header is refused"}

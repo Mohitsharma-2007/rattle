@@ -123,3 +123,11 @@ program_test(
     root = "against_arrays.rs",
     deps = ["//library/std"],
 )
+
+program_test(
+    name = "located",
+    srcs = ["located.rt"],
+    output = "located.stdout",
+    root = "located.rt",
+    deps = ["//library/std"],
+)

@@ -1,0 +1,13 @@
+files:
+  - {"path": "rattle/library/core/src/slice.rt", "change": "edited", "why": "`places` is visible in core, for `substr_range` (#881)"}
+  - {"path": "rattle/library/core/src/str.rt", "change": "edited", "why": "`mod places` for `substr_range` (#881)"}
+  - {"path": "rattle/library/core/src/mem/unproved.rt", "change": "edited", "why": "`write_copy_of_slice`, `write_clone_of_slice`, `assume_init_ref`, `assume_init_mut` and `assume_init_drop` of a slice of rooms (#881)"}
+  - {"path": "rattle/tests/library/integers/BUILD.bazel", "change": "edited", "why": "the test `nonzero_radix` (#881)"}
+  - {"path": "rattle/tests/library/raw_memory/BUILD.bazel", "change": "edited", "why": "the test `filled_rooms` (#881)"}
+  - {"path": "rattle/library/core/src/num/nonzero.rt", "change": "edited", "why": "`mod radix` for `from_str_radix` (#881)"}
+  - {"path": "rattle/library/std/src/string/unproved.rt", "change": "edited", "why": "`into_raw_parts` and `from_raw_parts` (#881)"}
+  - {"path": "rattle/library/third_party/rust/alloc/src/alloc/unproved.rt", "change": "edited", "why": "`new_uninit_slice` and `new_zeroed_slice`, and `assume_init` of such a box (#881)"}
+  - {"path": "rattle/library/third_party/rust/alloc/src/vec/unproved.rt", "change": "edited", "why": "`into_raw_parts` (#881)"}
+  - {"path": "rattle/library/third_party/rust/core/src/slice/nested.rt", "change": "edited", "why": "`as_chunks_unchecked` and `as_chunks_unchecked_mut` (#881)"}
+  - {"path": "rattle/library/third_party/rust/core/src/slice/places.rt", "change": "edited", "why": "`subslice_range` (#881)"}
+  - {"path": "rattle/tests/library/sequences/BUILD.bazel", "change": "edited", "why": "the test `located` (#881)"}

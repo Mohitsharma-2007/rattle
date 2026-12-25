@@ -74,7 +74,7 @@ Open Rattle's libraries for building apps in Rattle: front end, back end and clo
 | [`migrate`](migrate/README.md) | Schema migrations for `db` and `postgres`: a list of numbered SQL scripts, applied once each in a transaction of its own, checked by checksum, one process at a time | `crypto`, `postgres`, `db` | [#281](https://github.com/openrattleorg/rattle/issues/281) |
 | [`cargo-rattle`](cargo-rattle/README.md) | The package manager's command half: `pack`, `add`, `lock`, `vendor`, `publish`, `search`, `update`, `test`, `bench`, `install` and more, with [a guide](cargo-rattle/GUIDE.md) (a Python script for now; tests in `tests/`) | | [#513](https://github.com/openrattleorg/rattle/pull/513) |
 
-`cloud` is build files, not a Rust crate, so `test.sh` doesn't list it.
+`cloud` is build files, not a Rust crate, so `test.sh` doesn't list it. [`playground`](playground/README.md) is the Try it page: a few programs with their recorded results.
 
 ## Rules for a crate here
 
@@ -139,6 +139,10 @@ On Windows, `stack\test.ps1` does what `test.sh` does with rustc (MSVC target): 
 `stack/rattle.sh PACKAGE` does the same with Rattle in place of rustc. The stack is written in Rattle's Rust dialect (`.rs`), which rustc reads too, so a crate that rustc builds and Rattle refuses, or a test that passes with one and fails with the other, is a fault in the stack, in Rattle's `std` or in the compiler. Pass the absolute path to the folder containing `rattle` and its built `std/` (Linux x86-64). The script changes to `stack/` before it checks that path. Every build is `--unproved`, so nothing it prints is a theorem. Each test runs in a process of its own, as `rattle_test` runs it, and `notes` is started and asked for `/health`.
 
 What does not pass yet is listed at the top of the script, each entry with its reason, and the list has to stay true both ways: a failure that is not listed fails the script, and so does a listed crate or test that now passes. Whoever fixes one deletes its line.
+
+`rattle.sh` takes the three variables that `test.sh` takes for `controls.py`: `STACK_BUILD_ONLY=1` builds every library and runs nothing (a clean build), and `STACK_REUSE=DIR` with `STACK_DIRTY=FOLDER` takes from that build each library that a change in the folder cannot reach, and builds only those that the named crates use. A named crate that the change cannot reach is an error. Both scripts read that choice from `stack/reach.sh`.
+
+A script of the stack that needs a program of its own on these libraries, such as an example or the tool of a test, calls `build()` of `stack/programs.py` and names no compiler: `test.sh` and `rattle.sh` build what `STACK_PROGRAMS` names, as `$STACK_OUT/asked/NAME` (`reach.sh` gives the form), and `STACK_COMPILER` chooses between them. `test.ps1` does not read `STACK_PROGRAMS` yet, so the scripts for Windows still call rustc themselves.
 
 When you add a guard, add a control for it in `stack/controls.py`. Plant the bug a real change could make, such as an off-by-one, a dropped check or a swapped order, and name the one test that must catch it. Where the tests of two modules watch the same behavior, name both: then each of them has to fail.
 

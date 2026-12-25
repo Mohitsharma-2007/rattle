@@ -7,7 +7,8 @@ use crate::source::Source;
 use base::ItemId;
 use mid_wasm::code::Written;
 use mir::Function;
-use o3_graph::Target;
+use mid::{Inst, Operand};
+use o3_graph::{Graph, Target};
 use o3_passes::{Options, Pass};
 use object::{Runtime, Symbol};
 use recipes::Slots;
@@ -54,12 +55,15 @@ impl Compiler {
         for it in &callees {
             signatures.insert(it.0, &it.1);
         }
-        let lowered = to_mid::lower(id, function, &layouts, &signatures)
+        let mut lowered = to_mid::lower(id, function, &layouts, &signatures)
             .map_err(|why| format!("the optimizer declines it ({why:?})"))?;
+        place_thread_locals(&mut lowered.graph);
         let graph = &lowered.graph;
 
         // What makes code longer costs more here than on a processor, since the browser optimizes it again.
-        let options = Options { unrolls: false, vectorizes: false, doubles: false, ..Options::usual() };
+        // A copy of any length is one instruction.
+        let options =
+            Options { unrolls: false, vectorizes: false, doubles: false, keeps_moves: true, ..Options::usual() };
         let pool = self
             .expand(graph, options)
             .map_err(|pass| format!("a pass refuses it ({pass:?})"))?;
@@ -89,7 +93,7 @@ impl Compiler {
         Ok(Compiled { written, pool, slots: lowered.slots, runtime })
     }
 
-    fn expand(&mut self, graph: &o3_graph::Graph, options: Options) -> Result<Vec<u64>, Pass> {
+    fn expand(&mut self, graph: &Graph, options: Options) -> Result<Vec<u64>, Pass> {
         let none = mid_func::lanes::NONE;
         match o3_passes::expand(graph, options, none, &mut self.tables) {
             Err(Pass::Expand) => {
@@ -97,6 +101,18 @@ impl Compiler {
                 o3_passes::expand(graph, plain, none, &mut self.tables)
             }
             outcome => outcome,
+        }
+    }
+}
+
+/// A module has one thread, whose variables are where the file has them. The passes are told so before they run, since
+/// they then compute with a variable's address as with a static's.
+fn place_thread_locals(graph: &mut Graph) {
+    for line in graph.instructions.iter_mut() {
+        if let Inst::Call { callee, results, .. } = *line
+            && let Target::ThreadOffset = graph.callees[callee.id as usize].target
+        {
+            *line = Inst::Move { dst: graph.results[results.first as usize], src: Operand::Imm { bits: 0 } };
         }
     }
 }

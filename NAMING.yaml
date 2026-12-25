@@ -70,6 +70,7 @@ words:
   - {"word": "storage", "meaning": "Keeping objects in a cloud"}
   - {"word": "store", "meaning": "A place that keeps data, as in Rust's object_store crate"}
   - {"word": "openid", "meaning": "OpenID Connect, the standard for signing in through another provider"}
+  - {"word": "playground", "meaning": "A page to try the language on, as the Rust Playground"}
   - {"word": "postgres", "meaning": "PostgreSQL"}
   - {"word": "primitives", "meaning": "Basic building blocks"}
   - {"word": "proofs", "meaning": "Proofs"}
