@@ -27,7 +27,7 @@ pub fn chunk(src: &str) -> Result<Element, LazyError> {
     Ok(Element::node(node.attr("src", src).map_err(LazyError::Build)?))
 }
 
-fn is_source(src: &str) -> bool {
+pub(crate) fn is_source(src: &str) -> bool {
     let plain = |c: char| c.is_ascii_alphanumeric() || "-._~/".contains(c);
     src.ends_with(".wasm")
         && src.chars().all(plain)

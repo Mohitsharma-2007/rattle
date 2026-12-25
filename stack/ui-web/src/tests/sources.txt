@@ -1,0 +1,30 @@
+# Files that an island may name (yes) or not (no), after a tab. Read by src/tests.rs and by test_islands.py.
+yes	islands.wasm
+yes	parts/islands.wasm
+yes	./islands.wasm
+yes	v1.2/my-parts_~3.wasm
+yes	.wasm
+no	islands.js
+no	islands.wasm.js
+no	wasm
+no	/islands.wasm
+no	../islands.wasm
+no	parts/../../islands.wasm
+no	..
+no	//host/x.wasm
+no	https:x.wasm
+no	https://host/x.wasm
+no	data:application/wasm,x.wasm
+no	%2e%2e/x.wasm
+no	parts/%2e%2e/%2e%2e/x.wasm
+no	..\x.wasm
+no	\\host\x.wasm
+no	parts\x.wasm
+no	x.wasm?v=1
+no	x?.wasm
+no	x#.wasm
+no	parts//x.wasm
+no	a b.wasm
+no	 x.wasm
+no	é.wasm
+no	X.WASM

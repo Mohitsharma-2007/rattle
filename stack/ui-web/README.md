@@ -102,6 +102,7 @@ stack/test.sh ui-web
 python3 -B stack/controls.py ui-web
 python3 -B stack/ui-web/test.py
 python3 -B stack/ui-web/test_lazy.py
+python3 -B stack/ui-web/test_islands.py
 python3 -B stack/ui-web/test_work.py
 python3 -B stack/ui-web/test_motion.py
 python3 -B stack/ui-web/test_print.py
@@ -493,6 +494,89 @@ What only the server may have, such as the rule behind a price, goes into
 [`server_only.rs`](examples/server_only.rs) starts with a price from there, and
 the test checks that its Wasm stays the same, byte for byte, when that rule
 changes.
+
+## Islands: a static page with a few live parts
+
+A page that hydrates as one app sends the code that draws all of it, even if
+one button is live. With islands the page is plain HTML, and only the parts
+you mark have code. Mark one on any tag with `island:`:
+
+```rust
+use ui_web::hydration::{self, island};
+
+fn likes(first: &Likes) -> Result<Vec<Element>, BuildError> {
+    let button = markup!(div { class: "likes", island: island::<Counter>("islands.wasm", "counter", first) })?;
+    Ok(vec![head::module("/page.js"), button])
+}
+```
+
+`Counter` implements `App` and [`Hydrate`](src/hydration.rs), as in the section
+above, and the same rules hold for its state: save only what the visitor may
+see, and check it in `restore`. The Wasm program exports one function for each
+island, named `island_` and the island's name:
+
+```rust
+#[unsafe(no_mangle)]
+pub extern "C" fn island_counter() -> usize {
+    hydration::resume::<Counter>()
+}
+```
+
+The page can be in the same source. No export calls the functions that draw
+it, so the linker leaves them out. `/page.js` is yours and starts the islands.
+Serve [`islands.js`](islands.js), `lazy.js`, `element.js`, `hydrate.js`, `ui.js` and
+`islands.wasm` in one folder:
+
+```js
+import {islands} from "./islands.js";
+islands();
+```
+
+`head::module` puts the script in the document's head once, and only on a page
+that draws the island. A page without one loads no script and no Wasm.
+
+| Islands | Why |
+|---|---|
+| All islands of a page come in one Wasm file by default | Nearly all of a small file is the runtime, so a second file costs that again |
+| A second file is a second program, named in `island(...)` and in `islands(document, {files: ["islands.wasm", "chart.wasm"]})` | For a heavy island that few pages have |
+| Each runs in its own instance | Two of one kind share the download and no state |
+| What one emits leaves its tag as a DOM event | The page can pass it to another; there are no shared signals |
+| One inside another is refused | Put them side by side, or make the inner one an ordinary part of the outer one's view |
+| One that cannot start keeps the server's HTML | `onError(name, error, host)`, an option of `islands`, hears why, by default the console; the others go on |
+| Only the files that `islands` was given are loaded, by default `islands.wasm`, each a relative path that ends in `.wasm`, with no `..`; only an `island_` function is called | The page's HTML can't bring in other code |
+
+If a page shows HTML that other people wrote, take the `data-ui-` attributes out
+of it, as well as its scripts. Otherwise it can hold an island of yours with a
+state of theirs. `restore` has to refuse what the island must not show, such as
+a link that is no `https:` address.
+
+The server looks for an inner island in the view that it draws. If a view adds
+one only later, after a click, that part shows without code. A
+`data-on-click` outside every island does nothing, since no code hears it. A
+click before the island has started is lost; text typed early is kept, as in
+the section above.
+
+**When islands are worth it.** On a small page they hardly change the
+download. For [the sample page](examples/islands.rs), ten short static sections
+and one counter, built with rustc 1.100.1:
+
+| Wasm | Bytes | Gzipped |
+|---|---|---|
+| The whole page as one app | 152,757 | 70,597 |
+| Only the island | 139,544 | 66,500 |
+
+That is 6% less to download. With ten plainer sections it was 3% (60,207 bytes
+to 58,347, gzipped). The rest is the runtime, which every island needs. Islands
+pay when the static part has a lot of code, such as a long article with charts, a
+large catalog or a text formatter, and that code would otherwise be sent. They
+also spare the browser the work of drawing the static part a second time to
+compare it. If most of a page is live, or its parts share state, hydrate it as
+one app.
+
+`test_islands.py` compares the two builds, looks for each section's function by
+name, and runs the page in Chrome: a state with a hostile label, damaged states,
+missing code, an island inside another. It then plants faults in `islands.js` and
+requires that the tests catch each one.
 
 ## Stream independent regions
 
