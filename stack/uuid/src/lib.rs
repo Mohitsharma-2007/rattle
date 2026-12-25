@@ -2,7 +2,9 @@
 //!
 //! Owns: the `Uuid` type (128 bits, ordered as its bytes), parsing and
 //! formatting the canonical 8-4-4-4-12 text form in either case on input
-//! and lower case on output, the nil and max UUIDs, the version and
+//! and lower case on output, reading the braced and `urn:uuid:` forms
+//! through `parse_any` and writing them through `to_braced` and `to_urn`,
+//! the nil and max UUIDs, the version and
 //! variant, version 4 from the operating system's random source, and
 //! version 7 from a Unix time in milliseconds plus random bytes, with a
 //! generator that stays strictly increasing within one millisecond and
@@ -14,7 +16,8 @@
 //!
 //! - `parse` reads the canonical form and `Display` writes it; parsing
 //!   what `Display` writes gives the same UUID back, in either case on
-//!   input.
+//!   input. `parse_any` also reads the braced and `urn:uuid:` forms, and
+//!   `to_braced` and `to_urn` write them in lower case.
 //! - `version` and `variant` read the fields RFC 9562 defines.
 //! - `new_v4` sets the version and variant bits and uses only the OS
 //!   random source: when there is none, it returns an `Error`, never a
@@ -126,6 +129,33 @@ impl Uuid {
             }
         }
         Some(Uuid(bytes))
+    }
+
+    /// Read a UUID from any text form this crate reads: the canonical
+    /// 8-4-4-4-12 form, `{...}` around it, or `urn:uuid:` before it.
+    /// Hexadecimal digits and the `urn:uuid:` prefix are read in either
+    /// case. A missing or extra brace, whitespace, or any other deviation
+    /// is `None`. Use [`Uuid::parse`] when only the canonical form is
+    /// acceptable.
+    pub fn parse_any(text: &str) -> Option<Uuid> {
+        let b = text.as_bytes();
+        if b.len() == 45 && b[..9].eq_ignore_ascii_case(b"urn:uuid:") {
+            return Uuid::parse(&text[9..]);
+        }
+        if b.len() == 38 && b[0] == b'{' && b[37] == b'}' {
+            return Uuid::parse(&text[1..37]);
+        }
+        Uuid::parse(text)
+    }
+
+    /// The braced 8-4-4-4-12 text form, in lower case: `{...}`.
+    pub fn to_braced(&self) -> String {
+        format!("{{{}}}", self)
+    }
+
+    /// The URN text form, in lower case: `urn:uuid:...`.
+    pub fn to_urn(&self) -> String {
+        format!("urn:uuid:{}", self)
     }
 
     /// The version number: the high 4 bits of octet 6, 0 to 15 (RFC 9562).
