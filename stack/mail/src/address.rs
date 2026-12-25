@@ -75,7 +75,9 @@
 //!   needs one, and is an address of RFC 5321 as well;
 //! - The place in an error is a byte offset at the start of a character,
 //!   or the end of the text;
-//! - Text of any length is read in linear time, and no text panics.
+//! - No text panics, and a text is read in one pass. The test reads texts
+//!   of 200,000 bytes, which would take minutes if reading began again
+//!   for each byte; nothing measures the time.
 
 use crate::encoding::escape_quoted;
 use std::fmt;
@@ -126,8 +128,9 @@ pub enum ErrorKind {
     /// No address where one has to be: an empty text, `<>`, or an empty
     /// place in a list.
     Empty,
-    /// An address without an `@`. The place is where the text or the entry
-    /// of the list ends.
+    /// An address without an `@`. The place is where the address stops:
+    /// the end of the text, the comma after an entry of a list, or the
+    /// `>`.
     NoAt,
     /// Nothing is before the `@`.
     NoLocalPart,
