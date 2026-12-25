@@ -23,4 +23,5 @@ pub mod Describing
 pub mod Answers
 pub mod Streams
 pub mod PathSessions
+pub mod SessionOpening
 pub mod Directories

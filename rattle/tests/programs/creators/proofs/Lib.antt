@@ -1,0 +1,352 @@
+-- Copyright 2026 Open Rattle contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+mod Guarantee
+mod Refutations
+from Prim.Native.Nat use suc, ℕ
+use Rattle.creators.crate.needs as needs
+from Rattle.creators.specs use
+    EachItsOwn, HasFile, IsDone, IsFresh, IsPlan, IsToCreate, IsTurn, Plan, after_failing, at_first,
+    closes, creates, gave_up, starts, writes, wrote
+from Rattle.std.specs.System.Fs.Clauses use
+    Ghost, IsClose, IsCreate, IsStart, IsWrite, MayDo, MayOpen, OpenFile, OpensIn, next, opened_in, progress
+from Rattle.std.specs.Lemmas.Fs use
+    Means, agrees, ghost_for, may_do, may_start, means_it, neither_panics, within_claim
+from RattleDenotation.Platform use Exchange
+from RattleDescriptions.Io.Known use HasMade, Run, Session, after
+from RattleDescriptions.Io.Sessions use a_start
+from RattleGenerated.Prelude use Err, Ok, Result
+from RattleIntegers.Integer use negsuc, pos, ℤ
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- What the claim allows
+
+mod _ {𝓁} (ghost : Ghost {𝓁}) (means : Means ghost EachItsOwn) where
+  may_create : (plan : Plan) (paths : Session) (name : List ℕ)
+      → IsPlan paths.id plan
+      → IsTurn plan paths.calls name
+      → MayDo ghost paths (IsCreate (name ++ [ 0 ]))
+  may_create plan paths name is_plan turn =
+      may_do ghost EachItsOwn means paths _ λ _ is _ _ kept so_far.
+        (kept.1, creates plan name is_plan (subst (λ calls. IsTurn plan calls name) (sym so_far) turn) is)
+
+  may_write : (plan : Plan) (file : OpenFile) (text : List ℕ)
+      → IsPlan file.session.id plan
+      → HasFile plan file.descriptor file.session.calls
+      → plan.text ≡ text
+      → MayDo ghost file.session (IsWrite file.descriptor text)
+  may_write plan file text is_plan has is_text =
+      may_do ghost EachItsOwn means file.session _ λ call is _ _ kept so_far.
+        (kept.1, writes plan file.descriptor is_plan
+          (subst (HasFile plan file.descriptor) (sym so_far) has)
+          (subst (λ bytes. IsWrite file.descriptor bytes call) (sym is_text) is))
+
+may_take {𝓁} : (run : Run) (own : List Exchange) → MayOpen (ghost_for {𝓁} EachItsOwn) run own IsStart
+may_take run own =
+    (may_start (ghost_for EachItsOwn) EachItsOwn (means_it EachItsOwn) tt
+        λ _ _ descriptor _ kept _ is. (kept.1, closes descriptor (sym is)),
+      may_do (ghost_for EachItsOwn) EachItsOwn (means_it EachItsOwn) (next (progress run own)) _
+        λ _ is _ _ kept so_far. (kept.1, starts so_far is))
+
+-- ---- What an attempt to create a file gave
+
+abbrev Attempt : Type 0
+Attempt = Result OpenFile (Session × ℕ)
+
+abbrev given_back : Session → (error : ℕ) → Session × ℕ
+given_back session error = (session, error)
+
+abbrev file_or : OpenFile → Attempt → OpenFile
+file_or _ (Ok file) = file
+file_or other (Err _) = other
+
+abbrev session_or : Session → Attempt → Session
+session_or other (Ok _) = other
+session_or _ (Err refused) = refused.0
+
+as_file : (session : Session) (file : OpenFile) (answer : ℤ)
+    → opened_in given_back session answer ≡ Ok file
+    → (answer ≡ pos file.descriptor) × (session ≡ file.session)
+as_file session file (pos descriptor) is =
+    let same = ap (file_or file) is in
+    (λ i. pos (same i).descriptor, λ i. (same i).session)
+as_file _ _ (negsuc _) is = absurd (cc only is)
+
+as_refused : (session : Session) (refused : Session × ℕ) (answer : ℤ)
+    → opened_in given_back session answer ≡ Err refused
+    → (error : ℕ) × (answer ≡ negsuc error) × (session ≡ refused.0)
+as_refused _ _ (pos _) is = absurd (cc only is)
+as_refused session _ (negsuc error) is = (error, refl, ap (session_or session) is)
+
+mod _ (plan : Plan) (paths : Session) (name : List ℕ) (is_plan : IsPlan paths.id plan)
+    (turn : IsTurn plan paths.calls name) {result : Attempt}
+    (it : OpensIn given_back paths (IsCreate (name ++ [ 0 ])) result) where
+  did_create : (file : OpenFile)
+      → result ≡ Ok file
+      → (after paths it.0 ≡ file.session)
+        × IsPlan file.session.id plan
+        × HasFile plan file.descriptor file.session.calls
+  did_create file is_ok =
+      let (call, is, _, is_result) = it in
+      let (answer, same) = as_file (after paths call) file call.result (is_result ∙ is_ok) in
+      (same, subst (λ (session : Session). IsPlan session.id plan) same is_plan, record {
+        before = paths.calls;
+        name = name;
+        created = call;
+        is_all = λ i. (same i).calls;
+        turn = turn;
+        creates = is;
+        succeeds = answer;
+      })
+
+  did_fail : (refused : Session × ℕ)
+      → result ≡ Err refused
+      → (error : ℕ) × ((it.0).result ≡ negsuc error) × (after paths it.0 ≡ refused.0)
+  did_fail refused is_err =
+      as_refused (after paths it.0) refused (it.0).result (it.3 ∙ is_err)
+
+next_turn : (plan : Plan) (paths : Session) (call : Exchange) (error : ℕ)
+    → paths.calls ≡ [ a_start ]
+    → IsCreate (plan.inside ++ [ 0 ]) call
+    → call.result ≡ negsuc error
+    → IsTurn plan (after paths call).calls plan.here
+next_turn plan paths call error begun is fails =
+    after_failing call error (ap (λ calls. calls ++ [ call ]) begun) refl is fails
+
+-- ---- The functions
+
+pub fill {𝓁} : (generics : _) → needs.fill-needs {𝓁} generics
+fill generics = record {
+  write-requires = λ known.
+      let (plan, is_plan, has, is_text, any) = known.requires.is_new in
+      record {
+        not_empty = any;
+        allowed =
+            may_write generics.File-ghosts.allows known.requires.claim plan known.args.file
+              known.args.text.now is_plan has is_text;
+      };
+  returns = λ known.
+      let (plan, is_plan, has, is_text, _) = known.requires.is_new in
+      let (write, is_write, made, _) = known.write.ensures.value in
+      let (close, is_close, is_over, _) = known.close.ensures.value in
+      let old = known.args.file in
+      let (closes_it, has_made) =
+        subst (λ (file : OpenFile). IsClose file.descriptor close × HasMade (after file.session close))
+          (sym made.is) (is_close, is_over.0) in
+      λ now is_now.
+        let (later, is_all) = has_made now is_now in
+        record {
+          plan = plan;
+          is_plan = is_plan;
+          calls = (old.session.calls ++ [ write ]) ++ [ close ];
+          later = later;
+          ends =
+              wrote old.descriptor old.session.calls write close has
+                (subst (λ bytes. IsWrite old.descriptor bytes write) (sym is_text) is_write) closes_it;
+          is_all = is_all;
+        };
+}
+
+abbrev plan_of : (inside here text : List ℕ) → Plan
+plan_of inside here text = record { inside = inside; here = here; text = text }
+
+begins : (paths : Session) (plan : Plan) → paths.calls ≡ [ a_start ] → IsTurn plan paths.calls plan.inside
+begins _ _ begun = at_first begun refl
+
+-- What the session that a failed attempt gave back may do.
+record Again (paths : Session) (plan : Plan) (now : Session) : Type 0 where
+  failed : Exchange
+  same : after paths failed ≡ now
+  is_plan : IsPlan now.id plan
+  turn : IsTurn plan now.calls plan.here
+
+second_try : (paths : Session) (inside here text : List ℕ) {result : Attempt}
+    → IsToCreate paths inside here text
+    → OpensIn given_back paths (IsCreate (inside ++ [ 0 ])) result
+    → (refused : Session × ℕ)
+    → result ≡ Err refused
+    → Again paths (plan_of inside here text) refused.0
+second_try paths inside here text (begun, is_plan, _, _, _) it refused is_err =
+    let plan = plan_of inside here text in
+    let (error, fails, same) =
+      did_fail plan paths inside is_plan (begins paths plan begun) it refused is_err in
+    let turn = next_turn plan paths it.0 error begun it.1 fails in
+    record {
+      failed = it.0;
+      same = same;
+      is_plan = subst (λ (session : Session). IsPlan session.id plan) same is_plan;
+      turn = subst (λ (session : Session). IsTurn plan session.calls plan.here) same turn;
+    }
+
+-- ---- How one thread ends
+
+-- A call adds to a session's history, and leaves its run and its number.
+done_before : (paths now : Session) (call : Exchange) → after paths call ≡ now → IsDone now → IsDone paths
+done_before _ _ _ same done = subst IsDone (sym same) done
+
+-- Both attempts failed.
+gives_up : (plan : Plan) (paths : Session) {result : Attempt}
+    → IsPlan paths.id plan
+    → IsTurn plan paths.calls plan.here
+    → OpensIn given_back paths (IsCreate (plan.here ++ [ 0 ])) result
+    → (refused : Session × ℕ)
+    → result ≡ Err refused
+    → IsDone paths
+gives_up plan paths is_plan turn it refused is_err =
+    let (error, fails, _) = as_refused (after paths it.0) refused (it.0).result (it.3 ∙ is_err) in
+    λ now is_now.
+      let (later, is_all) = it.2 now is_now in
+      record {
+        plan = plan;
+        is_plan = is_plan;
+        calls = paths.calls ++ [ it.0 ];
+        later = later;
+        ends = gave_up it.0 error paths.calls turn it.1 fails;
+        is_all = is_all;
+      }
+
+mod _ (paths : Session) (inside here text : List ℕ) {result : Attempt}
+    (is_new : IsToCreate paths inside here text)
+    (it : OpensIn given_back paths (IsCreate (inside ++ [ 0 ])) result) where
+  -- The first attempt made the file.
+  first_done : (file : OpenFile) → result ≡ Ok file → IsDone file.session → IsDone paths
+  first_done file is_ok done =
+      let plan = plan_of inside here text in
+      let made = did_create plan paths inside is_new.1 (begins paths plan is_new.0) it file is_ok in
+      done_before paths file.session it.0 made.0 done
+
+  mod _ (refused : Session × ℕ) (is_err : result ≡ Err refused) {next : Attempt}
+      (retried : OpensIn given_back refused.0 (IsCreate (here ++ [ 0 ])) next) where
+    -- The second one did.
+    second_done : (file : OpenFile) → next ≡ Ok file → IsDone file.session → IsDone paths
+    second_done file is_ok done =
+        let plan = plan_of inside here text in
+        let again = second_try paths inside here text is_new it refused is_err in
+        let made = did_create plan refused.0 here again.is_plan again.turn retried file is_ok in
+        done_before paths refused.0 again.failed again.same
+          (done_before refused.0 file.session retried.0 made.0 done)
+
+    -- Neither did.
+    none_done : (twice : Session × ℕ) → next ≡ Err twice → IsDone paths
+    none_done twice is_err_too =
+        let plan = plan_of inside here text in
+        let again = second_try paths inside here text is_new it refused is_err in
+        done_before paths refused.0 again.failed again.same
+          (gives_up plan refused.0 again.is_plan again.turn retried twice is_err_too)
+
+pub create_one {𝓁} : (generics : _) → needs.create_one-needs {𝓁} generics
+create_one generics =
+    let ghost = generics.PathSession-ghosts.allows in
+    record {
+      create-requires-clause-is_path = λ known. known.requires.is_new.2;
+      create-requires-clause-agree = λ _. agrees ghost;
+      create-requires-clause-allowed = λ known.
+          let (begun, is_plan, _, _, _) = known.requires.is_new in
+          may_create ghost known.requires.claim _ known.args.paths known.args.inside.now is_plan
+            (begins known.args.paths _ begun);
+      create-allowed = λ _. neither_panics;
+      fill-requires-clause-claim = λ known. known.requires.claim;
+      fill-requires-clause-is_new = λ known.
+          let (begun, is_plan, _, _, any) = known.requires.is_new in
+          let (_, is_file, has) =
+            did_create _ known.args.paths known.args.inside.now is_plan
+              (begins known.args.paths _ begun) known.create.ensures.value _ known.in-Ok.is in
+          (_, is_file, has, refl, any);
+      create-in-Err-requires-clause-is_path = λ known. known.requires.is_new.3;
+      create-in-Err-requires-clause-agree = λ _. agrees ghost;
+      create-in-Err-requires-clause-allowed = λ known.
+          let again =
+            second_try known.args.paths known.args.inside.now known.args.here.now known.args.text.now
+              known.requires.is_new known.create.ensures.value _ known.in-Err.is in
+          may_create ghost known.requires.claim _ _ known.args.here.now again.is_plan again.turn;
+      create-in-Err-allowed = λ _. neither_panics;
+      fill-in-Ok-requires-clause-claim = λ known. known.requires.claim;
+      fill-in-Ok-requires-clause-is_new = λ known.
+          let again =
+            second_try known.args.paths known.args.inside.now known.args.here.now known.args.text.now
+              known.requires.is_new known.create.ensures.value _ known.in-Err.is in
+          let (_, is_file, has) =
+            did_create _ _ known.args.here.now again.is_plan again.turn known.create-in-Err.ensures.value _
+              known.in-Ok-create.is in
+          (_, is_file, has, refl, known.requires.is_new.4);
+      -- Whichever the second attempt gave: a file's drop never panics, nor a session's, nor an error's.
+      drop-value-allowed = λ before cause. grind_qf;
+      returns = λ before.
+          elim before.match-create.branch [
+            | inl way ↦
+                first_done before.args.paths before.args.inside.now before.args.here.now before.args.text.now
+                  before.requires.is_new before.create.ensures.value _ way.in-Ok.is way.fill.ensures.value
+            | inr way ↦
+                elim way.match-create-in-Err.branch [
+                  | inl inner ↦
+                      second_done before.args.paths before.args.inside.now before.args.here.now
+                        before.args.text.now before.requires.is_new before.create.ensures.value _ way.in-Err.is
+                        way.create-in-Err.ensures.value _ inner.in-Ok-create.is inner.fill-in-Ok.ensures.value
+                  | inr inner ↦
+                      none_done before.args.paths before.args.inside.now before.args.here.now
+                        before.args.text.now before.requires.is_new before.create.ensures.value _ way.in-Err.is
+                        way.create-in-Err.ensures.value _ inner.in-Err-create.is
+                ]
+          ];
+    }
+
+pub main-closure-1-FnOnce-call_once {𝓁} :
+    (generics : _) → needs.main-closure-1-FnOnce-call_once-needs {𝓁} generics
+main-closure-1-FnOnce-call_once _ = record {
+  create_one-requires-clause-claim = λ known. known.requires.lower.0;
+  create_one-requires-clause-is_new = λ known.
+      let (begun, is_id) = known.requires.lower.1 in
+      (begun,
+        subst (λ id. IsPlan id (plan_of [ 112, 47, 97 ] [ 97 ] [ 111, 110, 101, 10 ])) (sym is_id) refl,
+        (refl, omega), (refl, omega), omega);
+  returns = λ known. record { lower = known.create_one.ensures.value };
+}
+
+pub main-closure-2-FnOnce-call_once {𝓁} :
+    (generics : _) → needs.main-closure-2-FnOnce-call_once-needs {𝓁} generics
+main-closure-2-FnOnce-call_once _ = record {
+  create_one-requires-clause-claim = λ known. known.requires.lower.0;
+  create_one-requires-clause-is_new = λ known.
+      let (begun, is_id) = known.requires.lower.1 in
+      (begun,
+        subst (λ id. IsPlan id (plan_of [ 112, 47, 98 ] [ 98 ] [ 116, 119, 111, 10 ])) (sym is_id) refl,
+        (refl, omega), (refl, omega), omega);
+  returns = λ known. record { lower = known.create_one.ensures.value };
+}
+
+pub main {𝓁} : needs.main-needs {𝓁}
+main = record {
+  path_session-one-requires =
+      λ known. record { plain = tt; io = may_take known.this-call.ends [] };
+  path_session-one-always =
+      λ _. within_claim (ghost_for EachItsOwn) EachItsOwn (means_it EachItsOwn);
+  path_session-other-requires = λ known. record {
+    plain = tt;
+    io = may_take known.this-call.ends known.path_session-one.io;
+  };
+  path_session-other-always =
+      λ _. within_claim (ghost_for EachItsOwn) EachItsOwn (means_it EachItsOwn);
+  join-requires = λ known.
+      let (one, is_first) = known.path_session-one.ensures.io in
+      let other =
+        ap (λ own. after (next (progress known.this-call.ends own)) a_start) is_first
+        ∙ (known.path_session-other.ensures.io.0).0 in
+      (record { lower = (means_it EachItsOwn, subst (λ paths. IsFresh paths 1) one.0 (refl, refl)) },
+        record { lower = (means_it EachItsOwn, subst (λ paths. IsFresh paths 2) other (refl, refl)) });
+  join-allowed = λ _. elim [ inl cause ↦ cause.1 | inr cause ↦ cause ];
+  returns = λ known log last.
+      let taken =
+        λ (own : List Exchange). after (next (progress known.this-call.ends own)) a_start in
+      let (one, is_first) = known.path_session-one.ensures.io in
+      let other = ap taken is_first ∙ (known.path_session-other.ensures.io.0).0 in
+      record {
+        plain = tt;
+        io =
+            (subst IsDone (sym one.0) known.join.ensures.value.0.lower log last.may_be,
+              subst IsDone (sym other) known.join.ensures.value.1.lower log last.may_be);
+      };
+}

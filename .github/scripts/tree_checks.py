@@ -61,6 +61,8 @@ CHECKS = (
     Check("reference copy of the compiler's types", ("bash", "rattle/reference/mounts/generate.sh", "--check")),
     Check("names in Rattle's build files", script("rattle_refs.py")),
     Check("the Windows model's functions", (*PY, "win-model/win-user/docs/check_lists.py")),
+    Check("the standard library's Windows twins",
+          (*PY, "rattle/tests/unproved/std_windows/twins/check.py", "rattle/library/std/src")),
     Check("CODEOWNERS matches MAINTAINERS", script("codeowners.py", "--check")),
     Check("names follow Rust", script("naming.py", "--check")),
     Check("workflow time limits", script("workflow_limits.py", "--check")),

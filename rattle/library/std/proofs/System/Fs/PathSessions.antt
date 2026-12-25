@@ -155,25 +155,24 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ (ghost : Ghost {𝓁}) (id : ℕ) (c
               λ now is_now kept so_far. may call now is is_now so_far kept.0 kept.1))
     finish [ "machine", "all" ] (mono itself (as_made ghost id calls may_close call is_listed))
 
-  -- For a session that stays at one stage, as one that began with a start does. The call has to be listed, be a
-  -- real call, and leave the session there.
-  abbrev pub Stays : (stage : Stage) → Exchange → Type 0
-  Stays stage call =
-      Is call × IsListed call.request.name × (is_start call ≡ false) × (next_stage stage call ≡ stage)
+  -- For a session at a known stage. The call has to be listed, be a real call, and be allowed there. An `openat`
+  -- may lead to another stage.
+  abbrev pub MayBeNext : (stage : Stage) → Exchange → Type 0
+  MayBeNext stage call =
+      Is call × IsListed call.request.name × (is_start call ≡ false) × (false ≡ is_misused (next_stage stage call))
 
   abbrev pub token_right : (stage : Stage)
-      → false ≡ is_misused stage
       → stage_in id (calls_in calls) ≡ stage
       → (origin : Model) → Right {0}
-  token_right stage fine is_at origin = record {
+  token_right stage is_at origin = record {
     before = ready ghost id calls origin Is;
     after = has_made ghost id calls origin;
-    MayHear = Stays stage;
+    MayHear = MayBeNext stage;
     asks = token_asks origin;
     hears = λ thread call events may.
-        let (is, is_listed, is_real, stays) = may in
-        token_hears stage origin thread call events is is_listed is_real
-          ((λ i. next_stage (is_at i) call) ∙ stays) fine;
+        let (is, is_listed, is_real, fine) = may in
+        token_hears (next_stage stage call) origin thread call events is is_listed is_real
+          (λ i. next_stage (is_at i) call) fine;
   }
 
 mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
@@ -302,7 +301,7 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
               mono itself (from_asked λ _ h. h.0.allowed)
               ⨾ same (ready ghost (id_in old) (history_in old) (origin_in old) Is))
           let why =
-              token_right ghost (id_in old) (history_in old) Is started refl is_started
+              token_right ghost (id_in old) (history_in old) Is started is_started
                 (origin_in old)
           have [ "bytes", "token" ] [ "ready" ] itself
           answer ← performing [ "ready", "thread" ] "after" refl (by_intrinsic refl) (
@@ -409,7 +408,7 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
               mono itself (from_asked λ _ h. h.0.allowed)
               ⨾ same (ready ghost (id_in old) (history_in old) (origin_in old) Is))
           let why =
-              token_right ghost (id_in old) (history_in old) Is started refl is_started
+              token_right ghost (id_in old) (history_in old) Is started is_started
                 (origin_in old)
           have [ "bytes", "token" ] [ "ready" ] itself
           answer ← performing [ "ready", "thread" ] "after" refl (by_intrinsic refl) (
@@ -550,7 +549,7 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
               mono itself (from_asked λ _ h. h.0.allowed)
               ⨾ same (ready ghost (id_in old) (history_in old) (origin_in old) Is))
           let why =
-              token_right ghost (id_in old) (history_in old) Is started refl is_started
+              token_right ghost (id_in old) (history_in old) Is started is_started
                 (origin_in old)
           have [ "old", "new", "token" ] [ "ready" ] itself
           answer ← performing [ "ready", "thread" ] "after" refl (by_intrinsic refl) (

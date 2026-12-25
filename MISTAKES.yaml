@@ -395,6 +395,9 @@ enforcement:
   - gate:.github/scripts/flaky_tests.py
   - test:.github/scripts/test_flaky_tests.py::test_a_tight_elapsed_bound_is_refused
   - test:.github/scripts/test_flaky_tests.py::test_the_tree_has_none
+  watching-starts-after-what-it-watches-was-read:
+  - test:stack/app/src/tests.rs::an_edit_before_the_page_asks_for_changes_reloads_it
+  - gate:stack/app/test.py
   windows-reserved-path:
   - lint:.github/scripts/windows_paths.py
   - workflow:.github/workflows/antt.yml::The quick checks of the whole tree (tree_checks.py)
@@ -803,6 +806,10 @@ lessons:
     cause: Tests of stack/ asserted that something took less than 150 ms to 2 s; on a busy runner a thread can wait that long before it runs, so they could fail with nothing wrong (22 Dec 2026)
     prevention: Make the wrong behavior take at least twice the bound and the bound at least 3 s, or assert an order, a count or an exact value computed from instants the test chose
     guards: [.github/scripts/flaky_tests.py, run by test_flaky_tests.py in the repo checks job, ci_controls.py control on flaky_tests.py]
+  watching-starts-after-what-it-watches-was-read:
+    cause: 'app serve took its first look at the files when the script of the page connected, after the page had been read, so an edit in between was in neither and never showed; found while the browser test was made to work on a slow runner (24 Dec 2026)'
+    prevention: Take the state to compare with before the thing is read, send its mark along, and let the watcher compare with that mark when it starts; the test makes its change exactly between the two
+    guards: [early_edit in stack/app/test.py, the controls on watch::mark in stack/controls.py]
   windows-reserved-path:
     cause: Upstream has con.rs and Names/Con.antt; CON is a reserved device name, so Windows cannot check them out (#33)
     prevention: Never add a path with a reserved name, a bad character, a trailing dot or space, or a case-only clash

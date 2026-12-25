@@ -2030,9 +2030,9 @@ impl<'a, 't> Scoper<'a, 't> {
             );
         };
         let kind = self.globals.get(row.global).kind;
-        let of_head = |s: &Self, r: &Import| matches!(s.globals.get(r.global).kind, GlobalKind::Con { sort } if sort == row.global);
         if kind == GlobalKind::Sort
-            && let Some(own) = (self.asked.named(exports, member).iter()).find(|r| of_head(self, r))
+            && let Some(con) = self.globals.looks().con_of(row.global, member)
+            && let Some(own) = (self.asked.named(exports, member).iter()).find(|r| r.global == con)
         {
             return Ok((*own).clone());
         }

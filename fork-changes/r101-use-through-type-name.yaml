@@ -1,0 +1,6 @@
+# Copyright 2026 Open Rattle contributors
+# SPDX-License-Identifier: Apache-2.0
+
+files:
+  - {"path": "antt/crates/antt-elab/src/scope/imports.rs", "change": "edited", "why": "R101: check `con_of(row.global, member)` in `Scoper::member_row` so a `use` line through a type's name cannot bring a swapped or renamed constructor"}
+  - {"path": "antt/crates/antt-elab/src/scope/late_lines.rs", "change": "edited", "why": "R101: check `con_of(sort, own)` in `Scoper::late_leaves_from` so a body `use` line through a type's name only keeps that constructor under its own name"}
