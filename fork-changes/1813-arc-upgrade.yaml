@@ -13,3 +13,5 @@ files:
   - {"path": "rattle/library/std/proofs/Agreeing.antt", "change": "edited", "why": "A type may recur through a `sync::Weak` that reads its value (#1813)"}
   - {"path": "rattle/library/std/specs/Lemmas/Threadless.antt", "change": "edited", "why": "Follow the new shape of a `sync::Weak`'s definition (#1813)"}
   - {"path": "rattle/library/std/README.md", "change": "edited", "why": "An `Arc`'s `upgrade` is no longer among the gaps (#1813)"}
+  - {"path": "rattle/docs/THREAT_MODEL_DETAILS.md", "change": "edited", "why": "A clause sees a `sync::Weak` of a sized type as an `Option` of a value (#1813)"}
+  - {"path": "rattle/compiler/proving/statements/README.md", "change": "edited", "why": "A `sync::Weak` of a sized type is no longer among what a clause sees nothing of (#1813)"}
