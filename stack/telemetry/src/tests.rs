@@ -214,13 +214,13 @@ fn shutdown_during_a_retry_wait_sends_nothing_more() {
     let registry = Registry::new();
     let exporter = Exporter::start(Settings {
         interval: Duration::from_millis(1),
-        retry: Duration::from_secs(2),
+        retry: Duration::from_secs(60),
         ..settings(&address)
     }, &registry).unwrap();
     Sink::new(exporter.copy(io::sink())).write_line(r#"{"time":"2026-12-23T09:30:00.125Z","level":"info","msg":"a"}"#);
-    let first = got.recv_timeout(Duration::from_secs(10)).unwrap();
-    assert_eq!(first.path, "/v1/logs");
-    // The worker has the 503 and is waiting its two-second retry.
+    // The metrics may be sent first.
+    while got.recv_timeout(Duration::from_secs(10)).unwrap().path != "/v1/logs" {}
+    // The worker has the 503 and is waiting its retry of a minute, which no slow machine reaches.
     std::thread::sleep(Duration::from_millis(250));
     let _ = exporter.shutdown(Duration::from_millis(200));
     std::thread::sleep(Duration::from_millis(100));

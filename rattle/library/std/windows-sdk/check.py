@@ -100,7 +100,7 @@ def split_top(text):
     for ch in text:
         if ch in "([<":
             depth += 1
-        elif ch in ")]>":
+        elif ch in ")]" or (ch == ">" and not current.endswith("-")):  # the `>` of `->` closes nothing
             depth -= 1
         if ch == "," and depth == 0:
             parts.append(current)
@@ -194,6 +194,10 @@ def rust_class(kind, structs, cache):
     raise SystemExit("check.py: a type that it does not know: " + kind)
 
 
+# A function's name, its parameters (the type of one may be a function, with parentheses of its own) and its result.
+FUNCTION = r"pub (?:safe )?fn (\w+)\(((?:[^()]|\([^()]*\))*)\)\s*(?:->\s*([^;]+))?;"
+
+
 def parse_functions(structs, cache):
     """[(dll, name, [parameter class], result class)] of the extern blocks, which are one per DLL module."""
     found = []
@@ -202,7 +206,7 @@ def parse_functions(structs, cache):
         for block in re.finditer(r'unsafe extern "win64" \{(.*?)\n\}', text, re.S):
             body = re.sub(r"^\s*//.*$", "", block.group(1), flags=re.M)
             body = re.sub(r"#\[[^\]]*\]", "", body)
-            for m in re.finditer(r"pub (?:safe )?fn (\w+)\((.*?)\)\s*(?:->\s*([^;]+))?;", body, re.S):
+            for m in re.finditer(FUNCTION, body, re.S):
                 parameters = [rust_class(p.split(":", 1)[1], structs, cache) for p in split_top(m.group(2))]
                 found.append((module[:-3] + ".dll", m.group(1), parameters, rust_class(m.group(3) or "", structs, cache)))
     return found
@@ -434,8 +438,10 @@ def main():
             "VCVARS", r"C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat")
         with open("sdk_check.cpp", "w", encoding="utf-8", newline="\n") as f:
             f.write(generate())
-        build = f'call "{vcvars}" >nul && cl /nologo /EHsc /std:c++17 /utf-8 sdk_check.cpp /Fe:sdk_check.exe >nul && sdk_check.exe'
-        sys.exit(subprocess.run(["cmd", "/c", build]).returncode)
+        build = f'call "{vcvars}" >nul && cl /nologo /EHsc /std:c++17 /utf-8 sdk_check.cpp /Fe:sdk_check.exe && sdk_check.exe'
+        # One string and not a list: a list would write the quotes inside as \", which cmd does not know. With /s, cmd
+        # takes off the outer pair of quotes and leaves the rest as it is.
+        sys.exit(subprocess.run(f'cmd /s /c "{build}"').returncode)
     elif command == "errno":
         sys.exit(check_errno())
     elif command == "list":

@@ -27,6 +27,13 @@ fn main() -> u8 {
         Ok(units) if units.as_slice() == expected.as_slice() => {}
         _ => return 1,
     }
+    // The iterator gives the same units without the zero, a zero that is in the text, and U+FFFD for each bad byte.
+    if !wide::Units::new(text.as_bytes()).eq(expected[..4].iter().copied())
+        || !wide::Units::new(&[0x61, 0x00, 0xE2, 0x82, 0x62]).eq([0x61, 0, 0xFFFD, 0xFFFD, 0x62])
+        || wide::Units::new(&[]).next().is_some()
+    {
+        return 1;
+    }
     if wide::from_wide_lossy(&expected[..4]).as_slice() != text.as_bytes() {
         return 2;
     }

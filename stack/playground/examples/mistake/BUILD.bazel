@@ -1,0 +1,11 @@
+# Copyright 2026 Open Rattle contributors
+# SPDX-License-Identifier: Apache-2.0
+
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+# Its proof fails, on purpose: record.py asks for it by name and wants the refusal.
+rattle_binary(
+    name = "mistake",
+    tags = ["manual"],
+    deps = ["@rattle//library/std"],
+)

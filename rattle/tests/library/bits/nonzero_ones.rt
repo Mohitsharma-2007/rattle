@@ -1,0 +1,17 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! The lowest and the highest one of a `NonZero`, alone.
+
+#![dialect(Rust)]
+
+use std::num::NonZero;
+
+fn main() {
+    for number in [1_u8, 12, 128, 152, 255] {
+        let number = NonZero::new(number).unwrap();
+        println!("{number}: {} {}", number.isolate_lowest_one(), number.isolate_highest_one());
+    }
+    let word = NonZero::new(usize::MAX).unwrap();
+    println!("{} {}", word.isolate_lowest_one(), word.isolate_highest_one() == NonZero::new(1 << (usize::BITS - 1)).unwrap());
+}

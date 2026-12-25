@@ -495,6 +495,35 @@ fn a_request_with_too_many_fields_is_answered_431_and_connect_501() {
 }
 
 #[test]
+fn an_early_answer_to_head_has_no_body() {
+    let (calls, router) = counted();
+    let names: Vec<String> = (0..120).map(|i| format!("x-{i}")).collect();
+    let length = (MAX_BODY + 1).to_string();
+    for method in ["GET", "HEAD"] {
+        let fields = [(":method", method), (":scheme", "http"), (":path", "/hi"), (":authority", "a")];
+        let mut many = fields.to_vec();
+        many.extend(names.iter().map(|n| (n.as_str(), "v")));
+        let mut client = Client::new();
+        client.headers(1, &many, true);
+        client.headers(3, &[&fields[..], &[("content-length", &length)]].concat(), false);
+        // Not promised: the answer comes as the body passes the limit.
+        client.headers(5, &fields, false);
+        for _ in 0..=MAX_BODY / 16_384 {
+            client.data(5, &[b'x'; 16_384], false);
+        }
+        let out = client.run(&router, usize::MAX);
+        for (stream, status, text) in [(1, 431, "too many header fields"), (3, 413, "body too large"), (5, 413, "body too large")] {
+            let reply = out.on(stream);
+            assert_eq!((reply.status, reply.ended), (status, true), "{method} {stream}");
+            assert_eq!(reply.text(), if method == "HEAD" { "" } else { text }, "{method} {stream}");
+            // The fields are the same for both.
+            assert_eq!(reply.field("content-length"), Some(text.len().to_string().as_str()), "{method} {stream}");
+        }
+    }
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+}
+
+#[test]
 fn a_client_that_breaks_the_protocol_gets_goaway_and_nothing_more() {
     let (calls, router) = counted();
     // DATA on stream 0, and a request after it that is not answered.
@@ -597,6 +626,17 @@ fn a_streamed_body_is_sent_as_it_comes_and_a_failing_one_is_cut() {
     assert_eq!(out.on(13).status, 501);
     assert_eq!(out.on(15).text(), "hi");
     assert_eq!(out.goaway, None);
+}
+
+#[test]
+fn an_interim_status_from_a_handler_is_answered_501() {
+    let router = Router::new()
+        .route("GET", "/101", Box::new(|_: &Call| Response::new(101)) as Handler)
+        .route("GET", "/103", Box::new(|_: &Call| Response::new(103)) as Handler);
+    let out = Client::new().get(1, "/101").get(3, "/103").answer(&router);
+    for stream in [1, 3] {
+        assert_eq!((out.on(stream).status, out.on(stream).ended), (501, true), "{stream}");
+    }
 }
 
 #[test]
@@ -914,6 +954,10 @@ impl Transport for Agreed {
 
     fn speaks_http2(&self, _stream: &crate::PlainStream) -> bool {
         self.0
+    }
+
+    fn abandon(&self, stream: crate::PlainStream) {
+        crate::Plain.abandon(stream);
     }
 }
 

@@ -47,6 +47,12 @@ class Scope(unittest.TestCase):
     def test_a_leaf_change_stays_in_its_crate(self):
         self.assertEqual(S.scope(["stack/server/src/a.rs", "stack/tls/tests/t.rs"], GRAPH), {"server", "tls"})
 
+    def test_the_try_it_page_runs_its_browser_test_and_no_control(self):
+        files = ["stack/playground/page.js", "stack/playground/examples/hello/src/main.rt"]
+        self.assertEqual(S.plan(files, GRAPH, PER), ([], False, [1]))
+        self.assertEqual(S.browser_plan(files, GRAPH, {"playground/test.py": {"playground"}, "docs/test.py": {"docs"}}),
+                         ["playground/test.py"])
+
     def test_files_outside_stack_reach_nothing(self):
         self.assertEqual(S.scope(["antt/src/lib.rs", "README.md"], GRAPH), set())
 
@@ -234,8 +240,24 @@ class Workflow(unittest.TestCase):
         self.assertRegex(job, r"rustup target add wasm32-unknown-unknown\n(\s+#.*\n)?\s+python3 -B \.github/scripts/stack_browser\.py \$TESTS")
         changes = text[text.index("\n  changes:\n"):text.index("\n  antt:\n")]
         self.assertIn("stack_browser: ${{ steps.diff.outputs.stack_browser }}", changes)
-        self.assertIn('stack_scope.py --base "$BASE" $all', changes)
         self.assertEqual(len(re.findall(r"stack_scope\.py", changes)), 3, "outputs comment, everything(), the diff")
+
+    def changes_job(self):
+        text = (ROOT / ".github/workflows/antt.yml").read_text(encoding="utf-8")
+        return text, "\n".join(line for line in text[text.index("\n  changes:\n"):text.index("\n  antt:\n")].splitlines()
+                               if not line.lstrip().startswith("#"))
+
+    def test_the_timed_run_is_whole(self):
+        # What the scope step does with the input is run for real in test_ci_queue.py (WhatAPushToMainStarts).
+        text, changes = self.changes_job()
+        timer = (ROOT / ".github/workflows/main-whole.yml").read_text(encoding="utf-8")
+        self.assertRegex(timer, r'(?m)^  schedule:\n    - cron: "\d+ \d+ \* \* \*"$')
+        self.assertRegex(timer, r"(?m)^        run: gh workflow run antt\.yml --ref main -f whole=true$")
+        self.assertRegex(text, r"(?m)^  workflow_dispatch:\n    inputs:\n      whole:\n(        .*\n)*        type: boolean\n        default: false$")
+        self.assertIn("          WHOLE: ${{ inputs.whole }}\n", changes)
+        # No other run started by hand, and no push, waits in its group and takes its place.
+        group = re.search(r"(?m)^  group: antt-\$\{\{ (.+) \}\}$", text)[1]
+        self.assertRegex(group, r"github\.event_name == 'push' && 'main-push' \|\| inputs\.whole && format\('\{0\}-whole', github\.ref\) \|\| github\.ref$")
 
 
 if __name__ == "__main__":

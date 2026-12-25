@@ -242,6 +242,10 @@ def main(argv):
     if git("status", "--porcelain", "--untracked-files=no").stdout.strip():
         print("check: commit your changes first; CI sees commits, not your working tree", file=sys.stderr)
         return 2
+    # The steps can run for hours. The receipt names a commit, and pr_box.py
+    # accepts any commit of the pull request, so a commit made meanwhile would
+    # get a green line for code the steps never tested: remember what they test.
+    started = git("rev-parse", "HEAD").stdout.strip()
     main_ref = fetch(OURS, "refs/check/main")
     if main_ref is None:
         print("check: could not fetch main from GitHub, so what your change is compared with is unknown", file=sys.stderr)
@@ -270,11 +274,19 @@ def main(argv):
         print(f"check: left to the pull request's CI: {', '.join(step.name for step in left)}")
     behind = git("rev-list", "--count", f"HEAD..{main_ref}").stdout.strip()
     failed, skipped = report(steps)
-    head = (args.merge_of or git("rev-parse", "HEAD").stdout.strip())[:12]
+    current = git("rev-parse", "HEAD").stdout.strip()
+    changed = git("status", "--porcelain", "--untracked-files=no").stdout.strip()
+    head = (args.merge_of or current)[:12]
     merged = merged and merged[:12]
     where = f"{head}, merged with main at {merged}" if merged else head
     if behind != "0":
         print(f"note: main has {behind} commit(s) your branch lacks; CI tests the two merged")
+    if current != started or changed:
+        what = ([f"HEAD moved from {started[:12]} to {current[:12]}"] if current != started else []) + \
+               (["the working tree changed"] if changed else [])
+        print(f"check: {' and '.join(what)} while check.py ran, so {head} is not what the steps tested and "
+              "there is no receipt for it. Commit nothing while it runs, then run it again", file=sys.stderr)
+        return 1
     if failed:
         print(f"check: FAILED at {where}: {', '.join(failed)}\n\n{pr_box.HELP}")
         return 1

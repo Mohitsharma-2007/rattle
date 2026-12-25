@@ -118,6 +118,7 @@ calls! {
 // ICoreWebView2Controller
 calls! {
     6 set_bounds(bounds: Rect) -> Outcome;
+    8 set_zoom(zoom: f64) -> Outcome;
     12 move_focus(reason: i32) -> Outcome;
     23 parent_moved() -> Outcome;
     24 close() -> Outcome;
@@ -274,50 +275,95 @@ unsafe extern "system" fn handler_invoke(this: *const Handler, first: usize, sec
     FINE
 }
 
-/// The functions of an object that is never freed: it says so to whoever counts.
-#[repr(transparent)]
-struct Table<const N: usize>([*const c_void; N]);
-// SAFETY: the pointers are to functions, and nothing changes them.
-unsafe impl<const N: usize> Sync for Table<N> {}
-
+/// An object that is never freed (it says so to whoever counts): a pointer to its table of functions, as COM has it.
 #[repr(C)]
-struct Fixed<const N: usize>(&'static Table<N>);
+struct Fixed<Functions: 'static>(&'static Functions);
 
-/// `ICoreWebView2EnvironmentOptions`: everything as it is by default, but for the oldest runtime that will do.
-static THE_OPTIONS: Fixed<11> = Fixed(&Table([
-    options_query as *const c_void,
-    one_count as *const c_void,
-    one_count as *const c_void,
-    no_text as *const c_void, // browser arguments
-    ignored as *const c_void,
-    no_text as *const c_void, // language
-    ignored as *const c_void,
-    oldest_runtime as *const c_void,
-    ignored as *const c_void,
-    no as *const c_void, // sign in with the user's Windows account
-    ignored as *const c_void,
-]));
-/// `ICoreWebView2EnvironmentOptions4`: the program's own scheme.
-static THE_SCHEMES: Fixed<5> = Fixed(&Table([
-    options_query as *const c_void,
-    one_count as *const c_void,
-    one_count as *const c_void,
-    schemes as *const c_void,
-    both_ignored as *const c_void,
-]));
+type Query = unsafe extern "system" fn(Id, *const Guid, *mut Id) -> Outcome;
+type Count = extern "system" fn(Id) -> u32;
+/// Writes a text, or null for none.
+type GetText = unsafe extern "system" fn(Id, *mut Id) -> Outcome;
+type GetFlag = unsafe extern "system" fn(Id, *mut i32) -> Outcome;
+/// Writes how many there are, and an array of them.
+type GetList = unsafe extern "system" fn(Id, *mut u32, *mut Id) -> Outcome;
+/// Takes a text or a flag, both of which fit in a register.
+type Put = extern "system" fn(Id, Id) -> Outcome;
+type PutList = extern "system" fn(Id, u32, Id) -> Outcome;
+
+/// `ICoreWebView2EnvironmentOptions`
+#[repr(C)]
+struct OptionsTable {
+    query: Query,
+    add: Count,
+    release: Count,
+    browser_arguments: GetText,
+    put_browser_arguments: Put,
+    language: GetText,
+    put_language: Put,
+    oldest_runtime: GetText,
+    put_oldest_runtime: Put,
+    signs_in_with_windows_account: GetFlag,
+    put_signs_in_with_windows_account: Put,
+}
+/// Everything as it is by default, but for the oldest runtime that will do.
+static THE_OPTIONS: Fixed<OptionsTable> = Fixed(&OptionsTable {
+    query: options_query,
+    add: one_count,
+    release: one_count,
+    browser_arguments: no_text,
+    put_browser_arguments: ignored,
+    language: no_text,
+    put_language: ignored,
+    oldest_runtime,
+    put_oldest_runtime: ignored,
+    signs_in_with_windows_account: no,
+    put_signs_in_with_windows_account: ignored,
+});
+
+/// `ICoreWebView2EnvironmentOptions4`
+#[repr(C)]
+struct SchemesTable {
+    query: Query,
+    add: Count,
+    release: Count,
+    schemes: GetList,
+    put_schemes: PutList,
+}
+/// The program's own scheme.
+static THE_SCHEMES: Fixed<SchemesTable> = Fixed(&SchemesTable {
+    query: options_query,
+    add: one_count,
+    release: one_count,
+    schemes,
+    put_schemes: both_ignored,
+});
+
 /// `ICoreWebView2CustomSchemeRegistration`
-static THE_SCHEME: Fixed<10> = Fixed(&Table([
-    scheme_query as *const c_void,
-    one_count as *const c_void,
-    one_count as *const c_void,
-    scheme_name as *const c_void,
-    yes as *const c_void, // as secure as https
-    ignored as *const c_void,
-    allowed_origins as *const c_void,
-    both_ignored as *const c_void,
-    yes as *const c_void, // it has a host, so the page has an origin
-    ignored as *const c_void,
-]));
+#[repr(C)]
+struct SchemeTable {
+    query: Query,
+    add: Count,
+    release: Count,
+    name: GetText,
+    is_as_secure_as_https: GetFlag,
+    put_is_as_secure_as_https: Put,
+    allowed_origins: GetList,
+    put_allowed_origins: PutList,
+    has_host: GetFlag,
+    put_has_host: Put,
+}
+static THE_SCHEME: Fixed<SchemeTable> = Fixed(&SchemeTable {
+    query: scheme_query,
+    add: one_count,
+    release: one_count,
+    name: scheme_name,
+    is_as_secure_as_https: yes,
+    put_is_as_secure_as_https: ignored,
+    allowed_origins,
+    put_allowed_origins: both_ignored,
+    has_host: yes, // so the page has an origin
+    put_has_host: ignored,
+});
 
 /// What to start WebView2 with. It asks for the scheme and the origin while it starts, on this thread.
 pub(super) fn options() -> Id {
@@ -408,7 +454,7 @@ unsafe extern "system" fn allowed_origins(_: Id, count: *mut u32, answer: *mut I
 unsafe fn give<T: Copy>(answer: *mut Id, items: &[T]) -> Outcome {
     // SAFETY: by the contract, and `CoTaskMemAlloc` gives null or room for all of `items`, aligned for any of them.
     unsafe {
-        let room = system().map_or(null_mut(), |system| (system.allocate)(size_of_val(items)));
+        let room = system().map_or(null_mut(), |system| (system.allocate)(size_of::<T>() * items.len()));
         *answer = room;
         if room.is_null() {
             return NO_MEMORY;

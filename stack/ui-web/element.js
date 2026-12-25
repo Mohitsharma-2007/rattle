@@ -12,7 +12,9 @@ import {mount} from "./ui.js";
 // with detail {"name", "value"} (value null once removed): listen with
 // `data-on-ui-attribute`. Each event the app emits (`ui_web::emit::emit`)
 // leaves the element as a CustomEvent that bubbles out of the shadow root.
-// Moving the element keeps its app; removing it stops the app.
+// Moving the element keeps its app; removing it stops the app. If `instantiate`
+// throws or rejects, the element dispatches `ui-error` with the error in
+// `detail`, stays empty, and a later connect tries again.
 export function define(tag, instantiate, {attributes = []} = {}) {
     class AppElement extends HTMLElement {
         static observedAttributes = [...attributes];
@@ -26,9 +28,12 @@ export function define(tag, instantiate, {attributes = []} = {}) {
             let app;
             try {
                 app = await instantiate(this);
-            } finally {
+            } catch (error) {
                 this.#loading = false;
+                this.dispatchEvent(new CustomEvent("ui-error", {detail: error}));
+                return;
             }
+            this.#loading = false;
             // Removed while loading, or already started by a later connect.
             if (!this.isConnected || this.#stop) {
                 app.ui_stop?.();

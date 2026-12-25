@@ -47,6 +47,7 @@ class Driver(unittest.TestCase):
             text, count = re.subn(r"(?ms)^CRATES=\(\n.*?^\)", lambda _: f"CRATES=(\n{rows})", SCRIPT.read_text(encoding="utf-8"))
             self.assertEqual(count, 1)
             (stack / "test.sh").write_text(text, encoding="utf-8")
+            (stack / "reach.sh").write_bytes(SCRIPT.with_name("reach.sh").read_bytes())  # test.sh reads its choice there
             env = {k: v for k, v in os.environ.items() if not k.startswith("STACK_")}
             env.update(variables, PATH=f"{tools}{os.pathsep}{env['PATH']}", STACK_OUT=str(Path(tmp) / "out"))
             ran = subprocess.run(["bash", str(stack / "test.sh"), *names], capture_output=True, text=True, env=env, timeout=60)

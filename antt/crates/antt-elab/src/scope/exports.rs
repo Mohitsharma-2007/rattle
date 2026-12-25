@@ -1661,6 +1661,19 @@ impl Asked {
         }
     }
 
+    /// Records a rooted path probe for the module loader when a glob row may cover a library whose
+    /// list of roots was not given ahead of time (e.g. `MemoryModules`).
+    pub(crate) fn probe_library_root(&self, names: String, at: Span) {
+        if !self.for_the_help.get() {
+            self.paths.borrow_mut().push(PathRead {
+                names,
+                rooted: true,
+                at,
+                after_a_refusal: self.after_a_refusal.get(),
+            });
+        }
+    }
+
     /// The walk steps through a row that leads somewhere else than down the tree of `mod` lines: `BB` in `lib.A.BB.x`, after `pub use lib.B as BB`.
     pub(crate) fn goes_through_a_row(&self) {
         (self.behind_a_row).set(self.behind_a_row.get().or(Some(false)));

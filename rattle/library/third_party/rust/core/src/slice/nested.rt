@@ -60,6 +60,17 @@ impl<'a, T> RefSlice<'a, T> {
         let (remainder, whole) = self.split_at(self.len() - count * N);
         (remainder, group(whole, count))
     }
+
+    /// Every element has to be in a whole chunk.
+    #[inline]
+    #[track_caller]
+    pub unsafe fn as_chunks_unchecked<const N: usize>(self) -> &'a [[T; N]]
+        requires { 0 < N × (length self.now % N ≡ 0) }
+        ensures { result.now ≡ specs.nested.rows N (length self.now / N) self.now }
+    {
+        let count = whole_chunks(self.len(), N);
+        group(self, count)
+    }
 }
 
 impl<'a, T> MutSlice<'a, T> {
@@ -92,6 +103,16 @@ impl<'a, T> MutSlice<'a, T> {
         let count = whole_chunks(len, N);
         let (remainder, whole) = self.split_at_mut(len - count * N);
         (remainder, group_mut(whole, count))
+    }
+
+    #[inline]
+    #[track_caller]
+    pub unsafe fn as_chunks_unchecked_mut<const N: usize>(self) -> &'a mut [[T; N]]
+        requires { 0 < N × (length self.old % N ≡ 0) }
+        ensures { result.old ≡ specs.nested.rows N (length self.old / N) self.old }
+    {
+        let count = whole_chunks(self.len(), N);
+        group_mut(self, count)
     }
 }
 

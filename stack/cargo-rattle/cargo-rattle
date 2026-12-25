@@ -225,6 +225,15 @@ def _package_table(t, path):
     return pkg
 
 
+def _read_package_toml(path):
+    """The TOML object at PATH, or die with the file and what is wrong."""
+    try:
+        with open(path, "rb") as f:
+            return tomllib.load(f)
+    except (OSError, ValueError) as e:
+        die("%s cannot be read as TOML: %s" % (path, e))
+
+
 def package_manifest(folder):
     """The package's manifest. `Rattle.json` if the author wrote one; else a
     best-effort one synthesised from rattle.toml + BUILD.bazel, so an existing
@@ -237,8 +246,7 @@ def package_manifest(folder):
     if not rt.exists():
         die("no %s and no rattle.toml in %s — write a %s (a package: its name, version and "
             "crates)" % (MANIFEST, folder, MANIFEST))
-    with open(rt, "rb") as f:
-        t = tomllib.load(f)
+    t = _read_package_toml(rt)
     pkg = _package_table(t, rt)
     crates = {c: {"path": "."} for c in crate_names_from_build(folder)}
     # A package is named by its crate (a package name), not by its repo: the
@@ -686,8 +694,7 @@ def cmd_proof_status(args):
     rt = root / "rattle.toml"
     if not rt.exists():
         die("no rattle.toml in %s" % root)
-    with open(rt, "rb") as f:
-        t = tomllib.load(f)
+    t = _read_package_toml(rt)
     pkg = _package_table(t, rt)
     name = pkg.get("name", ".")
     if type(name) is not str:
@@ -6378,16 +6385,13 @@ def source_files(folder, root):
     return found
 
 
-def source_digest(project, order):
-    """One hash of the sources of these crates: every file below each crate's `src/` (for a program
-    of `examples/` or `tests/`, below that folder)."""
-    h = hashlib.sha256()
-    for name in order:
-        crate = project.crates[name]
-        h.update(("crate %s %s\n" % (name, crate.kind)).encode("utf-8"))
-        for name, path in sorted(source_files(crate.sources, crate.package.folder).items()):
-            h.update(name.encode("utf-8") + b"\0")
-            h.update(sha256_file(path).encode("ascii"))
+def source_digest(crate):
+    """One hash of the sources of a crate: every file below its `src/` (for a program of `examples/`
+    or `tests/`, below that folder)."""
+    h = hashlib.sha256(("crate %s %s\n" % (crate.name, crate.kind)).encode("utf-8"))
+    for name, path in sorted(source_files(crate.sources, crate.package.folder).items()):
+        h.update(name.encode("utf-8") + b"\0")
+        h.update(sha256_file(path).encode("ascii"))
     return h.hexdigest()
 
 
@@ -6478,6 +6482,9 @@ class Build:
         self.started = time.monotonic()
         self.announced = []
         self.marked = set()  # the crates that have marks: see `Coverage`
+        self.digests = {}  # of the crates' sources: see `digest`
+        self.moved = set()  # the crates with a source that was saved since its digest: see `unchanged`
+        self.finished = {}  # the key and the outputs of each step that this command ran: see `remember`
         self.secret = _build_secret()
 
     # the options that every step of one build shares
@@ -6551,24 +6558,54 @@ class Build:
             return None
         return hmac.new(self.secret, json.dumps(parts).encode("utf-8"), "sha256").hexdigest()
 
-    def record(self, name, key, outputs):
-        """The record of a finished step: its key and the bytes of all that it wrote."""
-        return self.seal("made", name, key, [[p.name, sha256_file(p)] for p in outputs])
+    def written(self, outputs):
+        """What a finished step wrote: the name of each file and the hash of its bytes."""
+        return [[p.name, sha256_file(p)] for p in outputs]
 
     def is_fresh(self, name, key, outputs):
-        """Whether an earlier build of this user made `outputs` from the same key, and they are
-        unchanged. A `target` that someone else filled passes for nothing."""
+        """Whether this command or an earlier build of this user made `outputs` from the same key, and
+        they are unchanged. A `target` that someone else filled passes for nothing."""
         try:
+            if name in self.finished:
+                return self.finished[name] == (key, self.written(outputs))
             kept = self.key_file(name).read_bytes()
-            made = self.record(name, key, outputs)
+            made = self.seal("made", name, key, self.written(outputs))
         except OSError:
             return False
         return made is not None and hmac.compare_digest(kept, made.encode("ascii"))
 
-    def remember(self, name, key, outputs):
-        made = self.record(name, key, outputs)
-        if made is not None:
+    def remember(self, name, key, outputs, order):
+        """Keep the record of a finished step, unless a source of the crates `order` was saved since
+        its digest was taken: the step may have read the new text, or what a step below made of it,
+        and the key stands for the old. Then the next command runs the step again, and this one doesn't."""
+        written = self.written(outputs)
+        self.finished[name] = key, written
+        made = self.seal("made", name, key, written)
+        if made is not None and self.unchanged(order):
             write_own(self.key_file(name), self.root, made)
+
+    def digest(self, name):
+        """The hash of a crate's sources as they were when this command first used them. A crate above
+        is built against what the compiler made of those. If its key took a file that was saved
+        meanwhile, the next command would find that key current and not build the crate again."""
+        crate = self.project.crates[name]
+        at = (name, crate.sources)  # `Coverage` gives a crate a marked copy
+        if at not in self.digests:
+            self.digests[at] = source_digest(crate)
+        return self.digests[at]
+
+    def unchanged(self, order):
+        """Whether the sources of these crates are the ones of their digests, and were each time that
+        this command looked: before a step and after it. A crate whose old text was put back does not
+        count, since a step may have read the other one, and the steps above use what it made."""
+        for name in order:
+            try:
+                if source_digest(self.project.crates[name]) == self.digest(name):
+                    continue
+            except OSError:  # a file that is being replaced
+                pass
+            self.moved.add(name)
+        return self.moved.isdisjoint(order)
 
     def key(self, order, commands, text=""):
         """What a step is made from: the compiler, the sources of the crates `order` and which of them
@@ -6576,7 +6613,7 @@ class Build:
         source that this command wrote. Not `--threads`, which changes no output of the compiler."""
         h = hashlib.sha256()
         crates = [self.listed(name, self.place(self.project.crates[name].root)) for name in order]
-        for part in (self.compiler.identity(), self.profile, source_digest(self.project, order),
+        for part in (self.compiler.identity(), self.profile, *map(self.digest, order),
                      json.dumps([crates, commands, text])):
             h.update(part.encode("utf-8") + b"\0")
         return h.hexdigest()
@@ -6600,6 +6637,7 @@ class Build:
                 die("the path %s has a comma, which the compiler reads as the end of a name" % root)
         command = self.program_command(crate, order, part, self.path) + self.threads()
         self.announce(order)
+        self.unchanged(order)  # notes a source that was saved before the compiler reads it
         foreign = self.known_foreign(crate, key)
         try:
             if foreign is None:
@@ -6614,7 +6652,8 @@ class Build:
                 else:
                     foreign = found.group(1).rpartition("::")[2]
             if foreign is not None:
-                self.mark_foreign(crate, key, foreign)
+                if self.unchanged(order):
+                    self.mark_foreign(crate, key, foreign)
                 if not self.build_with_image(crate, order, part, foreign):
                     return None
             try:
@@ -6625,7 +6664,7 @@ class Build:
         finally:
             if part.exists():
                 part.unlink()  # a stopped or failed build leaves no half of a program
-        self.remember(crate.name, key, [final])
+        self.remember(crate.name, key, [final], order)
         return final
 
     def program_command(self, crate, order, part, path):
@@ -6748,10 +6787,11 @@ class Build:
             return True
         if own:
             self.announce(own)
+        self.unchanged(list(below) + own)
         for command in commands(self.path):
             if not self.compile(command):
                 return False
-        self.remember(stem, key, list(outs.values()))
+        self.remember(stem, key, list(outs.values()), list(below) + own)
         return True
 
     def library_commands(self, crate, root, below, direct, objects, tests, outs, path):
@@ -6840,7 +6880,7 @@ class Build:
         if not self.compile(self.tests_command(crate, stems, stem, program, self.path) + self.threads()):
             self.fail(crate)
             return None
-        self.remember(stem + ".program", key, [program])
+        self.remember(stem + ".program", key, [program], order)
         return program
 
     def tests_command(self, crate, stems, stem, program, path):

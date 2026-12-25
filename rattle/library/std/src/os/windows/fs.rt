@@ -1,0 +1,31 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! `std::os::windows::fs`, with Rust's names: the two kinds of symbolic link that Windows has. What they do beyond the
+//! kind is `dirs/links.rt`'s, as for `std::os::unix::fs::symlink`, which looks at the target for the kind.
+
+use crate::fs::AsPath;
+use crate::io;
+use crate::os::fd::checked;
+use crate::os::windows::dirs::links::symlink_of_kind;
+
+/// A link to a file. Windows does not follow it to a directory.
+#[partial]
+#[unconfined]
+pub fn symlink_file<P: AsPath + Drop, Q: AsPath + Drop>(original: P, link: Q) -> io::Result<()> {
+    made(original, link, false)
+}
+
+/// A link to a directory. Windows does not follow it to a file.
+#[partial]
+#[unconfined]
+pub fn symlink_dir<P: AsPath + Drop, Q: AsPath + Drop>(original: P, link: Q) -> io::Result<()> {
+    made(original, link, true)
+}
+
+#[partial]
+#[unconfined]
+fn made<P: AsPath + Drop, Q: AsPath + Drop>(original: P, link: Q, is_directory: bool) -> io::Result<()> {
+    checked(symlink_of_kind(original.as_ref().bytes(), link.as_ref().bytes(), is_directory))?;
+    Ok(())
+}

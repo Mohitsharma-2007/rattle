@@ -6,25 +6,25 @@ use crate::decoder::{Decoder, Format};
 use crate::inflate::WINDOW;
 use crate::{Error, deflate, gunzip, gzip, inflate, reference, unzlib, zlib};
 
-fn hex(s: &str) -> Vec<u8> {
+pub(crate) fn hex(s: &str) -> Vec<u8> {
     (0..s.len() / 2).map(|i| u8::from_str_radix(&s[2 * i..2 * i + 2], 16).unwrap()).collect()
 }
 
 /// The next number of a fixed sequence: the same cuts on every run.
-fn next(seed: &mut u32) -> usize {
+pub(crate) fn next(seed: &mut u32) -> usize {
     *seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
     (*seed >> 8) as usize
 }
 
-fn noise(len: usize, seed: u32) -> Vec<u8> {
+pub(crate) fn noise(len: usize, seed: u32) -> Vec<u8> {
     let mut seed = seed;
     (0..len).map(|_| next(&mut seed) as u8).collect()
 }
 
-const TEXT: &[u8] = b"The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. ";
+pub(crate) const TEXT: &[u8] = b"The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. ";
 
 /// 400 letters a..p, which zlib writes with dynamic codes.
-const LETTERS: &[u8] = b"gmgbmikfkckkkiiaeldopeclpjgajgffmnclpibcoecoekbikladkncpcceijnlefllopbdhefdimealeaelkbadnhekgnljbpcmnoffipooncepnjmbkcjgoiehhgcpekopkaimkgmedkjepmajpfgjibccmhaokgjhfgkfelcnlkheoehihleellgnkejjobigbigkahkjcmlfhjiimcggmfaooahhoinfhplikangcddfafghcfdmigfjgjdcomfcdnnjfdbgifapamadlkppieonbkblaodamiplhogakphbhongajnkifgaejpnjdhieefobbkfpofkjnamehehmnpeeciimnapoogghddmdfhmmphfkhoagljakhpdbfmghmgoieoiohjl";
+pub(crate) const LETTERS: &[u8] = b"gmgbmikfkckkkiiaeldopeclpjgajgffmnclpibcoecoekbikladkncpcceijnlefllopbdhefdimealeaelkbadnhekgnljbpcmnoffipooncepnjmbkcjgoiehhgcpekopkaimkgmedkjepmajpfgjibccmhaokgjhfgkfelcnlkheoehihleellgnkejjobigbigkahkjcmlfhjiimcggmfaooahhoinfhplikangcddfafghcfdmigfjgjdcomfcdnnjfdbgifapamadlkppieonbkblaodamiplhogakphbhongajnkifgaejpnjdhieefobbkfpofkjnamehehmnpeeciimnapoogghddmdfhmmphfkhoagljakhpdbfmghmgoieoiohjl";
 
 /// From zlib 1.3: a stored block of 40 bytes, a dynamic block of `LETTERS`,
 /// each ended by the empty stored block of a sync flush, then `TEXT` as a
@@ -119,7 +119,7 @@ fn drive(format: Format, max: usize, pieces: &[&[u8]], room: usize) -> (Vec<u8>,
 }
 
 /// `data` cut into pieces of the lengths that `lengths` gives in turn.
-fn cut(data: &[u8], mut lengths: impl FnMut() -> usize) -> Vec<&[u8]> {
+pub(crate) fn cut(data: &[u8], mut lengths: impl FnMut() -> usize) -> Vec<&[u8]> {
     let mut pieces = Vec::new();
     let mut rest = data;
     while !rest.is_empty() {
@@ -448,7 +448,7 @@ fn an_error_comes_after_the_bytes_before_it_and_then_repeats() {
         assert_eq!(decoder.feed(&[], &mut buffer), Err(Error::Distance));
         assert_eq!(decoder.finish(), Err(Error::Distance));
     }
-    assert!(!decoder.is_done());
+    assert!(!decoder.is_done() && !decoder.between_blocks());
     // With no room, the error waits until the bytes have been taken.
     let mut decoder = Decoder::new(Format::Deflate, 100);
     assert_eq!(decoder.feed(&stream, &mut []), Ok((4, 0)));
@@ -631,6 +631,50 @@ fn a_distance_reaches_the_window_and_not_the_member_before() {
     // And a limit met by a repeat and by a literal there.
     assert_eq!(judge(Format::Deflate, &hex("4b4c0242000000000000000000"), 4, true), Err(Error::TooLarge));
     assert_eq!(judge(Format::Deflate, &hex("4b4c0242000000000000000000"), 1, true), Err(Error::TooLarge));
+}
+
+#[test]
+fn between_blocks_tells_the_end_of_a_sync_flush() {
+    let (start, rest) = (hex(SYNC_START), hex(SYNC_REST));
+    let mut decoder = Decoder::new(Format::Deflate, 100);
+    let mut buffer = [0u8; 100];
+    assert!(decoder.between_blocks(), "before the first block");
+    // Inside the flushed part, and inside its empty stored block: not yet.
+    for end in 1..start.len() {
+        let mut decoder = Decoder::new(Format::Deflate, 100);
+        decoder.feed(&start[..end], &mut buffer).unwrap();
+        assert!(!decoder.between_blocks(), "after {end} bytes");
+    }
+    assert_eq!(decoder.feed(&start, &mut buffer), Ok((start.len(), 19)));
+    assert_eq!(&buffer[..19], b"hello hello hello, ");
+    assert!(decoder.between_blocks());
+    // The stream is open: this is not its end.
+    assert!(!decoder.is_done());
+    // It goes on, with the window kept: the rest repeats from the start.
+    assert_eq!(decoder.feed(&rest, &mut buffer), Ok((rest.len(), 18)));
+    assert_eq!(&buffer[..18], b"hello again, hello");
+    assert!(decoder.is_done() && !decoder.between_blocks());
+    // Output that waits is not between blocks yet.
+    let mut decoder = Decoder::new(Format::Deflate, 100);
+    assert_eq!(decoder.feed(&start, &mut buffer[..5]), Ok((start.len(), 5)));
+    assert!(!decoder.between_blocks());
+    assert_eq!(decoder.feed(&[], &mut buffer), Ok((0, 14)));
+    assert!(decoder.between_blocks());
+    // Not before a zlib or gzip header, and not after an error.
+    assert!(!Decoder::new(Format::Zlib, 1).between_blocks() && !Decoder::new(Format::Gzip, 1).between_blocks());
+    let mut decoder = Decoder::new(Format::Deflate, 100);
+    assert_eq!(decoder.feed(&start, &mut buffer), Ok((start.len(), 19)));
+    assert_eq!(decoder.finish(), Err(Error::Truncated));
+    assert!(!decoder.between_blocks());
+    // A block that ends two bits before the end of a byte: four literals
+    // of nine bits, not the last block. The two bits belong to the next
+    // block, so a message does not end here.
+    let mut decoder = Decoder::new(Format::Deflate, 100);
+    let open = hex("3a71e2c409c000");
+    assert_eq!(decoder.feed(&open[..6], &mut buffer), Ok((6, 4)));
+    assert!(!decoder.between_blocks() && !decoder.is_done());
+    assert_eq!(decoder.feed(&open[6..], &mut buffer), Ok((1, 0)));
+    assert!(decoder.is_done());
 }
 
 #[test]

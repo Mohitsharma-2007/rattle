@@ -68,7 +68,8 @@ before replacing a draft. Ordinary inputs keep their existing behavior.
   element that hears `swipe` or `pinch` the style `touch-action: none` (or
   `pan-y` to keep scrolling), or the browser takes the touch for a scroll or
   a zoom and no gesture comes. A tap is still followed by the browser's
-  `click`. `Runtime::event_at`
+  `click`. Kind 131,072 (`TICK`), with no path and no data, runs the app's
+  [timers](../ui-state/README.md#timers) that are due. `Runtime::event_at`
   bubbles the event through the tree. The host honors stop and
   prevent-default flags before applying the returned patches. Input
   from a custom element during a patch could target the wrong row.
@@ -78,6 +79,10 @@ before replacing a draft. Ordinary inputs keep their existing behavior.
   next Wasm call. The host writes the event there and `ui_event()` returns
   the length of the JSON response. A malformed event gives a zero length.
   A runaway dispatch gives a null patch list. Both errors unmount the app.
+- The host calls `ui_clock(performance.now())` before `ui_start()` and each
+  `ui_event()`. When a timer is running, the sixth item of the response is the
+  number of milliseconds until the next one is due, and the host sends a tick
+  then. After the last timer is gone it is null once, and the host sleeps.
 - Each patch starts with an operation and a path of child indices, counting
   text nodes. Moves reuse the existing DOM node. Attribute changes remove
   stale attributes and write only changed values. On an input, an explicit
@@ -114,7 +119,7 @@ in an SVG `title` or `desc` is HTML, and `xml:lang` on an HTML node is a
 plain name, as the parser has them.
 The size check requires the sum of the separately gzipped HTML, JS and Wasm
 files of the counter to stay below 50,000 bytes. An app that sends out no
-value of its own (`emit`, `script::post`) carries no floating-point formatting. The dial runs as `<rattle-dial>` from plain HTML: an attribute and an `<x-dial>` event reach it, its `value-change` leaves it, a move keeps it and a removal stops it. [The scripts example](examples/scripts.rs) gets a snippet's value, three messages, a reply and a thrown error back. [The interop example](examples/interop.rs) fetches a `data:` URL, hears a page timer call back three times, and calls `Math.max`. [The every example](examples/every.rs) listens for all 83 standard events on a field and its form, and prints each with its data. [The gestures example](examples/gestures.rs) is touched by one finger, two and a pen, all sent by the test's own script. [The later example](examples/later.rs) counts clicks while its handler awaits a promise and a fetch, shows a rejection, and a second app hears nothing of the first one's late answer. No server or package install is needed for
+value of its own (`emit`, `script::post`) carries no floating-point formatting. The dial runs as `<rattle-dial>` from plain HTML: an attribute and an `<x-dial>` event reach it, its `value-change` leaves it, a move keeps it and a removal stops it. [The scripts example](examples/scripts.rs) gets a snippet's value, three messages, a reply and a thrown error back. [The interop example](examples/interop.rs) fetches a `data:` URL, hears a page timer call back three times, and calls `Math.max`. [The every example](examples/every.rs) listens for all 83 standard events on a field and its form, and prints each with its data. [The gestures example](examples/gestures.rs) is touched by one finger, two and a pen, all sent by the test's own script. [The later example](examples/later.rs) counts clicks while its handler awaits a promise and a fetch, shows a rejection, and a second app hears nothing of the first one's late answer. [The stopwatch example](examples/stopwatch.rs) ticks by itself, and once it is stopped nothing wakes the app. No server or package install is needed for
 the test.
 
 ## Custom elements and web components
@@ -150,6 +155,7 @@ define("rattle-dial", () => new WebAssembly.Instance(module).exports, {attribute
 |---|---|
 | Runs its own Wasm instance in an open shadow root | The page's styles and other apps cannot reach inside by accident |
 | Sends an observed attribute as `ui-attribute` to the app's root element, detail `{name, value}` | The app decides what an attribute means; `value` is `null` once removed |
+| Dispatches `ui-error` with the thrown error in `detail` when loading fails, and tries again on a later connect | A page waiting for `ui-ready` hears why the app stayed empty |
 | Dispatches each emitted event from itself, bubbling and composed | A page or another app listens as it would to any element |
 | Keeps its app when moved, stops it when removed | A move is a disconnect and a connect in one task |
 

@@ -4,15 +4,16 @@
 -- The safe functions of `array.rt`.
 from RattleGenerated.Prelude use ThisTarget
 mod Answers {𝓁} ⦃this_target : ThisTarget⦄ where
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌
 from Rattle.core.contracts {𝓁} use array-Counting-Value as Counting, array-Mapping-Value as Mapping
 use Rattle.core.crate.needs {𝓁} as needs
 from Rattle.core.specs.Lemmas.Written use impossible
 from Rattle.core.specs.Sequences.Array use All, MayStep, Steps, StepsTo, indices
+from Rattle.core.specs.Traits.Clone use AreClones, Relation, or_itself
 from native.List use get_elem?, length, length-eq-zero_iff, length-replicate, replicate
 from std.List use List, [], map, ◌++◌, ◌∷◌
-from std.Logic use Lift
-from std.Option use some
+from std.Logic use Lift, inl, inr
+from std.Option use Option, some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 -- ---- Calling a closure, which the state holds
@@ -196,3 +197,87 @@ array-traits-defaults-returns generics known =
 pub clone-impl-Clone-for-T-N-clone :
     (generics : _) → needs.clone-impl-Clone-for-T-N-clone-needs generics
 clone-impl-Clone-for-T-N-clone _ = record { returns = λ known. known.clone_each.ensures.value }
+
+-- ---- One value: each place but the last gets a clone, and the last gets the value itself
+
+mod _ {State A : Type 0} {post : State → ℕ → A → State → Type 𝓁} (R : Relation A) (end : ℕ)
+    (held : State → Option A)
+    (clones : (it : State) (turn : ℕ) (x : A) (after : State)
+        → post it turn x after
+        → turn + 1 < end
+        → (held after ≡ held it) × ((value : A) → held it ≡ some value → R value x))
+    (takes : (it : State) (turn : ℕ) (x : A) (after : State)
+        → post it turn x after
+        → turn + 1 ≡ end
+        → held it ≡ some x)
+    (value : A) where
+  still_held : (it last : State) (start count : ℕ) (made : List A)
+      → start + count < end
+      → StepsTo post it (indices start count) made last
+      → held it ≡ some value
+      → held last ≡ some value
+  still_held _ _ _ zero [] _ same holds = ap held same.lower ∙ holds
+  still_held _ last start (suc count) (x ∷ made) below (next, gave, later) holds =
+      still_held next last (suc start) count made omega later
+        ((clones _ start x next gave omega).0 ∙ holds)
+  still_held _ _ _ zero (_ ∷ _) _ never _ = impossible never
+  still_held _ _ _ (suc _) [] _ never _ = impossible never
+
+  all_clones : (it : State) (start count : ℕ) (made : List A)
+      → start + count ≡ end
+      → Steps post it (indices start count) made
+      → held it ≡ some value
+      → AreClones (or_itself R) (replicate count value) made
+  unfolding replicate
+  all_clones _ _ zero [] _ _ _ = tt
+  all_clones _ start (suc zero) (x ∷ []) sum (_, gave, _) holds =
+      let same : some x ≡ some value = sym (takes _ start x _ gave omega) ∙ holds in
+      (inl cc, tt)
+  all_clones _ start (suc (suc count)) (x ∷ made) sum (next, gave, later) holds =
+      let (same, is_clone) = clones _ start x next gave omega in
+      (inr (is_clone value holds),
+        all_clones next (suc start) (suc count) made omega later (same ∙ holds))
+  all_clones _ _ zero (_ ∷ _) _ never _ = impossible never
+  all_clones _ _ (suc _) [] _ never _ = impossible never
+  all_clones _ _ (suc zero) (_ ∷ _ ∷ _) _ (_, _, never) _ = impossible never
+
+  last_from : (it : State) (start count : ℕ) (made : List A)
+      → start + suc count ≡ end
+      → Steps post it (indices start (suc count)) made
+      → held it ≡ some value
+      → get_elem? made count ≡ some value
+  last_from _ start zero (x ∷ _) sum (_, gave, _) holds = sym (takes _ start x _ gave omega) ∙ holds
+  last_from _ start (suc count) (x ∷ made) sum (next, gave, later) holds =
+      last_from next (suc start) count made omega later
+        ((clones _ start x next gave omega).0 ∙ holds)
+  last_from _ _ _ [] _ never _ = impossible never
+
+  last_itself : (it : State) (made : List A)
+      → 0 < end
+      → Steps post it (indices 0 end) made
+      → held it ≡ some value
+      → get_elem? made (end - 1) ≡ some value
+  last_itself it made any steps =
+      let next : end ≡ suc (end - 1) = omega in
+      last_from it 0 (end - 1) made omega
+        (subst (λ count. Steps post it (indices 0 count) made) next steps)
+
+pub array-repeat : (generics : _) → needs.array-repeat-needs generics
+array-repeat generics =
+    let N = generics.N in
+    let R = generics.T-Clone.is_clone in
+    record {
+      from_fn-requires = λ known index made state below steps.
+          let held = still_held R N (λ it. it.value.old) (λ _ _ _ _ gave. gave.lower.others)
+            (λ _ _ _ _ gave. gave.lower.last) known.args.value _ state 0 index made omega steps
+            refl in
+          grind only (below, held);
+      returns-clause-elements = λ known.
+          all_clones R N (λ it. it.value.old) (λ _ _ _ _ gave. gave.lower.others)
+            (λ _ _ _ _ gave. gave.lower.last) known.args.value _ 0 N _ omega
+            known.from_fn.ensures.value refl;
+      returns-clause-last = λ known any.
+          last_itself R N (λ it. it.value.old) (λ _ _ _ _ gave. gave.lower.others)
+            (λ _ _ _ _ gave. gave.lower.last) known.args.value _ _ any
+            known.from_fn.ensures.value refl;
+    }

@@ -34,9 +34,13 @@ not that function, so a later WebView2 could change it; `run` answers `NoFramewo
 `stack\test.ps1 foreign` on Windows: an empty buffer, nine sizes up to 70,000 bytes (every 4 KiB must hold a nonzero
 byte, and the end must be written), two fills that differ, and a fill of 33 MiB in one call with about half of its bits
 set. That last check finds a broken source (zeros, a pattern), nothing finer. Then, with WebView2 but without a screen:
-a second program is refused while one runs, on another thread too; the next one runs after a panic, and after the thread
-of the last one has ended; and `quit` closes a window and its child without telling the program. These leave WebView2's
-files in `%LOCALAPPDATA%\foreign-tests`. On macOS,
+a second program is refused while one runs, on another thread too; the next one runs after a panic before the first
+message (a later one ends the process), and after the thread of the last one has ended; `quit` closes a window and its
+child without telling the program; and a program that ends while WebView2 starts leaves it the time to wake its process.
+Then two windows, most of them on the screen, get each command that changes one, alone, together and in one go, also
+while the user maximizes or minimizes them, and the test measures them with its own calls to Windows. Six of these are
+about a second screen and check nothing without one. All leave WebView2's files in
+`%LOCALAPPDATA%\foreign-tests`. On macOS,
 `stack/test.sh foreign`: a window off the main thread is refused, and what it was given is dropped, and a picture of an
 impossible size is refused; the window itself is tested by `stack/ui-desktop/test.py`. Outside an app `platform` finds no
 reason and asks nothing, and leaves the Dock icon alone without a window; `stack/ui-desktop/native.py` uses it in an app.

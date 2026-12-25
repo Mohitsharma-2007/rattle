@@ -9,6 +9,11 @@ on:
   # report; the jobs below skip themselves when antt/ is untouched.
   pull_request:
   workflow_dispatch:
+    inputs:
+      whole:
+        description: Run every job and every planted bug, whatever changed (main-whole.yml asks this of main once a day)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -23,8 +28,10 @@ permissions:
 # run of main, and no more than one run of main ever waits. (A group for
 # each push let every merge start its own run; with forty merges in an hour
 # none of them finished, and the queue only grew: #793.)
+# The whole run of a day has a group of its own: in the group of the runs
+# started by hand, the next one to wait there would take its place.
 concurrency:
-  group: antt-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.event_name == 'push' && 'main-push' || github.ref }}
+  group: antt-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.event_name == 'push' && 'main-push' || inputs.whole && format('{0}-whole', github.ref) || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -58,7 +65,7 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha }}
         run: |
           # The base's copy decides, never the pull request's own.
-          for f in scripts/ci_slots.py ci-budget.yaml; do
+          for f in scripts/ci_slots.py scripts/red_runs.py scripts/review_hold.py ci-budget.yaml; do
             mkdir -p "$RUNNER_TEMP/slots/$(dirname "$f")"
             gh api -H "Accept: application/vnd.github.raw" "repos/$GH_REPO/contents/.github/$f?ref=$BASE" > "$RUNNER_TEMP/slots/$f" || { echo "::notice::ci_slots.py is not on the base yet"; exit 0; }
           done
@@ -89,6 +96,7 @@ jobs:
           HEAD: ${{ github.event.pull_request.head.sha }}
           EVENT: ${{ github.event_name }}
           REF: ${{ github.ref_name }}
+          WHOLE: ${{ inputs.whole }}
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
@@ -98,6 +106,8 @@ jobs:
             exit 0
           }
           touches() { if grep -qE "$1" <<< "$files"; then echo true; else echo false; fi; }
+          # The run that was asked to be whole: main gets one a day (main-whole.yml).
+          if [ "$WHOLE" = true ]; then everything; fi
           if [ "$EVENT" != pull_request ] && [ "$REF" = main ]; then
             # A run on main is judged by what main changed since the commit
             # of its newest finished run, if ci-ok passed there, so a push of
@@ -126,9 +136,11 @@ jobs:
             echo "antt=$(touches '^(antt/|\.github/workflows/antt\.yml$|\.github/scripts/(antt_std_check|first_proof)\.py$)')"
             echo "stack=$(touches '^(stack/|\.github/workflows/antt\.yml$|\.github/scripts/(stack_(scope|browser)|rattle_compiler)\.py$|\.github/rattle-compiler\.json$)')"
           } >> "$GITHUB_OUTPUT"
-          # main runs every control; a pull request only those its change can break.
-          all=; if [ "$EVENT" != pull_request ] && [ "$REF" = main ]; then all=--all; fi
-          printf '%s\n' "$files" | python3 -B .github/scripts/stack_scope.py --base "$BASE" $all >> "$GITHUB_OUTPUT"
+          # Only the controls that these files can break: for a pull request its own
+          # change, for main what it changed since its last green run. Every control
+          # ran on each push to main, three machine-hours a merge, to test again what
+          # the pull request had tested; now main-whole.yml asks for all of them once a day.
+          printf '%s\n' "$files" | python3 -B .github/scripts/stack_scope.py --base "$BASE" >> "$GITHUB_OUTPUT"
       - id: rattle
         name: The systems that stack/ is built for with Rattle (.github/rattle-compiler.json)
         run: python3 -B .github/scripts/rattle_compiler.py matrix >> "$GITHUB_OUTPUT"
@@ -176,13 +188,13 @@ jobs:
     # PARTS-th control (stack/controls.py --shard). The one key `part` only
     # makes the jobs: which part a job runs comes from strategy.job-index, so
     # no two jobs run the same part, and job-total is the number of parts.
-    # One part for every 300 controls in scope: all of them on main, a pull
-    # request only its crates' and their dependents' (.github/scripts/stack_scope.py).
+    # One part for every 300 controls in scope: the changed crates' and their
+    # dependents', and all of them in a whole run (.github/scripts/stack_scope.py).
     # Six parts hold a machine at once (.github/ci-budget.yaml), so one push
     # never takes every machine there is.
     strategy:
       fail-fast: false
-      max-parallel: 6
+      max-parallel: 2   # .github/ci-budget.yaml matrix_parallel
       matrix:
         part: ${{ fromJSON(needs.changes.outputs.stack_parts) }}
     steps:
@@ -236,7 +248,7 @@ jobs:
     strategy:
       # One system that fails doesn't keep another from saying whether it passes.
       fail-fast: false
-      max-parallel: 6
+      max-parallel: 2   # .github/ci-budget.yaml matrix_parallel
       matrix:
         target: ${{ fromJSON(needs.changes.outputs.stack_rattle) }}
     permissions:
@@ -266,7 +278,7 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.result == 'success') }}
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     permissions:
       contents: read
       actions: read   # rustc_uses.py asks how often the Rattle job passed on main

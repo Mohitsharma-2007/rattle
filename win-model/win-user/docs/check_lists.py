@@ -32,6 +32,8 @@ NOT_COVERED = {
     "EnumSystemLocalesEx": "calls a program callback inside the call; the model has no callback",
     "GenerateConsoleCtrlEvent": "sends a console control event; the model does not cover console control",
     "GetExitCodeThread": "gives a thread's exit code; the model does not keep exit codes",
+    "GetProcAddress": "gives a function of a library by its name; the model has no loader",
+    "LoadLibraryExW": "loads a library, whose start code runs inside the call; the model has no loader",
     "SetConsoleCtrlHandler": "registers a program callback that Windows runs on a thread it starts; no callback, no such thread",
     "SetStdHandle": "changes what GetStdHandle gives; in the model that answer stays the same",
     "TlsAlloc": "thread-local storage; the model has no TLS",

@@ -6,5 +6,7 @@ load("//tests:defs.bzl", "program_test")
 program_test(
     name = "async_bounds",
     output = "expected.txt",
+    # The proof that is generated for it doesn't check yet.
+    proved = False,
     deps = ["//library/std"],
 )

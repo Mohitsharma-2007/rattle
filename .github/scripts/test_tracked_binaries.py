@@ -9,9 +9,23 @@ import unittest
 from pathlib import Path
 
 import tracked_binaries as T
+import tree_checks
 
 HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
 BIG = T.EXECUTABLE + 1
+
+
+class Wired(unittest.TestCase):
+    """Every way a commit reaches main runs the guard: the quick checks and the landing."""
+
+    def test_the_repo_checks_run_it(self):
+        self.assertIn(tree_checks.script("tracked_binaries.py"), [c.cmd for c in tree_checks.CHECKS])
+
+    def test_the_landing_runs_it_before_the_push(self):
+        text = (ROOT / "tools/maintainer/land-pr.sh").read_text(encoding="utf-8")
+        self.assertIn("python3 -B .github/scripts/tree_checks.py", text)
+        self.assertLess(text.index("tree_checks.py"), text.index("git push -q"))
 
 
 class Rule(unittest.TestCase):

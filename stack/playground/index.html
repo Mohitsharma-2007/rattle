@@ -1,0 +1,46 @@
+<!doctype html>
+<!-- Copyright 2026 Open Rattle contributors
+     SPDX-License-Identifier: Apache-2.0 -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>Try Open Rattle</title>
+<link rel="stylesheet" href="style.css">
+<script src="page.js" defer></script>
+</head>
+<body>
+<main>
+<h1>Try Open Rattle</h1>
+<p>Small programs, their contracts, and what the compiler, the proof checker <code>antt</code> and the program said.
+<strong>Everything below was recorded.</strong> No compiler and no proof checker runs in this page, and no server runs behind it.</p>
+<div id="examples" role="group" aria-label="Examples"></div>
+<p id="notice" role="status"></p>
+<div class="sides">
+<section aria-labelledby="program">
+<h2 id="program">Program</h2>
+<div id="files" role="group" aria-label="Files"></div>
+<label for="source">The text of <span id="path"></span></label>
+<textarea id="source" spellcheck="false" autocomplete="off" autocapitalize="off" wrap="off"></textarea>
+<p><button type="button" id="reset">Undo my changes</button> <button type="button" id="share">Make a link to this text</button></p>
+<p><input id="link" readonly hidden aria-label="The link to this text"></p>
+</section>
+<section id="recording" aria-labelledby="result">
+<h2 id="result">What was said</h2>
+<h3>The compiler and antt</h3>
+<pre id="said"></pre>
+<h3>The program</h3>
+<pre id="output"></pre>
+<h3>What this proves</h3>
+<p id="covers"></p>
+<p id="when"></p>
+</section>
+</div>
+<h2>What you trust here</h2>
+<p>A recorded “passed” is only as good as this page: you trust that we recorded it honestly. To check a proof yourself, build the program on your own computer, where <code>antt</code> checks it again.</p>
+<p>The page keeps nothing on your computer and sends nothing. A link that you make holds your text after the <code>#</code>, which browsers do not send to a server. Whoever has the link can read the text.</p>
+</main>
+</body>
+</html>

@@ -57,7 +57,7 @@ where
     simplify_function(function, options, middle, equations, set);
     let columns = look_up_twice(function, options, set, middle, equations);
     let constants = load_constants(function, middle.spare, middle.simplify, columns);
-    let expanded = expand::expand(function, middle.spare, &set);
+    let expanded = expand::expand(function, middle.spare, &set, options.keeps_moves);
     middle.last = expanded;
     check(Pass::Expand, expanded)?;
     Ok(constants)

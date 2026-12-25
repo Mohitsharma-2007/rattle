@@ -30,7 +30,7 @@ A handler gets a `Call`: the parsed `request`, the route's decoded `params`, the
 | Client that takes over 10 s to send one request (from its first byte), or to take one response (or one piece of a streamed one), however slowly it keeps going; or idle for 10 s between requests | Connection closed. A head that comes in small pieces is searched once, not again from its start for each piece |
 | `Expect: 100-continue` (HTTP/1.1) with a body | `100 Continue` before the body is read, unless the request gets its final answer at once (413, 404, 405) or some of the body has come already (RFC 9110 section 10.1.1) |
 | `HEAD` | Answered as `GET`, without the body |
-| Handler returns `Response::streaming(..)` | Pieces written as they come: chunked for HTTP/1.1, until the connection closes for HTTP/1.0, nothing for `HEAD`, 204 and 304. If a piece fails, no end is written and the connection closes |
+| Handler returns `Response::streaming(..)` | Pieces written as they come: chunked for HTTP/1.1, until the connection closes for HTTP/1.0, nothing for `HEAD`, 204 and 304. If a piece fails, no end is written and the connection closes; over TLS it closes with no `close_notify`, which is how a client knows that a body with no length was cut (over plain HTTP nothing can tell it) |
 | Handler returns `Response::streaming_sized(.., length, ..)` | Pieces written as they are, with `Content-Length`. Pieces that end short of `length`, or would pass it, cut the body and close the connection, so the client sees a short body, never a wrong one that looks whole |
 | The client is still sending when it has its last answer (a refused body, bytes after `Connection: close`, more than 100 pipelined requests) | The answer arrives whole: the server ends its own side, then reads and drops what comes until the client closes, for at most 2 s and 8 MiB (RFC 9112 section 9.6). Closing at once would send a reset, which can cost the client the answer. The connection counts as open until then. The same for a 503 of a full server: up to 64 such connections (`MAX_DRAINS`) are read from without holding up the next ones, and past that only what has already come is read |
 
@@ -48,7 +48,7 @@ The same port speaks HTTP/2 with prior knowledge ([RFC 9113 section 3.3](https:/
 | Malformed request (RFC 9113 sections 8.2, 8.3) | `RST_STREAM` `PROTOCOL_ERROR`, the handler never runs. Malformed is: an upper-case name, a connection-specific field, `te` other than `trailers`, a pseudo-field late, twice or unknown, a missing `:method`, `:scheme` or `:path`, a `:path` that is not an absolute path, a NUL, CR or LF in a value or a blank at its ends, a bad `:authority`, a `host` that differs from it, a wrong `content-length` |
 | `CONNECT` / more than 100 fields / body over 1 MiB | 501 / 431 / 413 (a body over the limit also gets `RST_STREAM` `NO_ERROR` after the answer, section 8.1, so the client stops sending) |
 | Streamed body that fails or is not as long as promised | `RST_STREAM` `INTERNAL_ERROR`, never `END_STREAM`: the client sees a cut body, never a wrong one that looks whole |
-| `101` | 501: there is no upgrade in HTTP/2, and a WebSocket over it (RFC 8441) is not built |
+| `101`, or another status under 200 | 501: an interim answer can't be the last one, there is no upgrade in HTTP/2, and a WebSocket over it (RFC 8441) is not built |
 | Handler panics | 500 on that stream; the connection goes on |
 | Protocol error by the client | `GOAWAY` and the connection ends. Requests that had arrived but were not answered yet are dropped, so the stream named in `last_stream` may not have been answered |
 | Stop | `GOAWAY` `NO_ERROR` once the request in hand is answered; the deadline cuts what is left |
@@ -126,6 +126,7 @@ pub trait Transport: Send + Sync + 'static {
     fn accept(&self, socket: &Arc<TcpStream>, deadline: Instant) -> io::Result<Self::Stream>;
     fn is_secure(&self) -> bool;
     fn speaks_http2(&self, stream: &Self::Stream) -> bool { false } // a default
+    fn abandon(&self, stream: Self::Stream);
 }
 ```
 
@@ -136,6 +137,7 @@ pub trait Transport: Send + Sync + 'static {
 | `accept` takes longer than `HANDSHAKE_TIMEOUT` (10 s) in total | It is given the `deadline` and must fail with `TimedOut` by then; the connection is closed |
 | `accept` returns an error or panics | The connection is closed with no answer from the server (the transport sends what its protocol says first), and counted in `Stopper::handshakes().failed` |
 | `MAX_HANDSHAKES` (64) connections are in `accept` already | The new one is closed at once, with no bytes, and counted in `handshakes().refused`. Established connections keep their places, and a slow client can hold only these 64 of the 256 of `MAX_CONNECTIONS`; a client that reconnects without end holds them for as long as it does, so a public server also wants a proxy or a limit per address |
+| An answer broke off, or the connection failed | The server gives the stream to `abandon`, not to `drop`: the client must be able to tell this end from the end of a whole answer, so a transport with a goodbye of its own leaves it out |
 | A `stop` while connections are in `accept` | They are cut at once (they have no request to finish) |
 | `MAX_CONNECTIONS` reached | The new connection is closed with no answer (a raw transport answers 503, as before) |
 | A `101` | Works as on plain HTTP: `then` gets the transport's stream as a `Box<dyn Wire>`, and the server takes the read timeout off it (a TLS stream keeps what it has read and what it has not yet written, so the new protocol sees a stream of bytes) |

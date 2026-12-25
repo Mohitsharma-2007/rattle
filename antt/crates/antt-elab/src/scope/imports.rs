@@ -366,30 +366,34 @@ impl<'a, 't> Scoper<'a, 't> {
         }));
         let (own, mut u, mut leaf, mut applied) = (u, u, leaf, Vec::new());
         // (the bound ends a circle of lines; a name may be passed twice, as an item's and as a module's)
+        let mut crossed_mount = false;
         for _ in 0..=2 * leaves.len() {
             let first = u.tree.span_tokens().0;
-            let (whole, _, settled) = self.path_from_a_library_on(leaf);
+            let (whole, _, _, a_module, mounted) = self.resolve_leaf_path(leaf);
             if let Some(it) = &u.applied {
                 let Some(levels) = &it.levels else {
                     return Ok(None);
                 };
-                let names = |path: &str| path.split('.').count();
-                let behind = names(&leaf.whole(self.src, self.toks)) - names(self.text(first));
-                let levels = levels.iter().map(|l| self.level_to_pass(l).map(Some));
-                let levels = Passes::new(levels.collect::<SResult<_>>()?);
-                applied.push(Applied {
-                    names: names(&whole).saturating_sub(behind),
-                    levels: it.rest.map_or(levels, |_| Passes::same()),
-                    at: self.span(first),
-                    owed: std::ptr::eq(u, own).into(),
-                });
+                if !crossed_mount {
+                    let names = |path: &str| path.split('.').count();
+                    let behind = names(&leaf.whole(self.src, self.toks)) - names(self.text(first));
+                    let levels = levels.iter().map(|l| self.level_to_pass(l).map(Some));
+                    let levels = Passes::new(levels.collect::<SResult<_>>()?);
+                    applied.push(Applied {
+                        names: names(&whole).saturating_sub(behind),
+                        levels: it.rest.map_or(levels, |_| Passes::same()),
+                        at: self.span(first),
+                        owed: std::ptr::eq(u, own).into(),
+                    });
+                }
             }
             if !self.heads.contains_key(&self.span(leaf.path)) {
                 break;
             }
+            crossed_mount |= mounted;
             // (a module and an item may share the name: the path goes through one of them)
             let brings = |(_, it): &&(_, cst::UseLeaf)| {
-                it.path != leaf.path && it.groups.is_empty() == (settled > 0)
+                it.path != leaf.path && it.groups.is_empty() == a_module
             };
             let named = leaves.get(antt_text::show::first_name(self.text(first)));
             let Some((line, it)) = named.into_iter().flatten().find(brings) else {
@@ -884,10 +888,22 @@ impl<'a, 't> Scoper<'a, 't> {
         &self,
         leaf: &cst::UseLeaf,
     ) -> (String, Option<usize>, usize) {
+        let (whole, more, settled, _, _) = self.resolve_leaf_path(leaf);
+        (whole, more, settled)
+    }
+
+    fn resolve_leaf_path(&self, leaf: &cst::UseLeaf) -> (String, Option<usize>, usize, bool, bool) {
         let written = leaf.whole(self.src, self.toks);
         let Some(nearer) = self.heads.get(&self.span(leaf.path)) else {
             let mounted = self.by_its_mount(leaf);
-            return (mounted.map_or(written, |(whole, _)| whole), None, 0);
+            let is_mounted = mounted.is_some();
+            return (
+                mounted.map_or(written, |(whole, _)| whole),
+                None,
+                0,
+                false,
+                is_mounted,
+            );
         };
         let rest = written.split_once('.').map(|(_, rest)| rest);
         // (an item and a module under one name)
@@ -905,8 +921,14 @@ impl<'a, 't> Scoper<'a, 't> {
             false => whole.rsplit_once('.').map_or("", |(before, _)| before),
         };
         match self.below_a_mount(module) {
-            Some((below, _)) => (format!("{below}{}", &whole[module.len()..]), Some(0), 0),
-            None => (whole, Some(more), settled),
+            Some((below, _)) => (
+                format!("{below}{}", &whole[module.len()..]),
+                Some(0),
+                0,
+                a_module,
+                true,
+            ),
+            None => (whole, Some(more), settled, a_module, false),
         }
     }
 

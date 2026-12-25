@@ -28,6 +28,7 @@ mod right_to_left;
 mod roving;
 mod scroll_area;
 mod select;
+mod separator;
 mod sidebar;
 mod slider;
 mod switch;

@@ -23,7 +23,7 @@ mod nested;
 mod parts;
 pub mod patterns;
 mod picking;
-mod places;
+pub(crate) mod places;
 mod search;
 pub mod sort;
 mod sortedness;

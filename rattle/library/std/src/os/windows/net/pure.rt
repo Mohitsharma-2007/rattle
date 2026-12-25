@@ -73,6 +73,16 @@ pub fn address_to_windows(from: &[u8], to: &mut [u8]) -> Result<usize, u16> {
     Ok(from.len())
 }
 
+/// The IPv4 address whose interface the multicast of a socket bound to `address` (Windows' `sockaddr`) leaves by: its own.
+/// `None` for one bound to every address, to a group, or to an address of another family.
+pub fn multicast_interface(address: &[u8]) -> Option<[u8; 4]> {
+    if address.len() < 16 || u16::from_le_bytes([address[0], address[1]]) != AF_INET as u16 {
+        return None;
+    }
+    let own = [address[4], address[5], address[6], address[7]];
+    if own == [0, 0, 0, 0] || own[0] >= 224 { None } else { Some(own) }
+}
+
 /// Changes the family field of an address that Windows wrote, in place, to Linux's number. `length` is how many
 /// bytes of `address` are filled; fewer than 2 means nothing to change.
 pub fn address_to_linux(address: &mut [u8], length: usize) {

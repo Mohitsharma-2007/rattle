@@ -9,8 +9,8 @@
 //! into a Linux errno by `fail`.
 
 use crate::os::windows::consts::{
-    FIONBIO, HANDLE_FLAG_INHERIT, INVALID_SOCKET, SO_LINGER, SOCKET_ERROR, SOL_SOCKET, WSA_FLAG_NO_HANDLE_INHERIT,
-    WSA_FLAG_OVERLAPPED, WSAENOTSOCK, WSAEWOULDBLOCK, WSANOTINITIALISED,
+    FIONBIO, HANDLE_FLAG_INHERIT, INVALID_SOCKET, IP_MULTICAST_IF, IPPROTO_IP, SO_LINGER, SOCKET_ERROR, SOL_SOCKET,
+    WSA_FLAG_NO_HANDLE_INHERIT, WSA_FLAG_OVERLAPPED, WSAENOTSOCK, WSAEWOULDBLOCK, WSANOTINITIALISED,
 };
 use crate::os::windows::error::{
     EAFNOSUPPORT, EBADF, EFAULT, EINPROGRESS, EINVAL, EMFILE, ENOTSOCK, errno_of,
@@ -22,8 +22,8 @@ use crate::os::windows::ws2_32::WSAGetLastError;
 
 use super::descriptor::{descriptor_of, socket_of};
 use super::pure::{
-    address_to_linux, address_to_windows, backlog_to_windows, family_to_windows, length_from, split_type, SOCK_CLOEXEC,
-    SOCK_NONBLOCK,
+    address_to_linux, address_to_windows, backlog_to_windows, family_to_windows, length_from, multicast_interface,
+    split_type, SOCK_CLOEXEC, SOCK_NONBLOCK,
 };
 use super::start::start;
 
@@ -215,7 +215,9 @@ pub unsafe fn socket(number_1: u32, number_2: u32, number_3: u32) -> isize {
     adopt(made)
 }
 
-/// `bind(socket, address, size)`.
+/// `bind(socket, address, size)`. An IPv4 address of its own is also where the socket's multicast leaves, as on Linux.
+/// Windows would take the interface of the route to the group, whatever the address. The answer to that request is not
+/// read: a stream socket has no such option, and the address is bound either way.
 #[partial]
 #[unconfined]
 pub unsafe fn bind(number_1: u32, bytes_2: *const u8, number_3: u32) -> isize {
@@ -228,7 +230,13 @@ pub unsafe fn bind(number_1: u32, bytes_2: *const u8, number_3: u32) -> isize {
         Ok(length) => length,
         Err(answer) => return answer,
     };
-    done(unsafe { sys::bind(socket, wide.as_ptr(), length) })
+    if unsafe { sys::bind(socket, wide.as_ptr(), length) } != 0 {
+        return fail();
+    }
+    if let Some(interface) = multicast_interface(&wide) {
+        unsafe { sys::setsockopt(socket, IPPROTO_IP, IP_MULTICAST_IF, interface.as_ptr(), 4) };
+    }
+    0
 }
 
 /// `listen(socket, backlog)`.

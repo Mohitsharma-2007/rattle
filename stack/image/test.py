@@ -43,6 +43,8 @@ from PIL import Image, ImageDraw, ImageFile, ImageFilter, ImageOps
 
 HERE = Path(__file__).resolve().parent
 STACK = HERE.parent
+sys.path.insert(0, str(STACK))
+import programs  # noqa: E402
 
 # Pillow writes progressive and optimised files in one go only with a buffer
 # large enough for the whole file.
@@ -91,14 +93,9 @@ fn main() {
 
 
 def build_tool(workdir):
-    out = Path(workdir) / "out"
-    subprocess.run([str(STACK / "test.sh"), "image"], check=True, stdout=subprocess.DEVNULL,
-                   env={**os.environ, "STACK_OUT": str(out), "STACK_RUSTFLAGS": "-C opt-level=3"})
-    src, exe = Path(workdir) / "tool.rs", Path(workdir) / "tool"
+    src = Path(workdir) / "tool.rs"
     src.write_text(TOOL_SOURCE)
-    subprocess.run(["rustc", "--edition", "2024", "-C", "opt-level=3", "-L", str(out),
-                    "--extern", f"image={out / 'libimage.rlib'}", str(src), "-o", str(exe)], check=True)
-    return str(exe)
+    return str(programs.build(Path(workdir) / "out", ["image"], {"tool": src}, flags="-C opt-level=3")["tool"])
 
 
 def ours(tool, path):

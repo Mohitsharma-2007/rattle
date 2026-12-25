@@ -56,6 +56,7 @@ def script(name, *args):
 CHECKS = (
     Check("workflow files (actionlint)", ("actionlint",)),
     Check("paths Windows can check out", script("windows_paths.py")),
+    Check("no build output or huge file is tracked", script("tracked_binaries.py")),  # MISTAKES.yaml build-output-committed
     Check("test ports", script("free_ports.py")),
     Check("tight clocks and shared folders in tests", script("flaky_tests.py")),
     Check("reference copy of the compiler's types", ("bash", "rattle/reference/mounts/generate.sh", "--check")),
@@ -64,6 +65,7 @@ CHECKS = (
     Check("the standard library's Windows twins",
           (*PY, "rattle/tests/unproved/std_windows/twins/check.py", "rattle/library/std/src")),
     Check("CODEOWNERS matches MAINTAINERS", script("codeowners.py", "--check")),
+    Check("unsafe code has an owner", script("unsafe_owners.py")),
     Check("names follow Rust", script("naming.py", "--check")),
     Check("workflow time limits", script("workflow_limits.py", "--check")),
     Check("CI budget", script("ci_slots.py", "check")),
@@ -76,7 +78,7 @@ CHECKS = (
     Check("shipped skills", script("skill_models.py")),
     Check("functionality checklist", script("functionality_checklist.py", "--check"), ("--base", "{base}")),
     # Reads the pull request's text from PR_BODY, when there is one.
-    Check("one plan", script("plan.py", "--check")),
+    Check("one plan", script("plan.py", "--check"), ("--commits", "{base}..HEAD")),
     Check("Markdown links", script("md_links.py")),
     Check("FORK-CHANGES.yaml", script("fork_changes.py", "{upstream}")),
     Check("floor documents", script("floor_docs.py")),
@@ -108,6 +110,8 @@ def missing(check, upstream):
         return "actionlint is not installed (github.com/rhysd/actionlint)"
     if check.cmd[0] == "bash" and not new_enough_bash():
         return f"{check.cmd[1]} needs bash 4.4 (on macOS: brew install bash)"
+    if f"{SCRIPTS}/unsafe_owners.py" in check.cmd and sys.version_info < (3, 11):
+        return "unsafe_owners.py needs Python 3.11, whose standard library reads TOML"
     if "{upstream}" in check.cmd and not upstream:
         return "upstream's main is not here to compare with"
     return None

@@ -154,7 +154,8 @@ stopped leaves no half of a program, and a build that fails leaves the old one. 
 (every file below each crate's `src/`), compiler, standard library, options and `deps` are the ones of the last
 build is not run again: the second `cargo rattle run` prints no `Compiling`. What counts is the whole
 command line of the compiler, but for `-j`, which changes no output. So a crate that loses a dependency
-is built again, and refused if its source still names it, as in an empty `target`. This counts only for what
+is built again, and refused if its source still names it, as in an empty `target`. A file that you save
+while a command runs counts for the next one, which builds its crate and those above it. This counts only for what
 your own builds made and nobody changed since: each record in `target` is sealed with a key that the
 first build puts in `~/.rattle/build-key`, so a `target` that came with a project, or from another
 computer, is built again. Where that key cannot be kept, every build runs. The compiler's own

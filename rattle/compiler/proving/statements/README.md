@@ -509,7 +509,7 @@ An `Unseen` value is all that the logic records of the program's value. A clause
 
 ## Cells and locks
 
-A clause sees nothing inside a `Cell`, `RefCell`, `OnceCell`, `Mutex`, atomic or `Weak`, so any two are equal, as are such fields of another type. It does see a lock's level. `ensures { result ≡ a }` holds of a function that takes two cells and returns `b`.
+A clause sees nothing inside a `Cell`, `RefCell`, `OnceCell`, `Mutex`, atomic or `rc::Weak`, so any two are equal, as are such fields of another type. A `sync::Weak` of a sized type is seen as an `Option` of its `Arc`'s value. It does see a lock's level. `ensures { result ≡ a }` holds of a function that takes two cells and returns `b`.
 
 ## Types and levels
 

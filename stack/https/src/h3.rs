@@ -664,8 +664,8 @@ impl Session {
             }
             Event::TooLarge { stream } => {
                 self.active = Instant::now();
-                // (Its method isn't known, so the answer has no body.)
-                self.todo.push_back(Task::Send { stream, response: Response::text(431, "too many header fields"), is_head: true });
+                // (Its method isn't known, so the answer has no body, and a length of 0: right for GET and for HEAD.)
+                self.todo.push_back(Task::Send { stream, response: Response::new(431), is_head: true });
             }
             Event::Data { stream, bytes } => {
                 let Some(open) = self.open.get_mut(&stream) else { return };

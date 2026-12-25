@@ -4,8 +4,8 @@ Desktop windows for [`ui-state`](../ui-state/README.md) apps ([#261](https://git
 The app runs in the program itself as native code, with files, threads and sockets at hand, and the system's own web
 view shows it. No browser is bundled, nothing is compiled to WebAssembly and no port is opened.
 
-**macOS, and the first part on Windows.** Windows opens windows, runs their apps and closes them; what it leaves out so
-far is [listed below](#on-windows). On Linux the crate builds and `run` answers `Err(Error::Unsupported)`.
+**macOS, and part of it on Windows.** Windows opens windows, runs their apps, changes the windows and closes them; what
+it leaves out so far is [listed below](#on-windows). On Linux the crate builds and `run` answers `Err(Error::Unsupported)`.
 
 ```rust
 fn main() -> Result<(), ui_desktop::Error> {
@@ -344,13 +344,31 @@ files in `%LOCALAPPDATA%\PROGRAM NAME\WebView2`.
 
 | Not there yet | What happens |
 |---|---|
-| `set_title`, `set_size`, `set_position` and `position`, `set_zoom`, `set_color_scheme`, `set_on_top`, `set_full_screen`, `set_minimized` | Nothing |
 | Menus and the tray icon | Nothing is shown |
 | Shortcuts that work in every program | Refused with `Failed` |
 | `picture`, `Offscreen`, panels for files, permissions | An error or `Unsupported`, as on Linux |
 
-Windows chooses where a window opens; without a title bar that is the top left of the main screen. `alert` shows
-WebView2's own dialog, and a file input is left to WebView2 too (not tried).
+Windows chooses where a window opens; without a title bar that is the top left of the main screen. With `position` it
+moves from there at once, which can be seen. `alert` shows WebView2's own dialog, and a file input is left to WebView2
+too (not tried).
+
+A point is a pixel at a scale of 100%. A size counts with the scale of the screen that the window is on, a place with
+that of the main screen, wherever the window is. A new size or place ends the maximized state. For a window that is
+minimized or fills the screen, it waits until the window is back. But a full screen window with a place on another
+screen goes to that screen at once and fills it.
+
+A window that does not have the keyboard when it fills the screen isn't brought to the front, so the taskbar can cover
+its edge until the user clicks it. The title bar is as dark or light as the system, or as `set_color_scheme` says;
+before Windows 11 it may stay light (not tried). A window that is not `visible` changes too, but WebView2 doesn't tell
+its page, so its app does not hear of a new size or scheme.
+
+With some AMD drivers the pointer stands still while a window fills the screen, though it works: seen on a Radeon RX
+7800 XT, and other WebView2 and Chromium apps have it too. Starting the program with
+`WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--disable-direct-composition` avoids it.
+
+A program that ends before its first page is there takes up to half a second longer, with its windows gone: WebView2
+starts a process asleep and wakes it from this program. On a very slow computer that can be too short, and the process
+stays, asleep, until the user logs out.
 
 A `child` window stays in front of the one that opens it and closes with it, but does not move with it. WebView2 says
 that the user asked for a page, not that it was by a click on a link: for a few seconds after a click or a key, a script
@@ -370,15 +388,16 @@ stack/test.sh ui-desktop
 stack/controls.py ui-desktop    # and foreign
 python3 -B stack/ui-desktop/test.py          # macOS
 python3 -B stack/ui-desktop/native.py        # macOS
-python -B stack/ui-desktop/click.py          # Windows; takes the mouse for a second
+python -B stack/ui-desktop/click.py          # Windows; shows windows and takes the mouse for a second
 ```
 
 The first tests every answer to the window without one, on any system. `click.py` opens a real window on Windows with
 [examples/click.rs](examples/click.rs), clicks its button twice with the mouse and closes it by its X. Before that the
 page tries to leave for another site, which must not get a request, and a message from the app must not pass for a click
-of the user. `test.py` opens real windows on macOS, off the screen.
+of the user. `test.py` opens real windows on macOS, off the screen. In both,
 [examples/window.rs](examples/window.rs) resizes its own and turns it from light to dark or back, and the test checks
-what the app heard. Then comes one (`--show` puts it on the screen) with [examples/check.rs](examples/check.rs), where a script in the page clicks, types and submits,
+what the app heard. [examples/ticks.rs](examples/ticks.rs) has a timer that ticks by itself, stops with its component
+and starts again. Then comes one (`--show` puts it on the screen) with [examples/check.rs](examples/check.rs), where a script in the page clicks, types and submits,
 runs a script of the app, loads assets, chooses items of the menu bar and of the tray icon's menu, registers, presses
 and gives back a shortcut, asks for one that another program holds, opens a second window that is resized, moved, zoomed and refuses to close once, puts itself in a frame, tries to leave for another
 site, goes to another page and back, and then has the app quit. Then it runs

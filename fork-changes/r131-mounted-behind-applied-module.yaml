@@ -1,0 +1,7 @@
+# Copyright 2026 Open Rattle contributors
+# SPDX-License-Identifier: Apache-2.0
+
+files:
+  - {"path": "antt/crates/antt-elab/src/scope/means.rs", "change": "edited", "why": "Preserve `behind_the_terms_of` when jumping through `below_a_mount` behind an applied qualifier (R131)"}
+  - {"path": "antt/crates/antt-elab/src/scope/imports.rs", "change": "edited", "why": "Preserve module-head tracking across `below_a_mount` in `applied_on_the_way` so header lines wait on applied qualifiers without misapplying levels to mounted libraries (R131)"}
+  - {"path": "antt/docs/packaging.md", "change": "edited", "why": "R131: a library that is mounted behind a name given terms is refused like any other module that takes terms, so it is no longer a known fault"}

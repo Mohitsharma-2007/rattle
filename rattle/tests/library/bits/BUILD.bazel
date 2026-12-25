@@ -17,3 +17,11 @@ program_test(
     root = "single_ones.rs",
     deps = ["//library/std"],
 )
+
+program_test(
+    name = "nonzero_ones",
+    srcs = ["nonzero_ones.rt"],
+    output = "nonzero_ones.stdout",
+    root = "nonzero_ones.rt",
+    deps = ["//library/std"],
+)

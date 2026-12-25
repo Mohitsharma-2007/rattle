@@ -1,0 +1,200 @@
+-- Copyright 2026 Open Rattle contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+-- A number with only the lowest, or only the highest, of its ones.
+-- These are the goals of `num/unsigned/ones.rt`.
+from RattleGenerated.Prelude use ThisTarget
+mod OneBit {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use bit_and, log2, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌
+use Rattle.core.crate.needs {𝓁} as needs
+from Rattle.core.specs.Numbers.Bits use IsHighestOneAlone, IsLowestOneAlone
+from RattleSpecs.ThisTarget use usize_bits
+from RattleStatements.ThisTarget use usize_bits_cases
+from native.Bits use
+    bit_and-bit_not-add, bit_and-two-pow, bit_and_self, bit_and_step, bit_not_of_lt,
+    log2_self-le, lt-log2_self, test_bit_def, two-pow-lt-two-pow, two-pow-pos, zero-bit_and
+from native.Nat use
+    div-add-mod, div-div-eq-div-mul, mod-eq_of_lt, mul-mod_right, mul_assoc, mul_comm, pow-suc
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- The lowest
+
+no_common_one : (width n : ℕ) → n < 2 ^ width → bit_and n (2 ^ width - 1 - n) ≡ 0
+no_common_one width n below =
+    let flipped = bit_not_of_lt width n below in
+    let shared = bit_and-bit_not-add width n n in
+    let own = bit_and_self n in
+    let small = mod-eq_of_lt below in
+    grind_qf only (flipped, shared, own, small)
+
+-- `-n` flips each bit above the lowest one, and keeps that one and the zeros below it.
+lowest : (width n : ℕ)
+    → 0 < n
+    → n < 2 ^ width
+    → (place : ℕ)
+      × (bit_and n (2 ^ width - n) ≡ 2 ^ place)
+      × (n % 2 ^ place ≡ 0)
+      × (n / 2 ^ place % 2 ≡ 1)
+lowest zero n some below = absurd omega
+lowest (suc width) n some below =
+    let step = bit_and_step n (2 ^ suc width - n) in
+    let double = pow-suc 2 width in
+    let cases : (n % 2 ≡ 1) ⊎ (n % 2 ≡ 0) = omega in
+    elim cases [
+      | inl odd ↦
+        let flipped : (2 ^ suc width - n) / 2 ≡ 2 ^ width - 1 - n / 2 = omega in
+        let none = ap (bit_and (n / 2)) flipped ∙ no_common_one width (n / 2) omega in
+        (0, omega, omega, omega)
+      | inr even ↦
+        let half : (2 ^ suc width - n) / 2 ≡ 2 ^ width - n / 2 = omega in
+        let (place, is, zeros, one) = lowest width (n / 2) omega omega in
+        let above = ap (bit_and (n / 2)) half ∙ is in
+        let next = pow-suc 2 place in
+        let unit : 2 ^ suc place ≡ 2 * 2 ^ place = omega in
+        let quotient : n / 2 / 2 ^ place ≡ n / 2 ^ suc place =
+          div-div-eq-div-mul n 2 (2 ^ place) ∙ ap (λ it. n / it) (sym unit) in
+        let whole = div-add-mod (n / 2) (2 ^ place) in
+        let product = mul_assoc 2 (2 ^ place) (n / 2 / 2 ^ place) in
+        let twice : n ≡ 2 * (n / 2) = omega in
+        let multiple : n ≡ 2 ^ suc place * (n / 2 / 2 ^ place) =
+          grind_qf only (twice, whole, zeros, product, unit) in
+        (suc place, omega,
+          ap (λ it. it % 2 ^ suc place) multiple ∙ mul-mod_right (2 ^ suc place) _,
+          ap (λ it. it % 2) (sym quotient) ∙ one)
+    ]
+
+pub lowest_alone : (width n negated : ℕ)
+    → n < 2 ^ width
+    → negated ≡ (2 ^ width - n) % 2 ^ width
+    → IsLowestOneAlone (bit_and n negated) n
+lowest_alone width n negated below is =
+    (λ none. ap (λ it. bit_and it negated) none ∙ zero-bit_and negated,
+      λ some.
+        let same : negated ≡ 2 ^ width - n = is ∙ mod-eq_of_lt omega in
+        subst
+          (λ it.
+            (place : ℕ)
+            × (bit_and n it ≡ 2 ^ place) × (n % 2 ^ place ≡ 0) × (n / 2 ^ place % 2 ≡ 1))
+          (sym same) (lowest width n some below))
+
+-- ---- The highest
+
+highest_is_one : (n : ℕ) → 0 < n → n / 2 ^ log2 n % 2 ≡ 1
+highest_is_one n some =
+    let low = log2_self-le n some in
+    let high = lt-log2_self n in
+    let double = pow-suc 2 (log2 n) in
+    let sum = div-add-mod n (2 ^ log2 n) in
+    grind (low, high, double, sum)
+
+pub highest_alone : (width n shifted amount : ℕ)
+    → (0 < n → (log2 n < width) × (amount ≡ log2 n))
+    → shifted ≡ 1 * 2 ^ amount % 2 ^ width
+    → IsHighestOneAlone (bit_and n shifted) n
+highest_alone width n shifted amount place is =
+    (λ none. ap (λ it. bit_and it shifted) none ∙ zero-bit_and shifted,
+      λ some.
+        let (inside, same) = place some in
+        let small = two-pow-lt-two-pow (log2 n) width inside in
+        let power : shifted ≡ 2 ^ log2 n =
+          is
+          ∙ ap (λ it. 1 * 2 ^ it % 2 ^ width) same
+          ∙ ap (λ it. it % 2 ^ width) omega
+          ∙ mod-eq_of_lt small in
+        let has = test_bit_def n (log2 n) in
+        let one = highest_is_one n some in
+        let alone = bit_and-two-pow (log2 n) n in
+        ap (bit_and n) power ∙ grind_qf only (has, one, alone))
+
+-- ---- Each type
+
+pub num-unsigned-ones-impl-u8-isolate_lowest_one-returns :
+    needs.num-unsigned-ones-impl-u8-isolate_lowest_one-returns-goal
+num-unsigned-ones-impl-u8-isolate_lowest_one-returns it =
+    lowest_alone 8 it.args.self! _ it.ranges.self! it.wrapping_neg.ensures.value
+
+pub num-unsigned-ones-impl-u8-isolate_highest_one-returns :
+    needs.num-unsigned-ones-impl-u8-isolate_highest_one-returns-goal
+num-unsigned-ones-impl-u8-isolate_highest_one-returns it =
+    highest_alone 8 it.args.self! _ _
+      (λ some. omega only (it.leading_zeros.ensures.value.above_one some))
+      it.wrapping_shl.ensures.value
+
+pub num-unsigned-ones-impl-u16-isolate_lowest_one-returns :
+    needs.num-unsigned-ones-impl-u16-isolate_lowest_one-returns-goal
+num-unsigned-ones-impl-u16-isolate_lowest_one-returns it =
+    lowest_alone 16 it.args.self! _ it.ranges.self! it.wrapping_neg.ensures.value
+
+pub num-unsigned-ones-impl-u16-isolate_highest_one-returns :
+    needs.num-unsigned-ones-impl-u16-isolate_highest_one-returns-goal
+num-unsigned-ones-impl-u16-isolate_highest_one-returns it =
+    highest_alone 16 it.args.self! _ _
+      (λ some. omega only (it.leading_zeros.ensures.value.above_one some))
+      it.wrapping_shl.ensures.value
+
+pub num-unsigned-ones-impl-u32-isolate_lowest_one-returns :
+    needs.num-unsigned-ones-impl-u32-isolate_lowest_one-returns-goal
+num-unsigned-ones-impl-u32-isolate_lowest_one-returns it =
+    lowest_alone 32 it.args.self! _ it.ranges.self! it.wrapping_neg.ensures.value
+
+pub num-unsigned-ones-impl-u32-isolate_highest_one-returns :
+    needs.num-unsigned-ones-impl-u32-isolate_highest_one-returns-goal
+num-unsigned-ones-impl-u32-isolate_highest_one-returns it =
+    highest_alone 32 it.args.self! _ _
+      (λ some. omega only (it.leading_zeros.ensures.value.above_one some))
+      it.wrapping_shl.ensures.value
+
+pub num-unsigned-ones-impl-u64-isolate_lowest_one-returns :
+    needs.num-unsigned-ones-impl-u64-isolate_lowest_one-returns-goal
+num-unsigned-ones-impl-u64-isolate_lowest_one-returns it =
+    lowest_alone 64 it.args.self! _ it.ranges.self! it.wrapping_neg.ensures.value
+
+pub num-unsigned-ones-impl-u64-isolate_highest_one-returns :
+    needs.num-unsigned-ones-impl-u64-isolate_highest_one-returns-goal
+num-unsigned-ones-impl-u64-isolate_highest_one-returns it =
+    highest_alone 64 it.args.self! _ _
+      (λ some. omega only (it.leading_zeros.ensures.value.above_one some))
+      it.wrapping_shl.ensures.value
+
+pub num-unsigned-ones-impl-u128-isolate_lowest_one-returns :
+    needs.num-unsigned-ones-impl-u128-isolate_lowest_one-returns-goal
+num-unsigned-ones-impl-u128-isolate_lowest_one-returns it =
+    lowest_alone 128 it.args.self! _ it.ranges.self! it.wrapping_neg.ensures.value
+
+pub num-unsigned-ones-impl-u128-isolate_highest_one-returns :
+    needs.num-unsigned-ones-impl-u128-isolate_highest_one-returns-goal
+num-unsigned-ones-impl-u128-isolate_highest_one-returns it =
+    highest_alone 128 it.args.self! _ _
+      (λ some. omega only (it.leading_zeros.ensures.value.above_one some))
+      it.wrapping_shl.ensures.value
+
+-- A word has 32 or 64 bits, so its width divides 2 ^ 32.
+in_word : (width zeros place : ℕ)
+    → (width ≡ 32) ⊎ (width ≡ 64)
+    → place + 1 + zeros ≡ width
+    → (2 ^ 32 - 1 - zeros) % width ≡ place
+in_word width zeros place either sum =
+    elim either [
+      | inl narrow ↦
+        let count : place + 1 + zeros ≡ 32 = sum ∙ narrow in
+        subst (λ it. (2 ^ 32 - 1 - zeros) % it ≡ place) (sym narrow) (omega only count)
+      | inr wide ↦
+        let count : place + 1 + zeros ≡ 64 = sum ∙ wide in
+        subst (λ it. (2 ^ 32 - 1 - zeros) % it ≡ place) (sym wide) (omega only count)
+    ]
+
+pub num-unsigned-ones-impl-usize-isolate_lowest_one-returns :
+    needs.num-unsigned-ones-impl-usize-isolate_lowest_one-returns-goal
+num-unsigned-ones-impl-usize-isolate_lowest_one-returns it =
+    lowest_alone usize_bits it.args.self! _ (omega only (it.ranges.self!, it.target-width))
+      it.wrapping_neg.ensures.value
+
+pub num-unsigned-ones-impl-usize-isolate_highest_one-returns :
+    needs.num-unsigned-ones-impl-usize-isolate_highest_one-returns-goal
+num-unsigned-ones-impl-usize-isolate_highest_one-returns it =
+    highest_alone usize_bits it.args.self! _ _
+      (λ some.
+        let zeros = it.leading_zeros.ensures.value.above_one some in
+        (omega only zeros, in_word usize_bits _ _ usize_bits_cases zeros))
+      it.wrapping_shl.ensures.value
