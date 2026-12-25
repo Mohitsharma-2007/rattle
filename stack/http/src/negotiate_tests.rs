@@ -388,3 +388,22 @@ fn a_coding_the_client_names_beats_identity_it_did_not() {
     assert_eq!(choose_encoding(&parse("br"), &offers), Some("identity"));
     assert_eq!(choose_encoding(&parse("identity, gzip;q=0.8"), &offers), Some("identity"));
 }
+
+#[test]
+fn a_listed_coding_beats_unlisted_identity_even_at_the_smallest_weight() {
+    for q in ["0.001", "0.002", "0.5"] {
+        for offers in [["identity", "gzip"], ["gzip", "identity"]] {
+            let accept = parse(&format!("gzip;q={q}"));
+            assert_eq!(choose_encoding(&accept, &offers), Some("gzip"), "{q} {offers:?}");
+        }
+    }
+    // Identity that the client lists ties with another listed coding by offer order.
+    let accept = parse("identity;q=0.001, gzip;q=0.001");
+    assert_eq!(choose_encoding(&accept, &["identity", "gzip"]), Some("identity"));
+    assert_eq!(choose_encoding(&accept, &["gzip", "identity"]), Some("gzip"));
+    // A wildcard also lists identity for equal weights.
+    let wildcard = parse("*;q=0.001");
+    assert_eq!(choose_encoding(&wildcard, &["identity", "gzip"]), Some("identity"));
+    // A refused coding leaves the acceptable identity.
+    assert_eq!(choose_encoding(&parse("gzip;q=0"), &["identity", "gzip"]), Some("identity"));
+}
