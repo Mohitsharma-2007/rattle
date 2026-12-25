@@ -1,0 +1,97 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! What a proof can learn from a weak pointer to an `Arc`: an upgrade gives the value that the `Arc` had
+//! when the pointer was made. An upgrade may retry, so no function here that calls one is total.
+//!
+//! Each claim fails with one change: `shared.now + 1` in `again`, `old ≡ 8` in `before_write` or in
+//! `while_writing`, `true` in `of_nothing` or in `of_default`, `shared.now + 1` in `of_a_copy`. So does a
+//! claim that an upgrade always gives an owner.
+
+use std::sync::{Arc, Weak};
+use std::thread;
+
+/// The value that an upgrade gives is the owner's.
+pub fn again(shared: &Arc<u32>) -> u32
+    ensures { result ≡ shared.now }
+{
+    let weak = Arc::downgrade(shared);
+    match weak.upgrade() {
+        Some(owner) => *owner,
+        None => **shared,
+    }
+}
+
+/// A write through `make_mut` moves the value to a new block, since a weak pointer is left.
+/// So the pointer gives the old value, or nothing.
+pub fn before_write(shared: Arc<u32>) -> Option<u32>
+    ensures { elim result [ Some old ↦ old ≡ shared | None ↦ ⊤ ] }
+{
+    let mut shared = shared;
+    let weak = Arc::downgrade(&shared);
+    *Arc::make_mut(&mut shared) = 8;
+    match weak.upgrade() {
+        Some(owner) => Some(*owner),
+        None => None,
+    }
+}
+
+/// The same with the upgrade on another thread, while this one writes.
+pub fn while_writing(shared: Arc<u32>) -> Option<u32>
+    ensures { elim result [ Some old ↦ old ≡ shared | None ↦ ⊤ ] }
+{
+    let mut shared = shared;
+    let weak = Arc::downgrade(&shared);
+    let (seen, _) = thread::join(
+        move || match weak.upgrade() {
+            Some(owner) => Some(*owner),
+            None => None,
+        },
+        move || *Arc::make_mut(&mut shared) = 8,
+    );
+    seen
+}
+
+/// A pointer that was made from no `Arc` gives none.
+pub fn of_nothing() -> bool
+    ensures { result ≡ false }
+{
+    let empty: Weak<u32> = Weak::new();
+    match empty.upgrade() {
+        Some(_) => true,
+        None => false,
+    }
+}
+
+/// Nor does the default one.
+pub fn of_default() -> bool
+    ensures { result ≡ false }
+{
+    let empty: Weak<u32> = Weak::default();
+    match empty.upgrade() {
+        Some(_) => true,
+        None => false,
+    }
+}
+
+/// A copy of a weak pointer gives what its original gives.
+pub fn of_a_copy(shared: &Arc<u32>) -> u32
+    ensures { result ≡ shared.now }
+{
+    let weak = Arc::downgrade(shared);
+    let copy = weak.clone();
+    match copy.upgrade() {
+        Some(owner) => *owner,
+        None => **shared,
+    }
+}
+
+/// A type may still recur through a weak pointer. Nothing is claimed of it here.
+pub struct Link {
+    key: u32,
+    up: Weak<Link>,
+}
+
+pub fn key_of(link: &Link) -> u32 {
+    link.key
+}

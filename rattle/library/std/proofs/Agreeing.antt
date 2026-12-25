@@ -4,6 +4,7 @@
 -- Why a type may recur through each of these.
 from RattleGenerated.Prelude use ThisTarget
 mod Agreeing {𝓁} ⦃this_target : ThisTarget⦄ where
+from Rattle.core.specs.Lemmas.Unsafe.Memory.Slots {𝓁} use slots_agree
 use Rattle.std.crate.goals {𝓁} as goals
 from RattleStatements.Proofs.Reader {𝓁} use same_reader
 
@@ -11,7 +12,7 @@ pub rc-weak-Weak-agrees-by_hand : goals.rc-weak-Weak-agrees
 rc-weak-Weak-agrees-by_hand _ _ _ _ _ _ _ = same_reader _ _
 
 pub sync-arc-weak-Weak-agrees-by_hand : goals.sync-arc-weak-Weak-agrees
-sync-arc-weak-Weak-agrees-by_hand _ _ _ _ _ _ _ = same_reader _ _
+sync-arc-weak-Weak-agrees-by_hand _ _ π _ _ _ each = slots_agree π each
 
 pub sync-mutex-Mutex-agrees-by_hand : goals.sync-mutex-Mutex-agrees
 sync-mutex-Mutex-agrees-by_hand _ _ _ _ _ _ _ _ _ _ agrees = agrees

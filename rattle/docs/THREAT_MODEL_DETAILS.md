@@ -144,8 +144,8 @@ The compiler accepts these with no warning, except where a line says that it ref
 
 Equality can say less than it does in code:
 
-- A clause sees nothing inside a `Cell`, `RefCell`, `OnceCell`, `Mutex`, `RwLock`, `OnceLock`, `LazyCell`, `LazyLock`, `TakeOnce`, atomic or `Weak`, even as a field, except for a lock's level. So `result ≡ a` holds of a function that takes two cells and returns `b`. The `.field-0` of an `Rc` or `Arc` of a cell of a `dyn` reads as that `dyn`, but isn't what the cell holds.
-- Any two C function pointers are equal too, as are any two `Waker`s, and any two `Weak`s of a `dyn`.
+- A clause sees nothing inside a `Cell`, `RefCell`, `OnceCell`, `Mutex`, `RwLock`, `OnceLock`, `LazyCell`, `LazyLock`, `TakeOnce`, atomic or `rc::Weak`, even as a field, except for a lock's level. So `result ≡ a` holds of a function that takes two cells and returns `b`. The `.field-0` of an `Rc` or `Arc` of a cell of a `dyn` reads as that `dyn`, but isn't what the cell holds.
+- Any two C function pointers are equal too, as are any two `Waker`s, and any two `Weak`s of a `dyn`. A `sync::Weak` of a sized type is seen as an `Option` of the value that its `Arc` had when it was made, `None` if it is from `Weak::new`.
 - Any two `MaybeUninit`s that a clause sees as `None` are equal, whatever bytes they hold. That holds in an import's clause too.
 - Equal `dyn`s behind a reference, a `Box`, an `Rc` or an `Arc` have the same impls. But a proof by hand picks how their hidden values are read, so those may differ, even if they are functions. Any two guards of a `dyn`, such as `Ref`s or `MutexGuard`s, are equal.
 - Equal function pointers are the same function, but a proof by hand can show that two pointers to one function differ. Likewise two values of [some recursive types](../compiler/proving/statements/README.md#recursive-types) may differ though their fields are equal.

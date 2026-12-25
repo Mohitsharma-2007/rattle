@@ -175,7 +175,7 @@ mod _ {relied_on : Rules} {K : Known relied_on} ⦃D : Declarations⦄ {T : Name
   weak_owns _ _ _ =
       in_both _ _
         (in_some _ _ λ _. in_either _ _ (hlevel by_shape) (
-          in_some _ _ λ _.
+          in_some _ _ λ _. in_some _ _ λ _. in_some _ _ λ _.
             in_some _ _ λ _.
               in_both _ _ (in_handle is_send is_sync (concrete_of T) _ _ _) (hlevel by_shape)))
         (hlevel by_shape)
@@ -183,7 +183,7 @@ mod _ {relied_on : Rules} {K : Known relied_on} ⦃D : Declarations⦄ {T : Name
   pub weak_lends : LendsThreadless K (arc.weak_definition Self T)
   weak_lends _ _ _ = in_some _ _ λ _. in_both _ _ (hlevel by_shape) (
       in_either _ _ (hlevel by_shape) (
-        in_some _ _ λ _.
+        in_some _ _ λ _. in_some _ _ λ _. in_some _ _ λ _.
           in_some _ _
             λ _. in_both _ _ (in_handle is_send is_sync (concrete_of T) _ _ _) (hlevel by_shape)))
 

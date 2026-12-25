@@ -85,10 +85,10 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
       → let c = concrete_of T in
         IsPlace (inner_type c) p
         → mean (fhandle c T m p s) ∗ alive (observer_token s 0) ∗ mean (fvacated c p s)
-          ⊢ own (Observer T) nil (observer_value T p)
+          ⊢ own (Observer T) m (observer_value T p)
   becomes_observer it T m p s is_place =
-      choosing _ (m, s, 0) (mono itself (mono (from_token s (half whole)) (give refl ⨾ on_right _)))
-      ⨾ observer_in it T nil p is_place
+      choosing _ (s, 0) (mono itself (mono (from_token s (half whole)) (give refl ⨾ on_right _)))
+      ⨾ observer_in it T m p is_place
 
   pub sync-arc-impl-Arc-T-into_inner-by_hand : goals.sync-arc-impl-Arc-T-into_inner
   sync-arc-impl-Arc-T-into_inner-by_hand G B x uses met _ =
@@ -152,7 +152,7 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
                     (record { T = x.T })
                     (used (calls_function private_contracts.sync-arc-counts-impl-Observer-T-release-contract) refl)
                     (finding G B met.1))
-                  (passing_in [] [ nil ] [ observer_value T p ])
+                  (passing_in [] [ m ] [ observer_value T p ])
                   [ "handle", "token", "place", "permit" ] "_" refl ⊑_static (passed_on B t _ suits)
                   (calls_down B 1)
                   (becomes_observer observers T m p s z.1
@@ -233,7 +233,7 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
                     (record { T = x.T })
                     (used (calls_function private_contracts.sync-arc-counts-impl-Observer-T-release-contract) refl)
                     (finding G B met.1))
-                  (passing_in [] [ nil ] [ observer_value T p ])
+                  (passing_in [] [ m ] [ observer_value T p ])
                   [ "handle", "token", "place", "permit" ] "_" refl ⊑_static (passed_on B t _ suits)
                   (calls_down B 1)
                   (becomes_observer observers T m p s z.1
@@ -343,7 +343,7 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
                     (record { T = x.T })
                     (used (calls_function private_contracts.sync-arc-counts-impl-Observer-T-release-contract) refl)
                     (finding G B met.1.1.1))
-                  (passing_in [] [ nil ] [ observer_value T p ])
+                  (passing_in [] [ m ] [ observer_value T p ])
                   [ "handle", "token", "value", "permit" ] "_" refl ⊑_static (passed_on B t _ suits)
                   (calls_down B 1)
                   (becomes_observer observers T m p s z.1
