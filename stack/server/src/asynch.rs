@@ -23,7 +23,7 @@
 
 use crate::{
     closing, ends_at_close, parse_more, pull, refusal, sweep, Call, Conn, Drain, DrainPlace, End, Handle, Handler, Patience, Plain,
-    Server, Shared, CONTINUE, DRAIN_TIME, MAX_BODY, MAX_DRAIN, MAX_REQUESTS, MAX_UPGRADED, TIMEOUT,
+    Sent, Server, Shared, CONTINUE, DRAIN_TIME, MAX_BODY, MAX_DRAIN, MAX_REQUESTS, MAX_UPGRADED, TIMEOUT,
 };
 use http::chunked::{self, Decoder};
 use http::request::{Framing, Parsed};
@@ -628,7 +628,8 @@ async fn connection(ctx: Arc<Ctx>, stream: TcpStream, gate: Arc<Gate>, peer: Opt
     match run(&io, &mut booking).await {
         Ok(End::Switch(response, early)) => hand_over(io, booking, response, early, &live.0),
         // (It keeps its place meanwhile: the booking is dropped at the end.)
-        Ok(End::Answered) => {
+        // (A plain socket has one way to end, so a cut answer ends like a whole one.)
+        Ok(End::Answered | End::Cut) => {
             // (A stop wakes this task, so it need not look every tick.)
             let limits = Drain { tick: DRAIN_TIME, ..Drain::new(DRAIN_TIME, MAX_DRAIN) };
             drain(&io.stream, &io.gate, &io.ctx.shared.stopping, limits).await;
@@ -701,10 +702,11 @@ async fn run(io: &Io, booking: &mut Booking) -> io::Result<End<Response>> {
         }
         let response = if keep { answer.response } else { closing(answer.response) };
         if response.is_streamed() {
-            if !send_streamed(io, &response, answer.head).await? || !keep {
-                return Ok(End::Answered);
+            match send_streamed(io, &response, answer.head).await? {
+                Sent::Whole if keep => continue,
+                Sent::Whole | Sent::Refused => return Ok(End::Answered),
+                Sent::Cut => return Ok(End::Cut),
             }
-            continue;
         }
         io.put(&if answer.head { response.to_head_bytes() } else { response.to_bytes() }).await?;
         if !keep {
@@ -860,17 +862,17 @@ async fn next_piece(io: &Io, response: &Response) -> io::Result<Option<io::Resul
     Ok(io.worker(move || pull(&ours)).await?.unwrap_or_else(|| Some(Err(io::Error::other("a piece panicked")))))
 }
 
-/// Writes a streamed response: `send_streamed` of `lib.rs`. False when it was cut short or refused.
-async fn send_streamed(io: &Io, response: &Response, head: bool) -> io::Result<bool> {
+/// Writes a streamed response: `send_streamed` of `lib.rs`.
+async fn send_streamed(io: &Io, response: &Response, head: bool) -> io::Result<Sent> {
     let has_body = !head && response.has_body();
     let mut next = if has_body { Some(next_piece(io, response).await?) } else { None };
     if let Some(Some(Err(_))) = next {
         io.put(&closing(Response::text(500, "internal server error")).to_bytes()).await?;
-        return Ok(false);
+        return Ok(Sent::Refused);
     }
     io.put(&response.to_head_bytes()).await?;
     if !has_body {
-        return Ok(true);
+        return Ok(Sent::Whole);
     }
     let promised = response.promised_length();
     let mut sent: u64 = 0;
@@ -883,7 +885,7 @@ async fn send_streamed(io: &Io, response: &Response, head: bool) -> io::Result<b
             Some(Ok(piece)) => {
                 sent += piece.len() as u64;
                 if promised.is_some_and(|promised| sent > promised) {
-                    return Ok(false);
+                    return Ok(Sent::Cut);
                 }
                 let bytes = if response.is_chunked() { http::response::chunk(&piece) } else { piece };
                 if !bytes.is_empty() {
@@ -892,14 +894,14 @@ async fn send_streamed(io: &Io, response: &Response, head: bool) -> io::Result<b
             }
             None => {
                 if promised.is_some_and(|promised| sent < promised) {
-                    return Ok(false);
+                    return Ok(Sent::Cut);
                 }
                 if response.is_chunked() {
                     io.put(LAST_CHUNK).await?;
                 }
-                return Ok(true);
+                return Ok(Sent::Whole);
             }
-            Some(Err(_)) => return Ok(false),
+            Some(Err(_)) => return Ok(Sent::Cut),
         }
     }
 }

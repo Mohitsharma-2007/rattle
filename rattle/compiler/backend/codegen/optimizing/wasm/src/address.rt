@@ -36,9 +36,20 @@ impl Writer<'_> {
                 self.push(row, Operand::Reg { reg }, Kind::I32);
                 addr.disp as u32
             }
+            (Base::Reg { reg }, Index::None)
+                if has_offset
+                    && self.checked.holds(self.dom, self.block, reg)
+                    && self.folds.source(self.f, row, reg).is_none() =>
+            {
+                self.push(row, Operand::Reg { reg }, Kind::I32);
+                addr.disp as u32
+            }
             (_, _) if has_offset && addr.disp <= LARGEST_OFFSET => {
                 self.push_sum(row, Addr { disp: 0, ..addr }, Kind::I64);
                 self.code.help(Helper::Narrow);
+                if let (Base::Reg { reg }, Index::None) = (addr.base, addr.index) {
+                    self.checked.note(self.dom, self.block, row, reg);
+                }
                 addr.disp as u32
             }
             (_, _) => {

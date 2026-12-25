@@ -46,6 +46,7 @@ scripts:
   rattle_refs.py: Fails a link, mount, Bazel label or module in Rattle's build files that names nothing in the tree.
   prove_crates.py: Proves named crates at a named commit for prove-crates.yml, and lists each as passed, failed or NOT RUN.
   redtest_checklist.py: Writes or checks REDTEST-CHECKLIST.yaml.
+  red_runs.py: Says which runs of the workflows beside ci-ok's are red or still going at a pull request's newest commit, and so hold its merge.
   review_hold.py: Says which requests for changes still hold a pull request, whoever wrote it and however it is merged.
   root_yaml.py: Fails a root YAML document that repeats a key or an id, or lacks a field its row_shapes names, and a folder with no lane in AUDIT.yaml.
   same_bytes.py: Compares the compilers that two bootstraps of one commit made, for the weekly build from source.

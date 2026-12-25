@@ -93,7 +93,7 @@ impl Inputs {
     fn add_session(&mut self, session: &Session, interfaces: &[Summed]) -> Result<(), String> {
         // A file's own condition may have left it out, so each one counts.
         for module in session.modules() {
-            self.add_file(module.path(), checksum(module.text_as_read().as_bytes()))?;
+            self.add_file(module.path(), checksum(&module.bytes_as_read()))?;
             for (path, contents) in module.included_files() {
                 self.add_file(path, checksum(contents))?;
             }

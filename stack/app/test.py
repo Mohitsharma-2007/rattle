@@ -30,19 +30,13 @@ from chrome import Chrome  # noqa: E402
 
 
 def build(out):
-    """The `app` command, from the same rlibs `test.sh` builds."""
+    """The `app` command, as `test.sh` and `test.ps1` build it: the program of a crate with a src/main.rs."""
     env = {**os.environ, "STACK_OUT": str(out), "STACK_BUILD_ONLY": "1"}
     if sys.platform == "win32":
         subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", STACK / "test.ps1", "app"], check=True, env=env)
         return out / "app.exe"
     subprocess.run([STACK / "test.sh", "app"], check=True, env=env, cwd=STACK)
-    program = out / "app"
-    externs = []
-    for name in ["http", "json", "crypto", "assets", "server", "datetime", "files", "compress", "app"]:
-        externs += ["--extern", f"{name}={out / f'lib{name}.rlib'}"]
-    subprocess.run(["rustc", "--edition", "2024", "-D", "warnings", "-L", out, *externs,
-                    HERE / "src/main.rs", "-o", program], check=True)
-    return program
+    return out / "app"
 
 
 def free_port():
