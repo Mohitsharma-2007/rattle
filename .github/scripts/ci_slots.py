@@ -16,7 +16,9 @@ holds every number and lists every workflow with the way it takes machines.
   pump     run from main by ci-sweep.yml. It starts the waiting runs again in
            a fair order (people who are not maintainers first, then whoever
            has the fewest runs going, then the longest wait), starts the long
-           landing gate only for a pull request whose ci-ok passed, starts a
+           landing gate only for a pull request whose ci-ok passed, starts
+           trusted-base again when the runs of the other workflows have ended
+           and it has to say something else now (red_runs.py), starts a
            run on main when its newest commit has no verdict, and cancels a
            pusher's runs beyond their share when a pull request took the
            admit step out of its own copy of the workflow (one that holds a
@@ -47,6 +49,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+import red_runs
+from red_runs import REQUIRED, had_a_machine
+
 HERE = Path(__file__).resolve()
 BUDGET = HERE.parents[1] / "ci-budget.yaml"
 WORKFLOWS = HERE.parents[1] / "workflows"
@@ -70,7 +75,6 @@ STALL_TITLE = "Merging has stalled"
 REPORT_TITLE = "CI usage report"
 BROKEN_TITLE = "A workflow fails every time it runs"
 CLOSE_TITLE = "A required job runs close to its time limit"
-REQUIRED = (TESTS, "trusted-base.yml")  # the workflows whose checks a merge waits for
 
 
 # ---------- the budget ----------
@@ -227,7 +231,7 @@ def why_stopped(jobs: list[dict]) -> str:
             failed = True
         elif job.get("conclusion") == "cancelled":
             # Cancelled after it got a machine: its own time limit ended it.
-            if job.get("runner_name") or job.get("steps"):
+            if had_a_machine(job):
                 failed = True
             else:
                 cancelled = True
@@ -388,6 +392,28 @@ def lanes(prs: list[dict], tests: list[dict], long_runs: list[dict], tests_wait:
     return cands[:max(0, free)]
 
 
+def ask_again(prs: list[dict], gates: list[dict], others: list[dict], holds, limits: dict) -> list[dict]:
+    """The runs of trusted-base to start again: another run at the pull request's head ended after it began, and what
+    red_runs.py says now does not go with its verdict.
+
+    gates: the runs of trusted-base; others: runs that ended; holds(sha): the exit code of red_runs.py. A red one may
+    have another reason too, and then its new run says so. Nothing is asked again before one more run has ended.
+    """
+    ended: dict[str, str] = {}
+    for run in others:
+        if red_runs.file_of(run) not in REQUIRED and run.get("conclusion") != "skipped":
+            ended[run["head_sha"]] = max(ended.get(run["head_sha"], ""), run["updated_at"])
+    at, out = newest_at_head(gates), []
+    for pr in prs:
+        run = at.get(pr["head"]["sha"])
+        if run is None or parked(pr) or run.get("conclusion") not in ("success", "failure") \
+                or run.get("run_attempt", 1) >= limits["max_waits"] or ended.get(run["head_sha"], "") <= run["run_started_at"]:
+            continue
+        if holds(run["head_sha"]) == (1 if run["conclusion"] == "success" else 0):
+            out.append(run)
+    return out
+
+
 def main_needs_run(main_runs: list[dict], tip: str, repo: str, jobs_of,
                    max_attempts: int) -> tuple[str, int | None] | None:
     """(why main needs a test run, the run to finish or None for a new one), or None.
@@ -424,8 +450,13 @@ def pump(repo: str, dry_run: bool, now: dt.datetime | None = None, api=None) -> 
     tests = []
     for page in (1, 2, 3):
         tests += api(f"repos/{repo}/actions/workflows/{TESTS}/runs?event=pull_request&per_page=100&page={page}")["workflow_runs"]
-    long_runs = (api(f"repos/{repo}/actions/workflows/{LANE}/runs?event=pull_request&per_page=100", check=False)
-                 or {}).get("workflow_runs", [])
+    long_runs = []
+    for page in (1, 2, 3):
+        got = (api(f"repos/{repo}/actions/workflows/{LANE}/runs?event=pull_request&per_page=100&page={page}", check=False)
+               or {}).get("workflow_runs", [])
+        long_runs += got
+        if len(got) < 100:
+            break
     prs = []
     for page in (1, 2, 3):
         got = api(f"repos/{repo}/pulls?state=open&per_page=100&page={page}")
@@ -491,6 +522,16 @@ def pump(repo: str, dry_run: bool, now: dt.datetime | None = None, api=None) -> 
     for c in lanes(prs, tests, long_runs, len(cands) > len(starts), limits):
         log(f"pump: starting the long job of #{c['pr']} ({c['who']}), run {c['run']['id']}")
         post(f"repos/{repo}/actions/runs/{c['run']['id']}/rerun")
+
+    def listed(query, pages=(1, 2, 3)):
+        return [run for page in pages for run in (api(f"repos/{repo}/actions/{query}&per_page=100&page={page}", check=False)
+                                                  or {}).get("workflow_runs", [])]
+
+    gates = listed("workflows/trusted-base.yml/runs?status=completed")
+    others = listed("runs?event=pull_request&status=completed") + listed("runs?event=workflow_dispatch&status=completed", (1,))
+    for run in ask_again(prs, gates, others, lambda sha: red_runs.main([repo, sha], lambda path: [api(path)]), limits):
+        log(f"pump: starting trusted-base again at {run['head_sha'][:9]}, run {run['id']}: the other runs there have ended")
+        post(f"repos/{repo}/actions/runs/{run['id']}/rerun")
     main_runs = (api(f"repos/{repo}/actions/workflows/{TESTS}/runs?branch=main&per_page=30", check=False)
                  or {}).get("workflow_runs", [])
     tip = ((api(f"repos/{repo}/git/ref/heads/main", check=False) or {}).get("object") or {}).get("sha")
@@ -577,7 +618,7 @@ def minutes(job: dict) -> tuple[float, float]:
     start = when(job["started_at"])
     made = when(job["created_at"]) if job.get("created_at") else start
     end = when(job["completed_at"]) if job.get("completed_at") else start
-    if not (job.get("runner_name") or job.get("steps")):
+    if not had_a_machine(job):
         # It never got a machine: all of it was waiting.
         return 0.0, max(0.0, (end - made).total_seconds() / 60)
     return max(0.0, (end - start).total_seconds() / 60), max(0.0, (start - made).total_seconds() / 60)

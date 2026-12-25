@@ -3,7 +3,8 @@
 
 // Usage: node check.mjs MODULE EXPECTED
 //
-// MODULE is this crate as a WebAssembly module with the exports `count`, `run`, `stops`, `read` and `copy`.
+// MODULE is this crate as a WebAssembly module with the exports `count`, `run`, `stops`, `read`,
+// `read_turns` and `copy`.
 // EXPECTED is what the native program prints. Every check runs, and the exit code is 1 when one of them failed.
 
 import { readFileSync } from "node:fs";
@@ -107,6 +108,15 @@ function addresses() {
     reads("far above 2^32", (1n << 40n) + 65536n, 0n, "stops");
     reads("where 64 bits end", (1n << 64n) - 16n, 0n, "stops");
     reads("where the offset passes 64 bits", (1n << 64n) - 8n, 0n, "stops");
+
+    const turns = (name, step, count, expected) => {
+        let actual;
+        const end = ends(() => (actual = exports.read_turns(END - 8n, step, count)));
+        check(`read in turns ${name}`, end === "stops" ? end : actual, expected);
+    };
+    turns("of one place", 0n, 3, 462n);
+    turns("of 2^32", 8n, 1, "stops");
+    turns("above 2^32", 65544n, 1, "stops");
 
     const source = PAGE + 4096;
     const bytes = new Uint8Array(exports.memory.buffer);

@@ -131,7 +131,7 @@ fn question(name: &str, version: Version) -> Result<String, Error> {
         Version::Label(label) if plain(label, 256) => fields.push(("VersionStage".to_string(), Value::String(label.to_string()))),
         Version::Label(_) => return Err(Error::BadRequest("a label is 1 to 256 visible ASCII characters")),
     }
-    Ok(json::encode(&Value::Object(fields)))
+    Ok(json::encode(&Value::Object(fields.into())))
 }
 
 /// Reads the answer to `question`.

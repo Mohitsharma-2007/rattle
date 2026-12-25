@@ -318,10 +318,26 @@ fn read_head(path: &str) -> io::Result<(Vec<u8>, u64)> {
     Ok((head, tail))
 }
 
-/// `start` is the length of what is before the tail.
+/// `start` is the length of what is before the tail. It fails if the file doesn't end with the tail and
+/// that tail's length, and keeps none of what it read.
 #[unconfined]
 pub fn append_tail(path: &str, start: u64, bytes: &mut Vec<u8>) -> Result<(), String> {
-    append_from(path, start, bytes).map_err(|error| cannot("read", path, &error))?;
+    let first = bytes.len();
+    let read = append_from(path, start, bytes).map_err(|error| cannot("read", path, &error))?;
+    // The file ends with its tail and then the tail's length. If it was cut short or changed since it was
+    // read, what was just read is not that, and dropping eight bytes would drop some of the caller's.
+    let matched = match read.checked_sub(TAIL_LENGTH_BYTES) {
+        Some(tail) => match bytes.as_slice().last_chunk::<TAIL_LENGTH_BYTES>() {
+            Some(footer) => u64::from_le_bytes(*footer) == tail as u64,
+            None => false,
+        },
+        None => false,
+    };
+    if !matched {
+        bytes.truncate(first);
+        return Err(damaged(path));
+    }
+    // The footer and the length of what was read agree, so the last eight bytes are the tail's length.
     bytes.truncate(bytes.len().saturating_sub(TAIL_LENGTH_BYTES));
     Ok(())
 }

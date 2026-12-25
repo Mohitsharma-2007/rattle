@@ -106,7 +106,7 @@ pub fn issue(keys: &Keys, claims: &[(&str, Value)], now: u64, lifetime: u64) -> 
     let signed = format!(
         "{}.{}",
         base64url::encode(HEADER.as_bytes()),
-        base64url::encode(json::encode(&Value::Object(entries)).as_bytes())
+        base64url::encode(json::encode(&Value::Object(entries.into())).as_bytes())
     );
     // The mac is 32 bytes: the token is `signed`, a dot and its base64url.
     if signed.len() + 1 + base64url::encoded_len(32) > MAX_TOKEN {

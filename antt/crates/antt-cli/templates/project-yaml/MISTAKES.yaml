@@ -1,0 +1,19 @@
+# Lessons from real mistakes, each bound to a check that fails if it returns.
+# A fix commit names its lesson with a "Mistake: KEY" trailer.
+schema: mistakes
+document: MISTAKES
+enforced_by: "a mistakes.py check in CI fails on a lesson with no guard, or a guard that is gone"
+# key -> the checks that fail if the mistake returns
+# (test:PATH::NAME, gate:PATH, lint:PATH, workflow:PATH::STEP)
+enforcement: {}
+# key -> cause, prevention, guards
+lessons: {}
+# Example of one filled lesson:
+# enforcement:
+#   stale-generated-file:
+#   - workflow:.github/workflows/ci.yml::Generated files are up to date
+# lessons:
+#   stale-generated-file:
+#     cause: A generated table was edited by hand and drifted from its source
+#     prevention: Regenerate it; CI runs the generator in --check mode
+#     guards: [tools/gen_table.py --check]

@@ -72,10 +72,10 @@ fn invoke(call: &Call, router: &Router<Handler>) -> Result<Response, BadEvent> {
         Err(reason) => (response(500, Vec::new(), "internal server error"), vec![Value::String(reason.to_owned())]),
     };
     let said = Value::Object(vec![
-        ("Outputs".into(), Value::Object(vec![(OUTPUT.into(), output)])),
+        ("Outputs".into(), Value::Object(vec![(OUTPUT.into(), output)].into())),
         ("Logs".into(), Value::Array(logs)),
         ("ReturnValue".into(), Value::Null),
-    ]);
+    ].into());
     let mut answer = Response::new(200).header("Content-Type", "application/json").map_err(|_| BadEvent::NoAnswer)?;
     answer.body = json::encode(&said).into_bytes();
     Ok(answer)
@@ -103,7 +103,7 @@ fn output(answer: &client::Response) -> Result<Value, &'static str> {
 fn response(status: u16, headers: Vec<(String, Value)>, body: &str) -> Value {
     Value::Object(vec![
         ("statusCode".into(), Value::Number(f64::from(status))),
-        ("headers".into(), Value::Object(headers)),
+        ("headers".into(), Value::Object(headers.into())),
         ("body".into(), Value::String(body.to_owned())),
-    ])
+    ].into())
 }

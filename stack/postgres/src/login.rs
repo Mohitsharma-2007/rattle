@@ -13,9 +13,14 @@
 //! - After the client has started SCRAM, `AuthenticationOk` counts only once
 //!   the server's signature has been verified. A server that says "ok" at
 //!   that point has not proved it knows the password.
+//! - Over TLS (`over_tls`) the proof is bound to the server's certificate when the server offers
+//!   `SCRAM-SHA-256-PLUS`, and when it does not the client says that it saw no offer, so that a server that made
+//!   one refuses. When the binding is required, no offer ends the sign-in before anything of the password is sent,
+//!   and so does a server that asks for no password.
 //! - Every message that does not fit the moment is a protocol error.
 
 use crate::base64;
+use crate::binding::{self, ChannelBinding};
 use crate::error::Error;
 use crate::frontend;
 use crate::message::{Backend, TxStatus};
@@ -36,10 +41,18 @@ enum State {
     Failed,
 }
 
+/// The TLS connection that a sign-in runs over.
+struct Channel {
+    /// The server's certificate, DER.
+    certificate: Vec<u8>,
+    require_binding: bool,
+}
+
 pub struct Login {
     password: Option<String>,
     nonce: NonceSource,
     max_iterations: u32,
+    channel: Option<Channel>,
     state: State,
     pub params: Vec<(String, String)>,
     pub key: Option<(i32, Vec<u8>)>,
@@ -58,7 +71,36 @@ pub enum Step {
 
 impl Login {
     pub fn new(password: Option<String>, nonce: NonceSource, max_iterations: u32) -> Login {
-        Login { password, nonce, max_iterations, state: State::Start, params: Vec::new(), key: None }
+        Login { password, nonce, max_iterations, channel: None, state: State::Start, params: Vec::new(), key: None }
+    }
+
+    /// Signs in over a TLS connection whose server presented `certificate` (DER). `require_binding`: only with a
+    /// password that is bound to it.
+    pub fn over_tls(mut self, certificate: Vec<u8>, require_binding: bool) -> Login {
+        self.channel = Some(Channel { certificate, require_binding });
+        self
+    }
+
+    fn requires_binding(&self) -> bool {
+        self.channel.as_ref().is_some_and(|channel| channel.require_binding)
+    }
+
+    /// The mechanism to use of those that the server offers, and what to say about channel binding.
+    fn choose(&self, mechanisms: &[String]) -> Result<(&'static str, ChannelBinding), Error> {
+        let offered = |name: &str| mechanisms.iter().any(|m| m == name);
+        if let Some(channel) = &self.channel
+            && offered(scram::MECHANISM_PLUS)
+        {
+            let hash = binding::server_end_point(&channel.certificate)?;
+            return Ok((scram::MECHANISM_PLUS, ChannelBinding::ServerEndPoint(hash)));
+        }
+        if self.requires_binding() {
+            return Err(Error::Auth("channel binding is required and the server does not offer SCRAM-SHA-256-PLUS"));
+        }
+        if !offered(scram::MECHANISM) {
+            return Err(Error::Unsupported("the server offers no SASL mechanism but SCRAM-SHA-256 variants this client lacks"));
+        }
+        Ok((scram::MECHANISM, if self.channel.is_some() { ChannelBinding::NotOffered } else { ChannelBinding::NoTls }))
     }
 
     pub fn on_message(&mut self, message: Backend) -> Result<Step, Error> {
@@ -76,6 +118,9 @@ impl Login {
             _ => {}
         }
         match (std::mem::replace(&mut self.state, State::Failed), message) {
+            (State::Start, Backend::AuthOk) if self.requires_binding() => {
+                Err(Error::Auth("channel binding is required and the server asked for no password"))
+            }
             (State::Start, Backend::AuthOk) => {
                 self.state = State::SignedIn;
                 Ok(Step::Continue)
@@ -90,18 +135,16 @@ impl Login {
                 "the server asked for an authentication method this client does not have (only SCRAM-SHA-256)",
             )),
             (State::Start, Backend::AuthSasl(mechanisms)) => {
-                if !mechanisms.iter().any(|m| m == scram::MECHANISM) {
-                    return Err(Error::Unsupported("the server offers no SASL mechanism but SCRAM-SHA-256 variants this client lacks"));
-                }
+                let (mechanism, binding) = self.choose(&mechanisms)?;
                 if self.password.is_none() {
                     return Err(Error::Auth("the server wants a password and none was given"));
                 }
                 let mut random = [0u8; 18];
                 (self.nonce)(&mut random).map_err(|e| Error::Io(e.kind()))?;
                 // 18 bytes make 24 base64 characters, with no comma.
-                let (scram, first) = Scram::start("", &base64::encode(&random));
+                let (scram, first) = Scram::start("", &base64::encode(&random), binding);
                 self.state = State::SaslSent(scram);
-                Ok(Step::Send(frontend::sasl_initial(scram::MECHANISM, first.as_bytes())?))
+                Ok(Step::Send(frontend::sasl_initial(mechanism, first.as_bytes())?))
             }
             (State::SaslSent(scram), Backend::AuthSaslContinue(data)) => {
                 let text = std::str::from_utf8(&data).map_err(|_| Error::Auth("the server's first message is not text"))?;

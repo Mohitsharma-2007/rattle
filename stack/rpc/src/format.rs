@@ -6,8 +6,9 @@
 //! Every format carries the same `Value`s: a number that is not finite
 //! is written as `null` in all three, as JSON must, so a call gives one
 //! result whatever its format. The binary formats write a whole number
-//! within ±2^53 as an integer and any other number as a 64-bit float.
+//! within `json::wire::EXACT` as an integer and any other number as a 64-bit float.
 
+use json::wire::EXACT;
 use json::Value;
 use std::collections::HashSet;
 
@@ -61,7 +62,7 @@ impl Format {
     }
 }
 
-/// How a binary format writes a number: a whole one within ±2^53 as an
+/// How a binary format writes a number: a whole one within `EXACT` as an
 /// integer, any other finite one as a float, and a non-finite one as null.
 pub(crate) enum Number {
     Positive(u64),
@@ -74,7 +75,7 @@ pub(crate) enum Number {
 pub(crate) fn number(n: f64) -> Number {
     if !n.is_finite() {
         Number::Null
-    } else if n.fract() == 0.0 && n.abs() <= json::wire::EXACT && !(n == 0.0 && n.is_sign_negative()) {
+    } else if n.fract() == 0.0 && n.abs() <= EXACT as f64 && !(n == 0.0 && n.is_sign_negative()) {
         if n >= 0.0 { Number::Positive(n as u64) } else { Number::Negative((-n) as u64 - 1) }
     } else {
         Number::Float(n)
@@ -151,13 +152,13 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// An integer read from the wire, as a `Value` number, refused when an
-    /// `f64` could not hold it exactly.
+    /// An integer read from the wire, as a `Value` number, refused when a
+    /// typed reader would refuse the number.
     pub fn whole(&self, n: u64, negative: bool) -> Result<Value, Malformed> {
-        // -1 - n must be at least -2^53, and n at most 2^53.
-        let limit = if negative { (1u64 << 53) - 1 } else { 1u64 << 53 };
+        // -1 - n must be at least -EXACT, and n at most EXACT.
+        let limit = if negative { EXACT - 1 } else { EXACT };
         if n > limit {
-            return self.fail("an integer beyond 2^53");
+            return self.fail("an integer beyond 2^53 - 1");
         }
         Ok(Value::Number(if negative { -1.0 - n as f64 } else { n as f64 }))
     }
@@ -188,6 +189,6 @@ impl Object {
     }
 
     pub fn finish(self) -> Value {
-        Value::Object(self.entries)
+        Value::Object(self.entries.into())
     }
 }

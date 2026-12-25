@@ -353,8 +353,8 @@ other_line-returns known = elim known.after-match-inst.branch [
   ]
 ]
 
-pub jump-returns-then-is_again : goal.jump-returns-then-is_again-goal
-jump-returns-then-is_again known = (known.end.ensures.value.0,
+pub jump-returns-then-keeps_moves : goal.jump-returns-then-keeps_moves-goal
+jump-returns-then-keeps_moves known = (known.end.ensures.value.0,
     Leaves-in known.args.f.now _ _ known.args.block.id (jump known.args.to.id)
       (Leaves-kept _ _ known.args.block.id _ (jump known.args.to.id) tt known.end.ensures.value.1
         λ g q. refl)

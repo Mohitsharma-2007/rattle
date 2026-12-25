@@ -1,0 +1,16 @@
+# Settled decisions, each with the reason and what would reopen it.
+# Enforced by: check_project_yaml.py (shape); a reversal edits the decision
+# here, never a second file
+schema: decisions-v1
+document: DECISIONS
+purpose: "Settled decisions, each with the reason and what would reopen it."
+enforced_by: "check_project_yaml.py (shape); a reversal edits the decision here, never a second file"
+row_shapes:
+  decisions: [id, decided, why, date, reopen_when]
+decisions: []
+# decisions row:
+# - id: kebab-case id
+#   decided: the decision
+#   why: the reason
+#   date: YYYY-MM-DD
+#   reopen_when: the evidence that would reopen it

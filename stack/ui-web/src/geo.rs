@@ -111,7 +111,7 @@ const options = {};
 const read = ({{coords: c, timestamp: at}}) => ({{latitude: c.latitude, longitude: c.longitude,
     accuracy: c.accuracy, altitude: c.altitude, heading: c.heading, speed: c.speed, at}});
 ",
-        encode(&Value::Object(fields))
+        encode(&Value::Object(fields.into()))
     )
 }
 

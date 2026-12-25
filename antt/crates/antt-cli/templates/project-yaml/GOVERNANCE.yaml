@@ -1,0 +1,17 @@
+# Who decides what, how a maintainer is added, and how disagreements are
+# settled.
+# Enforced by: check_project_yaml.py (shape); the code owners file matches the
+# roles here
+schema: governance-v1
+document: GOVERNANCE
+purpose: "Who decides what, how a maintainer is added, and how disagreements are settled."
+enforced_by: "check_project_yaml.py (shape); the code owners file matches the roles here"
+row_shapes:
+  roles: [role, who, can]
+# decisions: how a decision is made
+decisions: null
+roles: []
+# roles row:
+# - role: the role
+#   who: the people or team
+#   can: what the role may do

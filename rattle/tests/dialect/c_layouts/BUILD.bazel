@@ -7,5 +7,7 @@ load("//tests:defs.bzl", "program_test")
 program_test(
     name = "c_layouts",
     output = "expected.txt",
+    # It follows raw pointers, and has no proofs.
+    proved = False,
     deps = ["//library/std"],
 )

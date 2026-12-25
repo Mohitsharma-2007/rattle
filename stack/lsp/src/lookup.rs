@@ -91,7 +91,7 @@ pub fn first_of_path(source: &Source, mut token: usize) -> Option<&str> {
 /// What a word of a file is.
 #[derive(Debug, PartialEq)]
 pub enum Named {
-    /// A variable, or its declaration: which of the file's `binds`.
+    /// A variable or type parameter, by its index in the file's bindings.
     Variable(usize),
     /// Which of the file's `decls` it declares.
     Declared(usize),
@@ -138,15 +138,26 @@ pub fn named(source: &Source, token: usize) -> Option<Named> {
     let reach = if is_label { Reach::Dot(None) } else { in_group(source, token).unwrap_or_else(|| reach(source, token)) };
     let is_macro = source.is(token + 1, "!") && !source.is(token + 1, "!=");
     let is_path = source.is(token + 1, "::");
-    if (reach == Reach::Plain || in_clause) && !is_macro && !is_path {
+    if (reach == Reach::Plain || in_clause || is_label) && !is_macro {
         let live = source.binds.iter().enumerate();
         let live = live.filter(|(_, b)| b.name == name && (b.at.start == at || b.live.contains(&at)));
+        let live = live.filter(|(_, b)| if b.is_type {
+            !in_clause && !source.in_import(at) && !source.in_attribute(at) && (!is_label || in_where(source, token))
+        } else {
+            !is_path && !is_label
+        });
         // The variable itself, if this is where it starts, or else the last one before.
         if let Some((bind, _)) = live.max_by_key(|(_, b)| (b.at.start == at, b.at.start)) {
             return Some(Named::Variable(bind));
         }
     }
     (!in_clause).then_some(Named::Other(Key { reach, is_macro }))
+}
+
+/// A later predicate in a where clause looks like a field label: `, T: Bound`.
+fn in_where(source: &Source, token: usize) -> bool {
+    (0..token).rev().take_while(|&i| !source.is(i, "{") && !source.is(i, ";") && !source.is(i, "}"))
+        .any(|i| source.word(i) == Some("where"))
 }
 
 /// Whether a word of AnTT is only a part of a name, such as `x-new` or `specs.x`.
@@ -312,7 +323,7 @@ pub fn completions(workspace: &mut Workspace, path: &Path, offset: usize) -> (Ve
         let mut live: Vec<_> = source.binds.iter().filter(|b| b.live.start <= offset && offset <= b.live.end).collect();
         live.sort_by_key(|b| std::cmp::Reverse(b.at.start));
         for bind in live {
-            offers.add(&bind.name, None, false, String::new);
+            offers.add(&bind.name, bind.is_type.then_some(What::Type), false, String::new);
         }
     }
     let inside = source.owner_at(offset).map(str::to_owned);

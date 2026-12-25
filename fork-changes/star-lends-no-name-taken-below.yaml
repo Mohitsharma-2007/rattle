@@ -1,0 +1,7 @@
+# Copyright 2026 Open Rattle contributors
+# SPDX-License-Identifier: Apache-2.0
+
+files:
+  - {"path": "antt/crates/antt-elab/src/scope/decls.rs", "change": "edited", "why": "`open … use *` lends no name that a line or a declaration further down takes"}
+  - {"path": "antt/crates/antt-elab/src/tests/blocks_scope.rs", "change": "edited", "why": "Cases for `open … use *` above a line or a declaration that takes the name"}
+  - {"path": "antt/docs/surface-syntax.md", "change": "edited", "why": "Says that `open … use *` lends no name that is taken further down"}

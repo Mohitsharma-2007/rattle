@@ -158,7 +158,10 @@ pub struct TlsStream<S: Read + Write + Timeouts> {
     failed: Option<Failed>,
     /// The last failure or truncation that a call gave.
     error: Option<Error>,
+    /// `close` was called: our `close_notify` is among what was or will be sent.
     closed: bool,
+    /// All of it is out, the `close_notify` too.
+    finished: bool,
 }
 
 impl<S: Read + Write + Timeouts> TlsStream<S> {
@@ -187,6 +190,7 @@ impl<S: Read + Write + Timeouts> TlsStream<S> {
             failed: None,
             error: None,
             closed: false,
+            finished: false,
         };
         match stream.handshake() {
             Ok(()) => Ok(stream),
@@ -221,6 +225,11 @@ impl<S: Read + Write + Timeouts> TlsStream<S> {
         }
     }
 
+    /// The certificate that the server presented for itself, as `ClientConnection::peer_certificate`.
+    pub fn peer_certificate(&self) -> Option<&[u8]> {
+        self.conn.peer_certificate()
+    }
+
     /// The failure or truncation that the last call gave as an error, if it was one: what to tell the user. A
     /// timeout and the other errors of the socket are not here.
     pub fn error(&self) -> Option<Error> {
@@ -243,15 +252,19 @@ impl<S: Read + Write + Timeouts> TlsStream<S> {
     }
 
     /// Sends our `close_notify` and flushes. Nothing is read: the peer's own `close_notify` is not waited for.
+    /// `Ok` says that the socket has taken everything. After an error of the socket (a timeout, say) the next call
+    /// goes on with what is left.
     pub fn close(&mut self) -> io::Result<()> {
-        if self.closed || self.failed.is_some() {
+        if self.finished || self.failed.is_some() {
             return Ok(());
         }
-        self.closed = true;
-        self.conn.close();
-        self.flush_output()?;
-        self.arm_write()?;
-        self.inner.flush()
+        if !self.closed {
+            self.closed = true;
+            self.conn.close();
+        }
+        self.flush()?;
+        self.finished = true;
+        Ok(())
     }
 
     fn truncated(&mut self) -> io::Error {
@@ -432,8 +445,9 @@ impl<S: Read + Write + Timeouts> Write for TlsStream<S> {
 
 impl<S: Read + Write + Timeouts> Drop for TlsStream<S> {
     fn drop(&mut self) {
-        // Best effort: a stream that was never connected, failed or closed has nothing to say.
-        if !self.closed && self.failed.is_none() && matches!(self.conn.status(), Status::Connected { .. }) {
+        // Best effort: a stream that was never connected, failed or is finished has nothing to say. One whose
+        // `close` failed still has the rest.
+        if self.closed || matches!(self.conn.status(), Status::Connected { .. }) {
             // Never wait: with no deadline the write would block as long as the peer reads nothing, and a deadline
             // that is far away would hold the drop until then. What the socket does not take in `DROP_WAIT` is lost.
             let soon = Instant::now().checked_add(DROP_WAIT).unwrap_or_else(Instant::now);

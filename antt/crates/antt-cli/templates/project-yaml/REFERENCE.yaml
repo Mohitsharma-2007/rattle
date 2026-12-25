@@ -1,0 +1,16 @@
+# The reference this project is measured against, and how features map to it.
+# Enforced by: check_project_yaml.py (shape); FUNCTIONALITY-CHECKLIST.yaml
+# compares with this reference
+schema: reference-v1
+document: REFERENCE
+purpose: "The reference this project is measured against, and how features map to it."
+enforced_by: "check_project_yaml.py (shape); FUNCTIONALITY-CHECKLIST.yaml compares with this reference"
+row_shapes:
+  sources: [id, where, version]
+# reference: what the project matches (a spec, a language, another app)
+reference: null
+sources: []
+# sources row:
+# - id: kebab-case id
+#   where: the URL or path
+#   version: the version compared

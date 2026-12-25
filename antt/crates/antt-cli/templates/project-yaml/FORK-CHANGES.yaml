@@ -1,0 +1,17 @@
+# For a fork: every upstream file it edits, renames or deletes, with the
+# reason.
+# Enforced by: check_project_yaml.py (shape); a check that compares the list
+# with the diff from upstream
+schema: fork-changes-v1
+document: FORK-CHANGES
+purpose: "For a fork: every upstream file it edits, renames or deletes, with the reason."
+enforced_by: "check_project_yaml.py (shape); a check that compares the list with the diff from upstream"
+row_shapes:
+  files: [path, change, why]
+# upstream: the upstream repository URL, or none
+upstream: null
+files: []
+# files row:
+# - path: the upstream path
+#   change: edited, deleted or renamed to ...
+#   why: the reason

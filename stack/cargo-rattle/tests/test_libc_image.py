@@ -197,6 +197,22 @@ class Link(ForeignBase):
         self.assertEqual((code, self.fake.tools()), (0, ["build"]), err)
         self.assertNotIn("Linking", err)
 
+    def test_a_source_that_was_put_back_after_a_build_read_another_tries_the_short_way(self):
+        folder = self.project()
+        main = folder / "src/main.rt"
+        old = main.read_text(encoding="utf-8")
+
+        def save_and_compile(command, cwd):  # the build has begun, and now the program calls `getpid`
+            write(main, 'unsafe extern "C" { fn getpid() -> i32; }\nfn main() { unsafe { getpid(); } }\n')
+            return self.fake(command, cwd)
+        with mock.patch.object(cargo_rattle, "run_compiler", save_and_compile):
+            self.assertEqual(self.build(folder)[0], 0)
+        write(main, old)
+        self.fake.refusal = None
+        self.fake.calls.clear()
+        code, _, err = self.build(folder)
+        self.assertEqual((code, self.fake.tools()), (0, ["build"]), err)
+
     def test_another_error_of_the_compiler_is_shown_and_starts_no_longer_way(self):
         folder = self.libc_program()
         self.fake.refusal = "error: expected `u8`, found `&str`\n"

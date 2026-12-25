@@ -106,7 +106,7 @@ from std.List use List, [], ◌++◌, ◌∷◌
 from std.Option use none, some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
-as_descriptor : (answer : ℤ)
+pub as_descriptor : (answer : ℤ)
     → Counts 2147483647 answer
     → ltb_ℤ answer (pos 0) ≡ false
     → only_if (fits u32 answer) (int u32 answer) ≡ some (Value.int u32 answer)
@@ -115,7 +115,7 @@ as_descriptor (pos file) small _ =
       ((fits_iff u32 (pos file)).1 (omega, omega only small))
 as_descriptor (negsuc _) _ at_least = absurd (grind only at_least)
 
-is_error : (answer : ℤ) → Counts 2147483647 answer → ltb_ℤ answer (pos 0) ≡ true → IsError answer
+pub is_error : (answer : ℤ) → Counts 2147483647 answer → ltb_ℤ answer (pos 0) ≡ true → IsError answer
 is_error (pos _) _ below = absurd (grind only below)
 is_error (negsuc error) small _ = (error, refl, small)
 

@@ -1,0 +1,16 @@
+# How to report a security bug, what counts as one, and how reports are
+# handled.
+# Enforced by: check_project_yaml.py (shape); the issue forms link to the
+# private report form named here
+schema: security-v1
+document: SECURITY
+purpose: "How to report a security bug, what counts as one, and how reports are handled."
+enforced_by: "check_project_yaml.py (shape); the issue forms link to the private report form named here"
+row_shapes:
+  counts: [id, what]
+# report_at: where to report privately
+report_at: null
+counts: []
+# counts row:
+# - id: kebab-case id
+#   what: a kind of bug that counts

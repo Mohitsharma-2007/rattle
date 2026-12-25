@@ -1,0 +1,14 @@
+# How each external provider is set up, so it can be rebuilt from scratch.
+# Enforced by: check_project_yaml.py (shape); each step names where its secret
+# is kept, never the secret
+schema: provider-setup-v1
+document: PROVIDER-SETUP
+purpose: "How each external provider is set up, so it can be rebuilt from scratch."
+enforced_by: "check_project_yaml.py (shape); each step names where its secret is kept, never the secret"
+row_shapes:
+  providers: [id, steps, secrets]
+providers: []
+# providers row:
+# - id: the CLOUD.yaml id
+#   steps: the setup steps
+#   secrets: secret names only, from SECRETS.yaml

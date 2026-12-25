@@ -887,6 +887,46 @@ step contracts
 echo '// after' > "$work/named.in"
 refused "named.in has changed"
 
+# A byte order mark is no part of the source, but it is a part of the file. Takes a root, a file of the crate, its text, and
+# then other texts of that file. The steps accept the first text, and refuse each other one until it is back.
+mark=$'\xef\xbb\xbf'
+current_until() {
+  local root=$work/$1 file=$2 text=$3 other said
+  printf '%s' "$text" > "$work/$file"
+  run contracts "$root"
+  run theorem --contracts "$work/contracts" "$root"
+  run typing "$work/theorem"
+  # A step removes its last output before it reads anything.
+  cp "$work/theorem" "$work/kept.theorem"
+  cp "$work/typing" "$work/kept.typing"
+  run verdict "$work/kept.typing"
+  for other in "${@:4}"; do
+    printf '%s' "$other" > "$work/$file"
+    said="contracts is out of date, since .*$file"
+    # This step reads the source first, and only one mark is removed.
+    [[ $other != "$mark$mark"* ]] || said="no token starts with this character"
+    refuses theorem "$said" --contracts "$work/contracts" "$root"
+    refuses typing "theorem is out of date, since .*$file" "$work/kept.theorem"
+    refuses verdict "typing is out of date, since .*$file" "$work/kept.typing"
+    printf '%s' "$text" > "$work/$file"
+    run verdict "$work/kept.typing"
+  done
+}
+
+plain='fn main() -> u8 { 7 }'
+for root in main.rt main.rs; do
+  current_until $root $root "$mark$plain" "$mark$plain " "$plain" "$mark$mark$plain" "$mark${plain/7/8}"
+  current_until $root $root "$plain" "$mark$plain"
+done
+shebang=$'#!/usr/bin/env run\n'
+current_until main.rs main.rs "$mark$shebang$plain" "$shebang$plain" "$mark$plain" "$mark$mark$shebang$plain"
+rm "$work/main.rs"
+
+# A module's file is read in the same way, even if a condition leaves out all of it.
+printf 'mod marked; %s' "$plain" > "$work/main.rt"
+current_until main.rt marked.rt "$mark#[test] fn is_erased() {}" '#[test] fn is_erased() {}' "$mark" "$mark$mark"
+rm "$work/marked.rt"
+
 cat > "$work/main.rt" << 'END'
 mod other;
 fn main() -> u8 ensures { result ≡ specs.status } { 7 }

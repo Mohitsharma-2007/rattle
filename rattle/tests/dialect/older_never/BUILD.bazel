@@ -9,6 +9,8 @@ load("//tests:defs.bzl", "program_test")
         srcs = ["main.rs"],
         crate_edition = edition,
         output = edition + ".txt",
+        # No proof is generated for `Any` at some of its types.
+        proved = False,
         root = "main.rs",
         deps = ["//library/std"],
     )
@@ -21,6 +23,8 @@ load("//tests:defs.bzl", "program_test")
         srcs = ["later/main.rs"],
         crate_edition = edition,
         output = "later/" + edition + ".txt",
+        # No proof is generated for `Any` at some of its types.
+        proved = False,
         root = "later/main.rs",
         deps = ["//library/std"],
     )

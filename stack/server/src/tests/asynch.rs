@@ -5,7 +5,7 @@
 //! pipe (which `exchange` checks one byte at a time and all at once) and to a server of this mode, and the two
 //! answers must be the same bytes.
 
-use super::{answers, dechunk, exchange, own_listener, read_answer, router, sized, status, streams};
+use super::{answers, dechunk, exchange_to_its_end, own_listener, read_answer, router, sized, status, streams};
 use crate::{AsyncConfig, Call, Handler, Report, Server, Stopper, MAX_BODY, MAX_REQUESTS, MAX_UPGRADED};
 use http::response::Response;
 use http::router::Router;
@@ -112,7 +112,8 @@ fn parity(make: &dyn Fn(Arc<AtomicUsize>) -> Router<Handler>, requests: &[Vec<u8
     let pipe_router = make(Arc::new(AtomicUsize::new(0)));
     let server = up(make(Arc::new(AtomicUsize::new(0))), config(LONG));
     for request in requests {
-        let want = exchange(&pipe_router, request);
+        // (An answer that breaks off is the same bytes too.)
+        let (want, _) = exchange_to_its_end(&pipe_router, request);
         let got = ask(server.address, request);
         assert_eq!(got, want, "{}", lossy(request));
     }

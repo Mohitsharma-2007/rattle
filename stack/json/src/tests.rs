@@ -1,7 +1,7 @@
 //! The properties the crate doc claims, checked here until they are
 //! contracts: round trips over generated values, and the RFC 8259 edges.
 
-use crate::{decode, encode, Value, MAX_DEPTH};
+use crate::{decode, encode, Object, Value, MAX_DEPTH};
 
 /// A small deterministic generator, so a failure reproduces from its seed.
 struct Rng(u64);
@@ -35,7 +35,7 @@ fn arbitrary(rng: &mut Rng, depth: u32) -> Value {
                     entries.push((key, arbitrary(rng, depth - 1)));
                 }
             }
-            Value::Object(entries)
+            Value::Object(entries.into())
         }
     }
 }
@@ -58,7 +58,7 @@ fn escapes_and_whitespace_are_read() {
         Value::Object(vec![
             ("a".into(), Value::Array(vec![Value::Number(1.0), Value::Number(-50.0), Value::Bool(true), Value::Null])),
             ("bé😀/".into(), Value::String("x\ty".into())),
-        ])
+        ].into())
     );
     assert_eq!(value.get("a").and_then(|a| if let Value::Array(v) = a { v[1].as_f64() } else { None }), Some(-50.0));
     assert_eq!(encode(&Value::String("\u{1}\"".into())), "\"\\u0001\\\"\"");
@@ -103,4 +103,68 @@ fn nesting_stops_at_the_limit() {
     assert!(decode(&"[".repeat(1_000_000)).is_err());
     let objects = format!("{}1{}", "{\"a\":".repeat(MAX_DEPTH + 1), "}".repeat(MAX_DEPTH + 1));
     assert_eq!(decode(&objects).unwrap_err().why, "nested too deep");
+}
+
+#[test]
+fn many_unique_keys_are_read_in_one_pass() {
+    // A duplicate check that searches the keys read so far takes the square
+    // of their count: 50,000 keys took tens of seconds. A map makes it one
+    // pass, and the object keeps the order it was written in.
+    let n = 50_000;
+    let mut text = String::from("{");
+    for i in 0..n {
+        if i > 0 {
+            text.push(',');
+        }
+        text.push_str(&format!("\"key{i}\":{i}"));
+    }
+    text.push('}');
+    let started = std::time::Instant::now();
+    let value = decode(&text).expect("50,000 unique keys are JSON");
+    let took = started.elapsed();
+    assert!(took < std::time::Duration::from_secs(5), "50,000 unique keys took {took:?}: the duplicate check walks what came before");
+    let Value::Object(entries) = &value else { panic!("not an object") };
+    assert_eq!(entries.len(), n);
+    assert_eq!(entries[0].0, "key0");
+    assert_eq!(entries[n - 1].0, format!("key{}", n - 1));
+    // A lookup is indexed too, so it does not walk the object either.
+    let started = std::time::Instant::now();
+    for i in 0..n {
+        assert_eq!(value.get(&format!("key{i}")).and_then(Value::as_f64), Some(i as f64), "key{i}");
+    }
+    let took = started.elapsed();
+    assert!(took < std::time::Duration::from_secs(5), "50,000 lookups took {took:?}");
+}
+
+#[test]
+fn a_repeated_key_is_refused_among_many() {
+    // The map that makes reading one pass still refuses a second key, at
+    // the byte where it starts.
+    let mut text = String::from("{");
+    for i in 0..1_000 {
+        if i > 0 {
+            text.push(',');
+        }
+        text.push_str(&format!("\"key{i}\":{i}"));
+    }
+    let at = text.len() + 1;
+    text.push_str(",\"key500\":0}");
+    let err = decode(&text).unwrap_err();
+    assert_eq!((err.at, err.why), (at, "repeated key"));
+}
+
+#[test]
+fn an_object_keeps_its_order_and_its_index_through_changes() {
+    let mut object = Object::new();
+    for i in 0..100 {
+        object.push((format!("k{i}"), Value::Number(i as f64)));
+    }
+    assert_eq!(object[3].0, "k3");
+    assert_eq!(object.get("k37"), Some(&Value::Number(37.0)));
+    object.remove(3);
+    assert_eq!(object.get("k3"), None);
+    assert_eq!(object.get("k37"), Some(&Value::Number(37.0)));
+    assert_eq!(object.pop().map(|(key, _)| key), Some("k99".to_string()));
+    assert_eq!(object.len(), 98);
+    assert_eq!(object[3].0, "k4");
 }

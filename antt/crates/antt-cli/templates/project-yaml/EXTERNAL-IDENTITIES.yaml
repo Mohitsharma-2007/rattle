@@ -1,0 +1,14 @@
+# Every account, domain and name the project holds outside the repository.
+# Enforced by: check_project_yaml.py (shape); reviewed at each release
+schema: external-identities-v1
+document: EXTERNAL-IDENTITIES
+purpose: "Every account, domain and name the project holds outside the repository."
+enforced_by: "check_project_yaml.py (shape); reviewed at each release"
+row_shapes:
+  identities: [id, kind, holder, renews]
+identities: []
+# identities row:
+# - id: kebab-case id
+#   kind: domain, account, package name...
+#   holder: who holds it
+#   renews: YYYY-MM-DD or never

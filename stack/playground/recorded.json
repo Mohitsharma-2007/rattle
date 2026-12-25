@@ -1,0 +1,69 @@
+{
+  "date": "2026-12-24",
+  "compiler": "ec0d8a5a0a4ba8eb1da94ea90e641053d281af7064f38287f4d500dc3ace12ac",
+  "examples": [
+    {
+      "name": "hello",
+      "title": "Hello, world",
+      "expect": "runs",
+      "status": 0,
+      "covers": "The build proves that the program is safe: no undefined behaviour. It has no contract, so nothing is proved about what it prints.",
+      "files": [
+        {
+          "path": "src/main.rt",
+          "text": "// Copyright 2026 Open Rattle contributors\n// SPDX-License-Identifier: Apache-2.0\n\n//! The Rust dialect: no contract and no proof written by hand.\n\n#![dialect(Rust)]\n\nfn main() {\n    println!(\"Hello, world!\");\n}\n"
+        }
+      ],
+      "sha256": "ded98db4436d36ac3c168251c0a3edd475f6e3199f676ed240e50ec0a0558c91",
+      "said": "",
+      "output": "Hello, world!\n"
+    },
+    {
+      "name": "larger",
+      "title": "A proved function",
+      "expect": "runs",
+      "status": 5,
+      "covers": "The build proves that `larger` returns the larger of any two bytes, that it always ends and never panics, and that `main` returns 5. A contract says nothing about running out of stack.",
+      "files": [
+        {
+          "path": "src/main.rt",
+          "text": "// Copyright 2026 Open Rattle contributors\n// SPDX-License-Identifier: Apache-2.0\n\n//! A function with a contract, and a program that relies on it.\n\n/// The larger of two numbers.\n#[total]\nfn larger(x: u8, y: u8) -> u8\n    ensures { result ≡ specs.larger x y }\n{\n    if x < y { y } else { x }\n}\n\n/// The program ends with the status 5.\n#[total]\nfn main() -> u8\n    ensures { result ≡ 5 }\n{\n    larger(3, 5)\n}\n"
+        },
+        {
+          "path": "specs/Lib.antt",
+          "text": "-- Copyright 2026 Open Rattle contributors\n-- SPDX-License-Identifier: Apache-2.0\n\nfrom Prim.Native.Nat use ℕ\nfrom native.Bool use ltb\nfrom std.Bool use cond\n\nabbrev pub larger : ℕ → ℕ → ℕ\nlarger x y = cond (ltb x y) y x\n"
+        },
+        {
+          "path": "proofs/Lib.antt",
+          "text": "-- Copyright 2026 Open Rattle contributors\n-- SPDX-License-Identifier: Apache-2.0\n\nfrom RattleGenerated.Prelude use ThisTarget\nmod proofs ⦃this_target : ThisTarget⦄ where\n\n-- One tactic for every goal. It searches for the proof, and antt checks what it finds.\npub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic\n"
+        }
+      ],
+      "sha256": "cbfadda2ea8f8ed42dc73e2fac44f22057d6d0400f172f55ae32b41ff4c9ac8c",
+      "said": "",
+      "output": ""
+    },
+    {
+      "name": "mistake",
+      "title": "A proof that fails",
+      "expect": "refused",
+      "because": "`larger` has goals that its tactic doesn't prove",
+      "covers": "Nothing. `larger` breaks its contract, so the build stops with the goal that is left open, and there is no program to run.",
+      "files": [
+        {
+          "path": "src/main.rt",
+          "text": "// Copyright 2026 Open Rattle contributors\n// SPDX-License-Identifier: Apache-2.0\n\n//! The same program, but `larger` returns the smaller number. Its proof cannot pass.\n\n/// The larger of two numbers.\n#[total]\nfn larger(x: u8, y: u8) -> u8\n    ensures { result ≡ specs.larger x y }\n{\n    if x < y { x } else { y }\n}\n\n/// The program ends with the status 5.\n#[total]\nfn main() -> u8\n    ensures { result ≡ 5 }\n{\n    larger(3, 5)\n}\n"
+        },
+        {
+          "path": "specs/Lib.antt",
+          "text": "-- Copyright 2026 Open Rattle contributors\n-- SPDX-License-Identifier: Apache-2.0\n\nfrom Prim.Native.Nat use ℕ\nfrom native.Bool use ltb\nfrom std.Bool use cond\n\nabbrev pub larger : ℕ → ℕ → ℕ\nlarger x y = cond (ltb x y) y x\n"
+        },
+        {
+          "path": "proofs/Lib.antt",
+          "text": "-- Copyright 2026 Open Rattle contributors\n-- SPDX-License-Identifier: Apache-2.0\n\nfrom RattleGenerated.Prelude use ThisTarget\nmod proofs ⦃this_target : ThisTarget⦄ where\n\n-- One tactic for every goal. It searches for the proof, and antt checks what it finds.\npub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic\n"
+        }
+      ],
+      "sha256": "594652cbf945578d01f17ad9836a3e37f5cdc6641c4eec17c0ede70b52d18c12",
+      "said": "error: `larger` has goals that its tactic doesn't prove\n --> examples/mistake/src/main.rt:8:1\n  |\n8 | fn larger(x: u8, y: u8) -> u8\n  | ^\n      this-call : ThisCall\n      args : { x : ℕ; y : ℕ; }\n      ranges : { x : args.x < (2 ^ 8); y : args.y < (2 ^ 8); }\n      if-x-y : { value : ℕ; branch :\n      | inl way\n        if-x-y : { is : args.x < args.y; }\n        value-is : if-x-y.value ≡ args.x\n      | inr way\n        if-x-y : { is : args.y ≤ args.x; }\n        value-is : if-x-y.value ≡ args.y\n      }\n      ranges-if-x-y : { value : if-x-y.value < (2 ^ 8); }\n    goal returns, line 11 : ⟦result ≡ specs.larger x y⟧ where x = args.x, y = args.y, result = if-x-y.value\n      -- change the statement, or bring in a hypothesis that rules out the values shown — `grind_qf`: the goal does not follow.\n      -- The hypotheses hold, and the goal fails, where it asks for `Rattle.mistake.crate.contracts.larger-ensures-as-written {𝓁} record {} known.this-call known.args.x known.args.y known.if-x-y.value`\n      -- at `Rattle.mistake.specs.larger known.args.x known.args.y` = `1`, `known.if-x-y.value` = `0`, `known.args.y` = `1`, `known.args.x` = `0`, `native.Bool.ltb known.args.x known.args.y` = `std.Bool.true`\n    if a goal is false, fix the code, its contract or an invariant\n    otherwise answer each goal in proofs/, like this:\n      from RattleGenerated.Prelude use ThisTarget\n      mod proofs ⦃this_target : ThisTarget⦄ where\n      from Rattle.mistake.crate.needs use larger-returns-goal\n      pub larger-returns {𝓁} : larger-returns-goal {𝓁}\n      -- A tactic sees inside an `unfoldable` spec only with the line `unfolding NAME` here.\n      larger-returns known = grind_qf\n\nfound 1 error"
+    }
+  ]
+}

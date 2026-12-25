@@ -1,0 +1,15 @@
+# Every production function, listed by a script, each mapped to its tests.
+# Enforced by: check_project_yaml.py (shape); a script regenerates it and CI
+# fails when it differs
+schema: function-inventory-v1
+document: FUNCTION-INVENTORY
+purpose: "Every production function, listed by a script, each mapped to its tests."
+enforced_by: "check_project_yaml.py (shape); a script regenerates it and CI fails when it differs"
+row_shapes:
+  functions: [id, tests]
+# generator: the script and its --check command
+generator: null
+functions: []
+# functions row:
+# - id: module::function
+#   tests: the tests that call it

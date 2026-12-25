@@ -315,6 +315,8 @@ fn the_literal_length_limit_is_forced_through_the_written_block() {
     let (litlen, _dist, _code_len) = check_dynamic_header(&block);
     assert_eq!(litlen.iter().max().copied().unwrap(), 15, "the written table must hit the 15-bit limit");
     assert_eq!(inflate(&block, want.len()).as_deref(), Ok(&want[..]), "the block does not round-trip");
+    // Codes of 15 bits, cut at every byte (#1772).
+    assert_eq!(crate::decoder_tests::judge(crate::Format::Deflate, &block, want.len(), false), Ok(want.clone()));
 }
 
 #[test]
@@ -360,6 +362,8 @@ fn the_distance_limit_is_forced_through_the_written_block() {
     let (_litlen, dist, _code_len) = check_dynamic_header(&block);
     assert_eq!(dist.iter().max().copied().unwrap(), 15, "the written table must hit the 15-bit limit");
     assert_eq!(inflate(&block, want.len()).as_deref(), Ok(&want[..]), "the block does not round-trip");
+    // Codes of 15 bits, cut at every byte (#1772).
+    assert_eq!(crate::decoder_tests::judge(crate::Format::Deflate, &block, want.len(), false), Ok(want.clone()));
 }
 
 #[test]

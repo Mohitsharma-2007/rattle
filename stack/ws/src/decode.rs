@@ -1,7 +1,8 @@
 //! Reading frames (RFC 6455 section 5) from bytes in any split, and putting
 //! the fragments of a message back together.
 //!
-//! Owns: `Decoder`, `Limits`, `Role`, `Event` and `Message`.
+//! Owns: `Decoder`, `Limits`, `Role`, `Event` and `Message`, and for a
+//! message read in pieces `PieceLimits`, `Part` and `Piece`.
 //! Never absorbs: the socket, or what to answer to an event (`connection`).
 //! The properties it keeps, tested in `tests.rs`: the events are the same
 //! however the input is split, down to a byte at a time; a masked frame is
@@ -28,7 +29,48 @@
 //! are held until its last fragment arrives: with the extension on, the
 //! compressed payload is bounded by `max_frame` in total, and finishing the
 //! message holds it together with the decompressed output of up to
-//! `max_message` bytes; a streaming API would need a different return type.
+//! `max_message` bytes.
+//!
+//! # A message in pieces
+//!
+//! **Bytes that `feed_piece` gave are not a message until a piece with
+//! `last` has come: a fault found later (bad UTF-8, a message over its
+//! limit, a broken frame, the peer's close, the end of the stream) comes
+//! after the caller has had the pieces before it, and what was done with
+//! them has to be undone.** A caller that cannot undo reads with `feed`.
+//!
+//! `feed_piece` is the second way out of the same decoder. It gives the
+//! payload of a data message as it arrives, as `Part::Piece`, and holds at
+//! most `PieceLimits::max_piece` bytes of it, whatever the sizes of the
+//! frames and of the message: one frame of a gigabyte comes in pieces too.
+//! The properties it keeps, tested in `tests/pieces.rs`: however the input
+//! is cut, down to a byte at a time, the pieces of a message joined are the
+//! message that `feed` gives, and the pings, pongs and the close come in the
+//! same order between them; a stream with a fault gives the same `Error` as
+//! `feed` does, at the same byte, and the bytes read by that call and not
+//! given yet are dropped; a text piece is always valid UTF-8, since the
+//! bytes of a character that a frame, a read or the piece size cuts are
+//! held back (3 at most) and given with the next piece, and a message that
+//! ends inside a character is an error at its last frame; a frame and a
+//! message are held to `PieceLimits::max_frame` and `max_message` when a
+//! header is read; only a piece with `last` ends a message, and an empty
+//! message is one empty last piece; a close that the peer sends after pieces
+//! of a message and before its last is `Part::Cut`, never `Part::Close`; a
+//! piece that waits is given before a control frame is read, so the order on
+//! the wire is kept.
+//!
+//! A message belongs to the way that read its first byte. The other call
+//! is refused with `Error::Misuse` and reads nothing, so a tail can never be
+//! taken for a message; unlike every other error it is not kept, and the
+//! right call still works. `skip_message` gives up the message that is open:
+//! the rest of it is read, checked as before and dropped, and after it
+//! either way may be called.
+//!
+//! Part of #1793, not done: a compressed message (`permessage-deflate`) is
+//! not given in pieces. `compress` inflates only a whole buffer, so in this
+//! way too such a message is held until its last fragment under `Limits`,
+//! not `PieceLimits`, and given as one piece with `last` that may be larger
+//! than `max_piece`.
 
 use crate::close::{parse_close, Close, Error};
 use crate::frame::{Opcode, MAX_CONTROL};
@@ -59,6 +101,40 @@ impl Limits {
     }
 }
 
+/// The most bytes in one piece unless the caller says otherwise: 16 KiB, the
+/// size of a TLS record, and twice what `blocking::Socket` reads at a time.
+pub const PIECE: usize = 16 * 1024;
+
+/// How much a message that is read in pieces (`Decoder::feed_piece`) may be.
+///
+/// These are apart from `Limits` because they bound different things:
+/// `Limits::max_message` is memory, `max_message` here is only how much a
+/// peer may send in one message, and the memory is `max_piece`.
+///
+/// Part of #1793: a compressed message (`permessage-deflate`) is not read
+/// under these. It is held whole under `Limits`, as `feed` holds it, and
+/// given as one piece that may be larger than `max_piece`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PieceLimits {
+    /// The most bytes in one piece, which is also the most the decoder holds
+    /// of a message. Less than 4 counts as 4, the longest character.
+    pub max_piece: usize,
+    /// The most payload bytes in one data frame.
+    pub max_frame: u64,
+    /// The most bytes in one message, all its fragments together.
+    pub max_message: u64,
+}
+
+impl PieceLimits {
+    /// Pieces of `PIECE` bytes, and the frame and message limits of
+    /// `limits`: reading in pieces then refuses exactly what reading whole
+    /// refuses. Nothing bigger is let in until the caller raises
+    /// `max_frame` and `max_message`, which may go up to `u64::MAX`.
+    pub fn new(limits: Limits) -> PieceLimits {
+        PieceLimits { max_piece: PIECE, max_frame: limits.max_frame as u64, max_message: limits.max_message as u64 }
+    }
+}
+
 /// A whole data message.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Message {
@@ -79,10 +155,104 @@ pub enum Event {
     Close(Option<Close>),
 }
 
+/// Some bytes of a data message, in the order they came.
+///
+/// **Not a message until a piece with `last` has come.** An error, a
+/// `Part::Cut` or the end of the stream after this piece means that the
+/// message never was: undo what was done with its pieces.
+///
+/// The pieces of a text message are each valid UTF-8 and join to its text. A
+/// piece may be empty; the one piece of an empty message is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Piece {
+    Text {
+        text: String,
+        /// Whether the message ends with this piece.
+        last: bool,
+    },
+    Binary {
+        data: Vec<u8>,
+        /// Whether the message ends with this piece.
+        last: bool,
+    },
+}
+
+impl Piece {
+    /// Whether the message ends with this piece. Until this is true the
+    /// pieces so far are not a message.
+    pub fn is_last(&self) -> bool {
+        match self {
+            Piece::Text { last, .. } | Piece::Binary { last, .. } => *last,
+        }
+    }
+
+    /// Whether the message is text.
+    pub fn is_text(&self) -> bool {
+        matches!(self, Piece::Text { .. })
+    }
+
+    /// The bytes of this piece, of either kind.
+    pub fn as_bytes(&self) -> &[u8] {
+        match self {
+            Piece::Text { text, .. } => text.as_bytes(),
+            Piece::Binary { data, .. } => data,
+        }
+    }
+}
+
+/// What `Decoder::feed_piece` found: `Event` for a message that is read in
+/// pieces.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Part {
+    /// Bytes of a data message. See `Piece`: they are not a message until
+    /// one with `last` has come.
+    Piece(Piece),
+    /// As `Event::Ping`. It may come between the pieces of a message.
+    Ping(Vec<u8>),
+    /// As `Event::Pong`.
+    Pong(Vec<u8>),
+    /// As `Event::Close`, between messages.
+    Close(Option<Close>),
+    /// The peer's close, which came after pieces of a message were given
+    /// and before its last: that message never ends, and its pieces are to
+    /// be thrown away. For the connection it is the close, as `Close` is:
+    /// the last event, with the same answer owed.
+    Cut(Option<Close>),
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
     Text,
     Binary,
+}
+
+/// Which call a message belongs to: the one that read its first byte.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Way {
+    /// `feed`: kept until its last fragment.
+    Whole,
+    /// `feed_piece`: given as it comes.
+    Pieces,
+}
+
+/// What the machine found, for either way. `feed` and `feed_piece` each
+/// turn it into their own type.
+enum Found {
+    /// Bytes of a message: for `Way::Whole` always the whole of it.
+    Data(Piece),
+    Ping(Vec<u8>),
+    Pong(Vec<u8>),
+    /// The close, and whether it cut a message whose pieces were given.
+    Close(Option<Close>, bool),
+}
+
+fn piece_of(kind: Kind, data: Vec<u8>, last: bool) -> Result<Piece, Error> {
+    match kind {
+        Kind::Text => String::from_utf8(data)
+            .map(|text| Piece::Text { text, last })
+            .map_err(|_| Error::BadUtf8("invalid UTF-8 in a text message")),
+        Kind::Binary => Ok(Piece::Binary { data, last }),
+    }
 }
 
 /// A frame whose header is read and whose payload is coming.
@@ -92,8 +262,8 @@ struct Frame {
     fin: bool,
     key: [u8; 4],
     /// Payload bytes not yet read.
-    left: usize,
-    /// Payload bytes read, which says which byte of the key is next.
+    left: u64,
+    /// Payload bytes read, modulo 4, which says which byte of the key is next.
     done: usize,
 }
 
@@ -117,7 +287,8 @@ pub struct Decoder {
     frame: Option<Frame>,
     /// The type of the message that is not finished.
     open: Option<Kind>,
-    /// The data so far of the message that is not finished.
+    /// The data of the message that is not finished: all of it so far, or
+    /// for a message read in pieces what has not been given yet.
     message: Vec<u8>,
     utf8: Utf8,
     /// The payload of the control frame in progress.
@@ -128,6 +299,16 @@ pub struct Decoder {
     /// Whether the message in progress carries RSV1 (its payload is
     /// compressed). Set when the first frame of the message is read.
     compressed: bool,
+    pieces: PieceLimits,
+    /// The way that the message in progress belongs to, from its first
+    /// header byte to its last payload byte.
+    way: Option<Way>,
+    /// The payload bytes of the message in progress, by its frame headers.
+    total: u64,
+    /// Whether a piece of the message in progress was given.
+    given: bool,
+    /// Whether the rest of the message in progress is dropped (`skip_message`).
+    skipping: bool,
 }
 
 impl Decoder {
@@ -145,7 +326,19 @@ impl Decoder {
             control: Vec::new(),
             deflate: false,
             compressed: false,
+            pieces: PieceLimits::new(limits),
+            way: None,
+            total: 0,
+            given: false,
+            skipping: false,
         }
+    }
+
+    /// The same decoder with `pieces` as the limits of a message that is
+    /// read with `feed_piece`. Without this they are `PieceLimits::new` of
+    /// the decoder's `Limits`.
+    pub fn with_pieces(self, pieces: PieceLimits) -> Decoder {
+        Decoder { pieces, ..self }
     }
 
     /// A decoder for a connection that negotiated `permessage-deflate`
@@ -158,8 +351,9 @@ impl Decoder {
 
     /// How many payload bytes the decoder holds now: the message in
     /// progress — up to `max_message` bytes, or `max_frame` compressed
-    /// bytes with `permessage-deflate` — and one control payload (125
-    /// bytes).
+    /// bytes with `permessage-deflate`, or `PieceLimits::max_piece` bytes
+    /// of a message that is read in pieces and not compressed — and one
+    /// control payload (125 bytes).
     pub fn buffered(&self) -> usize {
         self.message.len() + self.control.len()
     }
@@ -169,7 +363,72 @@ impl Decoder {
     /// again with the rest; with no event it has used all of `input`. After
     /// an `Err` the connection is to be failed (`connection::Connection::fail`)
     /// and the decoder repeats that error and takes nothing.
+    ///
+    /// `Error::Misuse` if pieces of the message in progress were asked for
+    /// with `feed_piece`: nothing is read, and the error is not kept.
     pub fn feed(&mut self, input: &[u8]) -> Result<(usize, Option<Event>), Error> {
+        let (used, found) = self.run(Way::Whole, input)?;
+        let event = found.map(|found| match found {
+            Found::Data(Piece::Text { text, .. }) => Event::Message(Message::Text(text)),
+            Found::Data(Piece::Binary { data, .. }) => Event::Message(Message::Binary(data)),
+            Found::Ping(data) => Event::Ping(data),
+            Found::Pong(data) => Event::Pong(data),
+            Found::Close(close, _) => Event::Close(close),
+        });
+        Ok((used, event))
+    }
+
+    /// **The pieces it gives are not a message until one with `last` has
+    /// come: a later `Err`, a `Part::Cut` or the end of the stream means the
+    /// message never was, and what was done with its pieces is to be
+    /// undone.**
+    ///
+    /// `feed` for a message in pieces: takes bytes from the front of `input`
+    /// and returns how many it used, and a part if there is one. It stops
+    /// after a part, so call it again with the rest; with no part it has
+    /// used all of `input`. A piece is given when the input ends, when
+    /// `PieceLimits::max_piece` bytes wait, before a control frame and at
+    /// the end of the message, so nothing of a message waits between calls
+    /// but the bytes of a character that is not whole. Errors are `feed`'s,
+    /// at the same byte and kept the same way; the bytes this call read and
+    /// has not given are dropped then.
+    ///
+    /// `Error::Misuse` if the message in progress was begun with `feed`:
+    /// nothing is read, and the error is not kept. A message is begun by
+    /// the call that reads its first byte, which may be a call that gave
+    /// nothing; so after a call that gave nothing, make the same call
+    /// again, or `skip_message`.
+    ///
+    /// Part of #1793: a compressed message comes as one piece with `last`,
+    /// held until then under `Limits` (see `PieceLimits`).
+    pub fn feed_piece(&mut self, input: &[u8]) -> Result<(usize, Option<Part>), Error> {
+        let (used, found) = self.run(Way::Pieces, input)?;
+        let part = found.map(|found| match found {
+            Found::Data(piece) => Part::Piece(piece),
+            Found::Ping(data) => Part::Ping(data),
+            Found::Pong(data) => Part::Pong(data),
+            Found::Close(close, true) => Part::Cut(close),
+            Found::Close(close, false) => Part::Close(close),
+        });
+        Ok((used, part))
+    }
+
+    /// Gives up the message in progress, in whichever way it was begun: the
+    /// rest of it is read and dropped by the calls that follow, and no more
+    /// of it is given. Its frames, its size and, unless it is compressed,
+    /// its UTF-8 are checked as before, so a fault in it still fails the
+    /// connection; a compressed one is not inflated. After this either way
+    /// may be called, and a close that comes before the message ends is a
+    /// `Part::Close`. Between messages this does nothing. Skipping is not
+    /// free: the rest is still read, up to the limit on a message.
+    pub fn skip_message(&mut self) {
+        if self.way.is_some() {
+            self.skipping = true;
+            self.message = Vec::new();
+        }
+    }
+
+    fn run(&mut self, way: Way, input: &[u8]) -> Result<(usize, Option<Found>), Error> {
         match self.phase {
             Phase::Failed(error) => return Err(error),
             Phase::Closed if !input.is_empty() => {
@@ -178,13 +437,24 @@ impl Decoder {
             Phase::Closed => return Ok((0, None)),
             Phase::Reading => {}
         }
-        match self.step(input) {
+        // A message belongs to the way that began it. The other call gets
+        // nothing of it, or the tail of a message could pass for a message.
+        match self.way {
+            Some(Way::Pieces) if way == Way::Whole && !self.skipping => {
+                return Err(Error::Misuse("a message that is read in pieces was asked for whole"));
+            }
+            Some(Way::Whole) if way == Way::Pieces && !self.skipping => {
+                return Err(Error::Misuse("a message that is read whole was asked for in pieces"));
+            }
+            _ => {}
+        }
+        match self.step(way, input) {
             Ok(done) => Ok(done),
             Err(error) => self.fail(error),
         }
     }
 
-    fn fail(&mut self, error: Error) -> Result<(usize, Option<Event>), Error> {
+    fn fail<T>(&mut self, error: Error) -> Result<T, Error> {
         self.phase = Phase::Failed(error);
         // Nothing is read after a failure, so nothing needs to be kept.
         self.message = Vec::new();
@@ -192,44 +462,92 @@ impl Decoder {
         Err(error)
     }
 
-    fn step(&mut self, input: &[u8]) -> Result<(usize, Option<Event>), Error> {
+    /// Whether the payload of the message in progress is given out as it
+    /// comes. A compressed message is not: it is kept whole in either way.
+    fn in_pieces(&self) -> bool {
+        self.way == Some(Way::Pieces) && !self.compressed && !self.skipping
+    }
+
+    fn max_piece(&self) -> usize {
+        self.pieces.max_piece.max(4)
+    }
+
+    /// The bytes that wait of a message read in pieces, as a piece that is
+    /// not its last. The bytes of a character that is not whole stay.
+    fn piece(&mut self) -> Result<Option<Found>, Error> {
+        let Some(kind) = self.open else { return Ok(None) };
+        if !self.in_pieces() {
+            return Ok(None);
+        }
+        let keep = if kind == Kind::Text { self.utf8.pending().min(self.message.len()) } else { 0 };
+        let give = self.message.len() - keep;
+        if give == 0 {
+            return Ok(None);
+        }
+        let rest = self.message.split_off(give);
+        let data = std::mem::replace(&mut self.message, rest);
+        self.given = true;
+        Ok(Some(Found::Data(piece_of(kind, data, false)?)))
+    }
+
+    fn step(&mut self, way: Way, input: &[u8]) -> Result<(usize, Option<Found>), Error> {
         let mut used = 0;
         while used < input.len() {
-            let Some(frame) = self.frame.as_mut() else {
+            let Some(mut frame) = self.frame else {
+                // A control frame starts here. What waits of the message
+                // goes out first, so that data and control frames reach the
+                // caller in the order they came.
+                if self.have == 0 && input[used] & 0x08 != 0 {
+                    if let Some(found) = self.piece()? {
+                        return Ok((used, Some(found)));
+                    }
+                }
                 self.head[self.have] = input[used];
                 used += 1;
                 self.have += 1;
-                if let Some(frame) = self.read_head()? {
+                if let Some(frame) = self.read_head(way)? {
                     self.have = 0;
                     self.frame = Some(frame);
                     if frame.left == 0 {
-                        if let Some(event) = self.finish()? {
-                            return Ok((used, Some(event)));
+                        if let Some(found) = self.finish()? {
+                            return Ok((used, Some(found)));
                         }
                     }
                 }
                 continue;
             };
-            let take = frame.left.min(input.len() - used);
+            // A message in pieces never waits with more than a piece.
+            let cut = !frame.opcode.is_control() && self.in_pieces();
+            let room = if cut { self.max_piece().saturating_sub(self.message.len()) } else { usize::MAX };
+            let take = (input.len() - used).min(room).min(frame.left.min(usize::MAX as u64) as usize);
             let chunk = &input[used..used + take];
             used += take;
-            let (key, done) = (frame.key, frame.done);
-            frame.left -= take;
-            frame.done += take;
-            let finished = frame.left == 0;
-            self.payload(chunk, key, done)?;
-            if finished {
-                if let Some(event) = self.finish()? {
-                    return Ok((used, Some(event)));
+            let done = frame.done;
+            frame.left -= take as u64;
+            frame.done = (frame.done + take) % 4;
+            self.frame = Some(frame);
+            self.payload(chunk, frame.key, done)?;
+            if frame.left == 0 {
+                if let Some(found) = self.finish()? {
+                    return Ok((used, Some(found)));
                 }
             }
+            if cut && self.message.len() >= self.max_piece() {
+                if let Some(found) = self.piece()? {
+                    return Ok((used, Some(found)));
+                }
+            }
+        }
+        // The input is used up: a message in pieces gives what it has.
+        if let Some(found) = self.piece()? {
+            return Ok((used, Some(found)));
         }
         Ok((used, None))
     }
 
     /// Looks at the header bytes that have come, and refuses whatever they
     /// already show to be wrong. `Some` once the header is whole.
-    fn read_head(&mut self) -> Result<Option<Frame>, Error> {
+    fn read_head(&mut self, way: Way) -> Result<Option<Frame>, Error> {
         let head = &self.head[..self.have];
         let first = head[0];
         let rsv1 = first & 0x40 != 0;
@@ -254,9 +572,13 @@ impl Decoder {
             }
             _ => {}
         }
-        // A new data message: record whether its payload is compressed.
+        // A new data message: record whether its payload is compressed,
+        // and which way of reading it belongs to.
         if self.open.is_none() && !opcode.is_control() {
             self.compressed = rsv1;
+            if self.way.is_none() {
+                self.way = Some(way);
+            }
         }
         let Some(&second) = head.get(1) else { return Ok(None) };
         let masked = second & 0x80 != 0;
@@ -290,17 +612,24 @@ impl Decoder {
             return Err(Error::Protocol("a length not in its shortest form"));
         }
         if !opcode.is_control() {
-            if length > self.limits.max_frame as u64 {
+            // A message in pieces has limits of its own, since they are not
+            // what is held. A compressed one is held whole in either way.
+            let (max_frame, max_message) = if self.way == Some(Way::Pieces) && !self.compressed {
+                (self.pieces.max_frame, self.pieces.max_message)
+            } else {
+                (self.limits.max_frame as u64, self.limits.max_message as u64)
+            };
+            if length > max_frame {
                 return Err(Error::TooBig("a frame over the limit"));
             }
             if self.compressed {
                 // A compressed payload is bounded by max_frame in total, to
                 // prevent memory exhaustion; the message limit applies after
                 // decompression.
-                if (self.message.len() as u64).saturating_add(length) > self.limits.max_frame as u64 {
+                if self.total.saturating_add(length) > max_frame {
                     return Err(Error::TooBig("a compressed message over the limit"));
                 }
-            } else if (self.message.len() as u64).saturating_add(length) > self.limits.max_message as u64 {
+            } else if self.total.saturating_add(length) > max_message {
                 return Err(Error::TooBig("a message over the limit"));
             }
         }
@@ -317,10 +646,14 @@ impl Decoder {
             Opcode::Binary => self.open = Some(Kind::Binary),
             _ => {}
         }
-        Ok(Some(Frame { opcode, fin, key, left: length as usize, done: 0 }))
+        if !opcode.is_control() {
+            self.total = self.total.saturating_add(length);
+        }
+        Ok(Some(Frame { opcode, fin, key, left: length, done: 0 }))
     }
 
-    /// Takes payload bytes of the current frame: unmasks them and holds them.
+    /// Takes payload bytes of the current frame: unmasks them, checks text,
+    /// and holds them unless the message is being skipped.
     fn payload(&mut self, chunk: &[u8], key: [u8; 4], done: usize) -> Result<(), Error> {
         let Some(frame) = self.frame else { return Ok(()) };
         let unmasked = chunk.iter().enumerate().map(|(i, b)| b ^ key[(done + i) % 4]);
@@ -331,32 +664,44 @@ impl Decoder {
                 if !self.utf8.push(byte) {
                     return Err(Error::BadUtf8("invalid UTF-8 in a text message"));
                 }
-                self.message.push(byte);
+                if !self.skipping {
+                    self.message.push(byte);
+                }
             }
-        } else {
+        } else if !self.skipping {
             self.message.extend(unmasked);
         }
         Ok(())
     }
 
-    /// The current frame is whole: the event it makes, if any.
-    fn finish(&mut self) -> Result<Option<Event>, Error> {
+    /// The current frame is whole: what it makes, if anything.
+    fn finish(&mut self) -> Result<Option<Found>, Error> {
         let Some(frame) = self.frame.take() else { return Ok(None) };
         match frame.opcode {
-            Opcode::Ping => Ok(Some(Event::Ping(std::mem::take(&mut self.control)))),
-            Opcode::Pong => Ok(Some(Event::Pong(std::mem::take(&mut self.control)))),
+            Opcode::Ping => Ok(Some(Found::Ping(std::mem::take(&mut self.control)))),
+            Opcode::Pong => Ok(Some(Found::Pong(std::mem::take(&mut self.control)))),
             Opcode::Close => {
                 let close = parse_close(&self.control)?;
                 self.control = Vec::new();
                 self.phase = Phase::Closed;
-                Ok(Some(Event::Close(close)))
+                Ok(Some(Found::Close(close, self.given && !self.skipping)))
             }
             _ if !frame.fin => Ok(None),
             _ => {
+                // The message ends here, for either way: what is still held
+                // of it is its last piece, or all of it.
                 let mut data = std::mem::take(&mut self.message);
                 let kind = self.open.take();
                 let utf8 = std::mem::replace(&mut self.utf8, Utf8::new());
                 let compressed = std::mem::take(&mut self.compressed);
+                let skipping = std::mem::take(&mut self.skipping);
+                (self.way, self.total, self.given) = (None, 0, false);
+                if kind == Some(Kind::Text) && !compressed && !utf8.at_boundary() {
+                    return Err(Error::BadUtf8("a text message ends inside a character"));
+                }
+                if skipping {
+                    return Ok(None);
+                }
                 // A message that carried RSV1 is decompressed here. The
                 // size limit applies to the decompressed message: an output
                 // over it is `TooBig` (section 10.4), a payload that does
@@ -367,15 +712,7 @@ impl Decoder {
                         _ => Error::Protocol("a compressed payload that does not inflate"),
                     })?;
                 }
-                match kind {
-                    Some(Kind::Text) if !compressed && !utf8.at_boundary() => {
-                        Err(Error::BadUtf8("a text message ends inside a character"))
-                    }
-                    Some(Kind::Text) => String::from_utf8(data)
-                        .map(|text| Some(Event::Message(Message::Text(text))))
-                        .map_err(|_| Error::BadUtf8("invalid UTF-8 in a text message")),
-                    _ => Ok(Some(Event::Message(Message::Binary(data)))),
-                }
+                piece_of(kind.unwrap_or(Kind::Binary), data, true).map(|piece| Some(Found::Data(piece)))
             }
         }
     }

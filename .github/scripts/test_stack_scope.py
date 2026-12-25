@@ -47,6 +47,12 @@ class Scope(unittest.TestCase):
     def test_a_leaf_change_stays_in_its_crate(self):
         self.assertEqual(S.scope(["stack/server/src/a.rs", "stack/tls/tests/t.rs"], GRAPH), {"server", "tls"})
 
+    def test_the_try_it_page_runs_its_browser_test_and_no_control(self):
+        files = ["stack/playground/page.js", "stack/playground/examples/hello/src/main.rt"]
+        self.assertEqual(S.plan(files, GRAPH, PER), ([], False, [1]))
+        self.assertEqual(S.browser_plan(files, GRAPH, {"playground/test.py": {"playground"}, "docs/test.py": {"docs"}}),
+                         ["playground/test.py"])
+
     def test_files_outside_stack_reach_nothing(self):
         self.assertEqual(S.scope(["antt/src/lib.rs", "README.md"], GRAPH), set())
 
@@ -217,6 +223,8 @@ class Workflow(unittest.TestCase):
         self.assertIn("needs.changes.outputs.stack == 'true'", job)
         self.assertIn('stack/rattle.sh "$RUNNER_TEMP/rattle/package" $CRATES\n', job)
         self.assertNotIn("continue-on-error", job)
+        # A new compiler, or a new way to fetch it, is tried on the stack by the pull request that brings it.
+        self.assertIn(r"rattle_compiler)\.py$|\.github/rattle-compiler\.json$)')", text)
         self.assertRegex(text.split("\n  ci-ok:\n")[1], r"needs: \[.*\bstack-rattle\b.*\]")
 
     def test_antt_yml_feeds_the_stack_job_from_the_scope(self):

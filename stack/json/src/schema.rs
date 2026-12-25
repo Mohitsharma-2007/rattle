@@ -10,10 +10,12 @@
 //! `additionalProperties`, `items`, `prefixItems`, `minItems`, `maxItems`,
 //! `minLength`, `maxLength` (counted in characters), `minimum`, `maximum`,
 //! `exclusiveMinimum`, `exclusiveMaximum`, `allOf`, `anyOf`, `oneOf`, `not`,
-//! and a local `$ref` of the form `#` or `#/$defs/name`, where the name is
-//! one pointer segment (`~0` and `~1` escapes; a raw `/` is refused). The
-//! annotation keywords `$schema`, `$id`, `$comment`, `title`, `description`,
-//! `default`, `examples`, `deprecated`, `readOnly` and `writeOnly` are read
+//! and a local `$ref` of the form `#` or `#/$defs/name`, where the fragment
+//! is percent-decoded as UTF-8 (RFC 6901 section 6) and the name is one
+//! pointer segment (`~0` and `~1` escapes; a raw or `%2F`-decoded `/` is
+//! refused as a further segment). The annotation keywords `$schema`, `$id`,
+//! `$comment`, `title`, `description`, `default`, `examples`, `deprecated`,
+//! `readOnly` and `writeOnly` are read
 //! and ignored. Any other keyword — `pattern`, `format`, `if`, and so on —
 //! is refused when the schema is read, so a constraint is never silently
 //! dropped. A schema position holds an object or a boolean; the schema
@@ -120,15 +122,46 @@ fn child_path(path: &str, segment: &str) -> String {
 }
 
 /// The target of a local `$ref`: `#` is the whole document, `#/$defs/name`
-/// an entry of the document's `$defs`. The name is one JSON Pointer
-/// segment, unescaped (`~0`, `~1`); a raw `/` would name a further segment,
-/// which this subset does not support, so it is refused.
+/// an entry of the document's `$defs`. The fragment is percent-decoded as
+/// UTF-8 first, as RFC 6901 section 6 requires, and then split on `/`; a
+/// decoded `/` is thus a segment separator, not part of the name. The name
+/// is one JSON Pointer segment, unescaped (`~0`, `~1`); a further segment is
+/// not supported, so it is refused.
 fn resolve_ref<'a>(root: &'a Value, r: &str) -> Option<&'a Value> {
-    if r == "#" {
+    let decoded = percent_decode(r.strip_prefix('#')?)?;
+    if decoded.is_empty() {
         return Some(root);
     }
-    let name = unescape(r.strip_prefix("#/$defs/")?)?;
+    let name = unescape(decoded.strip_prefix("/$defs/")?)?;
     root.get("$defs")?.get(name.as_str())
+}
+
+/// Percent-decodes a URI fragment as UTF-8; a broken `%` escape or bytes that
+/// are not UTF-8 are refused.
+fn percent_decode(fragment: &str) -> Option<String> {
+    fn hex(b: u8) -> Option<u8> {
+        match b {
+            b'0'..=b'9' => Some(b - b'0'),
+            b'a'..=b'f' => Some(b - b'a' + 10),
+            b'A'..=b'F' => Some(b - b'A' + 10),
+            _ => None,
+        }
+    }
+    let bytes = fragment.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            let hi = hex(*bytes.get(i + 1)?)?;
+            let lo = hex(*bytes.get(i + 2)?)?;
+            out.push(hi * 16 + lo);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).ok()
 }
 
 fn unescape(segment: &str) -> Option<String> {

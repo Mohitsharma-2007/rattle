@@ -305,7 +305,7 @@ fn the_line_of_a_request_becomes_a_span() {
     let failed = otlp::span(&with(500, r#","parent_id":"b7ad6b7169203331""#)).unwrap();
     assert_eq!((at(&failed, "/status/code"), at(&failed, "/parentSpanId")), ("2".to_string(), r#""b7ad6b7169203331""#.to_string()));
     let Value::Object(mut fields) = with(200, "") else { unreachable!() };
-    fields[2].1 = Value::String("lookup".to_string());
+    *fields.value_mut(2).expect("three fields") = Value::String("lookup".to_string());
     assert_eq!(otlp::span(&Value::Object(fields)), None);
 }
 

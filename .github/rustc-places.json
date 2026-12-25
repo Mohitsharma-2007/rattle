@@ -1,0 +1,94 @@
+{
+  "note": "Every file outside antt/ that still starts rustc or cargo: where it runs on the runners, what blocks the Rattle build there and what removes it. .github/scripts/rustc_uses.py keeps the list exact and lets it only get shorter.",
+  "places": [
+    {
+      "name": "the build and the tests of stack/",
+      "files": [
+        ".github/workflows/antt.yml",
+        "stack/test.sh"
+      ],
+      "runs": "antt.yml, job `stack`: the tests once and the negative controls on every part, for every pull request that touches stack/; check-branch.yml and stack-cloud.yml too",
+      "blocked_by": "the tests that stack/rattle.sh lists as failing or not building under Rattle",
+      "removed_by": "the lists of stack/rattle.sh are empty, and test.sh builds with the compiler that rattle_compiler.py fetches; controls.py drives test.sh, so the planted bugs follow",
+      "leaves_after": {
+        "lists": "stack/rattle.sh",
+        "target": "linux-x86-64",
+        "green_commits": 10
+      }
+    },
+    {
+      "name": "the build of stack/ and its installer on Windows",
+      "files": [
+        "stack/app/msi.py",
+        "stack/test.ps1"
+      ],
+      "runs": "windows-packages.yml, on a Windows runner",
+      "blocked_by": "the compiler does not run on Windows yet: it builds Windows programs on Linux",
+      "removed_by": "the row windows-x86-64 of rattle-compiler.json is required",
+      "leaves_after": {
+        "lists": "stack/rattle.sh",
+        "target": "windows-x86-64",
+        "green_commits": 10
+      }
+    },
+    {
+      "name": "tests of stack/ that compile what a tool wrote",
+      "files": [
+        "stack/bindgen/src/tests.rs",
+        "stack/cbindgen/src/tests.rs",
+        "stack/rpc/src/tests.rs",
+        "stack/ui/src/tests/editor.rs",
+        "stack/ui/src/tests/html.rs",
+        "stack/ui/src/tests/markup.rs",
+        "stack/ui/src/tests/props.rs",
+        "stack/ui/src/tests/registry.rs",
+        "stack/ui/src/tests/server_only.rs"
+      ],
+      "runs": "antt.yml, job `stack`, inside the crates' tests",
+      "blocked_by": "a program built with Rattle cannot start another program yet, and these tests name rustc and not the compiler that built them",
+      "removed_by": "Rattle's std starts a process, and the tests start the compiler they are given"
+    },
+    {
+      "name": "scripts that build a small program on the stack's libraries",
+      "files": [
+        "stack/app/package.py",
+        "stack/cargo-rattle/tests/test_build.py",
+        "stack/ui-desktop/click.py",
+        "stack/ui-desktop/test.py"
+      ],
+      "runs": "rattle-programs.yml (cargo-rattle); the others on no runner",
+      "blocked_by": "they link the libraries that test.sh makes with rustc",
+      "removed_by": "test.sh builds with Rattle (the first row), and these take their compiler from the same package"
+    },
+    {
+      "name": "the app command asks a machine for rustc",
+      "files": [
+        "stack/app/src/doctor.rs",
+        "stack/app/src/tests.rs"
+      ],
+      "runs": "antt.yml, job `stack`, as a test with a made-up machine: no rustc is started",
+      "blocked_by": "an app is built with rustc today, so `doctor` looks for it",
+      "removed_by": "an app builds with Rattle, and `doctor` asks for the Rattle compiler"
+    },
+    {
+      "name": "measurements against rustc",
+      "files": [
+        "rattle/examples/hello-world-timing/measure.sh",
+        "rattle/examples/zlib/benchmark/build.sh"
+      ],
+      "runs": "no runner: a person runs them to compare",
+      "blocked_by": "they measure Rattle against rustc on purpose",
+      "removed_by": "the comparison reads recorded numbers of rustc, or is dropped"
+    },
+    {
+      "name": "a check of the Windows import test's data",
+      "files": [
+        "rattle/tests/windows/build_check.sh",
+        "rattle/tests/windows/image/build.sh"
+      ],
+      "runs": "no runner: the test passes without rustc, which only checks bytes that mkdll.py holds",
+      "blocked_by": "the bytes of the test's DLL were made with rustc once",
+      "removed_by": "the compiler writes a Windows DLL, and the test makes its own"
+    }
+  ]
+}

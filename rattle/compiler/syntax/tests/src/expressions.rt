@@ -3,7 +3,7 @@
 
 use crate::show::{Parts, first_expr, show};
 use base::Span;
-use syntax::{Expr, ExprKind};
+use syntax::{Error, Expr, ExprKind, TokenKind};
 
 fn span_of(expr: Option<Expr<'_>>) -> Option<Span> {
     Some(expr?.span())
@@ -157,6 +157,18 @@ fn precedence() {
     check("!a.b?", "Unary [a.b?]");
     check("(a + b) * c", "Binary [a + b] [c]");
     check("(let A(a) = b == c && d)", "Binary [let A(a) = b == c] [d]");
+}
+
+/// An operator after a range needs parentheses, with an end or without one.
+#[test]
+fn a_range_is_no_operand() {
+    for source in ["a = 1.. == b", "a = 1.. as u8", "1.. + b", "1..2 = b"] {
+        let text = format!("{{ {source} }}");
+        let (_, error) = syntax::parse_body(&text).err().expect("it is refused");
+        assert_eq!(error, Error::Expected(TokenKind::CloseParen), "{source}");
+    }
+    check("(1..) == b", "Binary [1..] [b]");
+    check("|| .. .a()", "MethodCall [|| ..] [a]");
 }
 
 #[test]
