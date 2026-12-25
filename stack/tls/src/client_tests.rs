@@ -1466,6 +1466,27 @@ mod tests {
     }
 
     #[test]
+    fn a_server_that_takes_a_session_which_the_second_hello_left_out_is_refused() {
+        for is_over in [false, true] {
+            let (session, psk) = session();
+            let mut o = Opts::honest();
+            (o.psk, o.early, o.order) = (true, Some(psk), vec![Msg::Ee, Msg::Fin]);
+            (o.retries, o.retry_group, o.retry_cookie) = (1, None, Some(vec![1]));
+            let mut c = ClientConnection::resume(session, Box::new(Scripted::new(91))).unwrap();
+            let mut f = Fake::new(o);
+            let request = f.on_bytes(&c.output());
+            if is_over {
+                *harness::session_parts(harness::offered_session(&mut c)).1 = 0;
+            }
+            feed(&mut c, &request, 1 << 20).unwrap();
+            let result = handshake_with(&mut c, &mut f, 1 << 20);
+            assert_eq!(c.is_resumed(), !is_over);
+            let want = if is_over { Err(A::UnsupportedExtension) } else { Ok(()) };
+            assert_eq!(result.map_err(|failed| failed.alert.description), want);
+        }
+    }
+
+    #[test]
     fn a_key_update_of_the_server_moves_the_read_keys_and_a_request_is_answered_once() {
         let (mut c, mut f) = connected();
         f.send_update(0);

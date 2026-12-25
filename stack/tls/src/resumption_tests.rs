@@ -192,12 +192,16 @@ mod tests {
     /// The ticket and the age that the hello of a connection for `session` offers, if it offers any.
     fn offered(session: Session) -> Option<(Vec<u8>, u32)> {
         let mut client = ClientConnection::resume(session, Box::new(Scripted::new(1))).unwrap();
-        let message = first_message(&client.output());
-        let hello = ClientHello::parse_message(&message).unwrap();
+        offer_in(&first_message(&client.output()))
+    }
+
+    /// The ticket and the age that a hello of our client offers, if it offers any.
+    fn offer_in(message: &[u8]) -> Option<(Vec<u8>, u32)> {
+        let hello = ClientHello::parse_message(message).unwrap();
         assert!(hello.extensions.unwrap().get(types::EARLY_DATA).is_none(), "early data is never offered");
         let offers: Vec<PskOffer<'_>> = hello.pre_shared_key?.iter().collect();
         assert_eq!((offers.len(), hello.psk_modes), (1, Some(&[extension::PSK_DHE_KE][..])));
-        assert_eq!(hello.before_binders(&message).unwrap().len(), message.len() - 35);
+        assert_eq!(hello.before_binders(message).unwrap().len(), message.len() - 35);
         Some((offers[0].identity.to_vec(), offers[0].obfuscated_ticket_age))
     }
 
@@ -828,6 +832,80 @@ mod tests {
         let (stale, end) = (first_message(&hello), second.len());
         second[end - 32..].copy_from_slice(&stale[stale.len() - 32..]);
         assert_eq!(feed(&mut server, &second, 1 << 20).unwrap_err().alert.description, A::DecryptError);
+    }
+
+    /// A connection that offers `session` to a server that asks for a second hello, with `between` done to the clocks
+    /// and to the session before the request arrives: both sides at the end, and the two hellos.
+    fn with_a_retry(
+        world: &mut World,
+        session: Session,
+        between: impl FnOnce(&World, &mut Session),
+    ) -> (ClientConnection, ServerConnection, Vec<u8>, Vec<u8>) {
+        let mut client = ClientConnection::resume(session, world.random()).unwrap();
+        let mut server = world.server_connection();
+        let hello = client.output();
+        feed(&mut server, &hello, 1 << 20).unwrap();
+        let request = server.output();
+        between(world, client_harness::offered_session(&mut client));
+        let mut at = 0;
+        while at < request.len() {
+            at += client.receive(&request[at..]).unwrap();
+        }
+        let second = client.output();
+        // (the server refuses a second hello that differs from the first in what may not change)
+        feed(&mut server, &second, 1 << 20).unwrap();
+        pump(&mut client, &mut server).unwrap();
+        assert!(connected(&client, &server) && client_harness::retried(&client));
+        (client, server, first_message(&hello), first_message(&second))
+    }
+
+    #[test]
+    fn the_second_hello_offers_the_ticket_with_the_age_that_it_has_then() {
+        let mut world = World::with(|_, client| client.ask_for_retry = true, Ok(()));
+        let (_, _, session) = world.first();
+        world.client_clock.forward(17 * MINUTE);
+        let later = |world: &World, _: &mut Session| world.client_clock.forward(20_005);
+        let (mut client, mut server, one, two) = with_a_retry(&mut world, session, later);
+        let (one, two) = (offer_in(&one).expect("an offer"), offer_in(&two).expect("an offer again"));
+        assert_eq!(one.0, two.0, "the same ticket");
+        assert_eq!(two.1.wrapping_sub(one.1), 20_005, "the milliseconds between the two hellos");
+        // the server has checked the binder of the second hello, with that age in it, and taken the session
+        assert!(client.is_resumed() && server.is_resumed());
+        echo(&mut client, &mut server);
+        assert_eq!(world.again.load(Ordering::SeqCst), 2, "the verifier is asked before each hello");
+    }
+
+    #[test]
+    fn a_session_that_may_not_be_offered_any_more_is_left_out_of_the_second_hello() {
+        type Between = fn(&World, &mut Session);
+        let cases: [(&str, bool, Between); 7] = [
+            ("the last millisecond of the ticket", true, |world, _| world.client_clock.forward(60 * MINUTE - 1)),
+            ("the ticket at its lifetime", false, |world, _| world.client_clock.forward(60 * MINUTE)),
+            ("the ticket at its lifetime, as the process counts", false, |_, session| {
+                *client_harness::session_parts(session).1 = 10_000;
+                client_harness::make_older(session, Duration::from_secs(10));
+            }),
+            ("a clock that went back to before the ticket", false, |world, _| world.client_clock.back(1)),
+            ("no clock", false, |world, _| world.client_clock.stop()),
+            ("a week after the full handshake", false, |_, session| {
+                *client_harness::session_first(session) -= 7 * 24 * 60 * MINUTE;
+            }),
+            ("a certificate that the verifier no longer takes", false, |_, session| {
+                client_harness::session_chain(session)[0] = vec![0x30, 3, 9, 9, 9];
+            }),
+        ];
+        for (why, offer, between) in cases {
+            let mut world = World::with(|_, client| client.ask_for_retry = true, Ok(()));
+            let (_, _, session) = world.first();
+            let (mut client, mut server, one, two) = with_a_retry(&mut world, session, between);
+            assert!(offer_in(&one).is_some(), "{why}");
+            assert_eq!(offer_in(&two).is_some(), offer, "{why}");
+            assert_eq!((client.is_resumed(), server.is_resumed()), (offer, offer), "{why}");
+            // without the session the certificate is judged again, and both sides have the keys of that handshake
+            assert_eq!(world.full.load(Ordering::SeqCst), if offer { 1 } else { 2 }, "{why}");
+            assert_eq!(client.peer_certificate(), Some(&server_harness::chain()[0][..]), "{why}");
+            echo(&mut client, &mut server);
+        }
     }
 
     #[test]

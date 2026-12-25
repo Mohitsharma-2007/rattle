@@ -43,7 +43,9 @@
 //! - The server takes it with `pre_shared_key` 0 and a `key_share`. Without the share (`psk_ke`), with another index or
 //!   with a suite of another hash: `illegal_parameter`. A server that does not take it sends its certificates, and the
 //!   handshake is a full one, judged as any other.
-//! - After a HelloRetryRequest the binder is made again, over the first hello and the request too.
+//! - The second hello, after a HelloRetryRequest, is an offer of its own: the session is checked again, the age is the
+//!   one that the ticket has then, and the binder is over the first hello and the request too. A session that may not
+//!   be offered any more is left out, and the handshake goes on as a full one.
 //! - A resumed handshake has no `Certificate`: the server shows that it is the one of the session by its `Finished`,
 //!   which stands on the PSK. The connection remembers the certificates of the session's first handshake.
 //! - No early data is sent, and none is taken. Nothing is resumed over QUIC.
@@ -262,8 +264,8 @@ pub trait CertVerifier: Send + Sync {
     /// anywhere else.
     fn verify(&self, presented: &Presented<'_>) -> std::result::Result<(), CertError>;
     /// Whether `chain`, which `verify` took for `name` in an earlier handshake, would still be taken now: asked before
-    /// a session is offered for resumption, where the server presents no certificate again. The chain (to a root, for
-    /// the name, at this time) and no signature: there is none. A session is offered only on `Ok`, so that none
+    /// each hello that offers a session for resumption, where the server presents no certificate again. The chain (to a
+    /// root, for the name, at this time) and no signature: there is none. A session is offered only on `Ok`, so that none
     /// outlives its certificate or a change of the roots. The default says no: a verifier that was not written with
     /// resumption in mind resumes nothing.
     fn verify_again(&self, _chain: &[&[u8]], _name: &ServerName) -> std::result::Result<(), CertError> {
@@ -356,8 +358,7 @@ impl Session {
         // Section 4.3.11.1: the age in milliseconds plus `ticket_age_add`, modulo 2^32. (A lifetime is at most 7 days,
         // which is under 2^32 milliseconds.)
         let obfuscated_age = u32::try_from(age).ok()?.wrapping_add(self.age_add);
-        let (psk, ticket, first, first_at) = (self.psk, self.ticket, self.first, self.first_at);
-        Some(Offer { psk, ticket, obfuscated_age, hash: self.hash, chain: self.chain, first, first_at })
+        Some(Offer { session: self, obfuscated_age })
     }
 }
 
@@ -367,15 +368,11 @@ impl std::fmt::Debug for Session {
     }
 }
 
-/// The session that a hello offers to resume.
+/// The session that a hello offers to resume, and the age of its ticket in that hello. It is good for one hello:
+/// `Session::into_offer` makes it, and is asked again before the next one.
 struct Offer {
-    psk: Psk,
-    ticket: Vec<u8>,
+    session: Session,
     obfuscated_age: u32,
-    hash: HashAlgorithm,
-    chain: Vec<Vec<u8>>,
-    first: u64,
-    first_at: Instant,
 }
 
 /// The newest ticket of the server, as it came.
@@ -525,7 +522,7 @@ fn write_hello(
         // The binder is over the hello, so it is written last: zeros hold its place.
         let binder = [0u8; crate::schedule::HASH_LEN];
         let entry = extension::PskOffer {
-            identity: &offer.ticket,
+            identity: &offer.session.ticket,
             obfuscated_ticket_age: offer.obfuscated_age,
             binder: &binder,
         };
@@ -554,7 +551,7 @@ fn write_hello(
     let mut hello = handshake::write_message(handshake_types::CLIENT_HELLO, &w.finish())?;
     if let Some((offer, before)) = psk {
         let covered = hello.len().checked_sub(BINDERS_LEN).ok_or_else(|| internal("a hello shorter than its binders"))?;
-        let key = EarlySecret::with_psk(&offer.psk).binder_key();
+        let key = EarlySecret::with_psk(&offer.session.psk).binder_key();
         let binder = key.verify_data(&before.hash_with(&hello[..covered]));
         hello[covered + 3..].copy_from_slice(&binder);
     }
@@ -578,8 +575,9 @@ impl ClientConnection {
     ///
     /// The session is offered only if its ticket is not too old (by the clock of `ClientConfig::resumption`; a clock
     /// that went back offers nothing) and the verifier still takes the certificates of its first handshake for the
-    /// name (`CertVerifier::verify_again`). Otherwise, and whenever the server does not take the session, this is an
-    /// ordinary connection with a full handshake: `is_resumed` says which it was. No early data is sent.
+    /// name (`CertVerifier::verify_again`), in a second hello as in the first. Otherwise, and whenever the server does
+    /// not take the session, this is an ordinary connection with a full handshake: `is_resumed` says which it was. No
+    /// early data is sent.
     pub fn resume(session: Session, random: Box<dyn Random>) -> std::result::Result<ClientConnection, StartError> {
         let config = Arc::clone(&session.config);
         let layer = Layer::Records(RecordLayer::new(config.limits.max_message));
@@ -943,7 +941,7 @@ impl ClientConnection {
                 return Err(Error::new(AlertDescription::UnsupportedExtension, reason));
             }
             // Section 4.3.11: one PSK was offered, the first, and the suite must have the hash of its session.
-            (Some(0), Some(offer)) if offer.hash == suite.hash() => Some(offer),
+            (Some(0), Some(offer)) if offer.session.hash == suite.hash() => Some(offer.session),
             (Some(_), Some(_)) => {
                 return Err(Error::illegal("the server chose a PSK that was not offered, or a suite of another hash"));
             }
@@ -977,13 +975,13 @@ impl ClientConnection {
         self.shares.clear();
         self.add(message)?;
         let early = match resumed {
-            Some(offer) => {
+            Some(session) => {
                 // The server is who it was: only the one that sealed the ticket has its key, and its `Finished`
                 // will show that it has. Its certificates are those of the session.
-                self.chain = offer.chain;
-                self.began = Some((offer.first, offer.first_at));
+                self.chain = session.chain;
+                self.began = Some((session.first, session.first_at));
                 self.resumed = true;
-                EarlySecret::with_psk(&offer.psk)
+                EarlySecret::with_psk(&session.psk)
             }
             None => EarlySecret::without_psk(),
         };
@@ -1029,11 +1027,13 @@ impl ClientConnection {
             shares.push((*group, public_value(secret, *group)?));
         }
         // Section 4.3.11: a PSK that does not fit the hash of the suite that the request names is not offered again.
-        // The binder of the second hello is over the first hello and the request too (section 4.3.11.2).
+        // The others may be, with the age of now (section 4.2.2). The request may have taken its time, so what is asked
+        // before an offer is asked again: section 4.3.11.1 forbids to use a ticket after its lifetime, and a hello
+        // without one leads to a full handshake. The binder of the second hello is over the first hello and the request
+        // too (section 4.3.11.2).
         let hash = Suite::from_id(request.cipher_suite).map(Suite::hash);
-        if self.offer.as_ref().is_some_and(|offer| Some(offer.hash) != hash) {
-            self.offer = None;
-        }
+        let offer = self.offer.take().filter(|offer| Some(offer.session.hash) == hash);
+        self.offer = offer.and_then(|offer| offer.session.into_offer());
         let psk = self.offer.as_ref().map(|offer| (offer, &transcript));
         let (suites, params) = (self.layer.suites(), self.layer.our_params());
         let (random, id) = (&self.hello_random, &self.session_id);
@@ -1343,6 +1343,11 @@ pub(crate) mod harness {
     /// The key of a session, for a server of the tests that plays the one that issued it.
     pub(crate) fn session_psk(session: &Session) -> [u8; 32] {
         *session.psk.bytes()
+    }
+
+    /// The session that the last hello offered, for a test to change before the next one.
+    pub(crate) fn offered_session(conn: &mut ClientConnection) -> &mut Session {
+        &mut conn.offer.as_mut().expect("a hello that offers a session").session
     }
 
     pub(crate) fn session_chain(session: &mut Session) -> &mut Vec<Vec<u8>> {
