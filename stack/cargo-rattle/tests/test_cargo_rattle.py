@@ -256,6 +256,21 @@ class PackTests(unittest.TestCase):
             self.assertEqual(manifest["version"], "0.2.0")
             self.assertEqual(list(manifest["crates"]), ["demo"])
 
+    def test_pack_refuses_a_rattle_toml_that_is_not_valid_toml(self):
+        for text in ("[package\nname = \"demo\"\n", b"[package]\nname = \"\xff\"\n"):
+            with self.subTest(text=text), tempfile.TemporaryDirectory() as directory:
+                folder = make_package(Path(directory) / "pkg", with_manifest=False)
+                if isinstance(text, bytes):
+                    (folder / "rattle.toml").write_bytes(text)
+                else:
+                    (folder / "rattle.toml").write_text(text, encoding="utf-8")
+                with _cwd(folder):
+                    code, out, err = run_cargo_rattle("pack")
+                self.assertEqual(code, 1)
+                self.assertIn("rattle.toml cannot be read as TOML", err)
+                self.assertNotIn("Traceback", err)
+                self.assertEqual(list(folder.glob("*.zip")), [])
+
     def test_pack_refuses_a_rattle_toml_whose_package_is_not_a_table(self):
         with tempfile.TemporaryDirectory() as directory:
             folder = make_package(Path(directory) / "pkg", with_manifest=False)
@@ -539,6 +554,17 @@ class ProofStatusTests(unittest.TestCase):
                         self.assertEqual(code, 1)
                         self.assertEqual(out, "")
                         self.assertIn("package.proved", err)
+
+    def test_proof_status_refuses_a_rattle_toml_that_is_not_valid_toml(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "rattle.toml").write_text("[package\nname = \"demo\"\n", encoding="utf-8")
+            with _cwd(root):
+                code, out, err = run_cargo_rattle("proof-status")
+            self.assertEqual(code, 1)
+            self.assertEqual(out, "")
+            self.assertIn("rattle.toml cannot be read as TOML", err)
+            self.assertNotIn("Traceback", err)
 
     def test_proof_status_refuses_a_package_or_proof_that_is_not_a_table(self):
         with tempfile.TemporaryDirectory() as directory:

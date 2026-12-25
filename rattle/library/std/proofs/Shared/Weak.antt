@@ -117,9 +117,9 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
                   (record { T = x.T })
                   (used (calls_function private_contracts.sync-arc-counts-impl-Observer-T-release-contract) refl)
                   (finding G B met))
-                (passing_in [] [ nil ] [ observer_value T z.0 ]) [ "observer" ] "_" refl ⊑_static
+                (passing_in [] [ left_of g.0.models ] [ observer_value T z.0 ]) [ "observer" ] "_" refl ⊑_static
                 (passed_on B t _ suits) (calls_down B 1)
-                (observer_in observers T nil z.0 z.1 ⨾ alone ⨾ with_plain λ _. asking_listed B.wanted permitted refl tt)
+                (observer_in observers T (left_of g.0.models) z.0 z.1 ⨾ alone ⨾ with_plain λ _. asking_listed B.wanted permitted refl tt)
           returning refl
           leaving [ "self" ] refl (
               choosing _ nil (
@@ -147,7 +147,7 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
                 (observer_out observers T (left_of g.0.models) (first_value g.0.values))
           let p = z.0
           rewriting 0 refl (sym z.2)
-          (_, s, i) ← obtain "observer" itself
+          (s, i) ← obtain "observer" itself
           have [ "observer" ] [ "count", "alive", "ticket" ]
               (mono (first _ ⨾ second _) (mono (as_token s (halved_times (suc i))) itself))
           assigning refl
@@ -257,10 +257,10 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
           assigning refl
           returning refl
           leaving [ "view" ] refl (
-              choosing _ nil (
-                choosing _ (m, z.1) (mono itself (first _))
-                ⨾ counts_in counts κ T nil _ z.0 z.2
-                ⨾ with_plain λ _. tt))
+              choosing _ m (
+                choosing _ z.1 (mono itself (first _))
+                ⨾ counts_in counts κ T m _ z.0 z.2
+                ⨾ with_clause λ _. refl))
 
   pub sync-arc-counts-impl-Counts-a-T-as_ptr-by_hand : goals.sync-arc-counts-impl-Counts-a-T-as_ptr
   sync-arc-counts-impl-Counts-a-T-as_ptr-by_hand G B x uses _ _ =
@@ -331,7 +331,8 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
               (counts_open counts κ T (left_of g.0.models) τ (first_value g.0.values) is_alive)
           z ← obtain "counts" itself
           let p = z.0
-          (m, s, σ, is_within) ← obtain "counts" itself
+          let m = left_of g.0.models
+          (s, σ, is_within) ← obtain "counts" itself
           have [ "counts" ] [ "handle", "alive", "back" ] itself
           rewriting 0 refl (sym z.3)
           past_copies refl
@@ -375,7 +376,8 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
               (counts_open counts κ T (left_of g.0.models) τ (first_value g.0.values) is_alive)
           z ← obtain "counts" itself
           let p = z.0
-          (m, s, σ, is_within) ← obtain "counts" itself
+          let m = left_of g.0.models
+          (s, σ, is_within) ← obtain "counts" itself
           have [ "counts" ] [ "handle", "alive", "back" ] itself
           rewriting 0 refl (sym z.3)
           past_copies refl
@@ -417,7 +419,8 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
               ⨾ first _
               ⨾ counts_out counts κ T (left_of g.0.models) (first_value g.0.values))
           let p = z.0
-          (m, s) ← obtain "pre" itself
+          let m = left_of g.0.models
+          s ← obtain "pre" itself
           have [ "pre" ] [ "handle", "included" ] itself
           have [ "handle" ] [ "handle", "copy" ] (handle_twice c T m p s)
           rewriting 0 refl (sym z.3)
@@ -452,12 +455,12 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
                   ⨾ on_right _
                   ⨾ arc_in arcs T m p z.1
                   ⨾ some_in G options (Arc T) m _
-                  ⨾ with_plain λ _. tt)))
+                  ⨾ with_clause λ _. refl)))
           assigning refl
           past_copies refl
           returning refl
           leaving [] refl (
-              choosing _ (pair (number 0) nil) (none_in G options (Arc T) ⨾ with_plain λ _. tt))
+              choosing _ (pair (number 0) nil) (none_in G options (Arc T) ⨾ with_clause λ _. tt))
 
   pub sync-arc-counts-impl-Counts-a-T-observe-by_hand :
       goals.sync-arc-counts-impl-Counts-a-T-observe
@@ -481,7 +484,8 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
               ⨾ first _
               ⨾ counts_out counts κ T (left_of g.0.models) (first_value g.0.values))
           let p = z.0
-          (m, s) ← obtain "pre" itself
+          let m = left_of g.0.models
+          s ← obtain "pre" itself
           have [ "pre" ] [ "handle", "included" ] itself
           have [ "handle" ] [ "handle", "copy" ] (handle_twice c T m p s)
           rewriting 0 refl (sym z.3)
@@ -503,7 +507,7 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
           assigning refl
           returning refl
           leaving [ "handle", "new" ] refl (
-              choosing _ nil (
-                choosing _ (m, s, i) (mono itself (mono itself (on_left _)))
-                ⨾ observer_in observers T nil p z.1
-                ⨾ with_plain λ _. tt))
+              choosing _ m (
+                choosing _ (s, i) (mono itself (mono itself (on_left _)))
+                ⨾ observer_in observers T m p z.1
+                ⨾ with_clause λ _. refl))

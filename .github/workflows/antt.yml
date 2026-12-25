@@ -194,7 +194,7 @@ jobs:
     # never takes every machine there is.
     strategy:
       fail-fast: false
-      max-parallel: 6
+      max-parallel: 2   # .github/ci-budget.yaml matrix_parallel
       matrix:
         part: ${{ fromJSON(needs.changes.outputs.stack_parts) }}
     steps:
@@ -248,7 +248,7 @@ jobs:
     strategy:
       # One system that fails doesn't keep another from saying whether it passes.
       fail-fast: false
-      max-parallel: 6
+      max-parallel: 2   # .github/ci-budget.yaml matrix_parallel
       matrix:
         target: ${{ fromJSON(needs.changes.outputs.stack_rattle) }}
     permissions:
@@ -278,7 +278,7 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.result == 'success') }}
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     permissions:
       contents: read
       actions: read   # rustc_uses.py asks how often the Rattle job passed on main
