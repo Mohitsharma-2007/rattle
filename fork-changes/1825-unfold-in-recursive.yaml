@@ -1,0 +1,18 @@
+files:
+  - {"path": "antt/crates/antt-elab/src/matter/not_yet_supported.rs", "change": "edited", "why": "Say which recursive calls an `unfold … in` can be lifted over (#1825)"}
+  - {"path": "antt/crates/antt-elab/src/tests/matches_words_of_texts.rs", "change": "edited", "why": "Hold the texts that are now accepted to what they compute to, and refuse those that still cannot be lifted (#1825)"}
+  - {"path": "antt/crates/antt-elab/src/tests/matter_small.rs", "change": "edited", "why": "Hold the texts that are now accepted to what they compute to, and refuse those that still cannot be lifted (#1825)"}
+  - {"path": "antt/crates/antt-elab/src/tests/unfold_in.rs", "change": "edited", "why": "Hold the texts that are now accepted to what they compute to, and refuse those that still cannot be lifted (#1825)"}
+  - {"path": "antt/crates/antt-refiner/src/lib.rs", "change": "edited", "why": "Lift an `unfold … in` over a recursive call as a function of what the call may be given, and over the `let`s that hold one (#1825)"}
+  - {"path": "antt/crates/antt-refiner/src/lift.rs", "change": "edited", "why": "Lift an `unfold … in` over a recursive call as a function of what the call may be given, and over the `let`s that hold one (#1825)"}
+  - {"path": "antt/crates/antt-refiner/src/matches/calls.rs", "change": "edited", "why": "Lift an `unfold … in` over a recursive call as a function of what the call may be given, and over the `let`s that hold one (#1825)"}
+  - {"path": "antt/crates/antt-refiner/src/matches/mod.rs", "change": "edited", "why": "Lift an `unfold … in` over a recursive call as a function of what the call may be given, and over the `let`s that hold one (#1825)"}
+  - {"path": "antt/crates/antt-refiner/src/seal.rs", "change": "edited", "why": "Lift an `unfold … in` over a recursive call as a function of what the call may be given, and over the `let`s that hold one (#1825)"}
+  - {"path": "antt/crates/antt-tree/src/finding/matter.rs", "change": "edited", "why": "Say which recursive calls an `unfold … in` can be lifted over (#1825)"}
+  - {"path": "antt/crates/antt/tests/cured_by_the_new_matches.rs", "change": "edited", "why": "Hold the texts that are now accepted to what they compute to, and refuse those that still cannot be lifted (#1825)"}
+  - {"path": "antt/crates/antt/tests/small_texts/declarations.txt", "change": "edited", "why": "Hold the texts that are now accepted to what they compute to, and refuse those that still cannot be lifted (#1825)"}
+  - {"path": "antt/docs/elaborator/codes/NotYetSupported.md", "change": "edited", "why": "Say which recursive calls an `unfold … in` can be lifted over (#1825)"}
+  - {"path": "antt/docs/elaborator/s4-bidirectional-rules.md", "change": "edited", "why": "Say which recursive calls an `unfold … in` can be lifted over (#1825)"}
+  - {"path": "antt/docs/surface-syntax.md", "change": "edited", "why": "Say which recursive calls an `unfold … in` can be lifted over (#1825)"}
+  - {"path": "antt/fixtures/surface/accept/opaque.antt", "change": "edited", "why": "Hold the texts that are now accepted to what they compute to, and refuse those that still cannot be lifted (#1825)"}
+  - {"path": "antt/fixtures/surface/reject/opaque/UnfoldInAroundARecursiveCall.antt", "change": "edited", "why": "Hold the texts that are now accepted to what they compute to, and refuse those that still cannot be lifted (#1825)"}

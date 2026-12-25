@@ -99,7 +99,8 @@ control c = ?
 }
 
 /// A known fault: the call two constructors down got a vaguer refusal than the call one down. (A form is now lifted over a
-/// call's result, so both are admitted; one that the form's own binder reaches is refused, alike however deep the call.)
+/// call's result, also where its own binder reaches the call, so those are admitted; one whose smaller
+/// argument fits the call inside the form alone is refused, alike however deep the call.)
 #[test]
 fn an_unfold_over_a_recursive_call_gets_one_refusal_however_deep_the_call() {
     let text = format!(
@@ -108,14 +109,27 @@ fn an_unfold_over_a_recursive_call_gets_one_refusal_however_deep_the_call() {
 zero + m = m
 suc n + m = suc (n + m)
 
-t : ℕ → ℕ → ℕ
-t zero = λ m. m
-t (suc zero) = λ m. m
-t (suc (suc n)) = unfold ◌+◌ in λ m. zero + t n m
+data Vec : ℕ → Type 0 where
+  nil : Vec zero
+  cons : (n : ℕ) → Vec n → Vec (suc n)
 
-u : ℕ → ℕ → ℕ
-u zero = λ m. m
-u (suc n) = unfold ◌+◌ in λ m. zero + u n m
+t : (n : ℕ) → Vec n → ℕ
+t zero nil = zero
+t (suc zero) (cons _ nil) = zero
+t (suc (suc n)) (cons _ (cons _ v)) = unfold ◌+◌ in t (zero + n) v
+
+u : (n : ℕ) → Vec n → ℕ
+u zero nil = zero
+u (suc n) (cons _ v) = unfold ◌+◌ in u (zero + n) v
+
+bound_t : ℕ → ℕ → ℕ
+bound_t zero = λ m. m
+bound_t (suc zero) = λ m. m
+bound_t (suc (suc n)) = unfold ◌+◌ in λ m. zero + bound_t n m
+
+bound_u : ℕ → ℕ → ℕ
+bound_u zero = λ m. m
+bound_u (suc n) = unfold ◌+◌ in λ m. zero + bound_u n m
 
 lifted_t : ℕ → ℕ
 lifted_t zero = zero
@@ -134,7 +148,7 @@ lifted_u (suc n) = unfold ◌+◌ in (zero + lifted_u n)
         two_down.1.contains("uses the result of a recursive call"),
         "{two_down:?}"
     );
-    for name in ["lifted_t", "lifted_u"] {
+    for name in ["bound_t", "bound_u", "lifted_t", "lifted_u"] {
         let d = declaration(&report, name);
         assert_eq!(d["status"], "admitted", "{d}");
     }

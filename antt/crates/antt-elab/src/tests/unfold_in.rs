@@ -417,18 +417,36 @@ fn a_form_is_lifted_over_a_recursive_calls_result() {
     assert!(!matches!(ts.get(rest), Tm::Pi(..)), "one argument");
 }
 
-/// A recursive call that names a variable bound inside the form, or a form that leans on what a call or a `let` that holds one
-/// computes to, is refused, as is a call in a `where` function; the call's result can be handed in.
+/// A form is lifted over a recursive call that names a variable bound inside it. The constant takes the call as a function, and
+/// computes where what it names unfolds.
+#[test]
+fn a_form_is_lifted_over_a_recursive_call_as_a_function() {
+    for text in [
+        "r : ℕ → ℕ → ℕ\nr zero = λ m. m\nr (suc n) = unfold ◌+◌ in λ m. zero + r n m\n\nr-is : (n m : ℕ) → r (suc n) m ≡ r n m\nunfolding r ◌+◌\nr-is n m = refl\n",
+        "r : (n : ℕ) → n + zero ≡ n\nr zero = unfold ◌+◌ in refl\nr (suc n) = unfold ◌+◌ in λ i. suc (r n i)\n\nr-is : (n : ℕ) (i : 𝕀) → unfold ◌+◌ in (r (suc n) i ≡ suc (r n i))\nunfolding r ◌+◌\nr-is n i = refl\n",
+        "r : (n m : ℕ) → D m → ℕ\nr zero m d = m\nr (suc n) m d = unfold ◌+◌ in r n (zero + m) d\n",
+    ] {
+        let c = run(text);
+        assert_eq!(refused(&c), [], "{text}");
+        let constant = |k: u32| c.globals.lookup(&super::own(&format!("r.@unfold-{k}")));
+        let last = (1..=2).rev().find_map(constant).expect("a constant");
+        let sealed = c.globals.def(last).expect("admitted");
+        assert_eq!(sealed.body, DefBody::Sealed, "{text}");
+    }
+}
+
+/// A form is refused if the argument that gets smaller fits a recursive call only there or names a variable bound there, if the type
+/// of a variable around it names the call, and if a blank of the call is read by what is forced; the call's result can be handed in.
 #[test]
 fn a_recursive_call_inside_the_form_is_refused_where_it_cannot_be_handed_in() {
     let words = "this `unfold … in` uses the result of a recursive call";
     only(
-        "r : ℕ → ℕ → ℕ\nr zero = λ m. m\nr (suc n) = unfold ◌+◌ in λ m. zero + r n m\n",
+        "data V : ℕ → Type 0 where\n  nil : V zero\n  cons : (n : ℕ) → V n → V (suc n)\n\nr : (n : ℕ) → V n → ℕ\nr zero nil = zero\nr (suc n) (cons _ v) = unfold ◌+◌ in r (zero + n) v\n",
         "r",
         words,
     );
     only(
-        "r : (n : ℕ) → n + zero ≡ n\nr zero = unfold ◌+◌ in refl\nr (suc n) = unfold ◌+◌ in λ i. suc (r n i)\n",
+        "r : ℕ → ℕ\nr zero = zero\nr (suc n) = let g : D (r n) → ℕ = λ d. unfold ◌+◌ in (let e : D (zero + r n) = d in zero) in g (mk (r n))\n",
         "r",
         words,
     );
@@ -437,9 +455,22 @@ fn a_recursive_call_inside_the_form_is_refused_where_it_cannot_be_handed_in() {
         "r",
         words,
     );
-    // (the call's blank is read by what is forced)
+    // (the variable stands in one tuple with the argument that gets smaller)
     only(
-        "data Le : ℕ → Type 0 where\n  z : Le zero\n  s : {n : ℕ} → Le n → Le (suc n)\n\nr : {n : ℕ} → Le n\nr {n = zero} = z\nr {n = suc n} = unfold ◌+◌ in s r\n",
+        "record P : Type 0 where\n  l : ℕ\n  m : ℕ\n\ng : (ℕ → ℕ) → ℕ\ng h = h zero\n\nr : P → ℕ\nr (record { l = zero; m = m }) = m\nr (record { l = suc n; m = m }) = unfold ◌+◌ in g (λ j. zero + r (record { l = n; m = j }))\n",
+        "r",
+        words,
+    );
+    // (the call's blank is read by what is forced; written, it is no obstacle)
+    let le = "data Le : ℕ → Type 0 where\n  z : Le zero\n  s : {n : ℕ} → Le n → Le (suc n)\n\nr : {n : ℕ} → Le n\nr {n = zero} = z\n";
+    assert_eq!(
+        refused(&run(&format!(
+            "{le}r {{n = suc n}} = unfold ◌+◌ in s (r {{n = n}})\n"
+        ))),
+        []
+    );
+    only(
+        &format!("{le}r {{n = suc n}} = unfold ◌+◌ in s r\n"),
         "r",
         words,
     );

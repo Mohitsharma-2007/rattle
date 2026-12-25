@@ -1214,18 +1214,22 @@ fn a_place_within_a_pattern_is_not_called_an_argument() {
     );
 }
 
-/// An `unfold … in` around a recursive call that names a variable bound inside the form: the refusal names the call's result among what
-/// it speaks of, and what it advises is admitted. (A call that names nothing bound inside is admitted as it stands: the form is lifted
-/// over its result.)
+/// An `unfold … in` around a recursive call whose smaller argument fits only inside the form: the refusal names the call's result among
+/// what it speaks of, and what it advises is admitted. (Where it fits outside the call is admitted as it stands: the form is lifted over it.)
 #[test]
 fn an_unfold_in_around_a_recursive_call_is_told_to_hand_the_result_in() {
-    let data = "data ℕ : Type 0 where\n  zero : ℕ\n  suc : ℕ → ℕ\n\ninfixl 6 ◌+◌\n◌+◌ : ℕ → ℕ → ℕ\nzero + n = n\nsuc m + n = suc (m + n)\n\n";
-    let r = format!("{data}r : ℕ → ℕ → ℕ\nr zero = λ m. m\n");
-    let t = the_refusal(&format!("{r}r (suc n) = unfold ◌+◌ in λ m. zero + r n m\n"));
+    let data = "data ℕ : Type 0 where\n  zero : ℕ\n  suc : ℕ → ℕ\n\ninfixl 6 ◌+◌\n◌+◌ : ℕ → ℕ → ℕ\nzero + n = n\nsuc m + n = suc (m + n)\n\ndata V : ℕ → Type 0 where\n  nil : V zero\n  cons : (n : ℕ) → V n → V (suc n)\n\n";
+    let r = format!("{data}r : (n : ℕ) → V n → ℕ\nr zero nil = zero\n");
+    let t = the_refusal(&format!(
+        "{r}r (suc n) (cons _ v) = unfold ◌+◌ in r (zero + n) v\n"
+    ));
     assert_eq!(t.kind, "NotYetSupported", "{}", t.words);
     holds(&t.words, "the result of a recursive call");
     admitted(&format!(
-        "{r}r (suc n) = go (r n)\n  where\n    go : (ℕ → ℕ) → ℕ → ℕ\n    go k = unfold ◌+◌ in λ m. zero + k m\n"
+        "{r}r (suc n) (cons _ v) = go (r n v)\n  where\n    go : ℕ → ℕ\n    go k = unfold ◌+◌ in (zero + k)\n"
+    ));
+    admitted(&format!(
+        "{data}r : ℕ → ℕ → ℕ\nr zero = λ m. m\nr (suc n) = unfold ◌+◌ in λ m. zero + r n m\n"
     ));
     admitted(&format!(
         "{data}r : ℕ → ℕ\nr zero = zero\nr (suc n) = unfold ◌+◌ in (zero + r n)\n"

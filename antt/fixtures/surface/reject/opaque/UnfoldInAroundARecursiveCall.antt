@@ -1,18 +1,24 @@
--- expect: reject [NotYetSupported] r
+-- expect: reject [NotYetSupported] sum
 -- message: this `unfold … in` uses the result of a recursive call
 -- Copyright 2026 Anthropic PBC
 -- SPDX-License-Identifier: Apache-2.0
--- docs/elaborator/s4 §4.15: a form is lifted over the result of a recursive call, but not over one that names a variable
--- bound inside the form, as `m` here. The call's result can be handed in.
+-- docs/elaborator/s4 §4.15: a form hands in a recursive call with the argument that gets smaller as it is written, so that
+-- must fit the call outside the form. Here it does not: `v : Vec n` fits `sum (zero + n)` only where `◌+◌` unfolds. (`sum n v` could be handed in.)
+-- twin: accept/opaque/UnfoldInOverARecursiveCallAtABoundVariable.antt; its `sum`; broken: an index that is right inside the form alone
 data ℕ : Type 0 where
   zero : ℕ
   suc : ℕ → ℕ
+
+infixr 5 ◌∷◌
+data Vec : ℕ → Type 0 where
+  [] : Vec zero
+  ◌∷◌ : {n : ℕ} → ℕ → Vec n → Vec (suc n)
 
 infixl 6 ◌+◌
 ◌+◌ : ℕ → ℕ → ℕ
 zero + n = n
 suc m + n = suc (m + n)
 
-r : ℕ → ℕ → ℕ
-r zero = λ m. m
-r (suc n) = unfold ◌+◌ in λ m. zero + r n m
+sum : (n : ℕ) → Vec n → ℕ
+sum zero [] = zero
+sum (suc n) (x ∷ v) = unfold ◌+◌ in sum (zero + n) v

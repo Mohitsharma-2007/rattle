@@ -693,11 +693,15 @@ It is `e` read with `ḡ` unfolded, and equals `e` only where they unfold (the p
   For that a call counts by its text and its term, computed where others read it or the form is at plain data (else, in a shut body, what it takes is its choice), a `where` function by its text, a name with a twin by what the twin keeps.
   What a call takes of a `let` that its text does not name, the whole or a field, is put in computed, if the form then takes fewer variables (within 2¹⁶ units of work).
 - R4.15.2a **Over a recursive call's result.**
-  Where Δ would take a function being compiled or one of its hypotheses, each recursive call in `M` and `T` that is served (it holds what serves it beside what is written: `matches/` §11.8) and names nothing bound inside them is first put aside: Δ takes a variable `result` at the call's type, which the kernel's rules infer outside the form, and the form hands in the call itself.
+  Where Δ would take a function being compiled or one of its hypotheses, each recursive call in `M` and `T` that is served (it holds what serves it beside what is written: `matches/` §11.8) and names nothing bound inside them is put aside: Δ takes a variable `result` at the call's type, which the kernel's rules infer outside the form, and the form hands in the call itself.
   So the compiled function applies the constant to what serves the call, and the check of the clause meets the call as it is written.
   A `let` of the context whose value names such a function or hypothesis, or such a `let`, is taken as a variable of Δ.
-  The holder, so closed, must be well typed (the text may lean on what a call or such a `let` computes to); then Δ must name no function and no hypothesis.
-  Else, or if a call is applied to a variable bound inside the form, or is not served where the form is lifted (a call whose blank is read by what is forced), ✗ `unfold-in-uses-a-recursive-call`.
+  The holder, so closed, must be well typed (the text may lean on what a call or such a `let` computes to), and Δ must name no function and no hypothesis. If either fails, one more way is tried, by the same test:
+  - *The calls as functions.* Calls that one hypothesis serves by the same fields are one variable `result` of Δ, a function of what may differ between them: an argument that the hypothesis is applied to, and each column that it binds again.
+    An argument that stands at two of these places is one variable. What is no such argument must name nothing bound inside `M` and `T`.
+    The form hands in `λ ȳ.` the call at `ȳ`, served outside the form, with no `λ` for the last arguments where the call without them will do; the type is that of the written call, by the kernel's rules, outside the form.
+    Each call in `M` and `T` is then that variable at the call's own arguments, which must give the call back exactly.
+  Else, ✗ `unfold-in-uses-a-recursive-call`: so if the argument that gets smaller names a variable bound inside the form (as a part of a tuple may), or fits the call only there, or a call is not served where the form is lifted (its blank is read by what is forced), or stands in the type of a variable around the form, or the form leans on what a `let` that holds a call stands for.
 - R4.15.3 **When it is lifted**: once `M`, `T` and Δ are closed (in a case of an `elim` outside calls the later cases wait behind it, so they do not decide what it waits for); until then a stand-in holds its place ✗w `unfold-in-mentions-something-open`, after the checks for which it may wait.
   With a hole there nothing is lifted.
 - R4.15.4 A carried boundary `β ↦ b` cannot be compared with a stuck constant, so it is lifted at `T [β ↦ b]`, and the form is its `out`.

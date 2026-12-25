@@ -27,6 +27,7 @@ mod UnfoldInAClauseThatMatches
 mod UnfoldInAMutualBlock
 mod UnfoldInASignature
 mod UnfoldInAWhereFunction
+mod UnfoldInOverARecursiveCallAtABoundVariable
 mod UnfoldInOverARecursiveCallsResult
 mod UnfoldInUnderADimension
 mod UnfoldInWaits

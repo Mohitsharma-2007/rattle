@@ -151,10 +151,10 @@ pub enum Finding in NotYetSupported {
     // TODO: compute such a part away
     /// What antt inferred in an `unfold … in` names a variable that neither the form's text nor its type needs.
     UnfoldInTakesAnIdleVariable = "unfold-in-takes-an-idle-variable" { variable: NamedItem },
-    // TODO: lift the form over a call that is applied to a variable bound inside it, and over one whose blank is read by what is forced
-    /// An `unfold … in` uses the result of a recursive call over which it cannot be lifted: the call names a variable that is bound inside
-    /// the form, or is not served where the form is lifted, or the form's text leans on what the call, or a `let` that holds one,
-    /// computes to.
+    // TODO: lift the form over a call whose blank is read by what is forced, and over one that the type of a variable around it names
+    /// An `unfold … in` uses the result of a recursive call over which it cannot be lifted: the argument that gets smaller names a
+    /// variable that is bound inside the form, or fits the call only there, or the call is not served where the form is lifted, or the type of a variable around the form names it, or the
+    /// form leans on what a `let` that holds the call stands for.
     UnfoldInUsesARecursiveCall = "unfold-in-uses-a-recursive-call",
 }
 }
@@ -474,7 +474,7 @@ impl Worded for Finding {
                     .words("` by a typed `let` outside the form");
             }
             Finding::UnfoldInUsesARecursiveCall => {
-                to.words("this `unfold … in` uses the result of a recursive call over which it cannot be lifted yet: the call names a variable that is bound inside the form, or the form leans on what the call, or a `let` that holds one, computes to (nor is a recursive call in a `where` function supported)")
+                to.words("this `unfold … in` uses the result of a recursive call over which it cannot be lifted yet: the argument that gets smaller names a variable that is bound inside the form, or fits the call only there, or a blank of the call is read by what is forced, or the type of a variable around the form names it, or the form leans on what a `let` that holds the call stands for (nor is a recursive call in a `where` function supported)")
                     .advice()
                     .words("hand the result in: pass it to a `where` function that holds the `unfold … in`");
             }
