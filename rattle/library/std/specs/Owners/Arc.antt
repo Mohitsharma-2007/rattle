@@ -22,7 +22,7 @@ from RattleOwnership.Formula {𝓁} use
 from RattleOwnership.Formula.Binders use fgiven, fsome, ftruth
 from RattleOwnership.Formula.Forms {𝓁} use flent_place, fplace
 from RattleOwnership.Lifetime use Lifetime
-from RattleOwnership.Model use Model
+from RattleOwnership.Model use Model, nil, pair
 from RattleOwnership.Name {𝓁} use Name, concrete_of
 from RattleOwnership.Values use
     IsPlace, a_usize, bool_of, field_pointer, type_align, type_size, usize_type
@@ -234,14 +234,23 @@ mod _ ⦃D : Declarations⦄ (c : Concrete) where
       feither (ftruth (p.address ≡ address_space D.target - 1))
         (fgiven (IsPlace (inner_type c) p) P)
 
-  abbrev pub fweak : (T : Name) → Pointer → Formula
-  fweak T p = unless_empty p (fone_observer T p)
+  -- The same choice, which the model `it` of a `Weak` makes too. A contract sees the value of the `Arc`
+  -- that it was made from, if it was made from one: its model is then a pair that starts with that
+  -- value's, as a full `Slot`'s is, and it is decoded as one.
+  abbrev pub if_observer : (it : Model) → Pointer → (Model → Formula) → Formula
+  if_observer it p P =
+      feither (fgiven (it ≡ nil) (ftruth (p.address ≡ address_space D.target - 1)))
+        (fsome Model λ m. fgiven (it ≡ pair m nil) (fgiven (IsPlace (inner_type c) p) (P m)))
+
+  abbrev pub fweak : (T : Name) → Model → Pointer → Formula
+  fweak T it p = if_observer it p λ m. fobserver_of T m p
 
   abbrev pub weak_meaning : (Self : Concrete) (T : Name) → Definition
   weak_meaning Self T = record {
-    owned = λ _ v. fsome ((p : Pointer) × (arc_to Self p ≡ v)) λ z. fweak T z.0;
-    lent = λ κ _ l.
-        fsome Pointer λ p. freadable Self κ l (arc_to Self p) ⋆ unless_empty p (fview T κ p);
+    owned = λ it v. fsome ((p : Pointer) × (arc_to Self p ≡ v)) λ z. fweak T it z.0;
+    lent = λ κ it l.
+        fsome Pointer λ p.
+          freadable Self κ l (arc_to Self p) ⋆ if_observer it p λ m. fview_of T m κ p;
     pinned = none;
   }
 
