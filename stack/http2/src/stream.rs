@@ -254,8 +254,12 @@ impl Streams {
             return Some(Vec::new());
         }
         s.tunnel = true;
-        // (never more than the connection holds, whatever was released for stream 0)
-        let held = s.unreleased.min(self.unreleased);
+        let own = s.unreleased;
+        // What the other streams hold stays charged to the connection: the caller will release it for them. So
+        // whatever was released for stream 0, this one gives back no more than the connection holds beside that.
+        // (`id` is a tunnel by now, so it is not among them.)
+        let others = self.streams.values().filter(|s| !s.tunnel).fold(0u32, |sum, s| sum.saturating_add(s.unreleased));
+        let held = own.min(self.unreleased.saturating_sub(others));
         if held == 0 {
             return Some(Vec::new());
         }

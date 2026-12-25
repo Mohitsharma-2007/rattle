@@ -232,6 +232,8 @@ struct Session<'a, S> {
     born: Instant,
     waited: Duration,
     blind: Duration,
+    /// While a task is performed: when that began, and what `waited` was then (`busy`).
+    performing: Option<(Instant, Duration)>,
     todo: VecDeque<Task>,
     /// The client sent GOAWAY: no new request will come.
     peer_gone: bool,
@@ -261,6 +263,7 @@ pub(crate) fn serve(stream: &mut (impl Read + Write), router: &Router<Handler>, 
         born: Instant::now(),
         waited: Duration::ZERO,
         blind: Duration::ZERO,
+        performing: None,
         todo: VecDeque::new(),
         peer_gone: false,
         eof: false,
@@ -286,10 +289,10 @@ impl<S: Read + Write> Session<'_, S> {
                 return Ok(());
             }
             if let Some(task) = self.todo.pop_front() {
-                let (began, waited) = (Instant::now(), self.waited);
+                self.performing = Some((Instant::now(), self.waited));
                 self.perform(task)?;
-                // All of that but the waits for the client was a handler's time, not the client's (`clock`).
-                self.blind += began.elapsed().saturating_sub(self.waited - waited);
+                self.blind += self.busy();
+                self.performing = None;
                 self.active = Instant::now();
                 continue;
             }
@@ -304,9 +307,6 @@ impl<S: Read + Write> Session<'_, S> {
                     self.conn.go_away();
                 }
                 return self.flush();
-            }
-            if stopping && !self.tunnels.is_empty() {
-                self.leave();
             }
             self.wait(None)?;
         }
@@ -348,7 +348,14 @@ impl<S: Read + Write> Session<'_, S> {
     /// client sent meanwhile (the WINDOW_UPDATE or the END_STREAM that it was given that long for) is read only
     /// when the handler has returned.
     fn clock(&self) -> Duration {
-        self.born.elapsed().saturating_sub(self.blind)
+        self.born.elapsed().saturating_sub(self.blind + self.busy())
+    }
+
+    /// How much of the task that is performed now was not a wait for the client, so was a handler's time and not the
+    /// client's. (`clock` is asked in the middle of one too: an answer that waits for the client's window looks at
+    /// the WebSockets meanwhile.)
+    fn busy(&self) -> Duration {
+        self.performing.map_or(Duration::ZERO, |(began, waited)| began.elapsed().saturating_sub(self.waited - waited))
     }
 
     /// The server stops while WebSockets are open. The client is told once that no new stream is taken (GOAWAY;
@@ -372,7 +379,8 @@ impl<S: Read + Write> Session<'_, S> {
         }
     }
 
-    /// Moves what there is to move for each WebSocket, without waiting for anything:
+    /// Moves what there is to move for each WebSocket, without waiting for anything (and first tells the client of a
+    /// stop, `leave`, also while an answer waits for the client's window):
     /// - what its handler has read is released, so the stream's window opens again (and bytes that nobody will
     ///   read are released too, or `http2` would keep the stream's place for good);
     /// - what its handler wrote is sent as far as the client's windows allow. If none of it goes for
@@ -384,6 +392,9 @@ impl<S: Read + Write> Session<'_, S> {
     fn pump(&mut self) -> io::Result<()> {
         if self.tunnels.is_empty() {
             return Ok(());
+        }
+        if self.life.stopping.load(Ordering::SeqCst) {
+            self.leave();
         }
         // A connection with a WebSocket is not idle: the time that it may sit idle begins when the last one is over.
         self.active = Instant::now();

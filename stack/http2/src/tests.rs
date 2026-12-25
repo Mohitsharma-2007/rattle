@@ -1546,15 +1546,21 @@ fn marking_a_tunnel_gives_the_connection_back_what_the_stream_held_once_and_no_m
     assert_eq!(conn.take_output(), vec![]);
     assert!(conn.tunnel(1));
     assert_eq!(frames_of(&conn.take_output()), vec![update(0, 50)]);
-    // A second call gives back nothing of what the request holds.
+    // A second call gives back nothing, neither of what the request holds nor of what a stream that is gone held.
+    conn.recv(&enc(&[head(5, false, client.block(&POST)), data(5, 30), Frame::RstStream { stream: 5, code: ErrorCode::CANCEL }]));
     assert!(conn.tunnel(1));
     assert_eq!(conn.take_output(), vec![]);
-    // A caller that had released for the connection what a stream still holds gets back only what is left.
-    conn.recv(&enc(&[connect(&mut client, 5), data(5, 50)]));
+    // The connection holds 100 octets: 20 of the request, 30 of the stream that is gone, 50 of the next tunnel. A
+    // caller that has released 60 of them for the connection gets back only what is left beside the request's 20.
+    conn.recv(&enc(&[connect(&mut client, 7), data(7, 50)]));
     conn.release(0, 60).unwrap();
     assert_eq!(frames_of(&conn.take_output()), vec![update(0, 60)]);
-    assert!(conn.tunnel(5));
-    assert_eq!(frames_of(&conn.take_output()), vec![update(0, 10)]);
+    assert!(conn.tunnel(7));
+    assert_eq!(frames_of(&conn.take_output()), vec![update(0, 20)]);
+    // So the request's bytes can still be released.
+    conn.release(3, 20).unwrap();
+    assert_eq!(frames_of(&conn.take_output()), vec![update(0, 20), update(3, 20)]);
+    assert!(!conn.is_closed());
 }
 
 #[test]

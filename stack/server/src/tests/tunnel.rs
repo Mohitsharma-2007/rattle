@@ -106,6 +106,11 @@ fn router(seen: &Arc<Seen>) -> Router<Handler> {
             std::thread::sleep(SHORT * 2);
             Response::text(200, "slow")
         }) as Handler)
+        // The same, longer, with an answer that is larger than a client's first window.
+        .route("GET", "/slow-big", Box::new(|_: &Call| {
+            std::thread::sleep(Duration::from_millis(2500));
+            Response::text(200, &"x".repeat(100_000))
+        }) as Handler)
         .route("GET", "/big", Box::new(|_: &Call| Response::text(200, &"x".repeat(200_000))) as Handler)
         .route("GET", "/no", Box::new(|_: &Call| Response::text(403, "not you")) as Handler)
         .route("POST", "/hi", Box::new(|call: &Call| Response::text(200, &format!("{} bytes", call.body.len()))) as Handler)
@@ -726,6 +731,40 @@ fn the_time_that_a_slow_request_takes_is_not_counted_against_the_client_of_a_web
 }
 
 #[test]
+fn a_slow_requests_time_is_not_the_clients_either_while_its_answer_waits_for_the_window() {
+    let served = serve_one(Duration::from_secs(2), 1);
+    let mut wire = Wire::open(served.address);
+    wire.client.frame(update(0, 1 << 20));
+    // A handler has written more than its stream's first window: the rest waits, and the client's time runs.
+    open(&mut wire, 1, "/more");
+    let mut got = [0, 0];
+    let mut read = |wire: &mut Wire, stream: u32, all: usize| {
+        while got[stream as usize / 2] < all {
+            match wire.frame() {
+                Frame::Data { stream, data, .. } => got[stream as usize / 2] += data.len(),
+                Frame::Headers { block, .. } => drop(wire.dec.decode(&block).unwrap()),
+                Frame::RstStream { stream, code } => panic!("stream {stream} was reset with {code:?} after {got:?} bytes"),
+                _ => {}
+            }
+        }
+    };
+    read(&mut wire, 1, 65_535);
+    // A request whose handler takes longer than the timeout, and whose answer waits for its window too. While it
+    // waits, the server looks at the WebSocket: only the client's own part of the time counts.
+    wire.client.get(3, "/slow-big");
+    wire.send();
+    read(&mut wire, 3, 65_535);
+    std::thread::sleep(Duration::from_millis(200));
+    wire.client.frame(update(1, 100_000)).frame(update(3, 100_000));
+    wire.send();
+    read(&mut wire, 1, 100_000);
+    read(&mut wire, 3, 100_000);
+    assert_eq!(*served.seen.error.lock().unwrap(), None);
+    drop(wire);
+    served.is_over(1);
+}
+
+#[test]
 fn a_connection_has_eight_websockets_at_most_and_each_keeps_its_places_until_its_handler_has_returned() {
     let served = serve_one(SHORT, 100);
     let mut wire = Wire::open(served.address);
@@ -810,6 +849,43 @@ fn a_stop_says_goaway_and_gives_open_websockets_the_timeout() {
     served.seen.go.store(true, Ordering::SeqCst);
     served.is_over(2);
     assert_eq!(*served.seen.error.lock().unwrap(), Some(ErrorKind::ConnectionReset));
+}
+
+#[test]
+fn a_stop_reaches_the_websockets_while_an_answer_waits_for_the_clients_window() {
+    let timeout = Duration::from_secs(2);
+    let served = serve_one(timeout, 1);
+    let mut wire = Wire::open(served.address);
+    wire.client.frame(update(0, 1 << 20));
+    open(&mut wire, 1, "/echo");
+    // 200,000 bytes for a window of 65,535: the answer waits, on the connection's thread.
+    wire.client.get(3, "/big");
+    wire.send();
+    let mut got = 0;
+    while got < 65_535 {
+        if let Frame::Data { stream: 3, data, .. } = wire.frame() {
+            got += data.len();
+        }
+    }
+    // The client is told of the stop while the answer waits, not when it has gone.
+    served.stopping.store(true, Ordering::SeqCst);
+    let said = Instant::now();
+    let frames = until(&mut wire, |f| matches!(f, Frame::GoAway { .. }));
+    assert_eq!(frames, [Frame::GoAway { last_stream: 3, code: ErrorCode::NO_ERROR, debug: Vec::new() }]);
+    // A client that takes the answer slowly keeps it waiting past the end of the WebSocket's time.
+    std::thread::sleep(timeout / 2);
+    wire.client.frame(update(3, 70_000));
+    wire.send();
+    let frames = until(&mut wire, |f| matches!(f, Frame::RstStream { .. }));
+    assert_eq!(frames.last(), Some(&reset(1, ErrorCode::CANCEL)));
+    assert!(said.elapsed() >= timeout, "{:?}", said.elapsed());
+    // The answer itself comes whole, and then the connection is over.
+    wire.client.frame(update(3, 70_000));
+    wire.send();
+    let rest = until(&mut wire, |f| matches!(f, Frame::Data { stream: 3, end_stream: true, .. }));
+    let sizes = frames.iter().chain(&rest).map(|f| if let Frame::Data { data, .. } = f { data.len() } else { 0 });
+    assert_eq!(got + sizes.sum::<usize>(), 200_000);
+    served.is_over(1);
 }
 
 #[test]
