@@ -344,6 +344,19 @@ class Running(unittest.TestCase):
         folder = self.package / "fuzz" / "artifacts" / name
         return sorted(folder.iterdir()) if folder.is_dir() else []
 
+    def test_a_cycle_between_crates_is_refused_before_building(self):
+        write(self.package, {
+            "Rattle.json": '{"name": "tiny", "version": "0.1.0", "crates": {"a": {"path": ".", "deps": ["b"]}, "b": {"path": ".", "deps": ["a"]}}}',
+            "src/lib.rt": "pub fn f() {}\n",
+            "fuzz/fuzz_targets/one.rt": "fn main() {}\n"})
+        code, out, err = self.fuzz("run", "one", "--no-coverage")
+        self.assertEqual(code, 1, out + err)
+        self.assertEqual(out, "")
+        self.assertIn("the crates need each other in a circle: a -> b -> a", err)
+        self.assertNotIn("Traceback", err)
+        self.assertEqual(self.calls("build"), [])
+        self.assertFalse((self.package / "target").exists())
+
     def test_list_names_the_targets_and_needs_no_compiler(self):
         self.targets(beta="", alpha="")
         code, out, err = self.fuzz("list", compiler=False)
