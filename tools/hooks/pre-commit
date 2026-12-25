@@ -13,11 +13,12 @@ if [ -f "$top/.github/scripts/windows_paths.py" ]; then python3 -B "$top/.github
 # build-output-committed: no executable build output or huge file in what is staged
 if [ -f "$top/.github/scripts/tracked_binaries.py" ]; then python3 -B "$top/.github/scripts/tracked_binaries.py" >/dev/null || fail=1; fi
 # workflow-lint-only-in-ci: a staged workflow passes actionlint (and its shellcheck) before it is pushed
-if git diff --cached --name-only | grep -q '^\.github/workflows/' && command -v actionlint >/dev/null; then
+staged_all=$(git diff --cached --name-only)
+if grep -q '^\.github/workflows/' <<<"$staged_all" && command -v actionlint >/dev/null; then
   # Lint the staged tree, not unstaged repairs in the working tree.
   if tmp=$(mktemp -d); then
     trap 'rm -rf "$tmp"' EXIT
-    if git checkout-index --prefix="$tmp/" -a; then
+    if git checkout-index --prefix="$tmp/" --ignore-skip-worktree-bits -a; then
       # actionlint needs a .git entry beside .github/workflows to take $tmp as
       # its project root; without it, it fails or walks up to the real repo.
       if mkdir "$tmp/.git"; then

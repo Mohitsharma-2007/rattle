@@ -76,6 +76,15 @@ class Hook(unittest.TestCase):
         self.assertIn("fake actionlint: the staged workflow is broken", done.stderr)
         self.assertEqual(self.git("rev-parse", "HEAD"), self.base)
 
+    def test_a_staged_broken_workflow_marked_skip_worktree_is_refused(self):
+        self.write_workflow(BROKEN)
+        self.git("add", WORKFLOW)
+        self.git("update-index", "--skip-worktree", "--", WORKFLOW)
+        done = self.commit()
+        self.assertNotEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("fake actionlint: the staged workflow is broken", done.stderr)
+        self.assertEqual(self.git("rev-parse", "HEAD"), self.base)
+
     def test_a_staged_good_workflow_passes_when_the_working_copy_is_broken(self):
         self.write_workflow(GOOD + "# staged change\n")
         self.git("add", WORKFLOW)
