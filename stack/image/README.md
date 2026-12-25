@@ -36,7 +36,7 @@ A JPEG's EXIF orientation is applied when it is read, so a picture is upright as
 - **GIF**, and the other frames of an animated PNG.
 - **Colour conversion** between profiles: a profile is carried, not applied.
 - **16-bit output**: 16-bit PNGs are read as 8 bits.
-- **The smallest PNG**: the DEFLATE encoder of `compress` writes only the fixed Huffman codes, so PNGs come out larger than zlib's would. Picking the layout makes up for much of it: over the 60 pictures of `test.py` (seed 323) they come to 490 KB, Pillow's `optimize=True` to 524 KB; with another seed, 584 KB to 582 KB.
+- **The smallest PNG**: `png::encode` compares its direct and palette layouts, compressing each with `compress::zlib`. That encoder chooses the shortest stored, fixed-code or dynamic-code DEFLATE form, but the result is not guaranteed to be smaller than another encoder's PNG.
 
 ## Tests
 
