@@ -99,15 +99,19 @@ impl Fixity {
         json!([assoc, self.level])
     }
 
-    /// `null` is no fixity.
+    /// `null` is no fixity; a row of any other shape is refused.
     pub fn of_json(v: &Value) -> Result<Option<Fixity>, String> {
-        let Some([assoc, level]) = v.as_array().map(Vec::as_slice) else {
+        if v.is_null() {
             return Ok(None);
+        }
+        let [assoc, level] = v.as_array().map(Vec::as_slice).ok_or("fixity")? else {
+            return Err(format!("fixity {v}"));
         };
         let assoc = match assoc.as_str() {
+            Some("non") => Assoc::Non,
             Some("left") => Assoc::Left,
             Some("right") => Assoc::Right,
-            _ => Assoc::Non,
+            _ => return Err(format!("fixity assoc {assoc}")),
         };
         let level = count32(level, "fixity level")?;
         Ok(Some(Fixity { assoc, level }))
@@ -852,6 +856,60 @@ impl<'v> Object<'v> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What `json` writes comes back as it went in.
+    #[test]
+    fn a_fixity_comes_back_from_its_row() {
+        for fixity in [
+            Fixity {
+                assoc: Assoc::Non,
+                level: 0,
+            },
+            Fixity {
+                assoc: Assoc::Left,
+                level: 6,
+            },
+            Fixity {
+                assoc: Assoc::Right,
+                level: u32::MAX,
+            },
+        ] {
+            assert_eq!(Fixity::of_json(&fixity.json()), Ok(Some(fixity)));
+        }
+    }
+
+    /// Only `null` is no fixity: a row of another shape is refused, not read as one that is absent.
+    #[test]
+    fn only_null_is_no_fixity() {
+        assert_eq!(Fixity::of_json(&Value::Null), Ok(None));
+        for malformed in [
+            json!(["left"]),
+            json!(["left", 6, 0]),
+            json!("left"),
+            json!(6),
+            json!({"assoc": "left", "level": 6}),
+        ] {
+            assert!(
+                Fixity::of_json(&malformed).is_err(),
+                "{malformed} must be refused, not read as no fixity"
+            );
+        }
+    }
+
+    /// An associativity that is not one of the three, or a level that is no `u32`, is refused rather than
+    /// silently becoming `non` or wrapping.
+    #[test]
+    fn a_fixity_of_an_unknown_associativity_or_a_bad_level_is_refused() {
+        for malformed in [
+            json!(["bogus", 0]),
+            json!([null, 0]),
+            json!(["non", -1]),
+            json!(["left", 4_294_967_296u64]),
+            json!(["right", "6"]),
+        ] {
+            assert!(Fixity::of_json(&malformed).is_err(), "{malformed}");
+        }
+    }
 
     #[test]
     fn items_named_names_a_sealed_row() {

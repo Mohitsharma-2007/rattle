@@ -11,6 +11,11 @@ pub enum Error {
     Timeout,
     /// The connection failed after it was made (including: the server closed it).
     Io(io::ErrorKind),
+    /// The secure channel failed: the certificate was refused (the name, the
+    /// chain, the time, the signature), the server answered with something
+    /// that is not TLS or asked for a client certificate, it sent an alert, or
+    /// it was gone before the handshake was done.
+    Tls(tls::stream::Error),
     /// The server sent something that is not the protocol. The connection is
     /// unusable afterwards.
     Protocol(&'static str),
@@ -45,6 +50,7 @@ impl fmt::Display for Error {
             Error::Connect(k) => write!(f, "cannot connect: {k}"),
             Error::Timeout => f.write_str("timed out"),
             Error::Io(k) => write!(f, "connection failed: {k}"),
+            Error::Tls(e) => e.fmt(f),
             Error::Protocol(w) => write!(f, "protocol error: {w}"),
             Error::TooLarge(w) => write!(f, "too large: {w}"),
             Error::Server(m) => write!(f, "server error: {m}"),

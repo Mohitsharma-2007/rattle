@@ -154,6 +154,9 @@ at_macro_rules = at_word (codes "macro_rules") and second_is Bang
 abbrev pub at_asm : Test
 at_asm = at_word (codes "asm") and second_is Fn
 
+abbrev pub at_modifier_word : Test
+at_modifier_word = at_word (codes "safe") and (second_is Fn or second_is Static) or at_asm
+
 -- `union` is a name everywhere else.
 abbrev pub at_union : Test
 at_union = at_word (codes "union") and second_is Identifier
@@ -162,7 +165,7 @@ abbrev pub at_item : Test
 at_item =
     at Pound
     or at Pub
-    or at Async and (second_is Fn or second_is Unsafe)
+    or at Async and (second_is Fn or second_is Unsafe or second_is Extern)
     or at Const and non at_const_block
     or at Final
     or at Unsafe and non (second_is OpenBrace) and non (second_is OpenBlock)
@@ -178,15 +181,12 @@ at_item =
     or at Use
     or at Extern
     or at_macro_rules
-    or at_asm
+    or at_modifier_word
     or at_union
 
 -- Where a list goes on after an item that failed with this much text left.
 abbrev pub at_restart : (unread : ℕ) → Test
 at_restart unread = (λ input. leb (size input) unread) and (at_list_end CloseBrace or at_item)
-
-abbrev pub at_modifier_word : Test
-at_modifier_word = at_word (codes "safe") and (second_is Fn or second_is Static) or at_asm
 
 abbrev pub at_where_end : Test
 at_where_end = at_list_end OpenBrace or at OpenBlock or at Semicolon or at Eq or at_clause

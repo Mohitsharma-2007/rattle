@@ -11,8 +11,7 @@ days. This reads the names only, needs no compiler, and takes seconds:
   links     a symbolic link points at a tracked file or folder
   mounts    each folder that an antt-project.json mounts is there
   labels    each label in a BUILD.bazel names a package that is there, and in
-            it a target or a file (not in the few packages whose BUILD.bazel
-            puts its targets' names together)
+            it a target or a file (or a name a computed `name` in it can make)
   modules   each "mod x;" of a .rt file outside a tests/ folder, and each
             "mod X" of a .antt file, has its file (a test may name a module
             that must not be found, or that its BUILD.bazel lays beside it)
@@ -22,6 +21,7 @@ name means what its reader expects. bootstrap.yml builds the compiler.
 """
 from __future__ import annotations
 
+import ast
 import json
 import os
 import posixpath
@@ -46,8 +46,11 @@ NAME = re.compile(r'\bname\s*=\s*"([^"]+)"')
 MADE = ("_files", ".tests", ".dev", "_image", "_library")
 # Bazel's own words, which name no target of ours.
 BAZEL = re.compile(r"//(visibility|conditions):|__(pkg|subpackages)__$|[:/]$|[{%]|\.\.\.")
-# A name put together in the file, as in name = mode + "_library": only its package is looked up.
-COMPUTED = re.compile(r'\bname\s*=\s*(?!")[\w(]|\bname\s*=\s*"[^"]*"\s*[%+]')
+# A name put together in the file, as in name = mode + "_library": its expression
+# tells which labels it can make, so the rest of the package is still checked.
+COMPUTED = re.compile(r'\bname\s*=\s*(?=(?!")[\w(]|"[^"]*"\s*[%+])')
+# An unknown part of a computed name can be any name.
+ANY = ".*"
 
 RT_MOD = re.compile(r"^[ \t]*(?:pub(?:\([^)]*\))?[ \t]+)?mod[ \t]+(\w+);", re.M)
 ANTT_MOD = re.compile(r"^(?:pub )?mod ([\w-]+)[ \t]*$", re.M)
@@ -103,14 +106,65 @@ def mount_problems(tree):
                 yield f"{f}: mounts {name} from {to}, which is not in the tree"
 
 
+def expression(text, start):
+    """The expression of `name = ...`, up to the end of its argument."""
+    depth, quote = 0, None
+    for i in range(start, len(text)):
+        c = text[i]
+        if quote:
+            if c == quote:
+                quote = None
+        elif c in "\"'":
+            quote = c
+        elif c in "([{":
+            depth += 1
+        elif c in ")]}":
+            if not depth:
+                return text[start:i]
+            depth -= 1
+            if not depth and text[start] in "([{":
+                return text[start:i + 1]
+        elif c in ",\n" and not depth:
+            return text[start:i]
+    return text[start:]
+
+
+def name_pattern(node):
+    """A regex for the names that a computed name expression can make."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return re.sub(r"%[sd]", ANY, re.escape(node.value))
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        return name_pattern(node.left) + name_pattern(node.right)
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Mod):
+        return name_pattern(node.left)  # a format's values are already wildcards in its literal
+    if isinstance(node, ast.JoinedStr):
+        return "".join(ANY if isinstance(v, ast.FormattedValue) else name_pattern(v) for v in node.values)
+    return ANY
+
+
+def computed_patterns(text):
+    """Regexes of the target names that the computed `name = ...` expressions can make."""
+    clean = "\n".join(line.split("#")[0] for line in text.splitlines())
+    out = []
+    for m in COMPUTED.finditer(clean):
+        expr = expression(clean, m.end()).strip()
+        try:
+            out.append(re.compile(name_pattern(ast.parse(expr, mode="eval").body)))
+        except SyntaxError:
+            out.append(re.compile(ANY))
+    return out
+
+
 def label_problems(tree):
-    packages, computed = {}, set()
+    packages, computed = {}, {}
     for f in tree.files:
         if f.startswith("rattle/") and posixpath.basename(f) == "BUILD.bazel":
             text = tree.read(f)
-            packages[posixpath.dirname(f)] = set(NAME.findall(text))
-            if COMPUTED.search(text):
-                computed.add(posixpath.dirname(f))
+            folder = posixpath.dirname(f)
+            packages[folder] = set(NAME.findall(text))
+            patterns = computed_patterns(text)
+            if patterns:
+                computed[folder] = patterns
     for f in sorted(tree.files):
         if not f.startswith("rattle/") or posixpath.basename(f) != "BUILD.bazel" or f in OTHER_ROOT:
             continue
@@ -125,15 +179,21 @@ def label_problems(tree):
                 else:
                     folder, name = posixpath.dirname(f), label[1:]
                 folder = tree.real(folder)
-                if folder in computed:
+                if any(p.fullmatch(name) for p in computed.get(folder, ())):
                     continue
                 if folder not in packages:
                     yield f"{f}:{number}: {label}: there is no BUILD.bazel in {folder}"
                     continue
                 names = packages[folder]
-                made = any(name.endswith(end) and name[:-len(end)] in names for end in MADE)
-                if name not in names and not made and not tree.has(f"{folder}/{name}"):
-                    yield f"{f}:{number}: {label}: {folder} has no such target or file"
+                patterns = computed.get(folder, ())
+                made = any(
+                    name.endswith(end)
+                    and (name[:-len(end)] in names or any(p.fullmatch(name[:-len(end)]) for p in patterns))
+                    for end in MADE
+                )
+                if name in names or made or tree.has(f"{folder}/{name}"):
+                    continue
+                yield f"{f}:{number}: {label}: {folder} has no such target or file"
 
 
 def module_problems(tree):

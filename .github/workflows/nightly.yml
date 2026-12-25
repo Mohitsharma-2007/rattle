@@ -7,7 +7,7 @@ name: nightly
 
 on:
   workflow_run:
-    workflows: [CodeQL, bootstrap, ci-report, crypto-proofs, pages, plan-drift, release-stale-claims, slow-kernel, upstream-sync, windows-packages, windows-tests]
+    workflows: [CodeQL, bootstrap, ci-report, crypto-proofs, install, pages, plan-drift, prove-main, release-stale-claims, slow-kernel, upstream-sync, windows-packages, windows-tests]
     types: [completed]
 
 permissions: {}

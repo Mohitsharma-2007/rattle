@@ -150,6 +150,24 @@ class AddErrorTests(unittest.TestCase):
         self.add(path.as_uri(), 1)
         self.assertEqual((self.prog / "Rattle.json").read_bytes(), before)
 
+    def test_a_broken_manifest_of_the_program_is_named_before_anything_is_fetched(self):
+        path = self.archive([("evil-0.1.0/Rattle.json", manifest()), ("evil-0.1.0/src/lib.rt", "")])
+        file = self.prog / "Rattle.json"
+        for text, words in (('{"packages": ', "is not valid JSON: Expecting value: line 1"),
+                            ("[1]", "is not a JSON object"), ("\udcff", "is not valid JSON"),
+                            ('{"packages": [1]}', "has to be an object")):
+            before = text.encode("utf-8", "surrogateescape")
+            file.write_bytes(before)
+            for argv in ((path.as_uri(),), ("https://example.org/evil-0.1.0.zip",), ("evil",),
+                         ("--git", "https://example.org/evil"), ("--path", str(self.dir))):
+                with self.subTest(text=text, argv=argv), _cwd(self.prog), \
+                        mock.patch.object(cargo_rattle, "fetch", side_effect=AssertionError("fetched")), \
+                        mock.patch.object(cargo_rattle, "_GitRepo", side_effect=AssertionError("fetched")):
+                    code, out, err = run_cargo_rattle("add", *argv)
+                    self.assertEqual(code, 1, out + err)
+                    self.assertIn("%s %s" % (file.name, words), err)
+                    self.assertEqual(file.read_bytes(), before)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -162,12 +162,21 @@ jobs:
         run: python3 -B .github/scripts/bootstrap_half.py second 170
       # A compiler that is given saves whoever changes the compiler the
       # hours of stage 1: ./bootstrap.sh PATH, in rattle/.
+      # release.yml takes the artifact of "stages 2 to 5" on the first
+      # attempt of a manual or scheduled run. Keep these builds independent
+      # of the Actions cache and ahead of jobs that run test programs.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: rattle-${{ github.sha }}${{ matrix.suffix }}
           path: ${{ matrix.folder }}/rattle/build/rattle
-          # stack/rattle-compiler.sh names one of these for the pull requests' tests
+          # .github/rattle-compiler.json names one of these for the pull requests' tests
+          if-no-files-found: error
           retention-days: 90
+        id: compiler
+      # release.yml reads this step's name from the jobs API. The two
+      # outputs identify the zip. Print the sum of the file inside it too.
+      - name: Compiler artifact ${{ steps.compiler.outputs.artifact-id }} ${{ steps.compiler.outputs.artifact-digest }}
+        run: sha256sum rattle/build/rattle
       # The proof workflows take their compiler from the cache, and none of them
       # can build the first one (#640, #1214). Path and key are the ones they
       # look for. A run on main fills it for every branch. One that is there stays.
@@ -210,10 +219,46 @@ jobs:
         if: steps.compiler.outputs.cache-hit == 'true'
         run: python3 -B .github/scripts/same_bytes.py one/rattle rattle/build/rattle
 
-  # The new compiler on the programs of rattle/tests (#1493).
+  # The new compiler on the programs of rattle/tests (#1493), after both uploads
+  # are compared. A failed comparison still lets us see the program results.
   programs:
-    needs: second
+    needs: [second, same]
+    if: "!cancelled() && needs.second.result == 'success'"
     uses: ./.github/workflows/rattle-programs.yml
     permissions:
       contents: read
       pull-requests: read
+
+  # A newer compiler reaches the pull requests' tests as a pull request of its
+  # own, which runs the stack with it: only that one can be broken by it. So
+  # the pin moves each week and nobody has to remember that GitHub drops an
+  # artifact after 90 days. .github/ is the owner's, so a person merges it.
+  pin:
+    name: offer this compiler to the pull requests' tests
+    needs: [same, programs]
+    if: github.ref == 'refs/heads/main' && github.repository == 'openrattleorg/rattle'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write   # the branch compiler-pin
+      pull-requests: write
+      actions: write   # a pull request that a workflow opens starts no tests by itself
+    steps:
+      # Main as it is now, not as it was when the build began hours ago.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+          filter: blob:none
+      - name: Open the pull request that moves the pin (.github/rattle-compiler.json)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN: ${{ github.run_id }}
+        run: python3 -B .github/scripts/rattle_compiler.py offer "$RUN"
+  # The same compiler as a Windows program (#291)
+  windows:
+    needs: second
+    uses: ./.github/workflows/windows-compiler.yml
+    permissions:
+      contents: read

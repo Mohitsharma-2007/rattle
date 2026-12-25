@@ -13,7 +13,7 @@ use crate::error::Outcome;
 use crate::{Error, Feature, ForeignError};
 use base::Name;
 use foreign::KERNEL_PREFIX;
-use syntax::{Attribute, ExprKind, Function, Literal, LiteralToken};
+use syntax::{Attribute, ExprKind, Function, LiteralToken};
 use types::{Implementation, Signature};
 
 /// `is_plain` says that it is neither `main` nor a trait's method, which only Rattle calls.
@@ -113,10 +113,10 @@ impl Convention {
 
 /// The ABI of an `extern fn` item or of a pointer's type.
 pub(crate) fn function_abi(abi: LiteralToken<'_>) -> Outcome<Convention> {
-    match abi.value() {
-        Ok(Literal::String("C")) => Ok(Convention::C),
-        Ok(Literal::String("win64")) => Ok(Convention::Win64),
-        Ok(Literal::String("system")) => Ok(Convention::System),
+    match abi.string() {
+        Some("C") => Ok(Convention::C),
+        Some("win64") => Ok(Convention::Win64),
+        Some("system") => Ok(Convention::System),
         _ => Err((abi.span(), Error::Unsupported(Feature::FunctionAbi))),
     }
 }

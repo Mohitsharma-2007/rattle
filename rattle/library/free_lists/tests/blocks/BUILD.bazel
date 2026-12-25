@@ -1,0 +1,15 @@
+# Copyright 2026 Open Rattle contributors
+# SPDX-License-Identifier: Apache-2.0
+
+load("//tests:defs.bzl", "program_test")
+
+program_test(
+    name = "blocks",
+    # It writes megabytes, which passes the interpreter's limit on steps.
+    interpret = False,
+    proved = False,
+    deps = [
+        "//library/free_lists",
+        "//library/std",
+    ],
+)

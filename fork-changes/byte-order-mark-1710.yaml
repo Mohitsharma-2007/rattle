@@ -1,0 +1,6 @@
+files:
+  - {"path": "rattle/compiler/cli/rattle/src/inputs.rt", "change": "edited", "why": "The checksum of a source is of all its bytes, a U+FEFF at its start included (#1710)"}
+  - {"path": "rattle/compiler/driver/src/modules.rt", "change": "edited", "why": "Keep whether a U+FEFF came before a source, and give the bytes as they were read (#1710)"}
+  - {"path": "rattle/compiler/driver/src/modules/rs_files.rt", "change": "edited", "why": "A `.rs` file loses one U+FEFF at its start and no second one, as in rustc (#1710)"}
+  - {"path": "rattle/compiler/driver/tests/src/edits.rt", "change": "edited", "why": "`build_from` takes the path of the root, for the tests of a `.rs` root (#1710)"}
+  - {"path": "rattle/tests/prover/refusals.sh", "change": "edited", "why": "Test that the proof of a source with a U+FEFF at its start is current until the file changes (#1710)"}

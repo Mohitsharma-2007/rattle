@@ -18,7 +18,7 @@ ONE, TWO = "1" * 40, "2" * 40
 
 
 def passed(*crates):
-    return {crate: {"state": P.PASSED, "why": "", "seconds": 61, "log": ""} for crate in crates}
+    return {crate: {"state": P.PASSED, "why": "", "seconds": 61, "megabytes": 5120, "log": ""} for crate in crates}
 
 
 class Asked(unittest.TestCase):
@@ -93,9 +93,11 @@ class Target(unittest.TestCase):
     def test_the_crate_is_told_from_its_tests_and_twins(self):
         library = "_library rule //compiler/cli:cli\n_library rule //compiler/cli:cli.tests\n" \
                   "genrule rule //compiler/cli:source_hash\n_theorem_test rule //compiler/cli:cli_test\nsource file //compiler/cli:BUILD.bazel\n"
-        self.assertEqual(P.target("compiler/cli", library), "//compiler/cli:cli")
+        self.assertEqual(P.target("compiler/cli", library), ("_library", "//compiler/cli:cli"))
         hosted = "_hosted_binary rule //a:rattle\n_library rule //a:rattle.crate\n_binary rule //a:rattle.baseline\n"
-        self.assertEqual(P.target("a", hosted), "//a:rattle.crate")
+        self.assertEqual(P.target("a", hosted), ("_library", "//a:rattle.crate"))
+        program = "_library rule //a:verified.tests\n_binary rule //a:verified\n_verdict_test rule //a:verified_verdict_test\n"
+        self.assertEqual(P.target("a", program), ("_binary", "//a:verified"))
 
     def test_none_or_several_is_no_guess(self):
         for kinds in ("", "genrule rule //a:b\n", "_library rule //a:b\n_binary rule //a:c\n"):
@@ -104,13 +106,21 @@ class Target(unittest.TestCase):
 
 
 BAZEL = """#!/bin/bash
-case "$1 $PWD" in
+case "$1 $2" in
+  "query attr(proved, 0, //open:it)"*) echo //open:it ;;
+  "query attr"*) ;;
   query*) crate=${3#//}; crate=${crate%:*}; [ "$crate" != unread ] || { echo "no such package" >&2; exit 7; }
-          echo "_library rule //$crate:it" ;;
+          kind=_library; [[ $crate != program* ]] || kind=_binary
+          echo "$kind rule //$crate:it" ;;
+  "build //program:it"*) exit 0 ;;
+  "build //programwrong:it"*) echo "ERROR: /w/rattle/programwrong/BUILD.bazel:6:14: Checking the verdict of //programwrong:it failed: (Exit 1): rattle"; exit 1 ;;
   test*) grep -o '//[a-z]*:it' prove-crates/BUILD.bazel
          case "$(cat prove-crates/BUILD.bazel)" in
            *//good:it*) exit 0 ;;
-           *//wrong:it*) echo "the proof is wrong"; exit 1 ;;
+           *//program*) echo "ERROR: /w/rattle/prove-crates/BUILD.bazel:3:13: '//program:it' does not have mandatory providers: 'ProofInfo'"; exit 1 ;;
+           *//above:it*) echo "ERROR: /w/rattle/library/std/BUILD.bazel:6:15: Checking the theorem of //library/std:std failed: (Exit 1): rattle"; exit 1 ;;
+           *//wrong:it*) echo "ERROR: /w/rattle/wrong/BUILD.bazel:6:15: Checking the theorem of //wrong:it failed: (Exit 1): rattle"
+                         echo "the proof is wrong"; exit 1 ;;
            *//big:it*) echo "Killed: Exit 137"; exit 1 ;;
            *//slow:it*) exec sleep 60 ;;
            *) exit 37 ;;
@@ -136,6 +146,38 @@ class Prove(unittest.TestCase):
         self.assertIn("status 37", results["broken"]["why"])
         self.assertIn("no such package", results["unread"]["why"])
 
+    def test_a_library_is_proved_by_its_theorem(self):
+        with tempfile.TemporaryDirectory() as folder:
+            self.assertEqual(P.check(folder, "_library", "//a:b"), ["test", "//prove-crates:theorem"])
+            self.assertIn('theorem_test(name = "theorem", size = "small", crate = "//a:b")', Path(folder, "prove-crates/BUILD.bazel").read_text())
+
+    def test_a_program_is_proved_by_its_verdict(self):
+        """A theorem_test doesn't take a program, and Bazel stops before it proves anything."""
+        results = self.prove("program programwrong")
+        self.assertEqual({crate: it["state"] for crate, it in results.items()}, {"program": P.PASSED, "programwrong": P.FAILED})
+
+    def test_a_proof_that_was_not_tried_is_not_called_failed(self):
+        """Bazel ends with the same status when it can't read the target, or when a crate below fails."""
+        self.assertEqual(self.prove("above")["above"]["state"], P.NOT_RUN)
+        self.assertRegex(self.prove("above")["above"]["why"], "^it was not tried: library/std/BUILD.bazel:6:15: Checking the theorem of //library/std:std failed")
+        unread = "ERROR: /w/rattle/prove-crates/BUILD.bazel:3:13: '//a:b' does not have mandatory providers: 'ProofInfo'\nERROR: Build did NOT complete successfully\n"
+        self.assertEqual(P.outcome("a", 1, unread),
+                         (P.NOT_RUN, "it was not tried: prove-crates/BUILD.bazel:3:13: '//a:b' does not have mandatory providers: 'ProofInfo'"))
+
+    def test_the_peak_counts_memory_and_swap(self):
+        with tempfile.TemporaryDirectory() as folder:
+            page = Path(folder, "meminfo")
+            page.write_text("MemTotal: 16384000 kB\nMemAvailable: 1024000 kB\nSwapTotal: 4096000 kB\nSwapFree: 3072000 kB\nHugePages_Total: 0\n")
+            with unittest.mock.patch.object(P, "MEMORY", page):
+                self.assertEqual(self.prove("good")["good"]["megabytes"], 16000)
+            with unittest.mock.patch.object(P, "MEMORY", Path(folder, "none")):
+                self.assertEqual(self.prove("good")["good"]["megabytes"], 0)
+
+    def test_a_crate_without_proofs_is_not_called_failed(self):
+        results = self.prove("open good")
+        self.assertEqual([(it["state"], it["why"]) for it in results.values()],
+                         [(P.NOT_RUN, "it has no proofs (proved = False)"), (P.PASSED, "")])
+
     def test_the_time_is_shared_and_what_it_does_not_reach_has_not_run(self):
         results = self.prove("good slow good2", seconds=2)
         self.assertEqual([(it["state"], it["why"]) for it in results.values()],
@@ -158,7 +200,7 @@ class Report(unittest.TestCase):
         status, page = self.main("a b, c", {"commit": ONE, "crates": passed("a", "b")}, {"commit": ONE, "crates": passed("c")})
         self.assertEqual(status, 0)
         self.assertIn(f"## Proofs at {ONE}\n", page)
-        self.assertIn("| `c` | passed | 1 min 1 s |", page)
+        self.assertIn("| `c` | passed | 1 min 1 s | 5120 MB |", page)
 
     def test_a_machine_that_died_is_listed_and_red(self):
         status, page = self.main("a, b", {"commit": ONE, "crates": passed("a")})
@@ -180,9 +222,10 @@ class Report(unittest.TestCase):
 
 
 class Workflow(unittest.TestCase):
-    def test_it_starts_by_hand_and_can_only_read(self):
+    def test_it_starts_by_hand_or_from_a_workflow_here_and_can_only_read(self):
         text = (WORKFLOWS / "prove-crates.yml").read_text() + (WORKFLOWS / "last-compiler.yml").read_text()
-        self.assertEqual(set(re.findall(r"(?m)^  (\w+):$", re.search(r"(?ms)^on:\n(.*?)^\S", text)[1])), {"workflow_dispatch"})
+        self.assertEqual(set(re.findall(r"(?m)^  (\w+):$", re.search(r"(?ms)^on:\n(.*?)^\S", text)[1])),
+                         {"workflow_dispatch", "workflow_call"})
         self.assertEqual(set(re.findall(r"(?m)^ +([a-z-]+: (?:read|write))$", text)), {"actions: read", "contents: read"})
         self.assertNotIn("secrets", text)
 

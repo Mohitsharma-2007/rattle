@@ -1,0 +1,113 @@
+-- Copyright 2026 Anthropic PBC
+-- Copyright 2026 Open Rattle contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Owning a `pointer_cell`, and looking at one through a `&`.
+mod PointerCell {𝓁} where
+from Prim.Native.Nat use ℕ
+use Rattle.core.mir as core_mir
+from Rattle.core.specs.Lemmas.Steps.Wrappers {𝓁} use Means, look_at, owned_in, owned_out
+from Rattle.core.specs.Lemmas.Threads.Cells {𝓁} use
+    cell_content, in_cell, lent_longer, struct_fields
+from Rattle.core.specs.Threads.PointerCell {𝓁} use cell_at, pointer_cell
+use Rattle.core.types {𝓁} as core_types
+from RattleAssertions.Assertion {𝓁} use Resources, ◌∗◌, ◌⊢◌
+from RattleContracts.Threads.Cells {𝓁} use thread_cell_new, thread_cell_twice
+from RattleLanguage.Types use Concrete, instance_of, to_args
+from RattleLanguage.Value use Pointer, Value, ptr
+from RattleOwnership.Alive {𝓁} use alive
+from RattleOwnership.Formula {𝓁} use Formula, fborrow
+from RattleOwnership.Formula.Forms {𝓁} use flent_place
+from RattleOwnership.Lifetime use Lifetime, ◌⊑◌
+from RattleOwnership.Meaning {𝓁} use defining, mean, own, shared
+from RattleOwnership.Model use Model
+from RattleOwnership.Name {𝓁} use Name, item
+from RattleOwnership.Place {𝓁} use lent_points
+from RattleOwnership.Setting {𝓁} use
+    Setting, the_base, the_declarations, the_lifetimes, the_machine, the_notes
+from RattleOwnership.Stored.World {𝓁} use ◌⇛◌
+from RattleOwnership.Tokens use Token
+from RattleOwnership.Values use HasVariants, field_pointer, pointer_of, raw_pointer_type
+from RattleSep.Obtaining use learn
+from RattleSep.Places.Fields {𝓁} use lent_in, lent_out
+from RattleSep.Places.Laws {𝓁} use lent_typed
+from RattleSep.Places.Offsets {𝓁} use first_field
+from RattleSep.Places.Typing use declared_variants, the_variant
+from RattleSep.Statements.Scalars use typed_raw
+from RattleSpecs.Proofs.SepAssertion {𝓁} use along, applied, first, itself, mono, same, ◌⨾◌
+from RattleSpecs.Proofs.SepObtaining use obtain
+from RattleSpecs.Proofs.SepQuantifiers use choosing, give, picking
+from RattleSpecs.Proofs.SepScript {𝓁} use begin, by, exact, finish, from, have, update, ◌>>=◌, ◌>>◌
+from RattleTypes.Builtin.Shared {𝓁} use some_twice
+from RattleTypes.Lifetime use ⊑_refl
+from RattleTypes.Rules.Borrows {𝓁} use borrow_open, lend_one
+from std.Bool use false, true
+from std.List use [], ◌∷◌
+from std.Option use some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+abbrev pub CellType : Concrete
+CellType = instance_of core_types.cell-UnsafeCell-head.id (to_args [ raw_pointer_type ])
+
+mod _ ⦃R : Resources⦄ ⦃S : Setting⦄
+    (Self : Concrete)
+    (held : Model → Pointer → Formula)
+    (held_in : (m : Model) (p : Pointer) → mean (held m p) ⊢ defining (held m p)) where
+  abbrev cell_value : Value → Value
+  cell_value v = in_cell Self (in_cell CellType v)
+
+  pub pointer_in : {id : ℕ} {a : Name}
+      → Means id a (pointer_cell held Self)
+      → (m : Model) (p : Pointer)
+      → mean (held m p) ⊢ own (item Self id a) m (cell_value (ptr p))
+  pointer_in it m p = held_in m p ⨾ owned_in it Self m (cell_value (ptr p))
+
+  pub look_pointer : {id : ℕ} {a : Name}
+      → Means id a (pointer_cell held Self)
+      → HasVariants Self false [ [ CellType ] ]
+      → S.declarations.types core_types.cell-UnsafeCell-head.id ≡ some core_mir.cell-UnsafeCell
+      → {κ : Lifetime} (τ : Token) (m : Model) (l : Pointer)
+      → τ.lifetime ⊑ κ
+      → shared (item Self id a) κ m l ∗ alive τ
+        ⇛ lent_longer (pointer_cell held Self) κ m l ∗ alive τ
+  look_pointer {id} it outer has_cell τ m l lasts =
+      let inner : HasVariants CellType true [ [ raw_pointer_type ] ] =
+        declared_variants has_cell (to_args [ raw_pointer_type ]) refl in
+      let content = cell_at held m (field_pointer Self 0 0 l) in
+      look_at it Self τ m l _ lasts λ b β below. record {
+        begins = λ r G σ live _. by do
+          begin [ "both" ]
+          let name = item Self id b
+          let only = the_variant outer 0 refl
+          update [ "both" ] [ "opened", "place" ] (borrow_open G σ (flent_place name r m l) live)
+          v ← obtain "place" itself
+          is_place ← learn [ "place" ] (first _ ⨾ lent_typed _ _ _ _)
+          let cell = struct_fields outer is_place.0
+          let inside = struct_fields inner cell.2.0
+          let p = pointer_of inside.0.0
+          have [ "place" ] [ "place", "held" ] (
+              along (λ w. lent_points Self r l w ∗ own name m w)
+                (sym (ap (in_cell Self) inside.1 ∙ cell.1)
+                  ∙ ap cell_value (typed_raw inside.2.0).0)
+              ⨾ mono itself (owned_out below Self m (cell_value (ptr p))))
+          have [ "place" ] [ "place", "rest" ] (lent_out _ _ only (in_cell CellType (ptr p), tt))
+          have [ "place" ] [ "place", "back" ]
+              (cell_content inner (λ laid. first_field laid inner has_cell refl) _ _ (ptr p))
+          have [ "place", "held" ] [ "content" ] (choosing _ p itself ⨾ same (mean content))
+          update [ "opened", "content", "back", "rest" ] [ "content", "_", "alive" ] (
+              lend_one G _ σ (flent_place name r m l) content (⊑_refl {α = β}) (
+                by do
+                  from [ "content", "back", "rest" ]
+                  q ← obtain "content" itself
+                  have [ "content" ] [ "place", "held" ] itself
+                  have [ "back", "place" ] [ "place" ] (mono (picking _ (ptr q)) itself ⨾ applied _)
+                  have [ "place", "rest" ] [ "place" ]
+                      (lent_in _ _ only (in_cell CellType (ptr q), tt))
+                  exact [ "place", "held" ]
+                      (choosing _ (cell_value (ptr q)) (mono itself (pointer_in below m q)))))
+          update [ "content" ] [ "cell" ] (thread_cell_new G S.home l.address (fborrow β content))
+          finish [ "cell", "alive" ] (mono (give is_place.1) itself);
+        begins_pinned = tt;
+        twice = some_twice λ _. thread_cell_twice S.home l.address (fborrow β content);
+        shortens = choosing _ β itself;
+      }

@@ -61,10 +61,13 @@ CHECKS = (
     Check("reference copy of the compiler's types", ("bash", "rattle/reference/mounts/generate.sh", "--check")),
     Check("names in Rattle's build files", script("rattle_refs.py")),
     Check("the Windows model's functions", (*PY, "win-model/win-user/docs/check_lists.py")),
+    Check("the standard library's Windows twins",
+          (*PY, "rattle/tests/unproved/std_windows/twins/check.py", "rattle/library/std/src")),
     Check("CODEOWNERS matches MAINTAINERS", script("codeowners.py", "--check")),
     Check("names follow Rust", script("naming.py", "--check")),
     Check("workflow time limits", script("workflow_limits.py", "--check")),
     Check("CI budget", script("ci_slots.py", "check")),
+    Check("the Rattle compiler of the runners", script("rattle_compiler.py", "check")),
     Check("project YAML templates", script("project_yaml.py", "--check")),
     Check("root YAML documents", script("root_yaml.py")),
     Check("page assets", script("site_assets.py", "--check")),
@@ -78,6 +81,9 @@ CHECKS = (
     Check("FORK-CHANGES.yaml", script("fork_changes.py", "{upstream}")),
     Check("floor documents", script("floor_docs.py")),
     Check("MISTAKES.yaml", script("mistakes.py"), ("--commits", "{base}..HEAD")),
+    Check("language of each source file", script("source_language.py"), ("--base", "{base}")),
+    # Asks GitHub one thing, and only for a change that takes rustc out of the stack's build.
+    Check("calls of rustc and cargo", script("rustc_uses.py"), ("--base", "{base}")),
     Check("REDTEST-CHECKLIST.yaml", script("redtest_checklist.py", "--check"), warns=True),
 )
 

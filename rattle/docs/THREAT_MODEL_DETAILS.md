@@ -338,7 +338,7 @@ Such a program can get a verdict, which is about the code that runs.
 - A borrowed `const` block may compute the size of an `async` block without the function's type parameters, if only a variable that is never assigned names them.
 - A derive macro can miss its type's own doc, so another of its rules can match.
 - An ambiguous call of a macro, after a `#[macro_use] mod` that redefines it in one expansion, can run the older macro.
-- In a `.rs` file, `r#gen` matches a macro rule's `gen`, and a `$t:ty` takes `gen`, so another rule can run.
+- In a `.rs` file, `r#gen` matches a macro rule's `gen`, and a `$t:ty` takes `gen`, so another rule can run. The same holds for `ensures`, `ghost` and `requires`. `r#a` matches a rule's `a`, and `'r#a` its `'a`.
 - A `where` clause can decide a number differently: one about a type with no parameter, as `P: Into<u64>`, is taken as a hint, and one about `<W<T> as A>::Out` isn't, if an impl gave a callee's result that type. Write the number's type.
 
 The library has a few more. Some collections drop in an unusual order, forgetting a `drain` also loses the items before its range, and `zip` may take an extra item. An impossible atomic ordering from a variable doesn't panic. An exit can lose an unfinished line that another thread is slow to write out.

@@ -127,7 +127,7 @@ fn a_form_with_a_file_reaches_the_function_the_same_with_or_without_a_script() {
         assert_eq!(reply.status, 303);
 
         // A script: form.js posts the same form and gets the answer.
-        assert_eq!(send_from_script(&format!("{origin}{path}")), json::encode(&json::Value::Object(vec![("ok".to_string(), json::Value::String(said.clone()))])));
+        assert_eq!(send_from_script(&format!("{origin}{path}")), json::encode(&json::Value::Object(vec![("ok".to_string(), json::Value::String(said.clone()))].into())));
 
         // And from Rust, as a script would.
         assert_eq!(save_profile::submit(t, &profile()), Ok(said.clone()));
@@ -151,6 +151,18 @@ fn post(headers: &[(&str, &str)], body: &[u8]) -> Response {
 
 fn header<'r>(response: &'r Response, name: &str) -> Option<&'r str> {
     response.headers().iter().find(|(n, _)| n.eq_ignore_ascii_case(name)).map(|(_, v)| v.as_str())
+}
+
+#[test]
+fn a_page_path_with_a_backslash_goes_home() {
+    const FORM: &str = "application/x-www-form-urlencoded";
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let host = ("host", "shop.test");
+    // A client reads a backslash as a slash, so `/\evil.test` is another host's page.
+    for referer in ["http://shop.test/\\evil.test/x", "http://shop.test/a\\b?c=d", "http://shop.test/?next=\\\\evil.test"] {
+        let done = post(&[host, ("content-type", FORM), ("referer", referer)], b"name=x");
+        assert_eq!((done.status, header(&done, "location")), (303, Some("/")), "{referer}");
+    }
 }
 
 #[test]

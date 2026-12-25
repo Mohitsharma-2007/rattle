@@ -22,8 +22,8 @@ Each project is
     not run  with one of the compilers nothing is known, and the result says why
 
 A project that is worse holds the release until somebody has looked: until "looked_at" has a line for it,
-{"name": ..., "new": the commit of the new compiler, "because": what was found}. The line counts for that
-compiler only.
+{"name": ..., "commit": the project's, "new": the commit of the new compiler, "because": what was found}. The
+line counts for that compiler and that commit of the project only. They are read from main's list, and all else from the checkout.
 
 The code of a project is not ours. Its commands run as a user of their own, who may not use sudo, and get
 an environment with nothing in it but the names in ENVIRONMENT.
@@ -33,7 +33,7 @@ Usage: outside_projects.py check                  the list is well formed
        outside_projects.py pick [NEW [LAST]]      the two runs of bootstrap.yml that hold the compilers
        outside_projects.py run NAME SIDE COMMIT COMPILER OUT
                                                   one project with one compiler (a Linux runner only)
-       outside_projects.py say FOLDER NEW         the table, from the files that "run" wrote
+       outside_projects.py say FOLDER NEW LIST    the table, from the files that "run" wrote; LIST has "looked_at"
 """
 import hashlib
 import json
@@ -51,6 +51,7 @@ import source_build
 LIST = Path(__file__).resolve().parents[1] / "outside-projects.json"
 OURS = "https://github.com/openrattleorg/rattle"
 SHA = re.compile(r"[0-9a-f]{40}")
+REVIEW = {"name", "commit", "new", "because"}
 NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,40}")
 REPOSITORY = re.compile(r"https://github\.com/[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9][A-Za-z0-9._-]*")
 WORD = re.compile(r"--[a-z_]+(?:=[a-z0-9_]+)?|//[A-Za-z0-9_./:-]*")
@@ -115,12 +116,12 @@ def problems(data):
     if not names:
         out.append("there are no projects")
     for line in data.get("looked_at") or []:
-        if set(line) != {"name", "new", "because"} or not str(line.get("because", "")).strip():
-            out.append(f"looked_at: each line has a name, new and because, not {line}")
+        if set(line) != REVIEW or not str(line.get("because", "")).strip():
+            out.append(f"looked_at: each line has a name, commit, new and because, not {line}")
         elif line["name"] not in names:
             out.append(f"looked_at: {line['name']} is not a project of the list")
-        elif not SHA.fullmatch(line["new"]):
-            out.append(f"looked_at: {line['name']}: new must be the full id of a commit")
+        elif not all(SHA.fullmatch(line[key]) for key in ("commit", "new")):
+            out.append(f"looked_at: {line['name']}: commit and new must each be the full id of a commit")
     return out
 
 
@@ -130,6 +131,12 @@ def load(path=LIST):
     if found:
         sys.exit("\n".join(f"{path.name}: {line}" for line in found))
     return data
+
+
+def reviews(path):
+    """The lines of another commit's list that say who looked. Its other fields may have changed since."""
+    lines = json.loads(path.read_text(encoding="utf-8")).get("looked_at") or []
+    return [line for line in lines if set(line) == REVIEW and str(line["because"]).strip()]
 
 
 # ---------- the two compilers ----------
@@ -280,7 +287,7 @@ def how_far(project, result):
 def say(data, results, new):
     """The text of the summary, and whether the release may go on."""
     found = {(r["name"], r["side"]): r for r in results}
-    looked = {line["name"]: line["because"] for line in data["looked_at"] if line["new"] == new}
+    looked = {(line["name"], line["commit"]): line["because"] for line in data["looked_at"] if line["new"] == new}
     rows, held, ran = [], [], False
     for project in data["projects"]:
         name = project["name"]
@@ -291,17 +298,21 @@ def say(data, results, new):
         word = compare(last, now)
         ran = ran or word != "not run"
         if word == "worse":
-            if name in looked:
-                word = f"worse, looked at: {looked[name]}"
+            if (name, project["commit"]) in looked:
+                word = f"worse, looked at: {looked[name, project['commit']]}"
             else:
-                held.append(name)
+                held.append(f"{name} at {project['commit']}")
         rows.append(f"| {name} | {word} | {how_far(project, last)} | {how_far(project, now)} |")
     lines = ["## Outside projects", "", "| Project | New against last | Last compiler | New compiler |", "| --- | --- | --- | --- |", *rows, ""]
     if held:
-        lines.append(f"**The release waits.** Worse with the new compiler: {', '.join(held)}. Either the compiler gets fixed, "
-                     f"or `looked_at` in `.github/outside-projects.json` gets a line that says why it may go on.")
+        lines.append(f"**The release waits.** Worse with the new compiler: {', '.join(held)}. If it may go on, "
+                     f"`looked_at` in `.github/outside-projects.json` on `main` gets a line with that commit of the project and `new` "
+                     f"{new} that says why, and then the failed jobs are re-run. If the compiler has to be fixed, start again at the fixed commit: a re-run "
+                     f"keeps this compiler. If a project's log shows a failed download or lost memory, re-run the job of that "
+                     f"project within two days, while this run still has both compilers.")
     elif not ran:
-        lines.append("**The release waits.** No project ran with both compilers, so this says nothing about the new one.")
+        lines.append("**The release waits.** No project ran with both compilers, so this says nothing about the new one. "
+                     "Start the release again on the same tag.")
     else:
         lines.append("No project is worse with the new compiler, or somebody has looked at each that is. "
                      "A project that was not run says nothing.")
@@ -338,9 +349,9 @@ def main(argv):
         result = run(Runner(), project, side, commit, compiler)
         Path(out).write_text(json.dumps(result), encoding="utf-8")
         print(f"{name} with the {side} compiler: {how_far(project, result)}")
-    elif command == "say" and len(rest) == 2:
+    elif command == "say" and len(rest) == 3:
         results = [json.loads(path.read_text(encoding="utf-8")) for path in sorted(Path(rest[0]).rglob("*.json"))]
-        text, may_go_on = say(load(), results, rest[1])
+        text, may_go_on = say({**load(), "looked_at": reviews(Path(rest[2]))}, results, rest[1])
         print(text)
         summary(text)
         if not may_go_on:

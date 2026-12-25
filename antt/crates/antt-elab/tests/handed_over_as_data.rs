@@ -577,8 +577,21 @@ fn one_segment_of_a_modules_name_is_asked_about_by_itself() {
         "A", "a_b", "x'", "ℕ", "·x", "0x1", "1_0", "--x", "_a", "→", "in", "where", "package",
         "Prim", "0",
     ];
+    // (each with how its refusal shows it: what a reader cannot see, a quote and a backslash are written out)
     let unfit = [
-        "deriving", "@3", "a b", "a/b", "a\\b", "a:b", "«a»", "a(b", "a\tb", "a\"b", "_", "?x",
+        ("deriving", "deriving"),
+        ("@3", "@3"),
+        ("a b", "a b"),
+        ("a/b", "a/b"),
+        ("a\\b", r"a\\b"),
+        ("a:b", "a:b"),
+        ("«a»", "«a»"),
+        ("a(b", "a(b"),
+        ("a\tb", r"a\u{9}b"),
+        ("a\u{202e}b", r"a\u{202e}b"),
+        ("a\"b", r#"a\"b"#),
+        ("_", "_"),
+        ("?x", "?x"),
     ];
     for segment in fit {
         assert_eq!(check_module_segment(segment), Ok(()), "{segment}");
@@ -590,10 +603,10 @@ fn one_segment_of_a_modules_name_is_asked_about_by_itself() {
         );
     }
     // it is refused as a whole name with that segment is, in the same words, which quote what was asked about
-    for segment in unfit {
+    for (segment, shown) in unfit {
         let alone = check_module_segment(segment).expect_err(segment);
         let in_a_name = check_module_name(&format!("m.{segment}")).expect_err(segment);
-        assert!(alone.starts_with(&format!("`{segment}`")), "{alone}");
+        assert!(alone.starts_with(&format!("`{shown}`")), "{alone}");
         assert_eq!(format!("`m.{}", &alone[1..]), in_a_name);
     }
     // a dot separates two segments, so what holds one is not ONE segment, though it can stand in a name

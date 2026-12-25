@@ -8,8 +8,8 @@ from Prim.Native.Nat use ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.core.specs.Lemmas.Steps.Listed {𝓁} use implementing_listed
 from Rattle.core.specs.Lemmas.Unsafe.Allocator.Numbers {𝓁} use is_positive
 from Rattle.core.specs.Lemmas.Steps.ByHand {𝓁} use
-    and_scalar, calls_down, naming_pointer, naming_size, nth_number, nth_pointer, plain_part,
-    rewriting_latest, scalars, starred_result, the_callee, typing_latest, with_plain
+    and_scalar, bool_by_model, calls_down, naming_pointer, naming_size, nth_number, nth_pointer,
+    plain_part, rewriting_latest, scalars, starred_result, the_callee, typing_latest, with_plain
 from Rattle.core.specs.Lemmas.Steps.Entering {𝓁} use entered, passed_on
 from Rattle.core.specs.Lemmas.Steps.Invoking use invoking
 use Rattle.core.specs.Lemmas.Written
@@ -18,7 +18,6 @@ use Rattle.heap.contracts {𝓁} as contracts
 use Rattle.heap.crate.contracts {𝓁} as private
 use Rattle.heap.crate.goals {𝓁} as goals
 from Rattle.heap.crate.proofs.Alloc.Contents {𝓁} use resizing
-from Rattle.heap.crate.proofs.Alloc.Functions {𝓁} use as_read
 from Rattle.heap.crate.proofs.Alloc.Laws {𝓁} use backing_leased, backing_span, leased_block
 from Rattle.heap.crate.proofs.Calling.Bodies {𝓁} use call, defines, entered as inside_of, follows
 from Rattle.heap.crate.proofs.Calling.Calls {𝓁} use
@@ -117,7 +116,7 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
             returning refl
             leaving [ "block", "pages" ] refl
                 (starred_result G _ _ _ (ptr null) (λ _. tt) (give refl ⨾ on_left _))
-          let stays_small = means.1.lower.0 (as_read is_bool ∙ grind only passed)
+          let stays_small = means.1.lower.0 (bool_by_model is_bool ∙ grind only passed)
           let is_small : IsSmall size align = (was_small, stays_small.1)
           span ← learn [ "pages" ] (backing_span p size align)
           (P, i, offset, it) ←

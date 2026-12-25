@@ -1,0 +1,15 @@
+# Checks that need a real device, what each needs, and the last result.
+# Enforced by: check_project_yaml.py (shape); a release needs every row passed
+# on the released commit
+schema: device-checklist-v1
+document: DEVICE-CHECKLIST
+purpose: "Checks that need a real device, what each needs, and the last result."
+enforced_by: "check_project_yaml.py (shape); a release needs every row passed on the released commit"
+row_shapes:
+  checks: [id, device, steps, last_result]
+checks: []
+# checks row:
+# - id: kebab-case id
+#   device: the hardware needed
+#   steps: what to do
+#   last_result: pass, fail or not run, with the commit

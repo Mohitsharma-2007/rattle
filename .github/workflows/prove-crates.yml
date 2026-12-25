@@ -1,6 +1,7 @@
 # Checks the proofs of named crates at a named commit, on GitHub's free runners:
 # before a change to a proved crate lands, somebody has to have seen its proofs
-# pass at exactly that commit, and one Mac did all of that. By hand only:
+# pass at exactly that commit, and one Mac did all of that. By hand, or at night
+# for what is due on main (prove-main.yml):
 #
 #   gh workflow run prove-crates.yml -f commit=FULL_ID -f crates="compiler/cli compiler/cli/rattle, compiler/typeck"
 #
@@ -11,11 +12,11 @@
 # start this when that run has passed.
 #
 # The last job lists every crate that was asked for as passed, failed or NOT RUN,
-# with the commit, and is red unless all passed. It proves the crate itself, given
-# the contracts of the crates below it, whose own proofs it doesn't check.
+# with the commit, and is red unless all passed. It proves a library itself, given
+# the contracts of the crates below it, whose own proofs it doesn't check. The proof
+# of a program is its verdict, which needs the theorems of all the crates below it.
 #
-# compiler-proofs.yml (#1103) is for all of the compiler's proofs, by a label and at
-# night. This one is for the few that one change touches.
+# compiler-proofs.yml (#1103) is for all of the compiler's proofs by a label.
 name: prove-crates
 run-name: prove ${{ inputs.crates }} at ${{ inputs.commit }}
 
@@ -28,6 +29,14 @@ on:
         required: true
       crates:
         description: "Folders in rattle/, such as compiler/cli. A comma starts another machine"
+        type: string
+        required: true
+  workflow_call:
+    inputs:
+      commit:
+        type: string
+        required: true
+      crates:
         type: string
         required: true
 

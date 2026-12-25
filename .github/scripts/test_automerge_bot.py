@@ -141,6 +141,33 @@ class ConflictNote(unittest.TestCase):
         self.assertIn("`unreadable`", said[0])
 
 
+class MergeCap(unittest.TestCase):
+    """merge(): past the per-run cap, nothing more is read, so the shared API budget is not spent."""
+
+    def test_no_facts_are_read_past_the_cap(self):
+        facts = {"head_sha": "ab" * 20, "author_id": 1, "author_login": "someone"}
+        read, noted = [], []
+        with mock.patch.multiple(
+                B, git=mock.DEFAULT, log=mock.DEFAULT,
+                base_context=lambda: {"policy": {"merges_per_run": 1}},
+                main_red=lambda: False, merges_today=lambda: ({}, 0),
+                open_prs=lambda: [{"number": n} for n in (7, 8, 9)],
+                checklist_stale=lambda: (False, b""),
+                pr_facts=lambda raw: read.append(raw["number"]) or facts,
+                note_conflict=lambda number, facts: noted.append(number) or False,
+                read_files=lambda *a: None, head_checks=lambda sha: [],
+                broken_by_merge=lambda sha: None, acting=lambda: True,
+                clear=lambda number: None, gh=lambda *a, **k: None,
+                say=lambda *a: None, dispatch_main_gates=lambda paths: None,
+                subprocess=mock.Mock(run=lambda *a, **k: mock.Mock(returncode=0))), \
+                mock.patch.object(B.G, "is_reconcile", lambda facts: False), \
+                mock.patch.object(B.G, "judge", lambda *a: ("auto", [])):
+            self.assertEqual(B.merge(), 0)
+        # #7 merged and filled the cap; #8 and #9 cost no pr_facts or note_conflict call.
+        self.assertEqual(read, [7])
+        self.assertEqual(noted, [7])
+
+
 class Requests(unittest.TestCase):
     def test_the_gate_is_told_of_a_request_that_still_holds(self):
         raw = {"number": 7, "state": "open", "base": {"ref": "main"}, "mergeable": True, "created_at": "2026-12-24T00:00:00Z",

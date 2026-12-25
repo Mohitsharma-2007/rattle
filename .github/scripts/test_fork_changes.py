@@ -1,4 +1,6 @@
 """Tests for fork_changes.py, on a throwaway Git repository."""
+import contextlib
+import io
 import subprocess
 import tempfile
 import unittest
@@ -48,6 +50,50 @@ class OnARepo(unittest.TestCase):
     def test_untouched_fork_has_nothing(self):
         (self.dir / "added.txt").write_text("x\n")
         self.assertEqual(self.commit(), {})
+
+    def test_a_clean_merge_is_compared_and_a_conflict_is_refused(self):
+        # Upstream edits a.txt while the fork deletes it: a delete/modify conflict.
+        git(self.dir, "checkout", "-q", "-b", "up")
+        (self.dir / "a.txt").write_text("upstream changed\n")
+        git(self.dir, "commit", "-qam", "upstream edits a.txt")
+        git(self.dir, "checkout", "-q", "main")
+        (self.dir / "a.txt").unlink()
+        git(self.dir, "add", "-A")
+        git(self.dir, "commit", "-qm", "fork deletes a.txt")
+        # A clean merge still gives the diff.
+        self.assertEqual(F.changed_files("upstream", cwd=self.dir), {"a.txt": "D"})
+        # The conflicted tree keeps upstream's a.txt, so a diff against it would
+        # hide the deletion: changed_files refuses it.
+        self.assertIsNone(F.changed_files("up", cwd=self.dir))
+        (self.dir / "FORK-CHANGES.yaml").write_text("files:\n")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(F.run("up", self.dir), 1)
+        printed = out.getvalue()
+        self.assertIn("::error file=FORK-CHANGES.yaml::", printed)
+        self.assertIn("conflicts", printed)
+        self.assertNotIn("differs from upstream", printed)
+
+
+class CrissCross(unittest.TestCase):
+    """Two merge bases: a three-dot diff reads one of them and can hide a fork change."""
+
+    def test_a_change_hidden_by_two_merge_bases_is_seen(self):
+        from test_automerge_gate import criss_cross, git as git_env
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            git_env(d, "init", "-q", "-b", "main")
+            core = "antt/crates/antt-core/src/lib.rs"
+            (d / core).parent.mkdir(parents=True)
+            (d / core).write_text("pub fn core() {}\n")
+            (d / "docs").mkdir()
+            git_env(d, "add", "-A")
+            git_env(d, "commit", "-qm", "upstream")
+            self.assertEqual(criss_cross(d), core)
+            git_env(d, "checkout", "-q", "evil")
+            # The merge base a three-dot diff picks does not show it; the merge does.
+            self.assertNotIn(core, git_env(d, "diff", "--name-only", "main...HEAD").decode().split())
+            self.assertEqual(F.changed_files("main", cwd=d), {core: "M"})
 
 
 class Problems(unittest.TestCase):

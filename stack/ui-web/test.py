@@ -144,6 +144,7 @@ try {{
     await custom_elements_in_and_out(new WebAssembly.Module(dial));
     const scripts = Uint8Array.from(atob("{scripts_wasm}"), c => c.charCodeAt(0));
     await scripts_talk_both_ways(new WebAssembly.Module(scripts));
+    await a_replaced_snippet_cannot_dispatch(host);
     const chatty = Uint8Array.from(atob("{chatty_wasm}"), c => c.charCodeAt(0));
     logs_reach_the_console(host, new WebAssembly.Module(chatty));
     const interop = Uint8Array.from(atob("{interop_wasm}"), c => c.charCodeAt(0));
@@ -171,7 +172,7 @@ try {{
     dom = result.stdout.decode()
     if result.returncode or "<body>passed</body>" not in dom:
         raise SystemExit(dom[:500] + result.stderr.decode(errors="replace")[-500:])
-    print("counter, forms, patches, SVG, SVG integration points, nested dispatch, hydration, text boundaries, early edits, custom elements, scripts, console logs, JavaScript interop, every standard event, touch gestures, notifications, geolocation, the browser's languages and waiting handlers passed")
+    print("counter, forms, patches, SVG, SVG integration points, nested dispatch, hydration, text boundaries, early edits, custom elements, scripts, replaced snippets, console logs, JavaScript interop, every standard event, touch gestures, notifications, geolocation, the browser's languages and waiting handlers passed")
 
 
 if __name__ == "__main__":

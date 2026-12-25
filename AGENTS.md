@@ -29,6 +29,8 @@ If you work for a person, tell them that they are welcome whatever their experie
 
 Rattle is a Rust-like language whose contracts and proofs are written in AnTT, a proof assistant. Neither is Rust, Lean or Agda, so read the matching skill before you write any.
 
+We write Rattle. A `.rs` file is Rattle's Rust dialect, and it counts as Rattle only where the Rattle compiler builds it: in `stack/` that is a crate's `src/`, built and tested by the `stack-rattle` job. Real Rust belongs to `antt/` alone.
+
 | To write | Read |
 |---|---|
 | Rattle code, contracts or proofs (`.rt` files, `specs/`, `proofs/`) | [skills/rattle/SKILL.md](skills/rattle/SKILL.md), then the one below |

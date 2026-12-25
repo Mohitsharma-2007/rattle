@@ -8,14 +8,10 @@ use crate::modules::findings::{Finding, Findings, shifted};
 use base::{SourceFile, Span};
 use syntax::{BodyText, File, InnerItem, ItemKind, ParsedFile, Scratch, Walk};
 
-/// What follows its byte order mark and its `#!` line, if it has either. Each line keeps its number.
-pub(crate) fn without_preamble(text: &str) -> Option<SourceFile> {
-    let unmarked = text.strip_prefix("\u{feff}").unwrap_or(text);
-    let code = after_shebang(unmarked).unwrap_or(unmarked);
-    if code.len() == text.len() {
-        return None;
-    }
-    SourceFile::new(String::from(code)).ok()
+/// What follows its `#!` line, if it has one. Each line keeps its number. The text has lost its byte order mark
+/// already, and a second one is an error.
+pub(crate) fn without_shebang(text: &str) -> Option<SourceFile> {
+    SourceFile::new(String::from(after_shebang(text)?)).ok()
 }
 
 fn after_shebang(text: &str) -> Option<&str> {

@@ -115,7 +115,55 @@ fn compile(arguments: &Arguments<'_>, crates: Vec<Bodies>, pool: &Pool) -> Resul
     let mut workers = config::workers(arguments, config, pool)?;
     let (name, limits) = (arguments.crate_name, arguments.limits);
     let outcome = objects::compile(name, &crates, config, limits, &mut workers, pool);
-    accepted(arguments, outcome)
+    accepted(arguments, outcome, arguments.wants_notes())
+}
+
+/// Compiles each crate of a program over those before it, for a link that takes objects. `names` has the name of
+/// each, in the same order. With `--whole-program` it compiles them as one.
+#[never_panics]
+#[unconfined]
+pub fn optimized(
+    arguments: &Arguments<'_>,
+    mut names: Vec<&str>,
+    mut crates: Vec<Bodies>,
+    pool: &Pool,
+) -> Result<Vec<Object>, String> {
+    let config = config::of(arguments);
+    let mut workers = config::workers(arguments, config, pool)?;
+    let mut objects = Vec::new();
+    if arguments.is_whole_program {
+        let program = joined(arguments, crates)?;
+        let outcome = objects::compile(
+            arguments.crate_name,
+            &[program],
+            config,
+            arguments.limits,
+            &mut workers,
+            pool,
+        );
+        let object = accepted(arguments, outcome, arguments.wants_notes())?;
+        objects.push(object);
+        return Ok(objects);
+    }
+    while let Some(last) = crates.pop() {
+        let Some(name) = names.pop() else {
+            return Err(String::from("error: a crate of this build has no name"));
+        };
+        crates.insert(0, last);
+        let outcome = objects::compile(
+            name,
+            &crates,
+            config,
+            arguments.limits,
+            &mut workers,
+            pool,
+        );
+        objects.push(accepted(arguments, outcome, arguments.wants_notes_of(name))?);
+        let mut below = crates.into_iter();
+        below.next();
+        crates = below.collect();
+    }
+    Ok(objects)
 }
 
 #[never_panics]
@@ -123,6 +171,7 @@ fn compile(arguments: &Arguments<'_>, crates: Vec<Bodies>, pool: &Pool) -> Resul
 fn accepted(
     arguments: &Arguments<'_>,
     outcome: Result<objects::Compiled, BuildError>,
+    wants_notes: bool,
 ) -> Result<Object, String> {
     let compiled = worded(arguments, outcome)?;
     if arguments.refuses_fallback
@@ -130,7 +179,7 @@ fn accepted(
     {
         return Err(format!("error: {}", messages::build_error(&retry.error, "main")));
     }
-    noted(compiled, arguments.wants_notes())
+    noted(compiled, wants_notes)
 }
 
 #[never_panics]
@@ -238,6 +287,13 @@ fn as_one(
     }
     check_versions(&all)?;
 
+    joined(arguments, crates)
+}
+
+/// The crates as one, whose roots are `main` and what foreign code can call.
+#[never_panics]
+#[unconfined]
+fn joined(arguments: &Arguments<'_>, crates: Vec<Bodies>) -> Result<Bodies, String> {
     let mut roots = vec![ItemId::root(arguments.crate_name).child("main")];
     'crates: for bodies in &crates {
         driver::add_crossings(bodies.functions(), bodies.declarations(), &mut roots);

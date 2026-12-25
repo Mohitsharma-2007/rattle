@@ -57,6 +57,24 @@ macro_rules! spelled {
 
 spelled!(r#override);
 
+/// In a `.rt` file these three are keywords of Rattle's own.
+#[derive(Clone, Debug, PartialEq)]
+struct Contract {
+    r#ghost: u8,
+    r#requires: u8,
+    r#ensures: u8,
+}
+
+macro_rules! adder {
+    ($name:ident, $($part:ident),*) => {
+        fn $name($($part: u8),*) -> u8 {
+            0 $(+ $part)*
+        }
+    };
+}
+
+adder!(added, r#ghost, r#requires, r#ensures);
+
 fn main() {
     let value = r#struct { r#type: 1, r#match: Some(2) };
     let r#struct { r#type, .. } = value.clone();
@@ -67,6 +85,12 @@ fn main() {
     let r#move = |r#static: u8| r#static + r#loop;
     println!("{} {} {}", r#mod::r#fn(r#mod::r#const), 1u8.r#gen(), r#move(1));
     println!("{} {} {}", r#yield!(r#loop), r#override(), r#"raw"#);
+
+    let contract = Contract { r#ghost: 1, r#requires: 2, r#ensures: 3 };
+    let Contract { r#ghost, r#requires, r#ensures } = contract.clone();
+    println!("{contract:?} {ghost} {requires} {ensures} {}", contract == contract.clone());
+    println!("{} {plain}", added(r#ghost, r#requires, r#ensures), plain = 7);
+
     for r#for in 0..2 {
         match r#for {
             r#ref if r#ref > 0 => println!("{}", r#ref),

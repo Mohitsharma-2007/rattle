@@ -1,0 +1,176 @@
+-- Copyright 2026 Open Rattle contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+-- A block from a list or the host, and back.
+from RattleGenerated.Prelude use ThisTarget
+mod Blocks {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ◌+◌, ◌-◌
+from Rattle.core.specs.Lemmas.Steps.ByHand {𝓁} use
+    and_scalar, bool_by_model, calls_down, naming_latest_pointer, naming_pointer, naming_size,
+    nth_number, nth_pointer, only_starred, plain_part, rewriting_latest, scalars, size_by_model,
+    starred_part, starred_result, the_callee, typing_latest, with_plain
+from Rattle.core.specs.Lemmas.Steps.Entering {𝓁} use entered, passed_on
+from Rattle.core.specs.Lemmas.Steps.Fallible {𝓁} use asking_fallibly
+from Rattle.core.specs.Lemmas.Steps.Invoking use invoking
+from Rattle.core.specs.Lemmas.Steps.Listed {𝓁} use implementing_listed
+use Rattle.core.specs.Lemmas.Written
+from Rattle.core.specs.Lemmas.Written use asked_possible
+use Rattle.free_lists.crate.contracts {𝓁} as private
+use Rattle.free_lists.crate.goals {𝓁} as goals
+from Rattle.free_lists.crate.proofs.Numbers use kind_fits
+from Rattle.free_lists.crate.proofs.Places {𝓁} use null, served
+use Rattle.free_lists.crate.src
+from Rattle.free_lists.specs use IsServed, kind_of, maybe_whole, room
+from RattleAssertions.Assertion {𝓁} use Resources
+from RattleContracts.Steps {𝓁, 𝓁} use leaving
+from RattleLanguage.Value use Value, ptr
+from RattleOwnership.Meaning {𝓁} use mean
+from RattleOwnership.Place {𝓁} use raw_bytes
+from RattleOwnership.Proofs.Lifetime use ⊑_static
+from RattleOwnership.Setting {𝓁} use
+    Setting, the_base, the_declarations, the_lifetimes, the_machine, the_notes
+from RattleOwnership.Values use a_usize, pointer_of
+from RattleSep.Obtaining use learn
+from RattleSep.Places.Laws {𝓁} use raw_join
+from RattleSep.Statements.Copies {𝓁} use past_copies
+from RattleSep.Statements.Scalars use typed_bool
+from RattleSep.Statements.Steps {𝓁} use assigning, branching, returning
+from RattleSpecs.Contract {𝓁} use the_logic
+from RattleSpecs.Proofs.SepAssertion {𝓁} use along, itself, mono, second, ◌⨾◌
+from RattleSpecs.Proofs.SepDerived {𝓁} use on_left
+from RattleSpecs.Proofs.SepObtaining use obtain
+from RattleSpecs.Proofs.SepQuantifiers use give
+from RattleSpecs.Proofs.SepScript {𝓁} use have, ◌>>=◌, ◌>>◌
+from RattleStatements.Proofs.Calls {𝓁} use known_by
+from RattleStatements.Use {𝓁} use calls_function
+from RattleTyping.Givens {𝓁} use use_among
+from std.List use [], ◌∷◌
+from std.Option use none
+from std.Path use ap, refl, ◌∙◌, ◌≡◌
+
+mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
+  pub impl-Blocks-take-by_hand : goals.impl-Blocks-take
+  impl-Blocks-take-by_hand G B x uses _ _ =
+      let used = goals.impl-Blocks-take-uses in
+      let has = use_among G B.callees used uses in
+      implementing_listed src.impl-Blocks-take [] private.impl-Blocks-take-contract none B x
+        (known_by G B.callees used uses) refl refl
+        λ allocates g τ t _ suits. do
+          let instance allocating = allocates
+          let instance calm = entered B t suits
+          let size = nth_number g.0.models 1
+          let align = nth_number g.0.models 2
+          have [ "pre" ] [ "arguments", "requires", "_" ] (mono (second _) itself)
+          _ ← naming_size _ _ G 1 "arguments" refl
+          _ ← naming_size _ _ G 2 "arguments" refl
+          asked ← learn [ "requires" ] (asked_possible _)
+          answer ←
+              invoking τ t
+                (the_callee G B private.is_served-contract (record {})
+                  (has (calls_function private.is_served-contract) refl) (tt, tt))
+                (scalars [ a_usize size, a_usize align ]) [] "answer" refl ⊑_static
+                (passed_on B t _ suits) (calls_down B 1)
+                (and_scalar G _ (a_usize size) (and_scalar G _ (a_usize align) itself)
+                  ⨾ with_plain λ _. asking_fallibly refl B.wanted tt)
+          is_answer ← typing_latest refl
+          told ← learn [ "answer" ] (plain_part G _ _ answer)
+          rewriting_latest refl (typed_bool is_answer)
+          assigning refl
+          is_yes ← branching refl λ _. do
+            past_copies refl
+            returning refl
+            leaving [] refl
+                (starred_result G _ _ _ (ptr null) (λ _. tt) (give refl ⨾ on_left _))
+          let fitting : IsServed size align = told.1.lower.0 (bool_by_model is_answer ∙ grind only is_yes)
+          let fits = kind_fits size align fitting
+          found ←
+              invoking τ t
+                (the_callee G B private.kind_of-contract (record {})
+                  (has (calls_function private.kind_of-contract) refl) (tt, tt))
+                (scalars [ a_usize size, a_usize align ]) [] "kind" refl ⊑_static
+                (passed_on B t _ suits) (calls_down B 1)
+                (and_scalar G _ (a_usize size) (and_scalar G _ (a_usize align) itself)
+                  ⨾ with_plain λ _. Written.asking_fallibly refl B.wanted fitting)
+          let kind = kind_of size align
+          typed ← typing_latest refl
+          said ← learn [ "kind" ] (plain_part G _ _ found)
+          rewriting_latest refl ((size_by_model typed).0 ∙ ap a_usize said.1.lower.value)
+          v ←
+              invoking τ t
+                (the_callee G B private.pop-contract (record {})
+                  (has (calls_function private.pop-contract) refl) (tt, tt))
+                (scalars [ a_usize kind ]) [] "block" refl ⊑_static
+                (passed_on B t _ suits) (calls_down B 1)
+                (only_starred (and_scalar G _ (a_usize kind) itself)
+                  λ _. Written.asking_fallibly refl B.wanted fits.is_kind)
+          let p = pointer_of v
+          naming_latest_pointer refl λ h. h
+          have [ "block" ] [ "block" ] (starred_part _ _ (λ q. mean (maybe_whole kind q)) v)
+          past_copies refl
+          assigning refl
+          assigning refl
+          _ ← branching refl λ _. do
+            past_copies refl
+            returning refl
+            leaving [ "block" ] refl
+                (starred_result G _ _ _ (ptr p) (λ _. tt) (served size align p fitting asked.1.0))
+          w ←
+              invoking τ t
+                (the_callee G B private.fresh-contract (record {})
+                  (has (calls_function private.fresh-contract) refl) (tt, tt))
+                (scalars [ a_usize kind ]) [] "new" refl ⊑_static
+                (passed_on B t _ suits) (calls_down B 1)
+                (only_starred (and_scalar G _ (a_usize kind) itself)
+                  λ _. Written.asking_fallibly refl B.wanted fits.is_kind)
+          let q = pointer_of w
+          naming_latest_pointer refl λ h. h
+          have [ "new" ] [ "new" ] (starred_part _ _ (λ r. mean (maybe_whole kind r)) w)
+          returning refl
+          leaving [ "new" ] refl
+              (starred_result G _ _ _ (ptr q) (λ _. tt) (served size align q fitting asked.1.0))
+
+  pub impl-Blocks-give-by_hand : goals.impl-Blocks-give
+  impl-Blocks-give-by_hand G B x uses _ _ =
+      let used = goals.impl-Blocks-give-uses in
+      let has = use_among G B.callees used uses in
+      implementing_listed src.impl-Blocks-give [] private.impl-Blocks-give-contract none B x
+        (known_by G B.callees used uses) refl refl
+        λ allocates g τ t _ suits. do
+          let instance allocating = allocates
+          let instance calm = entered B t suits
+          let p = nth_pointer g.0.values 1
+          let size = nth_number g.0.models 2
+          let align = nth_number g.0.models 3
+          have [ "pre" ] [ "arguments", "_", "bytes", "backing" ] (mono (second _ ⨾ second _) itself)
+          naming_pointer 1 refl λ h. h
+          _ ← naming_size _ _ G 2 "arguments" refl
+          _ ← naming_size _ _ G 3 "arguments" refl
+          it ← obtain "backing" itself
+          let fitting = it.0
+          let fits = kind_fits size align fitting
+          let e : size + (room (kind_of size align) - size) ≡ room (kind_of size align) =
+            omega fits.size_fits
+          have [ "bytes", "backing" ] [ "bytes" ] (raw_join p size _ ⨾ along (raw_bytes p) e)
+          found ←
+              invoking τ t
+                (the_callee G B private.kind_of-contract (record {})
+                  (has (calls_function private.kind_of-contract) refl) (tt, tt))
+                (scalars [ a_usize size, a_usize align ]) [] "kind" refl ⊑_static
+                (passed_on B t _ suits) (calls_down B 1)
+                (and_scalar G _ (a_usize size) (and_scalar G _ (a_usize align) itself)
+                  ⨾ with_plain λ _. Written.asking_fallibly refl B.wanted fitting)
+          let kind = kind_of size align
+          typed ← typing_latest refl
+          said ← learn [ "kind" ] (plain_part G _ _ found)
+          rewriting_latest refl ((size_by_model typed).0 ∙ ap a_usize said.1.lower.value)
+          _ ←
+              invoking τ t
+                (the_callee G B private.push-contract (record {})
+                  (has (calls_function private.push-contract) refl) (tt, tt))
+                (scalars [ a_usize kind, ptr p ]) [ "bytes" ] "_" refl ⊑_static
+                (passed_on B t _ suits) (calls_down B 1)
+                (give it.1
+                  ⨾ only_starred (and_scalar G _ (a_usize kind) (and_scalar G _ (ptr p) itself))
+                      λ _. Written.asking_fallibly refl B.wanted fits.is_kind)
+          returning refl
+          leaving [] refl (starred_result G _ _ _ Value.unit (λ _. tt) itself)

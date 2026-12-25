@@ -86,7 +86,7 @@ fn an_answer_with_nothing_in_it_is_for_tell_only() {
     let api = Api::at(&address, "sqs", KIND, "eu-central-1", keys(None), Arc::new(Roots::new())).unwrap();
     std::thread::scope(|scope| {
         scope.spawn(move || [200, 200, 400].map(|status| serve(&listener, status, "")));
-        let asked = Value::Object(Vec::new());
+        let asked = Value::Object(Vec::new().into());
         assert_eq!(api.call(ACTION, &asked), Err(Error::Unreadable));
         assert_eq!(api.tell(ACTION, &asked), Ok(()));
         assert_eq!(api.tell(ACTION, &asked), Err(Error::Refused(400, String::new())));

@@ -39,7 +39,8 @@ pub from Rattle.std.crate.proofs.Concurrency.Threads {𝓁} use
     collections-linked_list-blocks-Blocks-threads-by_hand,
     collections-linked_list-blocks-Lent-threads-by_hand
 pub from Rattle.std.crate.proofs.Concurrency.Threads {𝓁} use
-    fs-file-File-threads-by_hand, io-session-StdoutSession-threads-by_hand,
+    fs-file-File-threads-by_hand, fs-session-PathSession-threads-by_hand,
+    io-session-StdoutSession-threads-by_hand,
     io-session-StdinSession-threads-by_hand, io-vectored-IoSlice-threads-by_hand,
     sync-arc-Arc-threads-by_hand, sync-arc-object-counts-Owner-threads-by_hand,
     sync-arc-object-counts-Observer-threads-by_hand, sync-arc-weak-Weak-threads-by_hand,
@@ -153,6 +154,14 @@ pub from Rattle.std.crate.proofs.System.Fs.Sharing {𝓁} use
     fs-file-calls-impl-File-descriptor-by_hand
 pub from Rattle.std.crate.proofs.System.Fs.Status {𝓁} use
     fs-file-calls-impl-File-call_status-by_hand, fs-status-u32_at-returns
+pub from Rattle.std.crate.proofs.System.Fs.PathSessions {𝓁} use
+    fs-session-impl-Drop-for-PathSession-drop-by_hand,
+    fs-session-impl-PathSession-call_create_dir-by_hand,
+    fs-session-impl-PathSession-call_remove-by_hand,
+    fs-session-impl-PathSession-call_rename-by_hand, fs-session-impl-PathSession-end-by_hand,
+    fs-session-path_session-io-by_hand
+pub from Rattle.std.crate.proofs.System.Fs.SessionOpening {𝓁} use
+    fs-file-calls-impl-PathSession-call_open-by_hand
 pub from Rattle.std.crate.proofs.System.Fs.Streams {𝓁} use
     io-session-impl-Drop-for-StdoutSession-drop-by_hand,
     io-session-impl-StdoutSession-call_write-by_hand, io-session-stdout_session-io-by_hand,

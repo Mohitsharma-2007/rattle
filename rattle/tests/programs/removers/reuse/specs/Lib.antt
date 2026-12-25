@@ -1,0 +1,22 @@
+-- Copyright 2026 Open Rattle contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+from Prim.Native.Nat use ℕ
+pub from Rattle.std.specs.System.Files use Kept
+from Rattle.std.specs.System.Fs.Paths use IsDirCreation, IsDirRemoval, IsRemoval, IsRename
+from RattleDenotation.Platform use Exchange
+from RattleDescriptions.Io.Sessions use Log, a_start, history
+from std.List use List, [], ◌∷◌
+from std.Path use ◌≡◌
+
+abbrev pub Anything : Log → Type 0
+Anything _ = Unit {0}
+
+abbrev pub Retried : Log → Type 0
+Retried log =
+    let a : List ℕ = [ 112, 47, 97, 0 ] in
+    let b : List ℕ = [ 112, 47, 98, 98, 0 ] in
+    (root missing first made second back removed : Exchange)
+    × IsDirCreation [ 112, 0 ] root × IsRemoval a missing × IsRename a b first
+    × IsDirCreation a made × IsRename a b second × IsRename b a back × IsDirRemoval a removed
+    × ([ a_start, root, missing, first, made, second, back, removed ] ≡ history 1 log)

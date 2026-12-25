@@ -2,6 +2,10 @@ schema: mistakes
 document: MISTAKES
 # key -> the checks that fail if the mistake returns (test:PATH::NAME, gate:PATH, lint:PATH, workflow:PATH::STEP, RT-/OPT- id)
 enforcement:
+  a-proof-not-tried-was-called-failed:
+  - test:.github/scripts/test_prove_crates.py::test_a_program_is_proved_by_its_verdict
+  - test:.github/scripts/test_prove_crates.py::test_a_proof_that_was_not_tried_is_not_called_failed
+  - gate:.github/scripts/ci_controls.py
   a-run-on-a-mac-kept-a-test-slot:
   - test:.github/scripts/test_ci_slots.py::test_a_run_with_only_mac_jobs_left_takes_no_slot
   - test:.github/scripts/test_ci_slots.py::test_the_pump_fills_the_slot_of_a_run_with_only_a_mac_left
@@ -159,6 +163,15 @@ enforcement:
   - workflow:.github/workflows/antt.yml::The quick checks of the whole tree (tree_checks.py)
   land-pr-ran-pr-scripts-before-sha-check:
   - test:.github/scripts/test_land_pr.py::test_reviewed_head_is_checked_before_any_pr_code_runs
+  landed-before-its-proof-ran:
+  - gate:.github/scripts/landing_proofs.py
+  - test:.github/scripts/test_landing_proofs.py::test_proved_code_waits_for_every_crates_run
+  - test:.github/scripts/test_trusted_base.py::test_a_missing_proof_run_fails_the_required_check
+  - gate:.github/scripts/ci_controls.py
+  landed-beside-a-red-run:
+  - gate:.github/scripts/red_runs.py
+  - test:.github/scripts/test_red_runs.py::test_a_red_run_beside_ci_ok_holds
+  - test:.github/scripts/test_trusted_base.py::test_a_red_run_of_another_workflow_fails_the_required_check
   landed-over-a-request-for-changes:
   - gate:.github/scripts/review_hold.py
   - test:.github/scripts/test_land_pr.py::test_standing_request_stops_the_merge_call
@@ -320,6 +333,13 @@ enforcement:
   - test:.github/scripts/test_ci_queue.py::test_a_pull_request_runs_only_the_controls_its_crates_can_break
   - test:.github/scripts/test_ci_queue.py::test_a_file_moved_out_of_a_crate_still_counts_there
   - gate:.github/scripts/stack_scope.py
+  stack-was-rattle-in-name-only:
+  - gate:.github/scripts/source_language.py
+  - test:.github/scripts/test_source_language.py::test_a_module_with_two_files_is_refused
+  - test:.github/scripts/test_source_language.py::test_one_more_test_hidden_from_rattle_is_refused
+  - test:.github/scripts/test_source_language.py::test_a_rust_file_that_only_rustc_reaches_is_refused
+  - test:.github/scripts/test_source_language.py::test_a_crate_that_rattle_would_never_build_is_refused
+  - workflow:.github/workflows/antt.yml::Build the stack with Rattle and run its tests
   stale-tree-commit-drops-files:
   - workflow:.github/workflows/antt.yml::The quick checks of the whole tree (tree_checks.py)
   - gate:.github/scripts/md_links.py
@@ -361,6 +381,8 @@ enforcement:
   - test:.github/scripts/test_check.py::test_every_folder_of_python_tests_in_stack_has_a_step
   - test:.github/scripts/test_check.py::test_ci_runs_what_check_runs
   - workflow:.github/workflows/antt.yml::The tests of cargo rattle
+  the-slot-step-missed-a-new-import:
+  - test:.github/scripts/test_ci_slots.py::test_the_admit_step_fetches_every_file_it_imports
   three-dot-diff-hides-merge-result:
   - test:.github/scripts/test_automerge_gate.py::test_a_revert_hidden_by_two_merge_bases_is_seen
   - test:.github/scripts/test_trusted_base.py::test_a_revert_hidden_by_two_merge_bases_is_seen
@@ -380,6 +402,9 @@ enforcement:
   - gate:.github/scripts/flaky_tests.py
   - test:.github/scripts/test_flaky_tests.py::test_a_tight_elapsed_bound_is_refused
   - test:.github/scripts/test_flaky_tests.py::test_the_tree_has_none
+  watching-starts-after-what-it-watches-was-read:
+  - test:stack/app/src/tests.rs::an_edit_before_the_page_asks_for_changes_reloads_it
+  - gate:stack/app/test.py
   windows-reserved-path:
   - lint:.github/scripts/windows_paths.py
   - workflow:.github/workflows/antt.yml::The quick checks of the whole tree (tree_checks.py)
@@ -392,6 +417,10 @@ enforcement:
   - gate:tools/hooks/pre-commit
 # key -> cause, prevention, guards; a fix commit adds or cites one with a Mistake: KEY trailer
 lessons:
+  a-proof-not-tried-was-called-failed:
+    cause: prove_crates.py gave every crate to a theorem_test, which takes only a library, so Bazel stopped at the program compiler/cli/verified before it proved anything, and the report said that its proof had failed (24 Dec 2026)
+    prevention: Call a proof failed only when a step of that crate's own proof failed, and everything else that stops the build not tried, with Bazel's reason; prove a program by its verdict
+    guards: [.github/scripts/test_prove_crates.py, its planted bugs in ci_controls.py]
   a-run-on-a-mac-kept-a-test-slot:
     cause: 'A run gave its test slot back while its last job waited for a Mac and took it again when the Mac started, and it kept the slot while only ci-ok was left; so on 24 Dec 2026 three runs that held no Linux machine took three of the four slots, and 15 runs waited'
     prevention: 'A run takes a slot only while a job other than ci-ok that runs on no Mac is unfinished; the admit step, the pump and the cancelling of the sweep all count with in_the_way of ci_slots.py, which reads the labels of the jobs'
@@ -568,6 +597,14 @@ lessons:
     cause: land-pr.sh merged main into the PR and ran the repo checks, which are the PR's own copies of .github/scripts, before it checked that the head was the reviewed commit, so a push after the review ran unread code on the maintainer's machine
     prevention: Check the reviewed head right after fetching the PR, before any step runs a file from it
     guards: [.github/scripts/test_land_pr.py in the repo checks job]
+  landed-before-its-proof-ran:
+    cause: 'No check of a pull request runs the long proofs, and no check said so. #1288 landed while the proofs of the crate it changed were still queued, and #1618 changed the solver of antt with every check green and nobody asked for a proof. Both broke a proof on main: compiler/cli, and library/std (24 Dec 2026)'
+    prevention: landing_proofs.py names the crates whose proofs a change needs, with the users of a changed contract; trusted-base, a required check, fails until prove-crates.yml has passed them at that commit, or at one since which nothing that a proof reads changed but by a merge of main, and prints the command that starts the run. prove-main.yml proves the rest on main at night
+    guards: [.github/scripts/test_landing_proofs.py, .github/scripts/test_trusted_base.py, .github/scripts/ci_controls.py]
+  landed-beside-a-red-run:
+    cause: 'ci-ok holds only the jobs of its own workflow, and nothing said so at the landing. #1652 and #1645 landed while the checks "rattle/tests programs" and "stack/crypto proofs", which are workflows of their own, were red (24 Dec 2026)'
+    prevention: red_runs.py reads every other workflow that a pull request started at its newest commit; trusted-base, a required check, fails while a job there is red or still going, whichever way the merge is made, and the sweep starts it again when they have ended
+    guards: [.github/scripts/test_red_runs.py, .github/scripts/test_trusted_base.py, .github/scripts/ci_controls.py]
   landed-over-a-request-for-changes:
     cause: The landing script waited for the checks and never read the reviews, no required check read them either, and the merge bot forgot a request once it was dismissed, whoever dismissed it. So a request for changes by a maintainer did not stop a merge (23 Dec 2026)
     prevention: review_hold.py says which requests still hold; trusted-base, a required check, fails on one, the merge bot waits for it, and land-pr.sh reads the reviews right before the merge call, with the roles from main. Only the reviewer's approval ends a request, or a dismissal or a substitute's approval by a core maintainer outside the author's side that answers each point at the exact head
@@ -720,6 +757,10 @@ lessons:
     cause: every pull request touching stack/ ran all 1484 negative controls on five runners, each also rebuilding and testing every crate (about an hour of runners), whatever one crate it changed; with only so many runners at once core could not merge (22 Dec 2026)
     prevention: stack_scope.py gives a pull request the controls of the crates it changes and every crate built on them, on one part for every 300 of them, and of the crates whose rows it changes in controls.py or test.sh; any other change to a shared stack file, the workflow or the scope script runs everything, and so does every run on main; the crate tests run once, on the first part
     guards: [.github/scripts/test_stack_scope.py in the repo checks job, test_ci_queue.py WhatAPushToMainStarts, ci_controls.py control on stack_scope.py]
+  stack-was-rattle-in-name-only:
+    cause: "stack/ was written as Rattle's Rust dialect (.rs files, which the Rattle compiler reads as Rattle), but CI built and tested it with rustc alone, and stack/rattle.sh, the build with Rattle, was run by hand. rustc accepts more than Rattle does, so the code drifted and nothing turned red: from 21 Dec 2026 stack/http had head.rt beside head.rs, which Rattle refuses, so http and the crates built on it did not build with Rattle on main; lsp did not build either, the tests of https and gpu did not, and tests were kept out of the Rattle build with #[cfg(panic = \"unwind\")]. The stack's own README called it plain Rust in one place and Rattle's dialect in another, and on 24 Dec 2026 a reader asked whether we were writing Rust at all."
+    prevention: "A crate of stack/ is Rattle only if the Rattle compiler builds it and runs its tests in a required job (stack-rattle in ci-ok). A .rs file is allowed where that job builds it; a file gets the ending .rt with its first contract. source_language.py refuses a .rs file or a Cargo crate in a new place, a crate that test.sh does not name, a module with two files, and one more test hidden from Rattle."
+    guards: [".github/scripts/source_language.py in the repo checks job, with --base on a pull request", ".github/scripts/test_source_language.py", "the job stack-rattle of antt.yml, a need of ci-ok", "ci_controls.py controls on source_language.py"]
   stale-tree-commit-drops-files:
     cause: A commit built from an old tree silently dropped the site platform table and README grid that later PRs had added, restored in PR 152
     prevention: Build each commit from the current main; CI checks that the support grid, FAQ markup and Markdown links still match their sources
@@ -756,6 +797,10 @@ lessons:
     cause: stack/cargo-rattle grew to over 500 Python tests while the stack job of the pull request ran only the Rust crates, so a green pull request said nothing about them and only tools/check.py ran them (found 22 Dec 2026)
     prevention: A folder of tests lands with the CI step that runs it; tools/check.py names for each step the CI job that runs the same command, and a test compares the two, so --before-ci can leave out only what CI runs
     guards: [.github/scripts/test_check.py in the repo checks job, the cargo rattle step of the stack job in antt.yml]
+  the-slot-step-missed-a-new-import:
+    cause: 'ci_slots.py began to import red_runs.py (#1952) while the slot step of antt.yml still fetched ci_slots.py alone, so "does this touch antt" failed on every pull request based on the new main (25 Dec 2026); the pull request itself ran the old base''s copy and passed'
+    prevention: The step fetches every file its script imports, and a test imports it from those files alone
+    guards: [.github/scripts/test_ci_slots.py in the repo checks job]
   three-dot-diff-hides-merge-result:
     cause: The auto-merge gate, trusted-base and the antt path filter judged a PR by a three-dot diff, which reads from one merge base; with two (a criss-cross history) a merge commit could revert a trusted file that the real merge changes yet the diff never shows
     prevention: Judge what the merge itself makes (git merge-tree --write-tree, then a two-dot diff from the base to that tree) and treat a conflict as unreadable, never a three-dot diff
@@ -776,6 +821,10 @@ lessons:
     cause: Tests of stack/ asserted that something took less than 150 ms to 2 s; on a busy runner a thread can wait that long before it runs, so they could fail with nothing wrong (22 Dec 2026)
     prevention: Make the wrong behavior take at least twice the bound and the bound at least 3 s, or assert an order, a count or an exact value computed from instants the test chose
     guards: [.github/scripts/flaky_tests.py, run by test_flaky_tests.py in the repo checks job, ci_controls.py control on flaky_tests.py]
+  watching-starts-after-what-it-watches-was-read:
+    cause: 'app serve took its first look at the files when the script of the page connected, after the page had been read, so an edit in between was in neither and never showed; found while the browser test was made to work on a slow runner (24 Dec 2026)'
+    prevention: Take the state to compare with before the thing is read, send its mark along, and let the watcher compare with that mark when it starts; the test makes its change exactly between the two
+    guards: [early_edit in stack/app/test.py, the controls on watch::mark in stack/controls.py]
   windows-reserved-path:
     cause: Upstream has con.rs and Names/Con.antt; CON is a reserved device name, so Windows cannot check them out (#33)
     prevention: Never add a path with a reserved name, a bad character, a trailing dot or space, or a case-only clash

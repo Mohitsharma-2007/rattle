@@ -9,8 +9,8 @@ from Prim.Native.Nat use suc, zero, ℕ, ◌-◌, ◌≤◌
 use Rattle.printers.crate.needs as needs
 from Rattle.printers.specs use Interleaved, IsToSay, Said, letters, starts, writes
 from Rattle.std.specs.System.Files use
-    Stage, first_stage, is_standard, misused, naming, next_stage, open_as, over, stage_in, standard,
-    unopened, without_opening
+    Stage, first_stage, is_standard, may_follow_start, misused, naming, next_stage, open_as, over,
+    stage_in, standard, started, unopened, without_opening
 from Rattle.std.specs.System.Fs.Clauses use Ghost, IsStart, IsWrite, MayDo, MayOpen, next, progress
 from Rattle.std.specs.Lemmas.Files use stage_after
 from Rattle.std.specs.Lemmas.Fs use Means, ghost_for, may_do, may_start, means_it, within_claim
@@ -43,6 +43,16 @@ still_none standard call _ _ = either (is_standard call)
     either : (b : Bool) → IsNoFile (cond b standard misused)
     either true = tt
     either false = tt
+still_none started call no_open _ =
+    subst
+      (λ b. IsNoFile (
+        cond b (elim call.result as (λ _. Stage) [ pos own ↦ open_as own | _ ↦ started ])
+          (cond (may_follow_start call) started misused)))
+      no_open (goes_on (may_follow_start call))
+  where
+    goes_on : (b : Bool) → IsNoFile (cond b started misused)
+    goes_on true = tt
+    goes_on false = tt
 still_none unopened call no_open _ =
     subst
       (λ b. IsNoFile (

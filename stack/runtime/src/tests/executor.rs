@@ -163,7 +163,7 @@ fn only_the_woken_task_is_polled() {
 }
 
 #[test]
+#[should_panic(expected = "runtime: block_on inside block_on")]
 fn block_on_inside_block_on_is_refused() {
-    let caught = block_on(async { std::panic::catch_unwind(|| block_on(async {})).is_err() });
-    assert!(caught);
+    block_on(async { block_on(async {}) });
 }

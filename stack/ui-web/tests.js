@@ -550,6 +550,33 @@ async function scripts_talk_both_ways(wasm) {
     host.remove();
 }
 
+// A snippet that a newer one replaced on its channel cannot dispatch its
+// late answer as if it belonged to the new one.
+async function a_replaced_snippet_cannot_dispatch(host) {
+    const memory = new WebAssembly.Memory({initial: 1});
+    const bytes = new Uint8Array(memory.buffer);
+    const put = value => new TextEncoder().encodeInto(JSON.stringify(value), bytes).written;
+    const stop = mount(host, {
+        memory,
+        ui_bytes: () => 0,
+        ui_start: () => put(["div", {"data-on-click": "go"}, []]),
+        ui_event: () => put([false, false, [], [], [
+            ["run", "late", "await new Promise(done => setTimeout(done, 10)); channel.send('old'); return 'old';"],
+            ["run", "late", "return 'new';"],
+        ]]),
+        ui_stop() {},
+    });
+    const root = host.firstElementChild;
+    const got = [];
+    root.addEventListener("late", event => got.push(event.detail));
+    root.click();
+    await new Promise(done => setTimeout(done, 30));
+    check(JSON.stringify(got) === JSON.stringify([{result: "new"}]),
+        "only the current snippet answered: " + JSON.stringify(got));
+    stop();
+    host.replaceChildren();
+}
+
 // What a component logs reaches the console once, source and message as
 // %s arguments, or the `log` option when the page gives one.
 function logs_reach_the_console(host, wasm) {
@@ -708,6 +735,46 @@ async function rust_calls_javascript_and_hears_back(wasm) {
     check(log()[6] === "max failed Cannot", "a missing function fails with its reason: " + log());
     unmount();
     host.remove();
+
+    // A tick waiting on its timer is cleared when the app is unmounted.
+    const tickHost = document.createElement("section");
+    document.body.append(tickHost);
+    const realSetTimeout = globalThis.setTimeout;
+    const realClearTimeout = globalThis.clearTimeout;
+    const waiting = new Map();
+    let nextTimer = 1;
+    globalThis.setTimeout = (fn, ms, ...args) => {
+        const id = nextTimer++;
+        const timer = realSetTimeout(() => {
+            waiting.delete(id);
+            fn(...args);
+        }, ms);
+        waiting.set(id, timer);
+        return id;
+    };
+    globalThis.clearTimeout = (id) => {
+        const timer = waiting.get(id);
+        if (timer !== undefined) {
+            waiting.delete(id);
+            realClearTimeout(timer);
+        } else {
+            realClearTimeout(id);
+        }
+    };
+    try {
+        const stopTicks = mount(tickHost, new WebAssembly.Instance(wasm).exports);
+        tickHost.querySelector("#tick").click();
+        for (let i = 0; i < 10 && waiting.size === 0; i++) await Promise.resolve();
+        check(waiting.size === 1, "the tick snippet scheduled one timer: " + waiting.size);
+        stopTicks();
+        check(waiting.size === 0, "unmount cleared the waiting tick timer");
+        await new Promise(done => realSetTimeout(done, 30));
+        check(waiting.size === 0, "a timer came back after unmount");
+    } finally {
+        globalThis.setTimeout = realSetTimeout;
+        globalThis.clearTimeout = realClearTimeout;
+        tickHost.remove();
+    }
 }
 
 // Every standard event reaches the app with its typed data: the example

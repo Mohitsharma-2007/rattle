@@ -126,6 +126,29 @@ class GitTests(unittest.TestCase):
         self.commit()
         self.refused("three numbers")
 
+    def test_a_malformed_requires_is_refused_before_the_entry_is_written(self):
+        # A stranger's Rattle.json is read before anything is written here: `requires` has
+        # to be an object of version texts, and a refusal leaves the program's file alone.
+        self.tiny()
+        manifest = json.loads((self.repo / "Rattle.json").read_text())
+        for requires in (["http"], {"http": 1}, "http"):
+            with self.subTest(requires=requires):
+                manifest["requires"] = requires
+                (self.repo / "Rattle.json").write_text(json.dumps(manifest) + "\n")
+                self.commit()
+                err = self.refused("requires")
+                self.assertNotIn("Traceback", err)
+
+    def test_a_requires_of_version_texts_is_named_in_the_note(self):
+        self.tiny()
+        manifest = json.loads((self.repo / "Rattle.json").read_text())
+        manifest["requires"] = {"http": "0.1.0", "json": "1.2.3"}
+        (self.repo / "Rattle.json").write_text(json.dumps(manifest) + "\n")
+        self.commit()
+        out, _ = self.add()
+        self.assertIn("note: it requires http 0.1.0, json 1.2.3", out)
+        self.assertEqual(self.entries()["tiny"]["version"], "0.1.0")
+
     def test_the_flags_need_git_and_go_one_at_a_time(self):
         self.assertIn("go with --git", self.rattle("add", "tiny", "--tag", "v1", code=1)[1])
         self.assertIn("one of the two", self.add("--path", "x", code=1)[1])

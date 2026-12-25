@@ -401,6 +401,12 @@ fn malformed() -> Vec<(&'static str, Vec<(&'static str, &'static str)>)> {
         ("an empty content-length", with(&[("content-length", "")])),
         ("two content-lengths that differ", with(&[("content-length", "0"), ("content-length", "1")])),
         ("a content-length that the body does not fill", with(&[("content-length", "3")])),
+        // CONNECT has an :authority and no :scheme or :path (section 8.5).
+        ("a CONNECT with :scheme", vec![(":method", "CONNECT"), (":scheme", "http"), (":authority", "a:1")]),
+        ("a CONNECT with :path", vec![(":method", "CONNECT"), (":authority", "a:1"), (":path", "/hi")]),
+        ("a CONNECT with no :authority", vec![(":method", "CONNECT")]),
+        ("a CONNECT with no :authority but a host", vec![(":method", "CONNECT"), ("host", "a:1")]),
+        ("a CONNECT whose :authority is not a host", vec![(":method", "CONNECT"), (":authority", "u@a:1")]),
     ]
 }
 
@@ -908,6 +914,10 @@ impl Transport for Agreed {
 
     fn speaks_http2(&self, _stream: &crate::PlainStream) -> bool {
         self.0
+    }
+
+    fn abandon(&self, stream: crate::PlainStream) {
+        crate::Plain.abandon(stream);
     }
 }
 

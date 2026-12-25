@@ -1,0 +1,8 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! An `async extern "C" fn` is an item in a body.
+
+fn main() {
+    async extern "C" fn h() {}
+}

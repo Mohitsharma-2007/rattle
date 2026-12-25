@@ -5,7 +5,7 @@
 //! (one of 2 GiB or more stays, for selection to refuse), and no `Reciprocal` stays. Each block
 //! keeps its label, and new blocks come after. A division of whole words gets a short way, and a
 //! jump into a loop that only copies or fills may do that work in pieces. A copy whose length is in
-//! a register is spelled in pieces. The modules `ends`, `known`, `parted` and `small` are steps of
+//! a register is spelled in pieces, unless the target has an instruction for it. The modules `ends`, `known`, `parted` and `small` are steps of
 //! `simplify`, and `composed` comes before it.
 
 #![targets("x86_64-linux", "x86_64-windows")]
@@ -51,12 +51,13 @@ fn refused(why: Refusal) -> Outcome
     Outcome::Refused { why, detail: 0 }
 }
 
-pub fn expand(f: &Func, out: &mut Func, set: &LaneSet) -> Outcome
+/// With `keeps_moves`, copies of any length stay as they are, and so do loops that copy or fill.
+pub fn expand(f: &Func, out: &mut Func, set: &LaneSet, keeps_moves: bool) -> Outcome
     requires { Sized out.old }
     ensures sized { Sized out.new }
     ensures expanded { result ≡ Outcome.Ok → Expanded (graph f.now) (graph out.new) }
 {
-    write(f, out, set, None)
+    write(f, out, set, keeps_moves, None)
 }
 
 /// For a function that is expanded. A block that ends in a table tests first for the block that
@@ -66,10 +67,16 @@ pub fn test_first(f: &Func, out: &mut Func, set: &LaneSet, hot: &[Option<Label>]
     ensures sized { Sized out.new }
     ensures expanded { result ≡ Outcome.Ok → Expanded (graph f.now) (graph out.new) }
 {
-    write(f, out, set, Some(hot))
+    write(f, out, set, true, Some(hot))
 }
 
-fn write(f: &Func, out: &mut Func, set: &LaneSet, hot: Option<&[Option<Label>]>) -> Outcome
+fn write(
+    f: &Func,
+    out: &mut Func,
+    set: &LaneSet,
+    keeps_moves: bool,
+    hot: Option<&[Option<Label>]>,
+) -> Outcome
     requires { Sized out.old }
     ensures sized { Sized out.new }
     ensures expanded { result ≡ Outcome.Ok → Expanded (graph f.now) (graph out.new) }
@@ -87,6 +94,7 @@ fn write(f: &Func, out: &mut Func, set: &LaneSet, hot: Option<&[Option<Label>]>)
         let first = hot.and_then(|it| it.get(b).copied().flatten());
         let way = Way {
             set,
+            keeps_moves,
             is_again: hot.is_some(),
             first,
         };
@@ -103,6 +111,7 @@ fn write(f: &Func, out: &mut Func, set: &LaneSet, hot: Option<&[Option<Label>]>)
 #[derive(Clone, Copy)]
 struct Way<'a> {
     set: &'a LaneSet,
+    keeps_moves: bool,
     is_again: bool,
     first: Option<Label>,
 }
@@ -139,7 +148,8 @@ fn line(out: &mut Func, here: Label, inst: Inst, way: &Way<'_>) -> Label
         × Lined out.old out.new here.id result.id inst
     }
 {
-    if way.is_again {
+    let is_move = matches!(inst, Inst::Copy { .. } | Inst::Bulk { .. });
+    if way.is_again || (way.keeps_moves && is_move) {
         build::push(out, inst);
         return here;
     }
@@ -230,7 +240,7 @@ fn jump(f: &Func, out: &mut Func, source: Label, block: Label, to: Label, way: &
     }
     ensures { Sized out.new × LeavesIn f.now out.old out.new block.id (jump to.id) }
 {
-    if way.is_again {
+    if way.keeps_moves {
         build::end(out, block, Term::Jump { to });
         return;
     }

@@ -1,0 +1,6 @@
+== items
+contains items
+starts_with part
+ends_with part
+strip_prefix items
+strip_suffix items

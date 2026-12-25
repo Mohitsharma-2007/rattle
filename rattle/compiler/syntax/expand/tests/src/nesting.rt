@@ -144,11 +144,12 @@ fn nothing_runs_on_after_a_statement() {
     for arguments in ["let a = b, (c)", "b, (c)"] {
         assert_eq!(expand(rules, arguments), Err(Error::UnsupportedInput));
     }
-    for arguments in [";, a", "union U { a: u8 }, a", "m! {} + 1, a"] {
+    for arguments in [";, a", "m! {} + 1, a"] {
         assert!(expand(rules, arguments).is_err());
     }
     assert!(expand(rules, "let a = b, ;").is_ok());
     assert!(expand(rules, "struct A {}, (c)").is_ok());
+    assert!(expand(rules, "union U { a: u8 }, (c)").is_ok());
 }
 
 #[test]

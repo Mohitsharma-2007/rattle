@@ -44,6 +44,8 @@ jobs:
       stack_controls: ${{ steps.diff.outputs.stack_controls }}
       stack_parts: ${{ steps.diff.outputs.stack_parts }}
       stack_browser: ${{ steps.diff.outputs.stack_browser }}
+      # The systems that stack/ is built and tested for with Rattle (.github/rattle-compiler.json).
+      stack_rattle: ${{ steps.rattle.outputs.stack_rattle }}
     steps:
       - name: A CI slot is free for this pusher (ci_slots.py)
         # All pull requests share about seven machines (.github/ci-budget.yaml).
@@ -56,7 +58,7 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha }}
         run: |
           # The base's copy decides, never the pull request's own.
-          for f in scripts/ci_slots.py ci-budget.yaml; do
+          for f in scripts/ci_slots.py scripts/red_runs.py scripts/review_hold.py ci-budget.yaml; do
             mkdir -p "$RUNNER_TEMP/slots/$(dirname "$f")"
             gh api -H "Accept: application/vnd.github.raw" "repos/$GH_REPO/contents/.github/$f?ref=$BASE" > "$RUNNER_TEMP/slots/$f" || { echo "::notice::ci_slots.py is not on the base yet"; exit 0; }
           done
@@ -122,11 +124,14 @@ jobs:
           fi
           {
             echo "antt=$(touches '^(antt/|\.github/workflows/antt\.yml$|\.github/scripts/(antt_std_check|first_proof)\.py$)')"
-            echo "stack=$(touches '^(stack/|\.github/workflows/antt\.yml$|\.github/scripts/stack_(scope|browser)\.py$)')"
+            echo "stack=$(touches '^(stack/|\.github/workflows/antt\.yml$|\.github/scripts/(stack_(scope|browser)|rattle_compiler)\.py$|\.github/rattle-compiler\.json$)')"
           } >> "$GITHUB_OUTPUT"
           # main runs every control; a pull request only those its change can break.
           all=; if [ "$EVENT" != pull_request ] && [ "$REF" = main ]; then all=--all; fi
           printf '%s\n' "$files" | python3 -B .github/scripts/stack_scope.py --base "$BASE" $all >> "$GITHUB_OUTPUT"
+      - id: rattle
+        name: The systems that stack/ is built for with Rattle (.github/rattle-compiler.json)
+        run: python3 -B .github/scripts/rattle_compiler.py matrix >> "$GITHUB_OUTPUT"
 
   # The landing gate (devloop --landing, over an hour) is landing.yml: here
   # it kept main's one run, and the bot's verdict on main, open for hours.
@@ -173,11 +178,11 @@ jobs:
     # no two jobs run the same part, and job-total is the number of parts.
     # One part for every 300 controls in scope: all of them on main, a pull
     # request only its crates' and their dependents' (.github/scripts/stack_scope.py).
-    # Nine parts hold a machine at once (.github/ci-budget.yaml), so one push
+    # Six parts hold a machine at once (.github/ci-budget.yaml), so one push
     # never takes every machine there is.
     strategy:
       fail-fast: false
-      max-parallel: 9
+      max-parallel: 6
       matrix:
         part: ${{ fromJSON(needs.changes.outputs.stack_parts) }}
     steps:
@@ -220,12 +225,20 @@ jobs:
 
   # rustc accepts more than Rattle does, so with its tests alone the stack
   # drifted away from the language it is written for.
+  # One part for each required row of .github/rattle-compiler.json: a system
+  # is added there, never as a copy of this job.
   stack-rattle:
-    name: stack library tests, built with Rattle
+    name: stack library tests, built with Rattle (${{ matrix.target.name }})
     needs: [changes, repo]
     if: ${{ !cancelled() && needs.changes.outputs.stack == 'true' && (github.event_name != 'pull_request' || needs.repo.result == 'success') }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.target.runner }}
     timeout-minutes: 25
+    strategy:
+      # One system that fails doesn't keep another from saying whether it passes.
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        target: ${{ fromJSON(needs.changes.outputs.stack_rattle) }}
     permissions:
       contents: read
       actions: read   # the compiler is an artifact of bootstrap.yml
@@ -233,10 +246,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # The pinned one for this machine. With none the step fails: rustc never stands in.
       - name: The Rattle compiler and its standard library
         env:
           GH_TOKEN: ${{ github.token }}
-        run: stack/rattle-compiler.sh "$RUNNER_TEMP/rattle"
+        run: python3 -B .github/scripts/rattle_compiler.py fetch "$RUNNER_TEMP/rattle"
       # Nothing is proved here. What cannot pass yet is listed in the script.
       - name: Build the stack with Rattle and run its tests
         env:
@@ -253,6 +267,9 @@ jobs:
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.result == 'success') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read   # rustc_uses.py asks how often the Rattle job passed on main
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -282,6 +299,7 @@ jobs:
       # a new quick check is a row there, never a step here.
       - name: The quick checks of the whole tree (tree_checks.py)
         env:
+          GH_TOKEN: ${{ github.token }}   # only read, and only when rustc leaves the stack's build
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           PR_BODY: ${{ github.event.pull_request.body }}
         run: python3 -B .github/scripts/tree_checks.py --all --base "$BASE" --upstream refs/upstream/main

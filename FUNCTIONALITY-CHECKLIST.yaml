@@ -244,6 +244,9 @@ rows:
     rust: "rustup"
     openrattle: "No"
     issue: 1371
+    reason: "release.yml makes a signed and checksummed package for x86-64 Linux from a tag and stops at a draft release; tools/install/install.sh checks the signature and the sum and links rattle and cargo-rattle into ~/.local/bin; install.yml tests the script on Linux and macOS and builds and runs hello world with the installed package on Linux (tools/install/README.md). It stays No: no release is published, the package lacks the notices that rattle/bootstrap/notices.sh gathers for the compiler, macOS has no package until #290, and the checker (AnTT) is not in the package."
+    done_steps: [a workflow that makes the signed package from a tag, an install script that checks the signature and the sum, hello world built in CI with the installed package]
+    open_steps: [the release key set by the owner, the notices of everything linked into the compiler in the package, a published release, macOS - a package once the compiler runs there, the checker in the package, package managers]
   - id: compiler-library-outputs
     area: compiler
     feature: "Build a library that C can link: shared and static"
@@ -271,7 +274,7 @@ rows:
     rust: "play.rust-lang.org"
     openrattle: "No"
     issue: 1370
-    reason: "The proof checker runs in the browser; the compiler does not yet."
+    reason: "stack/playground is a page of recorded examples. Neither the compiler nor antt runs in the browser."
   - id: compiler-debug-info
     area: compiler
     feature: "Debug information: line tables and unwind tables"

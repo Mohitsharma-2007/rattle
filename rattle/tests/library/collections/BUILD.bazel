@@ -17,7 +17,6 @@ load("//tests:defs.bzl", "program_test")
         "editing",
         "ends",
         "extracting",
-        "heap_allocators",
         "heap_batches",
         "impls",
         "lopsided",
@@ -28,6 +27,16 @@ load("//tests:defs.bzl", "program_test")
         "uneven_sets",
     ]
 ]
+
+# Its allocator has no proofs.
+program_test(
+    name = "heap_allocators",
+    srcs = ["heap_allocators.rt"],
+    output = "heap_allocators.stdout",
+    proved = False,
+    root = "heap_allocators.rt",
+    deps = ["//library/std"],
+)
 
 program_test(
     name = "builders",

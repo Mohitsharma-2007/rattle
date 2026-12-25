@@ -1,0 +1,13 @@
+# Why each project rule exists, so a later change keeps its purpose.
+# Enforced by: check_project_yaml.py (shape); each rule here names its
+# ENFORCEMENT.yaml id
+schema: guidance-rationale-v1
+document: GUIDANCE-RATIONALE
+purpose: "Why each project rule exists, so a later change keeps its purpose."
+enforced_by: "check_project_yaml.py (shape); each rule here names its ENFORCEMENT.yaml id"
+row_shapes:
+  rules: [id, why]
+rules: []
+# rules row:
+# - id: the ENFORCEMENT.yaml id
+#   why: the reason, often a past mistake

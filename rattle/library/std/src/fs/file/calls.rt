@@ -3,7 +3,7 @@
 
 //! A file's system calls, which are proved by hand.
 
-use crate::fs::File;
+use crate::fs::{File, PathSession};
 use crate::fs::file::AT_FDCWD;
 use crate::intrinsics;
 use crate::io::{self, Errno};
@@ -117,6 +117,38 @@ pub(super) fn open_with(path: &[u8], flags: u32, mode: u32) -> Result<File, Errn
         return Err(errno(answer));
     }
     Ok(File { descriptor: answer as u32 })
+}
+
+/// A PathSession whose `openat` failed.
+pub(crate) struct Unopened {
+    pub(crate) session: PathSession,
+    pub(crate) errno: Errno,
+}
+
+impl PathSession {
+    /// The session becomes the file's, so this takes it by value.
+    #[partial]
+    pub(crate) fn call_open(self, path: &[u8], flags: u32, mode: u32) -> Result<File, Unopened>
+        requires is_string { specs.fs.IsString path.now × (specs.fs.may_open flags mode ≡ true) }
+        requires agree { specs.fs.Agree PathSession-ghosts.allows File-ghosts.allows }
+        requires allowed {
+            specs.fs.MayDo PathSession-ghosts.allows self (specs.fs.IsOpenWith flags mode path.now)
+        }
+        ensures {
+            specs.fs.OpensIn (λ session error. record { session = session; errno = record { field-0 = error } }) self
+              (specs.fs.IsOpenWith flags mode path.now) result
+        }
+        panics_only_if { ⊥ }
+    {
+        let len = path.len();
+        let start = path.as_ptr();
+        let answer = unsafe { intrinsics::openat(AT_FDCWD, start, flags, mode, len) };
+        if answer < 0 {
+            return Err(Unopened { session: self, errno: errno(answer) });
+        }
+        intrinsics::forget(self);
+        Ok(File { descriptor: answer as u32 })
+    }
 }
 
 fn errno(answer: isize) -> Errno

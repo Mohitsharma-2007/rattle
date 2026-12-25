@@ -19,6 +19,27 @@ fn only_dotted_identifiers_name_a_function() {
 }
 
 #[test]
+fn no_name_can_run_argument_text_as_code() {
+    for bad in [
+        "eval",
+        "Function",
+        "setTimeout",
+        "setInterval",
+        "window.eval",
+        "globalThis.Function",
+        "window.setTimeout",
+        "globalThis.setInterval",
+    ] {
+        assert!(!is_function_name(bad), "{bad:?}");
+        assert_eq!(
+            call_snippet(bad, &[Value::String("alert(1)".into())]),
+            Err(CallError::BadName(bad.into())),
+            "{bad:?}"
+        );
+    }
+}
+
+#[test]
 fn a_call_runs_on_its_owner_with_json_arguments() {
     let snippet = call_snippet("document.getElementById", &[Value::String("x".into())]).unwrap();
     assert_eq!(snippet, "const owner = globalThis.document;\nreturn await owner[\"getElementById\"](...[\"x\"]);");
@@ -71,7 +92,10 @@ fn a_fetch_result_reads_as_a_whole_status_and_a_body() {
 
 #[test]
 fn ticks_count_up_to_the_last_and_return_it() {
-    assert_eq!(ticks_snippet(10, 3), "for (let i = 1; i <= 3; i++) {\n  await new Promise(done => setTimeout(done, 10));\n  channel.send(i);\n}\nreturn 3;");
+    assert_eq!(
+        ticks_snippet(10, 3),
+        "const sleep = ms => new Promise(done => {\n  if (channel.signal.aborted) return done();\n  let timer;\n  const stop = () => { clearTimeout(timer); done(); };\n  timer = setTimeout(() => { channel.signal.removeEventListener(\"abort\", stop); done(); }, ms);\n  channel.signal.addEventListener(\"abort\", stop, {once: true});\n});\nfor (let i = 1; i <= 3; i++) {\n  await sleep(10);\n  if (channel.signal.aborted) break;\n  channel.send(i);\n}\nreturn 3;"
+    );
 }
 
 #[test]

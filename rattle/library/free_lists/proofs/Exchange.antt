@@ -1,0 +1,225 @@
+-- Copyright 2026 Open Rattle contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+-- One list in place of another, in this thread's lists.
+from RattleGenerated.Prelude use ThisTarget
+mod Exchange {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌
+use Rattle.core.mir as core_mir
+from Rattle.core.specs.Lemmas.Steps.ByHand {𝓁} use
+    calls_down, naming_pointer, naming_size, nth_number, nth_pointer, passing_in, rewriting_latest,
+    scalar_owned, starred_result, the_callee, typing_latest, with_plain
+from Rattle.core.specs.Lemmas.Steps.Entering {𝓁} use entered, passed_on
+from Rattle.core.specs.Lemmas.Steps.Invoking use invoking
+from Rattle.core.specs.Lemmas.Steps.Listed {𝓁} use implementing_listed
+from Rattle.core.specs.Lemmas.Steps.Wrappers {𝓁} use Means, owned_in, owned_out, without_parameters
+from Rattle.core.specs.Lemmas.Threads.PointerCell {𝓁} use pointer_in
+from Rattle.core.specs.Lemmas.Threads.ThreadCell {𝓁} use cell_close, cell_open, my_cells
+from Rattle.core.specs.Lemmas.Unsafe.Slices {𝓁} use slices_used
+use Rattle.core.specs.Lemmas.Written
+from Rattle.core.specs.Lemmas.Written use asked_possible, fact_among, with_clause
+use Rattle.core.types {𝓁} as core_types
+use Rattle.free_lists.contracts {𝓁} as contracts
+use Rattle.free_lists.crate.contracts {𝓁} as private
+use Rattle.free_lists.crate.goals {𝓁} as goals
+from Rattle.free_lists.crate.invariants {𝓁} use LISTS, empty_list, empty_lists
+from Rattle.free_lists.crate.proofs.Cell {𝓁} use
+    IsList, ListCell, ListType, content, list_defining, look_cell, some_defining
+from Rattle.free_lists.crate.proofs.Places {𝓁} use no_blocks, null
+use Rattle.free_lists.crate.src
+use Rattle.free_lists.mir
+from Rattle.free_lists.specs use
+    AreNumbered, free_blocks, holding, kinds, list_cell, list_of, number_of, some_blocks
+use Rattle.free_lists.types {𝓁} as types
+from RattleAssertions.Assertion {𝓁} use Resources, emp, ◌⊢◌
+from RattleAssertions.Shares use half
+from RattleContracts.Steps {𝓁, 𝓁} use leaving
+from RattleContracts.Threads.Locals {𝓁} use begin_with, end_with, inside_with
+from RattleDescriptions.Derived {𝓁} use arguments_of
+from RattleDescriptions.Use {𝓁} use a_thread_local, mir_type
+from RattleLanguage.Options use repeat
+from RattleLanguage.Types use Concrete
+from RattleLanguage.Value use Pointer, ptr
+from RattleOwnership.Builtin {𝓁} use HasBuiltins
+from RattleOwnership.Meaning {𝓁} use mean, own
+from RattleOwnership.Model use Model, left_of, number
+from RattleOwnership.Name {𝓁} use Name, concrete_of
+from RattleOwnership.Proofs.Lifetime use ⊑_static, ⊑_trans
+from RattleOwnership.Setting {𝓁} use
+    Setting, the_base, the_declarations, the_lifetimes, the_machine, the_notes
+from RattleOwnership.Tokens use with_atom
+from RattleOwnership.Values use a_usize, first_value, pointer_of
+from RattleSep.Obtaining use learn
+from RattleSep.Places.Laws {𝓁} use points_room
+from RattleSep.Statements.Accesses {𝓁} use loading, storing
+from RattleSep.Statements.Copies {𝓁} use past_copies
+from RattleSep.Statements.Effects {𝓁} use addressing, addressing_part
+from RattleSep.Statements.Scalars use as_raw
+from RattleSep.Statements.Steps {𝓁} use assigning, returning, rewriting
+from RattleSpecs.Contract {𝓁} use the_logic
+from RattleSpecs.Proofs.SepAssertion {𝓁} use
+    add_emp, alone, along, applied, assoc, first, itself, mono, ◌⨾◌
+from RattleSpecs.Proofs.SepObtaining use obtain
+from RattleSpecs.Proofs.SepQuantifiers use choosing
+from RattleSpecs.Proofs.SepScript {𝓁} use have, update, ◌>>=◌, ◌>>◌
+from RattleStatements.Proofs.Calls {𝓁} use known_by
+from RattleStatements.Proofs.ThreadLocal {𝓁} use OwnsZeros, finding_thread_local
+from RattleStatements.Use {𝓁} use calls_function
+from RattleTypes.Builtin.Shared {𝓁} use ref_in, ref_out
+from RattleTypes.Lifetime use meet_left, ⊑_child, ⊑_meet
+from RattleTypes.Model use unlisted_listed
+from RattleTypes.Observing use observed_possible
+from RattleTypes.Slice {𝓁} use HasSlices
+from RattleTypes.Slice.Arrays {𝓁} use array_in, own_elements
+from RattleTyping.Givens {𝓁} use use_among
+from std.List use [], map, ◌∷◌
+from std.Option use none
+from std.Path use refl, subst, sym
+
+mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
+  abbrev FreeBlocks : Name
+  FreeBlocks = types.FreeBlocks-name
+
+  abbrev FreeType : Concrete
+  FreeType = concrete_of FreeBlocks
+
+  abbrev IsFree : Type (𝓁 + 1)
+  IsFree = Means types.FreeBlocks-head.id (arguments_of FreeBlocks) (free_blocks FreeType)
+
+  free_in : IsFree
+      → (m : Model) (p : Pointer)
+      → mean (some_blocks (number_of m) p) ⊢ own FreeBlocks m (holding FreeType p)
+  free_in it m p =
+      some_defining (number_of m) p
+      ⨾ choosing _ (p, refl) itself
+      ⨾ owned_in it FreeType m (holding FreeType p)
+
+mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ ⦃B : HasBuiltins⦄ ⦃A : HasSlices⦄ where
+  -- A thread's lists are empty when it starts.
+  no_lists : IsList (arguments_of ListCell)
+      → (first count : ℕ)
+      → emp ⊢ own_elements ListCell (empty_lists first count) (repeat count empty_list)
+  no_lists _ _ zero = itself
+  no_lists it first (suc count) =
+      add_emp
+      ⨾ mono
+          (no_blocks first ⨾ pointer_in ListType list_of list_defining it (number first) null)
+          (no_lists it (suc first) count)
+
+numbered : (first count : ℕ) → AreNumbered first (map number_of (empty_lists first count))
+numbered _ zero = tt
+numbered first (suc count) = (refl, numbered (suc first) count)
+
+mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
+  pub exchange-by_hand : goals.exchange
+  exchange-by_hand G B x uses _ _ =
+      let used = goals.exchange-uses in
+      let has = use_among G B.callees used uses in
+      let instance globals = G.runtime.globals in
+      let instance builtins = G.runtime.builtins in
+      let instance slices = slices_used G B.callees used uses refl in
+      let is_list = without_parameters types.ListCell-head list_cell (has contracts.ListCell-ownership refl) in
+      let is_free = without_parameters types.FreeBlocks-head free_blocks (has contracts.FreeBlocks-ownership refl) in
+      let owns_zeros : OwnsZeros LISTS =
+        no_lists is_list 0 kinds ⨾ array_in ListCell (empty_lists 0 kinds) (repeat kinds empty_list) in
+      implementing_listed src.exchange [] private.exchange-contract none B x
+        (known_by G B.callees used uses) refl refl
+        λ allocates g τ t _ suits. do
+          let instance allocating = allocates
+          let instance calm = entered B (inside_with t) suits
+          let kind = nth_number g.0.models 0
+          let first = nth_pointer g.0.values 1
+          have [ "pre" ] [ "arguments", "requires", "new" ] itself
+          naming_pointer 1 refl λ h. h
+          _ ← naming_size _ _ G 0 "arguments" refl
+          asked ← learn [ "requires" ] (asked_possible _)
+          p ← finding_thread_local t (has (a_thread_local _ src.LISTS LISTS) refl) owns_zeros "lists" refl
+          ν ← obtain "lists" itself
+          have [ "lists" ] [ "name", "lists" ] itself
+          have [ "alive", "thread", "name" ] [ "alive", "thread", "name" ] (begin_with t τ ν)
+          typed ← typing_latest refl
+          addressing_part refl refl typed
+          assigning refl
+          past_copies refl
+          v ←
+              invoking (with_atom ν (λ _. half t.share) τ) (inside_with t)
+                (the_callee G B private.swap-contract (record {})
+                  (has (calls_function private.swap-contract) refl) (tt, tt))
+                (passing_in [ ν ] [ LISTS.model, number kind, number kind ]
+                  [ ptr p, a_usize kind, holding FreeType first ])
+                [ "lists", "new" ] "answer" refl (⊑_meet (⊑_child ⊑_static) ⊑_static)
+                (passed_on B t _ suits) (calls_down B 1)
+                (mono (ref_in [ ν ] (LISTS.type S.declarations.target) LISTS.model (ptr p))
+                    (free_in is_free (number kind) first ⨾ add_emp ⨾ mono (scalar_owned G _ (a_usize kind)) alone)
+                  ⨾ with_plain λ _.
+                      Written.asking_fallibly refl B.wanted (record {
+                        unnamed-1 = asked.1.0;
+                        unnamed-2 = refl;
+                        unnamed-3 =
+                            subst (λ ms. AreNumbered 0 (map number_of ms))
+                              (sym (unlisted_listed (empty_lists 0 kinds))) (numbered 0 kinds);
+                      }))
+          have [ "alive", "thread", "name" ] [ "alive", "thread" ] (end_with t τ ν)
+          m ← obtain "answer" itself
+          have [ "answer" ] [ "old", "ensures" ] itself
+          said ← learn [ "ensures" ] (observed_possible _)
+          y ← obtain "old" (owned_out is_free FreeType m v)
+          rewriting_latest refl (sym y.1)
+          past_copies refl
+          assigning refl
+          past_copies refl
+          returning refl
+          leaving [ "old" ] refl
+              (starred_result G _ _ _ (ptr y.0) (λ _. tt) (along (λ n. mean (some_blocks n y.0)) said.1.lower))
+
+  pub impl-ListCell-replace-by_hand : goals.impl-ListCell-replace
+  impl-ListCell-replace-by_hand G B x uses _ _ =
+      let used = goals.impl-ListCell-replace-uses in
+      let has = use_among G B.callees used uses in
+      let fact = fact_among G B.callees used uses in
+      let instance globals = G.runtime.globals in
+      let instance builtins = G.runtime.builtins in
+      let is_list = without_parameters types.ListCell-head list_cell (has contracts.ListCell-ownership refl) in
+      let is_free = without_parameters types.FreeBlocks-head free_blocks (has contracts.FreeBlocks-ownership refl) in
+      implementing_listed src.impl-ListCell-replace [] private.impl-ListCell-replace-contract none B x
+        (known_by G B.callees used uses) refl refl
+        λ allocates g τ t during suits. do
+          let instance allocating = allocates
+          let instance calm = entered B t suits
+          let m = left_of g.0.models
+          let l = pointer_of (first_value g.0.values)
+          let κ = g.0.ghost.0 0
+          let live = ⊑_trans during (meet_left κ B.witnesses.during)
+          have [ "pre" ] [ "self", "new", "requires" ] (mono (mono itself (first _)) itself ⨾ assoc _ _ _)
+          naming_pointer 0 refl as_raw
+          asked ← learn [ "requires" ] (asked_possible _)
+          y ← obtain "new" (owned_out is_free FreeType _ _)
+          rewriting 1 refl (sym y.1)
+          have [ "self" ] [ "self" ] (ref_out κ ListCell m (first_value g.0.values))
+          update [ "self", "alive" ] [ "self", "alive" ]
+              (look_cell is_list (fact (mir_type types.ListCell-head.id mir.ListCell) refl)
+                (fact (mir_type core_types.cell-UnsafeCell-head.id core_mir.cell-UnsafeCell) refl) τ m l live)
+          β ← obtain "self" itself
+          have [ "self" ] [ "included", "self" ] itself
+          is_place ← obtain "self" itself
+          have [ "thread" ] [ "cells", "thread" ] (my_cells t)
+          update [ "included", "self", "cells", "alive" ] [ "content", "out", "cells" ]
+              (cell_open S.home l.address β (content m l) τ [] refl live)
+          old ← obtain "content" itself
+          have [ "content" ] [ "bytes", "old" ] itself
+          past_copies refl
+          assigning refl
+          addressing refl is_place
+          past_copies refl
+          loading _ _ "bytes" refl itself
+          past_copies refl
+          storing "bytes" refl (points_room _ _ _)
+          have [ "bytes", "new" ] [ "content" ]
+              (choosing _ y.0 (mono itself (along (λ n. mean (some_blocks n y.0)) asked.1.0)))
+          update [ "out", "content", "cells" ] [ "cells", "alive" ]
+              (cell_close S.home l.address β (content m l) τ [] refl)
+          have [ "thread", "cells" ] [ "thread" ] (applied _)
+          assigning refl
+          assigning refl
+          returning refl
+          leaving [ "old" ] refl (choosing _ m (free_in is_free m old ⨾ with_clause λ _. refl))

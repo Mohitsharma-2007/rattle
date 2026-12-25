@@ -1,0 +1,214 @@
+# The compiler's install script and package (#1371), on clean machines.
+#
+#   - script: tools/install/test_install.py on Linux and macOS. A stand-in
+#     release, signed with a key made for the test, must install; a changed
+#     package, a changed SHA256SUMS, a signature by another key, an entry
+#     outside the package and an unknown platform must each be refused with
+#     nothing installed. With the real `uname`, Linux gets past the platform
+#     and macOS is refused: no package runs there until #290.
+#   - hello: on a clean Linux machine, makes the package with package.sh,
+#     runs release.yml's verifier, signs it with a temporary key, installs it with
+#     install.sh into a new home, and builds and runs hello world with what it
+#     installed (hello.sh). The compiler comes from the cache that
+#     bootstrap.yml fills, as in crypto-proofs.yml; with nothing cached a pull
+#     request passes with a notice that nothing was built, and a run on main or
+#     by hand fails.
+name: install
+
+on:
+  pull_request:
+    paths:
+      - "tools/install/**"
+      - ".github/workflows/install.yml"
+      - ".github/workflows/release.yml"
+      - ".github/workflows/bootstrap.yml"
+      - ".github/workflows/last-compiler.yml"
+      - ".github/workflows/macos-build.yml"
+      - ".github/workflows/outside-projects.yml"
+      - ".github/scripts/compiler_key.py"
+      - ".github/scripts/outside_projects.py"
+      - ".github/outside-projects.json"
+  schedule:
+    # Mondays, after bootstrap.yml's Sunday run has had time to fill the cache.
+    - cron: "41 11 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: install-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # Nothing starts for a pull request nobody ran the checks on (pr_box.py).
+  ready:
+    name: the author ran the checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: The base's copy of the box check, never the pull request's own
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+          sparse-checkout: .github
+          persist-credentials: false
+      - name: Its author ran tools/check.py (the line in the description)
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          [ -f base/.github/scripts/pr_box.py ] || { echo "::notice::pr_box.py is not on the base yet"; exit 0; }
+          python3 -B base/.github/scripts/pr_box.py "$PR"
+
+  script:
+    needs: ready
+    name: install.sh on ${{ matrix.os }}
+    if: github.event_name != 'schedule' || github.repository == 'openrattleorg/rattle'
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        os: [ubuntu-24.04, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Lint the scripts
+        if: runner.os == 'Linux'
+        run: |
+          shellcheck -s sh tools/install/install.sh
+          shellcheck tools/install/package.sh tools/install/hello.sh
+          dash -n tools/install/install.sh
+      - name: Select a compiler from the source builds
+        if: runner.os == 'Linux'
+        run: |
+          python3 -B tools/install/test_compiler.py -v
+          python3 -B tools/install/test_comparison.py -v
+      - name: The tests, with their planted faults
+        run: |
+          if ! command -v busybox > /dev/null; then
+            echo "::notice::No busybox on this runner. The hard link test with busybox tar will be skipped."
+          fi
+          python3 -B tools/install/test_install.py -v
+          python3 -B tools/install/test_verify_package.py -v
+
+  hello:
+    needs: ready
+    name: install the package and build hello world
+    if: github.event_name != 'schedule' || github.repository == 'openrattleorg/rattle'
+    runs-on: ubuntu-24.04
+    # The first run with a cached compiler took 1 minute 44 seconds in
+    # December 2026 (66 seconds of it making the package).
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The compiler needs a CPU with AVX2, as rattle/README.md says
+        run: grep -q avx2 /proc/cpuinfo || { echo "::error::this runner lacks the AVX2 rattle/README.md requires"; exit 1; }
+      - uses: bazelbuild/setup-bazelisk@b39c379c82683a5f25d34f0d062761f62693e0b2 # v3.0.0
+      # bootstrap.yml's path and key. A pull request may take one built from
+      # earlier sources (the restore key). release.yml takes none from a cache:
+      # it takes the artifact of bootstrap.yml's run at the tag's commit.
+      - name: Name the compiler's sources
+        id: sources
+        run: python3 -B .github/scripts/compiler_key.py >> "$GITHUB_OUTPUT"
+      - name: Restore the compiler that bootstrap.yml built
+        id: compiler
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: rattle/build/rattle
+          key: ${{ steps.sources.outputs.key }}
+          restore-keys: compiler-Linux-
+      - name: Say whether there is a compiler to package
+        id: compiler_state
+        env:
+          EVENT: ${{ github.event_name }}
+          EXACT: ${{ steps.compiler.outputs.cache-hit }}
+          MATCHED: ${{ steps.compiler.outputs.cache-matched-key }}
+        run: |
+          if [ -x rattle/build/rattle ]; then
+            if [ "$EXACT" = true ]; then
+              echo "Found a cached compiler for these sources (\`$MATCHED\`)." >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "Packaged a compiler that was built from earlier sources (\`$MATCHED\`). The standard library, cargo-rattle and the scripts are this commit's, so a step that needs a newer compiler fails." >> "$GITHUB_STEP_SUMMARY"
+            fi
+            exit 0
+          fi
+          {
+            echo "## Nothing was installed"
+            echo
+            echo "No compiler is cached (bootstrap.yml fills the cache), so no package was made, installed or run. This run says nothing about them."
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$EVENT" = pull_request ]; then
+            echo "::notice::no cached compiler: no package was made or installed (see the job summary)"
+            echo "cold=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::no cached compiler: no package was made or installed, and a run on main must make one"
+            exit 1
+          fi
+      - name: Make the package and run the release verifier
+        if: steps.compiler_state.outputs.cold != 'true'
+        env:
+          # A free runner has 4 CPUs and 16 GB.
+          BAZEL_FLAGS: --jobs=3 --local_resources=memory=HOST_RAM*.5
+        run: |
+          compiler=$(sha256sum rattle/build/rattle)
+          tag=ci-${GITHUB_SHA::12}
+          tools/install/package.sh "$RUNNER_TEMP/release" "$tag"
+          read -r digest _ < "$RUNNER_TEMP/release/SHA256SUMS"
+          python3 -I -B tools/install/verify_package.py "$RUNNER_TEMP/release/rattle-x86_64-linux.tar.gz" \
+            "${compiler%% *}" stack/cargo-rattle/cargo-rattle "$digest" "$tag" "$GITHUB_SHA"
+      # package.sh says that the same inputs give the same bytes, whatever the
+      # umask. It reads its own tar back for the files, the licenses and the
+      # modes; this makes the package again under another umask.
+      - name: The package is the same bytes under another umask
+        if: steps.compiler_state.outputs.cold != 'true'
+        env:
+          BAZEL_FLAGS: --jobs=3 --local_resources=memory=HOST_RAM*.5
+        run: |
+          (umask 077 && tools/install/package.sh "$RUNNER_TEMP/again" "ci-${GITHUB_SHA::12}")
+          cmp "$RUNNER_TEMP/release/SHA256SUMS" "$RUNNER_TEMP/again/SHA256SUMS"
+      # release.yml signs with the owner's key, which no pull request sees.
+      # This run makes a key of its own and gives install.sh its public half,
+      # in place of whatever the RELEASE_KEY line holds: nothing while no
+      # release is signed, the owner's key afterwards.
+      - name: Sign SHA256SUMS with a key made for this run
+        if: steps.compiler_state.outputs.cold != 'true'
+        run: |
+          ssh-keygen -q -t ed25519 -N "" -C install-test -f "$RUNNER_TEMP/key"
+          ssh-keygen -q -Y sign -f "$RUNNER_TEMP/key" -n openrattle-release "$RUNNER_TEMP/release/SHA256SUMS"
+          key=$(cat "$RUNNER_TEMP/key.pub")
+          [ "$(grep -c '^RELEASE_KEY=' tools/install/install.sh)" = 1 ] ||
+            { echo "::error::tools/install/install.sh must have exactly one line that starts with RELEASE_KEY="; exit 1; }
+          sed "s|^RELEASE_KEY=.*$|RELEASE_KEY='$key'|" tools/install/install.sh > "$RUNNER_TEMP/install.sh"
+          grep -qxF "RELEASE_KEY='$key'" "$RUNNER_TEMP/install.sh" ||
+            { echo "::error::the copy of install.sh did not take this run's key"; exit 1; }
+          rm "$RUNNER_TEMP/key"
+      # A new home, as on a machine that never had Rattle: the defaults
+      # (~/.rattle and ~/.local/bin) are used, and nothing of the checkout.
+      - name: Install with install.sh
+        if: steps.compiler_state.outputs.cold != 'true'
+        run: |
+          home=$RUNNER_TEMP/home
+          mkdir "$home"
+          cd "$home"
+          HOME=$home sh "$RUNNER_TEMP/install.sh" --version "ci-${GITHUB_SHA::12}" --base-url "file://$RUNNER_TEMP/release"
+          echo "$home/.local/bin" >> "$GITHUB_PATH"
+          echo "INSTALLED_HOME=$home" >> "$GITHUB_ENV"
+      - name: Build and run hello world with what was installed
+        if: steps.compiler_state.outputs.cold != 'true'
+        run: |
+          [ "$(command -v rattle)" = "$INSTALLED_HOME/.local/bin/rattle" ]
+          HOME=$INSTALLED_HOME bash tools/install/hello.sh
+          echo "Installed the package with install.sh, then built and ran hello world." >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,16 @@
+-- Copyright 2026 Open Rattle contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+from Rattle.creators.crate.given use create_one-given, main-given
+from Rattle.creators.specs use EachItsOwn
+from Rattle.std.specs.Lemmas.Fs use ghost_for
+
+-- The file is the session's own, so it has the session's claim.
+abbrev pub create_one {𝓁} : (generics : _) → create_one-given {𝓁} generics
+create_one generics =
+    record { File-ghosts = record { allows = generics.PathSession-ghosts.allows } }
+
+abbrev pub main {𝓁} : main-given {𝓁}
+main = record { PathSession-ghosts = record { allows = ghost_for EachItsOwn } }

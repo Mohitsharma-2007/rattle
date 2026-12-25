@@ -3,6 +3,7 @@
 
 //! Syntax errors.
 
+use crate::scan;
 use crate::token::TokenKind;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -28,6 +29,8 @@ pub enum Error {
     UnendedItem,
     UnclosedComment,
     UnknownCharacter,
+    /// A non-ASCII character where a token starts. Rattle's identifiers are ASCII-only.
+    NonAsciiCharacter,
     /// A character that a file may not hold anywhere, like a lone carriage return.
     ForbiddenCharacter,
 
@@ -46,6 +49,8 @@ pub enum Feature {
     Keyword,
     /// `r#` before a word that needs none, or that can't be a name.
     RawName,
+    /// A lifetime such as `'r#a`, which only a `.rs` file may have.
+    RawLifetime,
 }
 
 impl Error {
@@ -64,7 +69,14 @@ impl Error {
         Error::Unsupported(match (self, found) {
             (_, Reserved) => Feature::Keyword,
             (_, SlashStar) => return Error::UnclosedComment,
-            (_, Unknown) => return Error::UnknownCharacter,
+            (_, Unknown) => {
+                if let Some(byte) = rest.first()
+                    && *byte >= 0x80
+                {
+                    return Error::NonAsciiCharacter;
+                }
+                return Error::UnknownCharacter;
+            }
 
             _ if self.takes_name() && found.is_contract_word() => {
                 return Error::ContractWord(found);
@@ -75,6 +87,7 @@ impl Error {
 
             (_, DotDot) if rest.starts_with(b"...") => Feature::Ellipsis,
             (_, Dot) if touches && before.ends_with(b"..") => Feature::Ellipsis,
+            (_, TokenKind::Pound) if touches && is_raw_lifetime(before, rest) => Feature::RawLifetime,
             (_, TokenKind::Pound) if before.ends_with(b"r") => Feature::RawName,
 
             _ => return self,
@@ -90,4 +103,13 @@ impl Error {
                 | Error::ExpectedType
         )
     }
+}
+
+/// Whether the `'r` that one text ends with and the `#a` that the other starts with are a raw lifetime.
+fn is_raw_lifetime(before: &[u8], rest: &[u8]) -> bool {
+    let word = rest.get(1..).unwrap_or(&[]);
+    let kind = scan::token(word).0;
+    before.ends_with(b"'r")
+        && scan::is_word(scan::byte_at(word, 0))
+        && (kind == TokenKind::Identifier || scan::may_be_raw(kind))
 }

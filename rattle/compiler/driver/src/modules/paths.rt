@@ -7,7 +7,7 @@ use super::{Child, LoadError, Module, Route};
 use base::ItemId;
 use resolve::{Extension, Unread};
 use std::collections::{HashMap, HashSet};
-use syntax::{ExprKind, Item, ItemKind, Kind, Literal, TokenKind, Walk};
+use syntax::{ExprKind, Item, ItemKind, Kind, TokenKind, Walk};
 
 type Failure = (String, LoadError);
 
@@ -189,7 +189,7 @@ fn named_by(top: &str, start: &str, item: Item<'_>) -> Result<Option<(String, St
         }
         if let Some(value) = attribute.value()
             && let ExprKind::Literal(token) = value.kind()
-            && let Ok(Literal::String(written)) = token.value()
+            && let Some(written) = token.string()
             && let Some(path) = plainly_within(top, start, written)
         {
             return Ok(Some((String::from(written), path)));

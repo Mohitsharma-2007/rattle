@@ -1,0 +1,9 @@
+# Copyright 2026 Open Rattle contributors
+# SPDX-License-Identifier: Apache-2.0
+
+files:
+  - {"path": "rattle/compiler/syntax/expand/tests/src/nesting.rt", "change": "edited", "why": "A statement fragment ends after a union as it does after a struct, since unions are parsed (#998)"}
+  - {"path": "rattle/compiler/syntax/tests/src/literals.rt", "change": "edited", "why": "A line break of two characters between single quotes starts no literal, so it is no test of a literal's value (#998)"}
+  - {"path": "rattle/compiler/syntax/tests/src/expressions.rt", "change": "edited", "why": "An operator after a range without an end is refused, as after one with an end (#998)"}
+  - {"path": "rattle/compiler/backend/codegen/baseline/tests/placed/src/frames.rt", "change": "edited", "why": "The frame's size is in the prologue's fourth instruction since the frame stays above rsp (#998)"}
+  - {"path": "rattle/tests/language/errors/macro_contracts.stderr", "change": "edited", "why": "The lines after the six that a test added (#998)"}

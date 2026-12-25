@@ -82,6 +82,7 @@ A task that this limit refused, or that caught its refusal and ended, says the l
 A task that another limit refused says nothing.
 So where some tasks of a declaration ended and another limit refused one, the reading is the most among those that ended, and the refused one may have taken more.
 A reading is `null` where no task of that kind says what it took: none ran, or another limit refused each.
+Neither kernel counts toil yet. If a kernel task returns an answer other than a limit, `steps.toil.kernel` shows `0` in place of a count, not a measured zero.
 As with `memory`, the checks of generated definitions are not included, and a declaration that is reused from the cache tells the recording run's readings, beside this run's limit.
 
 `steps.spent` says what the elaboration's evaluation did most: at most five rows in each table, the largest first.

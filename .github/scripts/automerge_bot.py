@@ -562,6 +562,12 @@ def merge():
     rows = []
     for raw in sorted(open_prs(), key=lambda p: p["number"]):
         number = raw["number"]
+        # Checked before anything is read: past the cap the rest wait for the
+        # next run without spending the shared GitHub API budget on facts or
+        # conflict notes.
+        if merged >= policy["merges_per_run"]:
+            rows.append((number, "wait", ["next run"]))
+            continue
         try:
             facts = pr_facts(raw)
         except subprocess.CalledProcessError as e:
@@ -572,9 +578,6 @@ def merge():
         conflicting = not reconcile_case and note_conflict(number, facts)
         # A stale REDTEST-CHECKLIST.yaml on main holds nothing: it is one
         # generated file, and the next land-pr or checklist PR refreshes it.
-        if merged >= policy["merges_per_run"]:
-            rows.append((number, "wait", ["next run"]))
-            continue
         if reconcile_case:
             facts["based_on_main"] = git("merge-base", "--is-ancestor", "origin/main",
                                          fetch_head(number), check=False).returncode == 0

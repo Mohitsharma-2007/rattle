@@ -1437,16 +1437,13 @@ impl<'a, 't> Scoper<'a, 't> {
         self.is_named(word) || self.ops_at(self.locals.len()).is_part(word)
     }
 
-    /// Whether something in scope, or being declared, is called `word`.
+    /// Whether something in scope, or being declared, is called `word`, or a line or a declaration further down takes it, so that it is refused here.
     fn is_named(&self, word: &str) -> bool {
-        let hidden = || {
-            (self.frames.below(word)).is_some_and(|by| self.frames[by.2].block.is_some())
-                && (self.frames.lines()).all(|it| it.imports.denotes(word).is_none())
-        };
         self.lookup_local(word).is_some()
             || self.lookup_pending(word).is_some()
             || self.hidden.why(word).is_some()
-            || (self.frames.means(word)).is_some_and(|it| !it.own || !hidden())
+            || self.frames.means(word).is_some()
+            || self.covered_below(word).is_some()
             || self.level_index(word).is_some()
     }
 

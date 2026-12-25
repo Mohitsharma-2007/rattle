@@ -19,6 +19,12 @@
 #
 # A request for changes by someone with a role in MAINTAINERS holds every PR,
 # whatever its paths (review_hold.py), so the job runs again on each review.
+# A change to proved code waits for its proof run (landing_proofs.py), which no
+# check of a pull request starts: run this job again when that run has passed.
+# A red run of another workflow holds it as well, and one that is still going
+# is waited for (red_runs.py): the sweep starts this job again when those have
+# ended (ci_slots.py pump).
+#
 # It has no `if:`: a skipped required check would count as passed. The token
 # of a review on a fork's PR can only read, and reading is all this job does.
 #
@@ -39,6 +45,7 @@ on:
         required: true
 
 permissions:
+  actions: read
   contents: read
   pull-requests: read
   statuses: read

@@ -273,6 +273,26 @@ class Command(Base):
         self.assertIn("SF:%s\nDA:4,1\nDA:5,0\nDA:6,1\n" % (folder / "src/main.rt"), lcov)
 
     @unittest.skipUnless(POSIX, "the stand-in's program is a shell script")
+    def test_a_module_with_a_raw_name_is_counted_as_without_it(self):
+        reports = []
+        for mark in ("", "r#"):  # the compiler refuses `mod loop;`: only the reports are compared here
+            folder = self.project("app" + mark.strip("#"))
+            write(folder / "src/main.rt", "mod @math;\nmod @loop;\nmod @inline { mod @in; }\nfn main() {\n    a();\n}\n"
+                  .replace("@", mark))
+            write(folder / "src/math.rt", "mod @deep;\npub fn b() {\n    c();\n}\n".replace("@", mark))
+            for name in ("math/deep", "loop/mod", "inline/in"):
+                write(folder / "src" / (name + ".rt"), "pub fn d() {\n    e();\n}\n")
+            self.fake.program_text = "printf '0\\n' >> '%s'" % (folder / "target/coverage/ran.txt")
+            code, out, err = self.coverage(folder)
+            self.assertEqual(code, 0, err)
+            reports.append(out)
+        self.assertEqual(reports[0], reports[1])
+        self.assertEqual([line.split() for line in reports[1].splitlines()[1:]], [
+            ["src/inline/in.rt", "1", "1", "0.0%", "2"], ["src/loop/mod.rt", "1", "1", "0.0%", "2"],
+            ["src/main.rt", "1", "0", "100.0%"], ["src/math.rt", "1", "1", "0.0%", "3"],
+            ["src/math/deep.rt", "1", "1", "0.0%", "2"], ["Total", "5", "4", "20.0%"]])
+
+    @unittest.skipUnless(POSIX, "the stand-in's program is a shell script")
     def test_counts_come_before_the_table_and_the_note_only_with_them(self):
         folder = self.app()
         self.fake.program_text = "printf 'start\\n0+40\\n1\\n' >> '%s'" % (folder / "target/coverage/ran.txt")
@@ -373,6 +393,14 @@ class Command(Base):
         root, = [part for part in command if part.startswith("tiny=")]
         self.assertIn("target/packages/tiny-", root)
         self.assertNotIn("rattle_coverage_marks", (folder / root[5:].split(",")[0]).read_text())
+
+    @unittest.skipUnless(POSIX, "the stand-in's program is a shell script")
+    def test_a_module_that_a_program_leaves_out_is_not_counted(self):
+        folder = self.app()
+        write(folder / "src/main.rt", "#[cfg(test)]\nmod unused;\n" + self.MAIN)
+        _, out, err = self.coverage(folder)
+        self.assertIn("src/b.rt", out, err)
+        self.assertNotIn("src/unused.rt", out)
 
     @unittest.skipUnless(POSIX, "the stand-in's program is a shell script")
     def test_what_is_not_counted_is_said(self):
@@ -495,6 +523,38 @@ class Tests(Base):
         self.fake.calls.clear()
         code, out, _ = self.coverage(folder)
         self.assertEqual((code, self.fake.steps()), (0, ["test-list"]), out)
+
+    def test_another_text_of_the_runner_is_built_again_and_other_threads_are_not(self):
+        folder = self.app()
+        self.coverage(folder, "-j", "2")
+        for build in self.fake.commands("build"):
+            self.assertEqual(build[build.index("--threads") + 1], "2")
+        self.fake.calls.clear()
+        self.coverage(folder, "-j", "3")
+        self.assertEqual(self.fake.steps(), ["test-list"])
+        with mock.patch.object(cargo_rattle, "_TEST_PROGRAM", cargo_rattle._TEST_PROGRAM + "// newer\n"):
+            self.coverage(folder)
+        self.assertEqual(self.fake.steps(), ["test-list"] * 2 + ["interface", "bodies", "object", "build"] * 2)
+
+    def test_a_dependency_that_goes_builds_the_tests_again(self):
+        folder = self.two_crates()
+        write(folder / "src/main.rt", "fn main() {\n    a();\n}\n")
+        self.lists = {"app": "a1 app::tests::one\n"}
+        self.runs = {"plain": self.case(a1="exit 50")}
+        for user, again in (("app", []), ("app_b", ["app_b"])):
+            self.fake.calls.clear()
+            self.assertEqual(self.coverage(folder, "--bin", "app")[0], 0)
+            self.fake.calls.clear()
+            self.assertEqual(self.coverage(folder, "--bin", "app")[0], 0)
+            self.assertEqual(self.fake.steps(), ["test-list"])
+            manifest = json.loads((folder / "Rattle.json").read_text(encoding="utf-8"))
+            manifest["crates"][user]["deps"].remove("app_a")
+            write(folder / "Rattle.json", json.dumps(manifest))
+            self.fake.calls.clear()
+            self.assertEqual(self.coverage(folder, "--bin", "app")[0], 0)
+            built = [c[c.index("--crate-name") + 1] for c in self.fake.commands("bodies")]
+            self.assertEqual(built, again + ["app", "rattle_coverage_tests"])
+            self.assertEqual(len(self.fake.commands("build")), 1)
 
     def test_words_choose_tests_and_the_second_program_is_built_only_when_needed(self):
         folder = self.app()

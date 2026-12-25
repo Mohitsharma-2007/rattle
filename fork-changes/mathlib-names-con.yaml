@@ -1,0 +1,5 @@
+# Copyright 2026 Open Rattle contributors
+# SPDX-License-Identifier: Apache-2.0
+
+files:
+  - {"path": "antt/mathlib/third_party/mathlib/src/Names.antt", "change": "edited", "why": "the module line names Names/Con_.antt, as the file is called since it was renamed for Windows (#33)"}

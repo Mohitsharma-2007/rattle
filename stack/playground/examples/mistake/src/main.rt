@@ -1,0 +1,20 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! The same program, but `larger` returns the smaller number. Its proof cannot pass.
+
+/// The larger of two numbers.
+#[total]
+fn larger(x: u8, y: u8) -> u8
+    ensures { result ≡ specs.larger x y }
+{
+    if x < y { x } else { y }
+}
+
+/// The program ends with the status 5.
+#[total]
+fn main() -> u8
+    ensures { result ≡ 5 }
+{
+    larger(3, 5)
+}

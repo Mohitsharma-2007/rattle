@@ -227,7 +227,7 @@ class Report(unittest.TestCase):
     def test_before_ci_runs_what_no_job_of_ci_runs(self):
         with mock.patch.object(C.shutil, "which", lambda name: name), mock.patch.object(C.tree_checks, "missing", lambda *_: None):
             self.run_main(0, "--before-ci", files="antt/lib/x.antt\n.github/scripts/plan.py")
-        self.assertIn("cargo fmt", self.ran)
+        self.assertIn("format of antt", self.ran)
         self.assertIn("planted CI bugs are caught", self.ran)
         self.assertNotIn("release build", self.ran)
 

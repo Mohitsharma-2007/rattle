@@ -148,6 +148,7 @@ mod tests {
         });
         let mut stream = connect(address).unwrap();
         assert_eq!(stream.alpn(), Some(b"h2".to_vec()));
+        assert_eq!(stream.peer_certificate(), Some(&server_harness::chain()[0][..]));
         let data: Vec<u8> = (0..100_000u32).map(|i| (i % 251) as u8).collect();
         stream.write_all(&data).unwrap();
         stream.close().unwrap();
@@ -646,6 +647,32 @@ mod tests {
         assert_eq!(got, whole);
         stream.close().unwrap();
         server.join().unwrap();
+    }
+
+    #[test]
+    fn a_close_that_failed_goes_on_when_it_is_called_again_or_the_stream_is_dropped() {
+        for again in [true, false] {
+            let (address, server) = serve(|mut peer| {
+                peer.handshake();
+                peer.read_all_until_close()
+            });
+            let refuse = Arc::new(AtomicBool::new(false));
+            let socket = RefusingWrites { tcp: TcpStream::connect(address).unwrap(), refuse: refuse.clone() };
+            let mut stream = TlsStream::connect_with(socket, client_config(), Box::new(Scripted::new(90)), soon(20)).unwrap();
+            refuse.store(true, Ordering::SeqCst);
+            assert_eq!(stream.write(b"x").unwrap(), 1);
+            // As long as the socket takes nothing, every call says so.
+            for _ in 0..2 {
+                assert_eq!(stream.close().unwrap_err().kind(), io::ErrorKind::WouldBlock);
+            }
+            refuse.store(false, Ordering::SeqCst);
+            if again {
+                stream.close().unwrap();
+            }
+            drop(stream);
+            // The data and one `close_notify` arrive.
+            assert_eq!(server.join().unwrap(), (b"x".to_vec(), true), "closed again: {again}");
+        }
     }
 
     #[test]

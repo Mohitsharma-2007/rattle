@@ -14,11 +14,13 @@ pub(crate) struct Utf8 {
     /// The range the next byte must be in.
     low: u8,
     high: u8,
+    /// Bytes taken of the character in progress: 0 between characters.
+    held: u8,
 }
 
 impl Utf8 {
     pub(crate) fn new() -> Utf8 {
-        Utf8 { need: 0, low: 0x80, high: 0xBF }
+        Utf8 { need: 0, low: 0x80, high: 0xBF, held: 0 }
     }
 
     /// Takes the next byte; false if no valid text can have it here.
@@ -28,6 +30,7 @@ impl Utf8 {
                 return false;
             }
             self.need -= 1;
+            self.held = if self.need == 0 { 0 } else { self.held + 1 };
             (self.low, self.high) = (0x80, 0xBF);
             return true;
         }
@@ -46,11 +49,19 @@ impl Utf8 {
             _ => return false,
         };
         (self.need, self.low, self.high) = (need, low, high);
+        self.held = 1;
         true
     }
 
     /// Whether the text so far ends between characters.
     pub(crate) fn at_boundary(&self) -> bool {
         self.need == 0
+    }
+
+    /// How many of the last bytes taken belong to a character that is not
+    /// whole yet: 0 to 3. A text cut that many bytes before its end is
+    /// valid UTF-8.
+    pub(crate) fn pending(&self) -> usize {
+        self.held as usize
     }
 }

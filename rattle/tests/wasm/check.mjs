@@ -3,7 +3,8 @@
 
 // Usage: node check.mjs MODULE EXPECTED
 //
-// MODULE is this crate as a WebAssembly module with the exports `count`, `run`, `stops`, `read` and `copy`.
+// MODULE is this crate as a WebAssembly module with the exports `count`, `run`, `stops`, `read`,
+// `read_turns` and `copy`.
 // EXPECTED is what the native program prints. Every check runs, and the exit code is 1 when one of them failed.
 
 import { readFileSync } from "node:fs";
@@ -108,6 +109,15 @@ function addresses() {
     reads("where 64 bits end", (1n << 64n) - 16n, 0n, "stops");
     reads("where the offset passes 64 bits", (1n << 64n) - 8n, 0n, "stops");
 
+    const turns = (name, step, count, expected) => {
+        let actual;
+        const end = ends(() => (actual = exports.read_turns(END - 8n, step, count)));
+        check(`read in turns ${name}`, end === "stops" ? end : actual, expected);
+    };
+    turns("of one place", 0n, 3, 462n);
+    turns("of 2^32", 8n, 1, "stops");
+    turns("above 2^32", 65544n, 1, "stops");
+
     const source = PAGE + 4096;
     const bytes = new Uint8Array(exports.memory.buffer);
     const copies = (name, from, to, size, expected) =>
@@ -124,7 +134,17 @@ function addresses() {
     copies("of 2^32 bytes and 8", BigInt(source), BigInt(source), END + 8n, "stops");
 }
 
+// The backend places each thread local once, and `std`'s allocator has its lists there. So no other thread may run in
+// this memory: the module makes it itself, isn't given one, and can't share it with a worker.
+function oneThread() {
+    check("imports", WebAssembly.Module.imports(module).length, 0);
+    const [first, second] = [start(), start()];
+    check("kind of memory", Object.prototype.toString.call(first.memory.buffer), "[object ArrayBuffer]");
+    check("a memory for each instance", first.memory.buffer === second.memory.buffer, false);
+}
+
 sameNumbers();
+oneThread();
 reports();
 addresses();
 console.log(`${checks} checks, ${failures} failed`);

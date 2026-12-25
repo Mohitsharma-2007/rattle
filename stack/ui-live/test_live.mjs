@@ -1,9 +1,9 @@
 // Copyright 2026 Open Rattle contributors
 // SPDX-License-Identifier: Apache-2.0
 //
-// The reconnect timer of live.js, with no browser and no server: a fake
-// WebSocket and fake timers, so that "a retry is waiting" is a fact the test
-// can see and run, not a second of real waiting.
+// live.js with no browser and no server: a fake WebSocket, fake timers and a
+// fake page, so that "a retry is waiting", a restored input and a queued event
+// are facts the test can see and run, not seconds of real waiting.
 //
 // Run: node stack/ui-live/test_live.mjs
 import assert from "node:assert/strict";
@@ -14,8 +14,8 @@ import test, {after} from "node:test";
 import {fileURLToPath, pathToFileURL} from "node:url";
 
 // live.js imports ui.js beside it, as the page serves it. Here the two are
-// copied into a scratch folder, with a ui.js whose functions do nothing: the
-// tests below never send an event or apply a frame.
+// copied into a scratch folder, with a ui.js that records syncField and
+// otherwise does nothing: the last two tests send events and empty frames.
 const folder = mkdtempSync(join(tmpdir(), "ui-live-client-"));
 const here = fileURLToPath(new URL(".", import.meta.url));
 copyFileSync(join(here, "src/live.js"), join(folder, "live.js"));
@@ -24,11 +24,15 @@ writeFileSync(join(folder, "ui.js"),
     "export const build = () => {};\n" +
     "export const childSpace = () => {};\n" +
     "export const inputValue = () => \"\";\n" +
-    "export const syncField = () => {};\n");
+    "export const syncField = (field) => { (globalThis.__synced ??= []).push(field); };\n");
 const realTimers = {set: globalThis.setTimeout, clear: globalThis.clearTimeout};
+const realNode = globalThis.Node;
+globalThis.Node = {ELEMENT_NODE: 1};
 after(() => {
     globalThis.setTimeout = realTimers.set;
     globalThis.clearTimeout = realTimers.clear;
+    if (realNode === undefined) delete globalThis.Node;
+    else globalThis.Node = realNode;
     rmSync(folder, {recursive: true, force: true});
 });
 
@@ -53,6 +57,7 @@ let timers;
 function reset() {
     FakeSocket.instances = [];
     timers = new Map();
+    globalThis.__synced = [];
     let next = 1;
     globalThis.setTimeout = (fn, ms) => { const id = next++; timers.set(id, {fn, ms}); return id; };
     globalThis.clearTimeout = (id) => { timers.delete(id); };
@@ -62,7 +67,7 @@ function runTimers() {
     timers.clear();
     for (const {fn} of pending) fn();
 }
-// connect() only listens on the host: no event is sent in these tests.
+// The reconnect tests below only listen on the host: they send no event.
 const host = {addEventListener() {}, removeEventListener() {}};
 
 const {connect} = await import(pathToFileURL(join(folder, "live.js")).href);
@@ -115,4 +120,59 @@ test("a connection made after stop() reconnects on its own", () => {
     FakeSocket.instances[1].onclose();
     runTimers();
     assert.equal(FakeSocket.instances.length, 3, "the second connection stopped reconnecting");
+});
+
+function eventHost() {
+    const attrs = new Set(["data-on-input", "data-on-keydown"]);
+    const listeners = new Map();
+    const field = {
+        nodeType: 1,
+        parentNode: null,
+        hasAttribute: (name) => attrs.has(name),
+    };
+    const host = {
+        nodeType: 1,
+        childNodes: [field],
+        ownerDocument: {},
+        addEventListener(type, fn) { listeners.set(type, fn); },
+        removeEventListener(type, fn) { if (listeners.get(type) === fn) listeners.delete(type); },
+        contains: (node) => node === field,
+        send(event) {
+            const listener = listeners.get(event.type);
+            assert.ok(listener, `no listener for ${event.type}`);
+            listener({target: field, ...event});
+        },
+    };
+    field.parentNode = host;
+    return {host, field};
+}
+
+test("a queued keydown on the edited field does not defer restoring its refused value", () => {
+    reset();
+    const {host, field} = eventHost();
+    const stop = connect(host, url, {retry: 1000});
+    const socket = FakeSocket.instances[0];
+    host.send({type: "input"});
+    host.send({type: "keydown", key: "Enter"});
+    assert.equal(socket.sent.length, 1, "only the input is in flight");
+    socket.onmessage({data: JSON.stringify({seq: 0, patches: []})});
+    assert.deepEqual(globalThis.__synced, [field], "a keydown is not a newer edit of the field");
+    socket.onmessage({data: JSON.stringify({seq: 0, patches: []})});
+    assert.deepEqual(globalThis.__synced, [field], "the keydown answer restores nothing twice");
+    stop();
+});
+
+test("a newer queued input on the same field still defers restoring it", () => {
+    reset();
+    const {host, field} = eventHost();
+    const stop = connect(host, url, {retry: 1000});
+    const socket = FakeSocket.instances[0];
+    host.send({type: "input"});
+    host.send({type: "input"});
+    assert.equal(socket.sent.length, 1, "the next input waits for the answer");
+    socket.onmessage({data: JSON.stringify({seq: 0, patches: []})});
+    assert.deepEqual(globalThis.__synced, [], "the newer input keeps its draft");
+    socket.onmessage({data: JSON.stringify({seq: 0, patches: []})});
+    assert.deepEqual(globalThis.__synced, [field], "the last input's answer restores the server's view");
+    stop();
 });

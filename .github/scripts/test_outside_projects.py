@@ -87,9 +87,10 @@ class TheList(unittest.TestCase):
         self.assertGreaterEqual(int(limit.group(1)), op.MOST_MINUTES + 30)
 
     def test_who_looked_says_at_what_and_why(self):
-        for line, says in (({"name": "one", "new": NEW, "because": " "}, "because"), ({"name": "two", "new": NEW, "because": "x"}, "not a project"),
-                           ({"name": "one", "new": "main", "because": "x"}, "full id")):
+        for line, says in (({"because": " "}, "because"), ({"name": "two"}, "not a project"), ({"new": "main"}, "full id"), ({"commit": "main"}, "full id")):
+            line = {"name": "one", "commit": PROJECT["commit"], "new": NEW, "because": "x", **line}
             self.assertIn(says, "\n".join(op.problems({**listed(), "looked_at": [line]})))
+        self.assertIn("commit", "\n".join(op.problems({**listed(), "looked_at": [{"name": "one", "new": NEW, "because": "x"}]})))
 
 
 class TheCompilers(unittest.TestCase):
@@ -197,8 +198,8 @@ class OneProject(unittest.TestCase):
 
 
 class TheResult(unittest.TestCase):
-    def say(self, last, new, looked=()):
-        data = {**listed(), "looked_at": [{"name": "one", "new": commit, "because": "their proof was wrong"} for commit in looked]}
+    def say(self, last, new, looked=(), pin=PROJECT["commit"]):
+        data = {**listed(), "looked_at": [{"name": "one", "commit": pin, "new": commit, "because": "their proof was wrong"} for commit in looked]}
         return op.say(data, [it for it in (last, new) if it], NEW)
 
     def test_worse_holds_the_release(self):
@@ -234,6 +235,31 @@ class TheResult(unittest.TestCase):
         self.assertTrue(may_go_on)
         self.assertIn("worse, looked at: their proof was wrong", text)
         self.assertFalse(self.say(*worse, looked=[OLD])[1])
+        # Main's list may have another commit of the project, whose fault is another one.
+        text, may_go_on = self.say(*worse, looked=[NEW], pin="d" * 40)
+        self.assertFalse(may_go_on)
+        self.assertIn(f"one at {PROJECT['commit']}", text)
+
+    def test_the_result_of_the_last_attempt_counts(self):
+        self.assertIn("name: result-${{ matrix.name }}-${{ matrix.side }}-${{ github.run_attempt }}\n", WORKFLOW)
+        with tempfile.TemporaryDirectory() as folder:
+            for side, attempt, passed, end in (("last", 1, 2, "passed"), ("new", 1, 1, "failed"), ("new", 2, 2, "passed")):
+                path = Path(folder) / f"result-one-{side}-{attempt}" / f"one-{side}.json"
+                path.parent.mkdir()
+                path.write_text(json.dumps(result(side, passed, end)))
+            (Path(folder) / "list").write_text("{}")
+            with mock.patch.object(op, "load", listed), contextlib.redirect_stdout(io.StringIO()) as said:
+                op.main(["say", folder, NEW, str(Path(folder) / "list")])
+            self.assertIn("| one | same |", said.getvalue())
+
+    def test_the_lines_of_another_list_count_only_when_they_say_why(self):
+        good = {"name": "one", "commit": PROJECT["commit"], "new": NEW, "because": "their proof was wrong"}
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "list.json"
+            path.write_text(json.dumps({"projects": "another form", "looked_at": [good, {**good, "because": " "}, {"name": "one", "new": NEW}]}))
+            self.assertEqual(op.reviews(path), [good])
+            path.write_text("{}")
+            self.assertEqual(op.reviews(path), [])
 
 
 class TheWorkflow(unittest.TestCase):

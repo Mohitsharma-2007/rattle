@@ -1,0 +1,204 @@
+-- Copyright 2026 Open Rattle contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+-- What the claim refuses, and what every claim on files refuses of a session that began with a start.
+
+from Prim.Native.Nat use ℕ
+from Prim.Native.String use String
+from Rattle.removers.specs use EachItsOwn, removes, starts
+from Rattle.std.specs.System.Files use
+    Stage, is_among, may_follow_start, misused, next_stage, open_as, over, stage_in, started
+from RattleDenotation.Platform use Exchange
+from RattleDescriptions.Io.Sessions use Log, a_start, no_calls, then_call
+from RattleGuarantees.Calls use is_named
+from RattleIntegers.Integer use negsuc, pos, ℤ
+from std.Bool use Bool, cond, false
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- This claim
+
+-- A session may also rename, make a directory or ask for a file's status, but this claim allows none of those.
+abbrev is_unwanted : Exchange → Bool
+is_unwanted call = is_among call [ "renameat2", "mkdirat", "newfstatat", "write" ]
+
+never : (earlier : Log) (session : ℕ) (call : Exchange)
+    → EachItsOwn (then_call earlier session call)
+    → is_unwanted call ≡ false
+never _ _ _ (_, starts _ is) i = is_unwanted (sym is i)
+never _ _ call (_, removes _ _ _ is) i = is_unwanted (record call { request = sym is i })
+
+-- A removal can't be the first entry, even on a run that stops there.
+begins_with_start : (session : ℕ) (call : Exchange)
+    → EachItsOwn (then_call no_calls session call)
+    → a_start ≡ call
+begins_with_start _ _ (_, starts _ is) = is
+begins_with_start _ _ (_, removes _ begun _ _) = absurd (cc only begun)
+
+-- ---- Sample calls
+
+abbrev call : String → (arguments : List ℕ) (answer : ℕ) → Exchange
+call name arguments answer = record {
+  request = record { name = name; arguments = arguments; sent = [] };
+  received = [];
+  result = pos answer;
+}
+
+abbrev here : ℕ
+here = 0xffffff9c
+
+abbrev removal : (directory : ℕ) → Exchange
+removal directory = record {
+  request = record { name = "unlinkat"; arguments = [ directory, 0 ]; sent = [ [ 97, 0 ] ] };
+  received = [];
+  result = pos 0;
+}
+
+abbrev rename : (source destination : ℕ) (answer : ℤ) → Exchange
+rename source destination answer = record {
+  request = record {
+    name = "renameat2";
+    arguments = [ source, destination, 0 ];
+    sent = [ [ 98, 0 ], [ 97, 0 ] ];
+  };
+  received = [];
+  result = answer;
+}
+
+-- Session 1 removes "a". Session 2 may only remove "b".
+abbrev removes_a : (session : ℕ) (answer : ℤ) → Log
+removes_a session answer =
+    then_call (then_call no_calls session a_start) session (record (removal here) { result = answer })
+
+right_session : (answer : ℤ) → EachItsOwn (removes_a 1 answer)
+right_session _ = ((tt, starts refl refl), removes [ 97 ] refl refl refl)
+
+wrong_session : (answer : ℤ) → ¬ (EachItsOwn (removes_a 2 answer))
+wrong_session _ (_, starts empty _) = cc only empty
+wrong_session _ (_, removes name _ assigned is) =
+    let path : [ 98 ] ≡ name = cc only assigned in
+    let wrong : ◌≡◌ {A = List (List ℕ)} [ [ 98, 0 ] ] [ [ 97, 0 ] ] =
+      ap (λ (text : List ℕ). [ text ++ [ 0 ] ]) path ∙ (λ i. (is i).sent) in
+    grind only wrong
+
+-- The claim rules out a second removal even if the first failed. The stage alone permits it.
+twice_in_one : (answer : ℤ) → ¬ (EachItsOwn (then_call (removes_a 1 answer) 1 (removal here)))
+twice_in_one _ (_, starts empty _) = cc only empty
+twice_in_one _ (_, removes _ begun _ _) = cc only begun
+
+-- ---- Every claim
+
+removes_twice_is_fine : stage_in 1 [ a_start, removal here, removal here ] ≡ started
+removes_twice_is_fine = refl
+
+prints_too_is_fine : stage_in 1 [ a_start, removal here, call "write" [ 1 ] 1 ] ≡ started
+prints_too_is_fine = refl
+
+-- The start is what lets a session go on after a call by path.
+removes_twice_with_no_start : stage_in 1 [ removal here, removal here ] ≡ misused
+removes_twice_with_no_start = refl
+
+-- Session 0 has the calls that no session owns, and still none by path.
+removes_in_session_0 : stage_in 0 [ removal here ] ≡ misused
+removes_in_session_0 = refl
+
+removes_from_elsewhere : stage_in 1 [ a_start, removal 3 ] ≡ misused
+removes_from_elsewhere = refl
+
+-- Change one directory at a time in the same rename.
+renames_here : stage_in 1 [ a_start, rename here here (pos 0) ] ≡ started
+renames_here = refl
+
+renames_to_elsewhere : stage_in 1 [ a_start, rename here 3 (pos 0) ] ≡ misused
+renames_to_elsewhere = refl
+
+renames_from_elsewhere : stage_in 1 [ a_start, rename 3 here (pos 0) ] ≡ misused
+renames_from_elsewhere = refl
+
+-- In a started session the request alone decides whether it may go on, unless it is an `openat`.
+-- This includes both directory operations. The history still records the actual answer.
+same_stage_for_any_result : (attempt : Exchange) (answer : ℤ)
+    → is_named "openat" attempt.request.name ≡ false
+    → next_stage started (record attempt { result = answer }) ≡ next_stage started attempt
+same_stage_for_any_result attempt answer no_open = settled answer ∙ sym (settled attempt.result)
+  where
+    settled : (result : ℤ)
+        → next_stage started (record attempt { result = result })
+          ≡ cond (may_follow_start attempt) started misused
+    settled result =
+        ap
+          (λ b. cond b (elim result as (λ _. Stage) [ pos own ↦ open_as own | _ ↦ started ])
+            (cond (may_follow_start attempt) started misused))
+          no_open
+
+-- Linux answered ENOENT. The failed attempt stays in the same session as the next call.
+after_failed_removal :
+    stage_in 1 [ a_start, record (removal here) { result = negsuc 1 }, rename here here (pos 0) ] ≡ started
+after_failed_removal = refl
+
+after_failed_rename :
+    stage_in 1 [ a_start, rename here here (negsuc 1), removal here ] ≡ started
+after_failed_rename = refl
+
+-- The stage admits a status request by path, though EachItsOwn does not.
+abbrev status_of_a : Exchange
+status_of_a = record {
+  request = record { name = "newfstatat"; arguments = [ here, 0 ]; sent = [ [ 97, 0 ] ] };
+  received = [];
+  result = negsuc 1;
+}
+
+status_here : stage_in 1 [ a_start, status_of_a ] ≡ started
+status_here = refl
+
+-- With an empty path, this would describe another session's file.
+describes_a_descriptor : stage_in 1 [ a_start, call "newfstatat" [ 3, 0x1000 ] 0 ] ≡ misused
+describes_a_descriptor = refl
+
+-- It may open a file, though EachItsOwn does not allow it. Then the session is that file's, up to its `close`.
+abbrev opening : ℤ → Exchange
+opening answer = record {
+  request = record { name = "openat"; arguments = [ here, 0x100, 0 ]; sent = [ [ 97, 0 ] ] };
+  received = [];
+  result = answer;
+}
+
+opens_a_file : stage_in 1 [ a_start, removal here, opening (pos 3) ] ≡ open_as 3
+opens_a_file = refl
+
+closes_its_file : stage_in 1 [ a_start, opening (pos 3), call "close" [ 3 ] 0 ] ≡ over
+closes_its_file = refl
+
+-- A failed open leaves it as it was, so it may try another.
+opens_at_last : stage_in 1 [ a_start, opening (negsuc 1), removal here, opening (pos 3) ] ≡ open_as 3
+opens_at_last = refl
+
+removes_while_open : stage_in 1 [ a_start, opening (pos 3), removal here ] ≡ misused
+removes_while_open = refl
+
+prints_while_open : stage_in 1 [ a_start, opening (pos 3), call "write" [ 1 ] 1 ] ≡ misused
+prints_while_open = refl
+
+opens_two_files : stage_in 1 [ a_start, opening (pos 3), opening (pos 4) ] ≡ misused
+opens_two_files = refl
+
+opens_again_after_closing :
+    stage_in 1 [ a_start, opening (pos 3), call "close" [ 3 ] 0, opening (pos 3) ] ≡ misused
+opens_again_after_closing = refl
+
+-- Session 0 still opens nothing.
+opens_in_session_0 : stage_in 0 [ opening (pos 3) ] ≡ misused
+opens_in_session_0 = refl
+
+-- It closes no file that it didn't open.
+
+closes_output : stage_in 1 [ a_start, call "close" [ 1 ] 0 ] ≡ misused
+closes_output = refl
+
+-- A call by path that no claim on files knows is refused, as in any session.
+changes_a_mode : stage_in 1 [ a_start, call "fchmodat" [ here, 0x1ff ] 0 ] ≡ misused
+changes_a_mode = refl
+
+-- A second start is no call, and it is refused.
+starts_twice : stage_in 1 [ a_start, a_start ] ≡ misused
+starts_twice = refl

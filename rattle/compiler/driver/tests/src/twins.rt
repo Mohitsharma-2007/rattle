@@ -1,0 +1,221 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! For Windows, a file `NAME.windows.rt` stands in for `NAME.rt`, and for WebAssembly a file `NAME.wasm.rt`. For
+//! Linux neither is read.
+
+use driver::{LoadError, Platform, Session};
+use engine::Mode;
+use files::Memory;
+use limits::{CompilationConfig, EffortConfig};
+use pool::Pool;
+
+const ROOT: &str = "src/lib.rt";
+
+fn open(platform: Platform) -> Session {
+    let (limits, effort) = (CompilationConfig::default(), EffortConfig::default());
+    let mut session = Session::new(Mode::OneShot, "app", limits, effort, Vec::new(), &[]);
+    session.set_platform(platform);
+    session
+}
+
+fn memory(files: &[(&str, &str)]) -> Memory {
+    let mut memory = Memory::new();
+    for (path, text) in files {
+        memory.insert(path, text.as_bytes().to_vec());
+    }
+    memory
+}
+
+/// The path of each module's file, in the order of loading.
+fn paths(files: &Memory, platform: Platform) -> Result<Vec<String>, (String, LoadError)> {
+    let mut session = open(platform);
+    session.load(files, ROOT, &Pool::new(1))?;
+    Ok(session.modules().iter().map(|it| String::from(it.path())).collect())
+}
+
+fn paths_of(files: &[(&str, &str)], platform: Platform) -> Vec<String> {
+    paths(&memory(files), platform).expect("it loads")
+}
+
+fn error_of(files: &[(&str, &str)], platform: Platform) -> (String, String) {
+    match paths(&memory(files), platform) {
+        Ok(_) => (String::new(), String::new()),
+        Err((path, error)) => (path, format!("{error:?}")),
+    }
+}
+
+#[test]
+fn both_files_exist() {
+    let files = [(ROOT, "mod a;"), ("src/a.rt", ""), ("src/a.windows.rt", "")];
+    assert_eq!(paths_of(&files, Platform::Linux), ["src/lib.rt", "src/a.rt"]);
+    assert_eq!(paths_of(&files, Platform::Windows), ["src/lib.rt", "src/a.windows.rt"]);
+}
+
+#[test]
+fn only_the_plain_file_exists() {
+    let files = [(ROOT, "mod a;"), ("src/a.rt", "")];
+    assert_eq!(paths_of(&files, Platform::Linux), ["src/lib.rt", "src/a.rt"]);
+    assert_eq!(paths_of(&files, Platform::Windows), ["src/lib.rt", "src/a.rt"]);
+}
+
+#[test]
+fn only_the_windows_file_exists() {
+    let files = [(ROOT, "mod a;"), ("src/a.windows.rt", "")];
+    assert_eq!(paths_of(&files, Platform::Windows), ["src/lib.rt", "src/a.windows.rt"]);
+    // For Linux the module's file is missing, as it is with no twin at all.
+    let (path, error) = error_of(&files, Platform::Linux);
+    assert_eq!((path.as_str(), error.contains("NotFound")), ("src/a.rt", true));
+    assert_eq!(error_of(&[(ROOT, "mod a;")], Platform::Linux), (path, error));
+}
+
+#[test]
+fn a_module_has_one_file() {
+    let rs = [(ROOT, "mod a;"), ("src/a.windows.rt", ""), ("src/a.rs", "")];
+    assert_eq!(error_of(&rs, Platform::Windows), (String::from("src/a.windows.rt"), String::from("TwoFiles")));
+    assert_eq!(paths_of(&rs, Platform::Linux), ["src/lib.rt", "src/a.rs"]);
+
+    let inner = [(ROOT, "mod a;"), ("src/a.windows.rt", ""), ("src/a/mod.rs", "")];
+    assert_eq!(error_of(&inner, Platform::Windows), (String::from("src/a.windows.rt"), String::from("TwoFiles")));
+    assert_eq!(paths_of(&inner, Platform::Linux), ["src/lib.rt", "src/a/mod.rs"]);
+
+    let all = [(ROOT, "mod a;"), ("src/a.rt", ""), ("src/a.windows.rt", ""), ("src/a.rs", "")];
+    for platform in [Platform::Linux, Platform::Windows] {
+        assert_eq!(error_of(&all, platform).1, "TwoFiles");
+    }
+}
+
+#[test]
+fn the_submodules_are_in_the_folder_of_the_plain_name() {
+    let files = [
+        (ROOT, "mod a;"),
+        ("src/a.rt", "mod plain;"),
+        ("src/a.windows.rt", "mod twin; mod both;"),
+        ("src/a/plain.rt", ""),
+        ("src/a/twin.rt", ""),
+        ("src/a/both.rt", ""),
+        ("src/a/both.windows.rt", ""),
+    ];
+    assert_eq!(paths_of(&files, Platform::Linux), ["src/lib.rt", "src/a.rt", "src/a/plain.rt"]);
+    let mut windows = paths_of(&files, Platform::Windows);
+    windows.sort();
+    assert_eq!(
+        windows,
+        ["src/a.windows.rt", "src/a/both.windows.rt", "src/a/twin.rt", "src/lib.rt"]
+    );
+}
+
+#[test]
+fn the_root_and_a_path_are_not_replaced() {
+    let root = [(ROOT, "mod a;"), ("src/lib.windows.rt", "mod b;"), ("src/a.rt", ""), ("src/b.rt", "")];
+    assert_eq!(paths_of(&root, Platform::Windows), ["src/lib.rt", "src/a.rt"]);
+
+    // A `.rs` file may say where a module is. Its `#[path]` wins, and the module's name is not looked up.
+    let named = [
+        ("src/lib.rs", "#[path = \"b.rs\"] mod a; mod c;"),
+        ("src/b.rs", ""),
+        ("src/a.rt", ""),
+        ("src/a.windows.rt", ""),
+        ("src/c.rt", ""),
+        ("src/c.windows.rt", ""),
+    ];
+    let mut session = open(Platform::Windows);
+    assert!(session.load(&memory(&named), "src/lib.rs", &Pool::new(1)).is_ok());
+    let found: Vec<&str> = session.modules().iter().map(|it| it.path()).collect();
+    assert_eq!(found, ["src/lib.rs", "src/b.rs", "src/c.windows.rt"]);
+}
+
+#[test]
+fn the_conditions_of_an_rs_file_follow_the_target() {
+    let files = [
+        ("src/lib.rs", "#[cfg(windows)] mod a; #[cfg(unix)] mod b; #[cfg(target_os = \"windows\")] mod c;\n#[cfg(target_arch = \"wasm32\")] mod d;"),
+        ("src/a.rs", ""),
+        ("src/b.rs", ""),
+        ("src/c.rs", ""),
+        ("src/d.rs", ""),
+    ];
+    let for_linux = vec!["src/lib.rs", "src/b.rs"];
+    let for_windows = vec!["src/lib.rs", "src/a.rs", "src/c.rs"];
+    let for_the_web = vec!["src/lib.rs", "src/d.rs"];
+    for (platform, expected) in [
+        (Platform::Linux, for_linux),
+        (Platform::Windows, for_windows),
+        (Platform::Web, for_the_web),
+    ] {
+        let mut session = open(platform);
+        assert!(session.load(&memory(&files), "src/lib.rs", &Pool::new(1)).is_ok());
+        let found: Vec<&str> = session.modules().iter().map(|it| it.path()).collect();
+        assert_eq!(found, expected);
+    }
+}
+
+#[test]
+fn a_module_may_be_named_windows() {
+    let files = [
+        (ROOT, "mod windows; mod a;"),
+        ("src/windows.rt", ""),
+        ("src/a.rt", ""),
+        ("src/a.windows.rt", ""),
+    ];
+    assert_eq!(paths_of(&files, Platform::Linux), ["src/lib.rt", "src/windows.rt", "src/a.rt"]);
+    assert_eq!(paths_of(&files, Platform::Windows), ["src/lib.rt", "src/windows.rt", "src/a.windows.rt"]);
+
+    // Its own twin is `windows.windows.rt`, and `windows.rt` is not the twin of anything.
+    let twin = [(ROOT, "mod windows;"), ("src/windows.rt", ""), ("src/windows.windows.rt", "")];
+    assert_eq!(paths_of(&twin, Platform::Windows), ["src/lib.rt", "src/windows.windows.rt"]);
+    assert_eq!(paths_of(&twin, Platform::Linux), ["src/lib.rt", "src/windows.rt"]);
+}
+
+#[test]
+fn each_target_reads_only_its_own_twin() {
+    let files = [
+        (ROOT, "mod a; mod b;"),
+        ("src/a.rt", ""),
+        ("src/a.windows.rt", ""),
+        ("src/a.wasm.rt", ""),
+        ("src/b.rt", ""),
+        ("src/b.windows.rt", ""),
+    ];
+    assert_eq!(paths_of(&files, Platform::Linux), ["src/lib.rt", "src/a.rt", "src/b.rt"]);
+    assert_eq!(paths_of(&files, Platform::Web), ["src/lib.rt", "src/a.wasm.rt", "src/b.rt"]);
+    assert_eq!(
+        paths_of(&files, Platform::Windows),
+        ["src/lib.rt", "src/a.windows.rt", "src/b.windows.rt"]
+    );
+}
+
+#[test]
+fn a_twin_that_comes_or_goes_is_noticed() {
+    let mut files = memory(&[(ROOT, "mod a;"), ("src/a.rt", "")]);
+    let (mut windows, mut linux) = (open(Platform::Windows), open(Platform::Linux));
+    for session in [&mut windows, &mut linux] {
+        assert!(session.load(&files, ROOT, &Pool::new(1)).is_ok());
+        assert!(session.is_in_place(&files, 1));
+    }
+
+    files.insert("src/a.windows.rt", Vec::new());
+    assert!(!windows.is_in_place(&files, 1));
+    assert!(linux.is_in_place(&files, 1));
+
+    assert!(windows.load(&files, ROOT, &Pool::new(1)).is_ok());
+    assert!(windows.is_in_place(&files, 1));
+    files.remove("src/a.windows.rt");
+    assert!(!windows.is_in_place(&files, 1));
+}
+
+#[test]
+fn the_target_changes_what_is_compiled() {
+    let plain = [(ROOT, "mod a; pub fn f() -> u32 { a::v() }"), ("src/a.rt", "pub fn v() -> u32 { 1 }")];
+    let with_twin = [
+        (ROOT, "mod a; pub fn f() -> u32 { a::v() }"),
+        ("src/a.rt", "pub fn v() -> u32 { 1 }"),
+        ("src/a.windows.rt", "pub fn v() -> u32 { 2 }"),
+    ];
+    let compile = |files: &[(&str, &str)], platform: Platform| {
+        crate::edits::build(&mut open(platform), &memory(files)).expect("it compiles")
+    };
+    let linux = compile(&plain, Platform::Linux);
+    assert_eq!(compile(&with_twin, Platform::Linux), linux);
+    assert_eq!(compile(&plain, Platform::Windows), linux);
+    assert!(compile(&with_twin, Platform::Windows) != linux);
+}

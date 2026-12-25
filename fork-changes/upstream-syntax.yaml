@@ -10,3 +10,9 @@ files:
   - {"path": "rattle/third_party/rust/compiler/syntax/lemmas/Grammar/Expressions.antt", "change": "edited", "why": "syntax: end a range with no end before a token that can't start an expression (anthropics/rattle#311)"}
   - {"path": "rattle/third_party/rust/compiler/syntax/specs/Grammar/Expressions.antt", "change": "edited", "why": "syntax: end a range with no end before a token that can't start an expression (anthropics/rattle#311)"}
   - {"path": "rattle/third_party/rust/compiler/syntax/specs/Internal/Productions/Expressions.antt", "change": "edited", "why": "syntax: end a range with no end before a token that can't start an expression (anthropics/rattle#311)"}
+  - {"path": "rattle/compiler/cli/src/messages/compile.rt", "change": "edited", "why": "syntax: allow `r#` before any name, and raw lifetimes (anthropics/rattle#309)"}
+  - {"path": "rattle/compiler/syntax/src/error.rt", "change": "edited", "why": "syntax: allow `r#` before any name, and raw lifetimes (anthropics/rattle#309)"}
+  - {"path": "rattle/compiler/syntax/src/scan.rt", "change": "edited", "why": "syntax: allow `r#` before any name, and raw lifetimes (anthropics/rattle#309)"}
+  - {"path": "rattle/tests/errors/dialect/raw_names.rs", "change": "edited", "why": "syntax: allow `r#` before any name, and raw lifetimes (anthropics/rattle#309)"}
+  - {"path": "rattle/tests/errors/dialect/raw_names.stderr", "change": "edited", "why": "syntax: allow `r#` before any name, and raw lifetimes (anthropics/rattle#309)"}
+  - {"path": "rattle/third_party/rust/compiler/syntax/specs/Tokens.antt", "change": "edited", "why": "syntax: allow `r#` before any name, and raw lifetimes (anthropics/rattle#309)"}

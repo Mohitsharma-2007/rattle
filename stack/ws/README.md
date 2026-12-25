@@ -5,9 +5,9 @@ The WebSocket protocol ([RFC 6455](https://www.rfc-editor.org/rfc/rfc6455), with
 | Module | What it does |
 |---|---|
 | `handshake` | `accept(&request, &["chat"])` checks every condition of RFC 6455 section 4.2.1 and returns a `Handshake`, or a `Refusal` whose `response()` is the answer to send (400, 405, 426 or 403). `Handshake::response()` is the `101`. A client's side: `Opening::new(nonce, &["chat"])`, `request(host, target, extra)` for the bytes to write, and `check(status, headers)` for the answer, which gives the chosen subprotocol |
-| `decode` | `Decoder::new(Role::Server, Limits::new(1 << 20))`, then `feed(bytes)`: it returns how many bytes it used and the next `Event` (a whole `Message`, a `Ping`, a `Pong` or the `Close`). Fragments are put together, and the text is checked as UTF-8 as it arrives |
+| `decode` | `Decoder::new(Role::Server, Limits::new(1 << 20))`, then `feed(bytes)`: it returns how many bytes it used and the next `Event` (a whole `Message`, a `Ping`, a `Pong` or the `Close`). Fragments are put together, and the text is checked as UTF-8 as it arrives. `feed_piece` is the second way of reading: it gives a message in pieces as it comes ([below](#a-message-in-pieces)) |
 | `encode` | `Encoder::new()` writes a server's frames (no mask); `Encoder::client(keys)` masks every frame of a client with the next key from `keys`, which the caller takes from a source of entropy (this crate has none). `text(s, last)` and `binary(b, last)` write a whole message or its fragments; `ping`, `pong` and `close` write control frames |
-| `connection` | `Connection::server(limits)` or `Connection::client(limits, keys)` joins the two and keeps the closing handshake: `receive`, `answer` (the pong or the close that an event is owed), `fail` (the close frame for a fault of the peer) |
+| `connection` | `Connection::server(limits)` or `Connection::client(limits, keys)` joins the two and keeps the closing handshake: `receive`, `answer` (the pong or the close that an event is owed), `fail` (the close frame for a fault of the peer); `receive_piece` and `answer_part` for a message in pieces |
 | `deflate` | `permessage-deflate` (RFC 7692), off unless asked for: `accept_deflate` negotiates it on the server, `Opening::with_deflate` offers it on the client, `Decoder::new_deflate` and `Encoder::deflate` handle RSV1 and compress and decompress messages with `compress` |
 | `close` | `CloseCode`, which can only hold a code that may be on the wire, and `Error`, which says what the peer did wrong and the close code for it |
 | `hub` | `Hub::new(limits)` with named rooms: `join(room)` returns a `Subscriber` with a bounded queue, and `Subscriber::join(room)` adds it to more rooms, one queue serving them all. `publish(room, message)` delivers to every subscriber without blocking (a full queue drops that subscriber from that room and tells it so). `Subscriber::leave` takes it out of all rooms and keeps what is queued; `remove` drops the queue as well; dropping the last handle takes it out of all rooms. Empty rooms are freed. Thread-safe with `std` only; no I/O — the caller takes messages and writes them to the socket |
@@ -53,11 +53,55 @@ Lists (`Connection`, `Upgrade`, `Sec-WebSocket-Protocol`) may be split over seve
 |---|---|
 | A reserved bit or opcode; a client frame not masked or a server frame masked; a length not in its shortest form or with its top bit set; a control frame over 125 bytes or without FIN; a continuation with nothing to continue; a new message inside an unfinished one; a close body of one byte or with a code that may not be on the wire (0 to 999, 1004 to 1006, 1015 and up to 2999, 5000 and up); any byte after a close | 1002 |
 | Text, or a close reason, that is not UTF-8, found at the first byte that cannot be valid, across fragment borders | 1007 |
-| A frame over `Limits::max_frame`; a message over `Limits::max_message` — with `permessage-deflate`, a compressed payload over `max_frame` in total when a fragment's header is read, or a decompressed message over `max_message` at the last fragment | 1009 |
+| A frame over `Limits::max_frame`; a message over `Limits::max_message` (for a message read in pieces, `PieceLimits::max_frame` and `PieceLimits::max_message`) — with `permessage-deflate`, a compressed payload over `max_frame` in total when a fragment's header is read, or a decompressed message over `max_message` at the last fragment | 1009 |
 
-The decoder never holds more than `max_message` bytes of a message, one control payload (125) and a header (14), whatever the peer sends and however the bytes are split. With `permessage-deflate` on, the compressed payload of a message is held until its last fragment (bounded by `max_frame` in total), and finishing the message holds the compressed bytes together with the decompressed output of up to `max_message` bytes. Control frames may come between the fragments of a message. `CloseCode` holds 1000 to 1003, 1007 to 1014 (the IANA registry adds 1012 to 1014) and 3000 to 4999, so neither side of this crate can write a 1005, a 1006 or a 1015.
+The decoder never holds more than `max_message` bytes of a message, one control payload (125) and a header (14), whatever the peer sends and however the bytes are split. Of a message that is read in pieces and not compressed it holds `PieceLimits::max_piece` bytes at most. With `permessage-deflate` on, the compressed payload of a message is held until its last fragment (bounded by `max_frame` in total), and finishing the message holds the compressed bytes together with the decompressed output of up to `max_message` bytes. Control frames may come between the fragments of a message. `CloseCode` holds 1000 to 1003, 1007 to 1014 (the IANA registry adds 1012 to 1014) and 3000 to 4999, so neither side of this crate can write a 1005, a 1006 or a 1015.
 
 The errata of RFC 6455 that matter here are applied: 3150 (the key printed in section 4.1 has pad bits that are not zero; a key has to be canonical base64, so that one is refused), 3432 (the "masked Ping response" of section 5.7 is a Pong), 3433 and 11.3.2 (several `Sec-WebSocket-Extensions` lines are one list), 6997 (a quoted-string parameter value need not be a token) and 3227 (1011 may come from either side). Erratum 7262, still only reported, asks whether a close reason may be anything but UTF-8; it has to be UTF-8 here, as the Autobahn suite (7.5.1) expects.
+
+## A message in pieces
+
+**The pieces of a message are not a message until the piece with `last` has come.** A fault late in a message (text that is not UTF-8, a message over its limit, a broken frame, the peer's close, the end of the connection) is found after the caller has had the pieces before it, so whatever was done with them has to be undone then. A caller that cannot undo reads whole messages.
+
+```rust
+use ws::decode::{Limits, Part, Piece, PieceLimits};
+
+let limits = Limits::new(1 << 20);                        // for whole messages, as before
+let pieces = PieceLimits { max_piece: 16 << 10, max_frame: 1 << 32, max_message: 1 << 32 };
+let mut conn = ws::connection::Connection::server(limits).with_pieces(pieces);
+while !input.is_empty() {
+    match conn.receive_piece(input) {
+        Ok((used, part)) => {
+            input = &input[used..];
+            let Some(part) = part else { continue };
+            if let Some(frame) = conn.answer_part(&part) { write(frame) }     // pong, or our close
+            match part {
+                Part::Piece(Piece::Binary { data, last }) => { file.write_all(&data)?; if last { keep(file) } }
+                Part::Piece(Piece::Text { text, last }) => { /* always valid UTF-8 */ }
+                Part::Cut(_) => discard(file),                // closed inside the message: it never ends
+                Part::Ping(_) | Part::Pong(_) | Part::Close(_) => {}
+            }
+        }
+        Err(error) => { discard(file); if let Some(frame) = conn.fail(error) { write(frame) } break }
+    }
+}
+```
+
+| | Whole (`feed`, `receive`, `recv`) | In pieces (`feed_piece`, `receive_piece`, `recv_piece`) |
+|---|---|---|
+| Gives | `Event::Message` at the last fragment | `Part::Piece` when the input ends, when `max_piece` bytes wait, before a control frame, and at the end of the message |
+| Holds of a message | up to `Limits::max_message` | up to `PieceLimits::max_piece` (16 KiB unless set; under 4 counts as 4), whatever the frame: one frame of a gigabyte comes in pieces too |
+| Limits | `Limits::max_frame`, `Limits::max_message` | `PieceLimits::max_frame`, `PieceLimits::max_message`, as `u64`; the same as `Limits` unless set |
+| A fault | no byte of the message was given | the pieces before it were given; the bytes of the failing call that were not are dropped |
+| The peer's close inside a message | `Event::Close`; the message is dropped | `Part::Cut` if a piece was given (over a socket an `UnexpectedEof` error), else `Part::Close` |
+
+Both ways are one decoder, so the same bytes give the same error and the same close code, at the same byte, and however the bytes are cut the pieces of a message joined are the message that the other way gives. Pings, pongs and the close come as before, in their order on the wire, also between the pieces of a message, and are owed the same answers.
+
+- **Text.** Each text piece is valid UTF-8. The bytes of a character that a frame border, a read or the piece size cuts are held back (3 at most) and come with the next piece. A byte that cannot be valid is refused when it is read, and a message that ends inside a character at its last frame.
+- **Limits.** The limit on the whole message still holds, checked when a frame's header is read: it no longer bounds memory, only how much a peer may send as one message. Unless `with_pieces` raises them, the limits are the connection's `Limits`, so a program that only changes the call refuses exactly what it refused before.
+- **One way for a message.** A message belongs to the way that read its first byte. Whole messages and messages in pieces may follow one another on a connection; asking for a message the other way in its middle is `Error::Misuse` (over a socket `InvalidInput`), reads nothing and is not kept. Its close code is 1011, should the caller fail the connection for it.
+- **Stopping early.** `skip_message` gives up the message that is open: the rest of it is read, checked and dropped, and the next message can be read either way. The reading still costs time, up to the limit on a message. Dropping the decoder, the connection or the socket owes nothing.
+- **Compressed messages are not in pieces yet** (part of [#1793](https://github.com/openrattleorg/rattle/issues/1793)). With `permessage-deflate`, a message that carries RSV1 is held until its last fragment under `Limits`, exactly as the whole way holds it, and comes as one piece with `last`, which may be larger than `max_piece`. `compress` inflates only a whole buffer; a decoder that works in pieces is [#1772](https://github.com/openrattleorg/rattle/issues/1772).
 
 ## The closing handshake
 
@@ -87,7 +131,22 @@ match accept(call.request, &[]) {
 }
 ```
 
-`recv` gives data messages in order and answers what is owed on the way: a pong for each ping, the close that ends the handshake. It gives `None` once the peer's close is answered. A fault of the peer sends its close frame once and is an `InvalidData` error; a stream that ends before a close is `UnexpectedEof`. `close` sends ours and reads until the peer's, dropping messages that come in between (section 7.1.2). Timeouts are the stream's own: set them on `get_ref()`. The stream that `switching` hands over is a `Box<dyn http::response::Wire>`, so the same code serves `ws://` and, with the `https` crate, `wss://`.
+`recv` gives data messages in order and answers what is owed on the way: a pong for each ping, the close that ends the handshake. It gives `None` once the peer's close is answered. A fault of the peer sends its close frame once and is an `InvalidData` error; a stream that ends before a close is `UnexpectedEof`. `close` sends ours and reads until the peer's, dropping messages that come in between (section 7.1.2). Timeouts are the stream's own: set them on `get_ref()`.
+
+`recv_piece` reads a message in pieces ([above](#a-message-in-pieces): they are not a message until the piece with `last`). It answers what `recv` answers. Once it has given a piece of a message it never gives `None` before the piece with `last`: the peer's close there (answered first) and the end of the stream are `UnexpectedEof` errors, a fault is `InvalidData`, and every call after such a close or fault is `UnexpectedEof` again until `skip_message` gives the message up. A close that comes before any piece of a message was given is the plain close, `None`. `recv` in the middle of a message in pieces is an `InvalidInput` error that reads nothing and closes nothing. `skip_message` drops the rest of the message, and `close` does so by itself. A read of the stream that fails, with a timeout too, loses nothing: make the same call again (the same one, since the call may have read the first bytes of the next message, which is then its to read).
+
+```rust
+let mut socket = Socket::new(stream, Connection::server(limits).with_pieces(pieces), early);
+loop {
+    match socket.recv_piece() {
+        Ok(Some(piece)) => { out.write_all(piece.as_bytes())?; if piece.is_last() { commit(&mut out)? } }
+        Ok(None) => break,                              // closed, and no message was cut
+        Err(error) => { discard(&mut out); return Err(error) }   // the message never ended
+    }
+}
+```
+
+The stream that `switching` hands over is a `Box<dyn http::response::Wire>`, so the same code serves `ws://` and, with the `https` crate, `wss://`.
 
 ## `permessage-deflate`
 
@@ -127,13 +186,14 @@ Publishing never blocks and never waits for a slow subscriber: when a subscriber
 - No other extension: no fragmentation or multiplexing extensions. RSV2 and RSV3 are always an error; RSV1 is an error unless `permessage-deflate` was negotiated.
 - No randomness: a client's handshake nonce and mask keys come from its caller. Keys a payload's author can predict let a hostile page poison a proxy's cache (section 10.3), so take them from a source of entropy.
 - No clock: pings on a timer, a peer that never answers our close, and a handshake or read timeout are the caller's. The RFC asks for a TCP close after the closing handshake (section 7.1.1); the caller does it.
-- No streaming of a message to the application: a message is held until its last fragment (up to `max_message`). A streaming API would return pieces of a message instead of the whole.
+- No compressed message in pieces: with `permessage-deflate` a message is held until its last fragment in either way of reading (up to `max_frame` compressed and `max_message` inflated), and no context takeover is negotiated. Both wait for a decoder in `compress` that works in pieces ([#1772](https://github.com/openrattleorg/rattle/issues/1772)); see [A message in pieces](#a-message-in-pieces).
+- No sending from a reader: `Encoder::text(s, false)` and `binary(b, false)` write a message in fragments, and the caller reads its own source.
 - No HTTP/2 (RFC 8441) and no `wss`: TLS is not in this stack yet. A handshake whose request target is an absolute URI (section 4.2.1 allows it) is already refused as malformed by `http`, which takes only the origin form.
 - No proof: these are `.rs` files for now, like the other crates.
 
 ## Tests
 
-The tests in `src/tests/` check each claim in the modules' docs. The RFC's own examples (sections 1.3, 4.2.2 and 5.7, with errata 3150 and 3432 applied), the events of a conversation in every split position and a byte at a time, random streams in random splits against the limits, and every code from 0 to 65535 are among them. `autobahn.rs` is the groups of the [Autobahn test suite](https://github.com/crossbario/autobahn-testsuite) that a codec with no socket can answer (1 framing, 2 ping and pong, 3 and 4 reserved bits and opcodes, 5 fragmentation, 6 UTF-8, 7 closing, 9 and 10 limits), run against an echo server made of `Connection`. Groups 8, 12 and 13 are not covered: 8 is about a server that drops a connection with no close, and 12 and 13 are permessage-deflate, which the echo server of these tests does not negotiate.
+The tests in `src/tests/` check each claim in the modules' docs. The RFC's own examples (sections 1.3, 4.2.2 and 5.7, with errata 3150 and 3432 applied), the events of a conversation in every split position and a byte at a time, random streams in random splits against the limits, and every code from 0 to 65535 are among them. `pieces.rs` reads messages of every shape (text with characters of one to four bytes, binary, empty, one frame and many, empty frames and control frames between) in pieces, cut in two at every byte and a byte at a time, against the whole-message way; each fault late in a message in both ways; the limits at and one over; what is held while a frame of 1 GiB is read; and the socket with a stream that times out. `autobahn.rs` is the groups of the [Autobahn test suite](https://github.com/crossbario/autobahn-testsuite) that a codec with no socket can answer (1 framing, 2 ping and pong, 3 and 4 reserved bits and opcodes, 5 fragmentation, 6 UTF-8, 7 closing, 9 and 10 limits), run against an echo server made of `Connection`. Groups 8, 12 and 13 are not covered: 8 is about a server that drops a connection with no close, and 12 and 13 are permessage-deflate, which the echo server of these tests does not negotiate.
 
 ```sh
 stack/test.sh ws

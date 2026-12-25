@@ -31,7 +31,8 @@
 //!   written before it returns, unless the socket times out first, then they are written by the next call or by
 //!   `flush`.
 //! * Dropping a stream that was set up says `close_notify` (best effort, with one second to write it), after what is
-//!   still unsent.
+//!   still unsent. Not when the last answer broke off or could not be written (`Transport::abandon`), nor in a
+//!   panic: then the connection just ends, so the client knows that the body was cut.
 //! * The ALPN list is `h2`, then `http/1.1`: the server picks, and it prefers `h2` (RFC 7301 section 3.2). A
 //!   client that offers `h2` gets HTTP/2 from `server` on the decrypted stream, with no look for the preface
 //!   (RFC 9113 sections 3.2 and 3.4); one that offers `http/1.1` and not `h2` gets HTTP/1.1. A client that offers
@@ -170,7 +171,7 @@ impl Transport for Tls {
 
     fn accept(&self, socket: &Arc<TcpStream>, deadline: Instant) -> io::Result<TlsStream> {
         let connection = ServerConnection::new(Arc::clone(&self.config), Box::new(SystemRandom));
-        let mut stream = TlsStream { socket: Arc::clone(socket), connection, unread: Vec::new(), unsent: Vec::new(), early: Vec::new(), eof: false, http2: false };
+        let mut stream = TlsStream { socket: Arc::clone(socket), connection, unread: Vec::new(), unsent: Vec::new(), early: Vec::new(), eof: false, http2: false, abandoned: false };
         // The handshake sets the socket's timeouts to the time left; the socket goes back as it was found.
         let before = (socket.read_timeout().ok().flatten(), socket.write_timeout().ok().flatten());
         let done = stream.handshake(deadline);
@@ -190,6 +191,10 @@ impl Transport for Tls {
 
     fn speaks_http2(&self, stream: &TlsStream) -> bool {
         stream.http2
+    }
+
+    fn abandon(&self, mut stream: TlsStream) {
+        stream.abandoned = true;
     }
 }
 
@@ -217,6 +222,8 @@ pub struct TlsStream {
     eof: bool,
     /// ALPN chose `h2`.
     http2: bool,
+    /// The last answer broke off (`Transport::abandon`): the end must not look like the end of a whole one.
+    abandoned: bool,
 }
 
 /// The time left until `deadline`, or `TimedOut`.
@@ -412,7 +419,10 @@ impl Write for TlsStream {
 impl Drop for TlsStream {
     fn drop(&mut self) {
         // (a connection that was never set up, or that failed, has said what it had to say: its alert)
-        if matches!(self.connection.status(), Status::Connected { .. } | Status::Closing) {
+        // A `close_notify` says that all that was to be said was said (RFC 8446 section 6.1): not after an answer
+        // that broke off, nor when a panic takes the stream down.
+        let cut = self.abandoned || std::thread::panicking();
+        if !cut && matches!(self.connection.status(), Status::Connected { .. } | Status::Closing) {
             self.connection.close();
             let _ = self.socket.set_write_timeout(Some(FAREWELL));
             let _ = self.send(Some(Instant::now() + FAREWELL));

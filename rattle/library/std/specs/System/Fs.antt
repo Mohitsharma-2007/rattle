@@ -1,7 +1,7 @@
 -- Copyright 2026 Anthropic PBC
 -- SPDX-License-Identifier: Apache-2.0
 
--- `File`, `StdinSession` and `StdoutSession`.
+-- `File`, `StdinSession`, `StdoutSession` and `PathSession`.
 
 pub mod Clauses
 pub mod Status

@@ -46,8 +46,10 @@ async function session(port) {
                 set: (file, list) => seen.problems.set(file.toString(), list),
                 clear: () => seen.problems.clear(),
             }),
+            registerDocumentSymbolProvider: record("symbols"),
             registerHoverProvider: record("hover"),
             registerDefinitionProvider: record("definition"),
+            registerReferenceProvider: record("references"),
             registerCompletionItemProvider: record("completion"),
         },
         workspace: {
@@ -70,6 +72,7 @@ async function session(port) {
         Uri: {parse: uri},
         Range: plain("line", "character", "endLine", "endCharacter"),
         Location: plain("uri", "range"),
+        DocumentSymbol: plain("name", "detail", "kind", "range", "selectionRange"),
         Hover: plain("contents"),
         MarkdownString: plain("value"),
         CompletionItem: plain("label", "kind"),
@@ -96,9 +99,10 @@ async function session(port) {
         events.ChangeTextDocument.fire({document});
     };
     const at = {line: 2, character: 10};
-    const {hover, definition, completion} = {
+    const {hover, definition, references, completion} = {
         hover: () => seen.providers.hover.provideHover(document, at),
         definition: () => seen.providers.definition.provideDefinition(document, at),
+        references: (includeDeclaration) => seen.providers.references.provideReferences(document, at, {includeDeclaration}),
         completion: () => seen.providers.completion.provideCompletionItems(document, at),
     };
 
@@ -116,12 +120,21 @@ async function session(port) {
     assert.match(seen.log, /not trusted/);
     assert.equal(await hover(), null);
 
+    // One call is in the open document, the other on disk after a character two UTF-16 units wide.
+    const more = path.resolve("src/more.rt");
+    fs.writeFileSync(more, "fn g() { /*𝄞*/ crate::go(); }");
     vscode.workspace.isTrusted = true;
     await Promise.all(events.GrantWorkspaceTrust.fire());
     assert.equal((await hover()).contents.value, "```rust\nfn go()\n```\n\nDœc.");
     const place = {uri: document.uri.toString(), range: [1, 3, 1, 5]};
     const plainly = ({uri, range}) => ({uri: uri.toString(), range: Object.values(range)});
     assert.deepEqual((await definition()).map(plainly), [place]);
+    const calls = [
+        {...place, range: [2, 9, 2, 11]},
+        {uri: pathToFileURL(more).href, range: [0, 23, 0, 25]},
+    ];
+    assert.deepEqual((await references(false)).map(plainly), calls);
+    assert.deepEqual((await references(true)).map(plainly), [place, ...calls]);
     assert.deepEqual(seen.completion, [".", ":"]);
     const offered = await completion();
     assert.equal(offered.isIncomplete, false);
@@ -136,6 +149,17 @@ async function session(port) {
     assert.deepEqual([Object.values(range), message, severity, source, code], [[1, 1, 1, 2], "œ bad", 0, "rattle", "E0382"]);
     type("fn a() {}");
     await until(() => shown()?.length === 0, "the end of the error");
+
+    // Outline nests fields and methods, and selects just the name when you jump to it.
+    type("struct P { x: u8 }\nimpl P { fn f(&self) {} }");
+    const symbols = () => seen.providers.symbols.provideDocumentSymbols(document);
+    const tree = (item) => [item.name, item.kind, item.children.map(tree)];
+    const outline = await symbols();
+    assert.deepEqual(outline.map(tree), [["P", 22, [["x", 7, []]]], ["impl P", 18, [["f", 5, []]]]]);
+    assert.deepEqual(Object.values(outline[0].range), [0, 0, 0, 18]);
+    assert.deepEqual(Object.values(outline[0].selectionRange), [0, 7, 0, 8]);
+    type("");
+    assert.deepEqual(await symbols(), []);
 
     // A restart gives the new server the text in the editor, not the one on the disk.
     type("\n\nfn new() { new(); }");

@@ -8,6 +8,7 @@ On Windows the same Rust code is a DLL, `rattle_host.dll`, and `rattle.exe` impo
 calls back into Rattle, so the DLL exports exactly the functions of `antt.shims`, one `extern "C"` function for each import.
 This is default 6 of the plan accepted on issue 294: `rattle.exe` by Rattle's own linker, the Rust half as a DLL built by cargo, no Bazel
 on Windows at first. Nothing here is built by Bazel or by `bootstrap.sh`, and nothing in this folder is read by the Linux build.
+On GitHub, `.github/workflows/windows-compiler.yml` does the steps below.
 
 | File | What it is |
 |---|---|

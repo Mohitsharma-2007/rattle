@@ -63,14 +63,20 @@ impl Answer {
     }
 }
 
+/// Functions that run a string as code, now or when a timer fires. A
+/// caller's text must never reach them through `call`.
+const CODE_RUNNERS: [&str; 4] = ["eval", "Function", "setTimeout", "setInterval"];
+
 /// Whether `name` is one or more JavaScript identifiers joined by `.`, in
-/// ASCII: letters, digits, `_` and `$`, not starting with a digit.
+/// ASCII: letters, digits, `_` and `$`, not starting with a digit, and none
+/// of them a `CODE_RUNNERS` name.
 pub fn is_function_name(name: &str) -> bool {
     !name.is_empty()
         && name.split('.').all(|part| {
             let mut chars = part.chars();
             chars.next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_' || c == '$')
                 && chars.all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '$')
+                && !CODE_RUNNERS.contains(&part)
         })
 }
 
@@ -101,7 +107,7 @@ pub fn fetch_snippet(url: &str, method: &str, body: Option<&str>) -> String {
     let init = Value::Object(vec![
         ("method".to_owned(), Value::String(method.to_owned())),
         ("body".to_owned(), body.map_or(Value::Null, |b| Value::String(b.to_owned()))),
-    ]);
+    ].into());
     format!(
         "const response = await fetch({}, {});\nreturn {{status: response.status, body: await response.text()}};",
         encode(&Value::String(url.to_owned())),
@@ -135,10 +141,11 @@ pub fn fetch(channel: &str, url: &str, method: &str, body: Option<&str>) -> Resu
     Ok(())
 }
 
-/// The snippet `ticks` sends.
+/// The snippet `ticks` sends. A waiting timer is cleared when `channel.signal`
+/// aborts, and no tick is sent after that.
 pub fn ticks_snippet(every_ms: u32, count: u32) -> String {
     format!(
-        "for (let i = 1; i <= {count}; i++) {{\n  await new Promise(done => setTimeout(done, {every_ms}));\n  channel.send(i);\n}}\nreturn {count};"
+        "const sleep = ms => new Promise(done => {{\n  if (channel.signal.aborted) return done();\n  let timer;\n  const stop = () => {{ clearTimeout(timer); done(); }};\n  timer = setTimeout(() => {{ channel.signal.removeEventListener(\"abort\", stop); done(); }}, ms);\n  channel.signal.addEventListener(\"abort\", stop, {{once: true}});\n}});\nfor (let i = 1; i <= {count}; i++) {{\n  await sleep({every_ms});\n  if (channel.signal.aborted) break;\n  channel.send(i);\n}}\nreturn {count};"
     )
 }
 
