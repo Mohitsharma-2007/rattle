@@ -1,7 +1,7 @@
 //! What one step of undo is, and how much is kept.
 
 use super::*;
-use crate::rich_text::{MAX_BYTES, MAX_HTML, MAX_STEPS};
+use crate::rich_text::{MAX_ADDRESS, MAX_BYTES, MAX_HTML, MAX_STEPS};
 
 /// Types `text` as a keyboard does: a character at a time, and after each
 /// the platform says where the caret is.
@@ -436,6 +436,38 @@ fn a_paste_that_is_refused_by_itself_leaves_the_composition_open() {
         editor.redo();
         assert_eq!(shown(&editor), "ab");
     }
+}
+
+#[test]
+fn a_plain_paste_counts_each_inherited_link_before_ending_the_composition() {
+    let prefix = "https://example.org/";
+    let link = Link::new(&format!("{prefix}{}", "x".repeat(MAX_ADDRESS - prefix.len()))).unwrap();
+    let marks = Marks { link: Some(link.clone()), ..Marks::default() };
+    let mut editor = editor(vec![Block::new(Kind::Paragraph, [Run::new("ab", marks)])]);
+    caret(&mut editor, 0, 1);
+    let original = editor.document().clone();
+    editor.compose_start();
+    editor.compose("c").unwrap();
+    let composed = editor.clone();
+
+    assert_eq!(editor.paste_text(&"x\n".repeat(489)), Err(Refused::DocumentFull));
+    assert!(editor == composed, "the refused paste leaves the composition and history intact");
+    editor.compose_cancel();
+    assert_eq!(editor.document(), &original);
+
+    let mut editor = composed;
+    editor.paste_text(&"x\n".repeat(488)).unwrap();
+    editor.compose_cancel();
+    let blocks = editor.document().blocks();
+    assert_eq!(blocks.len(), 488);
+    assert!(blocks.iter().all(|block| {
+        matches!(block.runs(), [run] if run.marks().link.as_ref() == Some(&link))
+    }));
+    assert_eq!(blocks[0].runs()[0].text(), "acx");
+    assert_eq!(blocks[487].runs()[0].text(), "xb");
+    editor.undo();
+    editor.undo();
+    assert_eq!(editor.document(), &original);
 }
 
 #[test]

@@ -132,8 +132,12 @@ impl RichText {
 
     /// The marks that typed text gets.
     pub fn marks(&self) -> Marks {
+        self.next_marks.clone().unwrap_or_else(|| self.marks_at_selection())
+    }
+
+    fn marks_at_selection(&self) -> Marks {
         let (start, over) = (self.selection.start(), !self.selection.is_caret());
-        self.next_marks.clone().unwrap_or_else(|| self.document.blocks()[start.block].marks_at(start.offset, over))
+        self.document.blocks()[start.block].marks_at(start.offset, over)
     }
 
     /// Whether all selected text has `mark`, or with nothing selected,
@@ -348,18 +352,26 @@ impl RichText {
             return Err(Refused::DocumentFull);
         }
         let run = Run::new(text, Marks::default());
-        let line = |line: &str| Block::new(Kind::Paragraph, [Run::new(line, Marks::default())]);
-        let lines = run.text().strip_suffix('\n').unwrap_or(run.text()).split('\n').map(line);
+        // Finishing a changed draft clears the pending marks. Check the
+        // marks that would be used without committing the draft yet.
+        let typed = if self.next_marks.is_some() && self.draft_changes() {
+            self.marks_at_selection()
+        } else {
+            self.marks()
+        };
+        let line = |line: &str| Block::new(Kind::Paragraph, [Run::new(line, typed.clone())]);
+        let text = run.text().strip_suffix('\n').unwrap_or(run.text());
+        // Any further lines already exceed the piece limit.
+        let lines = text.split('\n').take(MAX_PIECES + 1).map(line);
         let mut blocks = fitting(lines.collect())?;
         self.finish_draft();
         if run.text().is_empty() {
             return Ok(());
         }
-        let typed = self.marks();
         if let Kind::Item(list) = self.document.blocks()[self.selection.start().block].kind() {
             blocks.iter_mut().for_each(|block| block.kind = Kind::Item(list));
         }
-        self.paste(blocks.into_iter().map(|block| block.marked(|marks| *marks = typed.clone())).collect())
+        self.paste(blocks)
     }
 
     /// Puts `blocks` in place of the selection. The first goes on in the

@@ -101,7 +101,7 @@ editor.undo();                        // without " now"
 | One undo is one word | With the spaces after it. So is a run of deleted letters, a whole composition of an input method, or one other edit. A cancelled composition leaves no step |
 | There are limits | A document holds 1,000,000 characters and 20,000 blocks, runs and line breaks, pasted HTML 4 MiB, and an edit past that is refused: it returns `Refused` and leaves the text as it was. Undo keeps 100 steps and 16 MiB, and past that the oldest steps go |
 
-Pass `text/plain` to `paste_text` when `paste_html` is refused or finds nothing. In the middle of a composition, a paste that not even an empty document has room for is refused, and the composition goes on. Any other edit makes the text composed so far final first, also when it is then refused. Positions count characters. When the platform says which range a key deletes, pass that to `delete_range`: `backspace` and `delete` know letters with combining marks, joined emoji and flags, but not the vowel signs of every script.
+Pass `text/plain` to `paste_text` when `paste_html` is refused or finds nothing. Plain text takes the marks at the insertion point. Each linked run counts its address against the character limit. In the middle of a composition, a paste that not even an empty document has room for is refused, and the composition goes on. Any other edit makes the text composed so far final first, also when it is then refused. Positions count characters. When the platform says which range a key deletes, pass that to `delete_range`: `backspace` and `delete` know letters with combining marks, joined emoji and flags, but not the vowel signs of every script.
 
 Not there yet:
 
