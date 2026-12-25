@@ -1,0 +1,11 @@
+# Copyright 2026 Open Rattle contributors
+# SPDX-License-Identifier: Apache-2.0
+
+files:
+  - {"path": "rattle/library/std/specs/Owners/Arc.antt", "change": "edited", "why": "An observer and a `Weak` of an `Arc` name the model of the block's value (#1813)"}
+  - {"path": "rattle/library/std/src/sync/arc/counts.rt", "change": "edited", "why": "`Observer` and `Counts` have their block's value, and `of_owner`, `try_own` and `observe` keep it (#1813)"}
+  - {"path": "rattle/library/std/proofs/Shared/WeakLaws.antt", "change": "edited", "why": "The laws of `Observer` and `Counts` carry the value's model (#1813)"}
+  - {"path": "rattle/library/std/proofs/Shared/Weak.antt", "change": "edited", "why": "Prove that `of_owner`, `try_own` and `observe` keep the value (#1813)"}
+  - {"path": "rattle/library/std/proofs/Shared/Empty.antt", "change": "edited", "why": "Prove `sync::Weak`'s functions with its model as an `Option` of the value (#1813)"}
+  - {"path": "rattle/library/std/proofs/Shared/ArcLast.antt", "change": "edited", "why": "The last owner's block becomes an observer of the same value (#1813)"}
+  - {"path": "rattle/library/std/proofs/Shared/Object.antt", "change": "edited", "why": "`hide` forgets the value's model of an observer, which a `dyn`'s pointer doesn't name (#1813)"}

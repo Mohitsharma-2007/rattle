@@ -21,7 +21,7 @@ from Rattle.std.crate.proofs.Shared.ArcLaws {𝓁} use handle_subtype, handle_tw
 from Rattle.std.crate.proofs.Shared.ArcParts {𝓁} use its_pointer, none_in, option_type, some_in
 from Rattle.std.crate.proofs.Shared.ArcSteps {𝓁} use outlasts
 from Rattle.std.crate.proofs.Shared.WeakLaws {𝓁} use
-    Counts, Observer, counts_in, observer_in, observer_out, observer_value
+    Counts, Observer, counts_in, observer_in, observer_out, observer_value, of_any_value
 from Rattle.std.crate.proofs.Shared.Words {𝓁} use about_words, every_bit, word_range
 use Rattle.std.crate.src
 from Rattle.std.specs.Owners.Arc {𝓁} use arc_to, flasts, fweak, weak_definition, weak_meaning
@@ -258,7 +258,8 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
           returning refl
           leaving [ "pre" ] refl (
               choosing _ nil (
-                give z.1
+                of_any_value observers T (left_of g.0.models) z.0
+                ⨾ give z.1
                 ⨾ on_right _
                 ⨾ weak_in weaks (concrete_of (Weak T)) nil T z.0
                 ⨾ with_plain λ _. tt))
@@ -295,14 +296,16 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
             leaving [] refl
                 (choosing _ (pair (number 0) nil) (none_in G options (Observer T) ⨾ with_plain λ _. tt)))
           is_place ← obtain "pre" (not_empty p _ (grind only is_real))
+          y ← obtain "pre" itself
           assigning refl
           assigning refl
           past_copies refl
           returning refl
           leaving [ "pre" ] refl (
-              choosing _ (pair (number 1) (pair nil nil)) (
-                observer_in observers T nil p is_place
-                ⨾ some_in G options (Observer T) nil _
+              choosing _ (pair (number 1) (pair y.0 nil)) (
+                choosing _ (y.1, y.2) itself
+                ⨾ observer_in observers T y.0 p is_place
+                ⨾ some_in G options (Observer T) y.0 _
                 ⨾ with_plain λ _. tt))
 
   pub sync-arc-weak-impl-Weak-T-counts-by_hand : goals.sync-arc-weak-impl-Weak-T-counts
@@ -349,6 +352,7 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
             leaving [] refl
                 (choosing _ (pair (number 0) nil) (none_in G options (Counts κ T) ⨾ with_plain λ _. tt)))
           is_place ← obtain "view" (not_empty p _ (grind only is_real))
+          y ← obtain "view" itself
           past_copies refl
           assigning refl
           assigning refl
@@ -356,9 +360,10 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
           past_copies refl
           returning refl
           leaving [ "view" ] refl (
-              choosing _ (pair (number 1) (pair nil nil)) (
-                counts_in counts κ T nil _ p is_place
-                ⨾ some_in G options (Counts κ T) nil _
+              choosing _ (pair (number 1) (pair y.0 nil)) (
+                choosing _ y.1 itself
+                ⨾ counts_in counts κ T y.0 _ p is_place
+                ⨾ some_in G options (Counts κ T) y.0 _
                 ⨾ with_plain λ _. tt))
 
   pub sync-arc-weak-impl-Drop-for-Weak-T-drop-by_hand :
@@ -392,14 +397,16 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
           assigning refl
           _ ← branching refl (λ is_real. do
             is_place ← obtain "weak" (not_empty p _ (grind only is_real))
+            y ← obtain "weak" itself
             assigning refl
             _ ←
                 invoking τ t
                   (the_callee G B f (record { T = x.T }) (used (calls_function f) refl)
                     (finding G B met))
-                  (passing_in [] [ nil ] [ observer_value T p ]) [ "weak" ] "_" refl ⊑_static
+                  (passing_in [] [ y.0 ] [ observer_value T p ]) [ "weak" ] "_" refl ⊑_static
                   (passed_on B t _ suits) (calls_down B 1)
-                  (observer_in observers T nil p is_place
+                  (choosing _ (y.1, y.2) itself
+                    ⨾ observer_in observers T y.0 p is_place
                     ⨾ alone
                     ⨾ with_plain λ _. asking_listed B.wanted permitted refl tt)
             returning refl
