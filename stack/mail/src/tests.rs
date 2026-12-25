@@ -4,7 +4,8 @@
 
 use crate::encoding::{base64, base64_wrapped, encoded_word, extended_value, quoted_printable};
 use crate::message::{Attachment, Error as MessageError, Message};
-use crate::smtp::{Client, Options};
+use crate::smtp::{Client, Error as SmtpError, Options};
+use crate::{AddressError, AddressErrorKind};
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::time::Duration;
@@ -377,7 +378,7 @@ fn a_quoted_display_name_is_encoded_without_its_syntax() {
             "From: \"Alice\" <alice@example.com>\r\n",
         ),
         (
-            "AC\\DC \"J\u{f6}rg\" <j@example.com>",
+            "\"AC\\\\DC\" J\u{f6}rg <j@example.com>",
             "From: =?UTF-8?B?QUNcREMgSsO2cmc=?= <j@example.com>\r\n",
         ),
     ];
@@ -404,15 +405,16 @@ fn a_non_ascii_addr_spec_is_refused_not_encoded() {
     // addr-spec. A non-ASCII address therefore cannot be written as
     // one; it is refused instead of being wrapped as a whole.
     let mut msg = basic_message();
+    let refused = |at, kind| Err(MessageError::Address { header: "From", index: 0, error: AddressError { at, kind } });
     // A bare addr-spec with non-ASCII bytes.
     msg.from = "j\u{fc}rgen@example.com".to_string();
-    assert!(matches!(msg.build(), Err(MessageError::NonAsciiAddrSpec(_))));
+    assert_eq!(msg.build(), refused(1, AddressErrorKind::NotAscii));
     // A non-ASCII addr-spec inside angle brackets.
     msg.from = "J\u{fc}rgen <j\u{fc}rgen@example.com>".to_string();
-    assert!(matches!(msg.build(), Err(MessageError::NonAsciiAddrSpec(_))));
-    // A malformed angle address: the whole value would be an addr-spec.
+    assert_eq!(msg.build(), refused(10, AddressErrorKind::NotAscii));
+    // An angle address that is not closed.
     msg.from = "J\u{fc}rgen <jose@example.com".to_string();
-    assert!(matches!(msg.build(), Err(MessageError::NonAsciiAddrSpec(_))));
+    assert_eq!(msg.build(), refused(25, AddressErrorKind::NoClosingBracket));
     // The same non-ASCII text is fine as a display name.
     msg.from = "J\u{fc}rgen <jose@example.com>".to_string();
     let text = String::from_utf8(msg.build().unwrap()).unwrap();
@@ -875,13 +877,13 @@ fn addresses_with_injection_characters_are_refused() {
     let (addr, _handle) = fake_server("220 ready", vec!["250 hello"]);
     let port = addr.port();
     let mut client = Client::connect("127.0.0.1", port, Options::default()).unwrap();
-    for bad in ["a@b.c\r\nRCPT TO:<evil@x.y>", "a b@c.d", "a<b>@c.d", "a@b.c\n"] {
+    for bad in ["a@b.c\r\nRCPT TO:<evil@x.y>", "a b@c.d", "a<b>@c.d", "a@b.c\n", "a\r@b.c", "a\0@b.c"] {
         let result = client.send(bad, &["good@example.com".to_string()], b"test");
-        assert!(result.is_err(), "address {:?} was not refused", bad);
+        assert!(matches!(result, Err(SmtpError::BadRequest(_))), "address {bad:?}: {result:?}");
     }
     for bad in ["bad\r\naddress", "has space", "<angle>"] {
         let result = client.send("good@example.com", &[bad.to_string()], b"test");
-        assert!(result.is_err(), "recipient {:?} was not refused", bad);
+        assert!(matches!(result, Err(SmtpError::BadRequest(_))), "recipient {bad:?}: {result:?}");
     }
 }
 

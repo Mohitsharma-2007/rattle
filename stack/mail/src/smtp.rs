@@ -12,9 +12,11 @@
 //! Multiline replies are read until the line without a dash after the
 //! code. Every read and write stops at a deadline.
 //!
-//! The properties kept, tested in `tests.rs`:
-//! - An address with CR, LF, spaces or angle brackets is refused
-//!   (command injection);
+//! The properties kept, tested in `tests.rs` and `tests/address.rs`:
+//! - An address with CR, LF, NUL, spaces or angle brackets is refused
+//!   (command injection), and so is one that `address` cannot read. The
+//!   address in a command is written from the parts that `address` gives,
+//!   never copied from the caller;
 //! - A message with a CR or LF outside a CRLF is refused: a server that
 //!   takes one as a line end would read what follows as commands (SMTP
 //!   smuggling);
@@ -28,6 +30,7 @@
 //! - A reply is judged by its code, whatever its text: there may be none,
 //!   or bytes that are not UTF-8.
 
+use crate::address::{self, Mailbox};
 use crate::encoding::base64;
 use crate::secure::{self, Tls, TlsMode, Transport};
 use std::io;
@@ -103,6 +106,14 @@ pub enum Error {
     RefusedBeforeTls(u16),
     /// Our own check refused the call before anything was sent.
     BadRequest(&'static str),
+    /// An address given to `send` is not one, found before anything was
+    /// sent.
+    Address {
+        /// Which recipient it is, counted from 0, or `None` for the sender.
+        recipient: Option<usize>,
+        /// What is wrong with it, and where.
+        error: address::Error,
+    },
     /// AUTH PLAIN was asked for but is not allowed: the connection is not
     /// encrypted, the peer is not loopback and `allow_cleartext_auth` is
     /// not set.
@@ -141,6 +152,8 @@ impl std::fmt::Display for Error {
                 write!(f, "refused with code {code} before TLS, by a server that had not proved who it is; this is not final")
             }
             Error::BadRequest(w) => write!(f, "bad request: {w}"),
+            Error::Address { recipient: None, error } => write!(f, "bad sender address, {error}"),
+            Error::Address { recipient: Some(i), error } => write!(f, "bad recipient address to[{i}], {error}"),
             Error::AuthNotAllowed => f.write_str(
                 "AUTH PLAIN is not allowed: the connection has no TLS, so the password would go in clear text, \
                  the peer is not loopback and allow_cleartext_auth is not set",
@@ -236,27 +249,28 @@ impl Client {
     }
 
     /// Sends one message: `MAIL FROM`, `RCPT TO` for each recipient,
-    /// `DATA` with the message bytes (dot-stuffed). Every CR and LF of
-    /// `message` must be part of a CRLF. After a refusal of the server
-    /// the transaction is reset, so the connection can send again.
+    /// `DATA` with the message bytes (dot-stuffed). `from` and `to` are
+    /// addresses without a name, `user@host`, as `Mailbox::address` gives
+    /// them. Every CR and LF of `message` must be part of a CRLF. After a
+    /// refusal of the server the transaction is reset, so the connection
+    /// can send again.
     ///
-    /// `Ok` says that the server has taken the message. `Error::Server` and
-    /// `Error::BadRequest` say that it has not. After any other error, such
-    /// as a timeout or a connection that was cut, nobody can tell: it may
-    /// have come between the end of the message and the server's answer to
-    /// it. Sending the message again can then deliver it twice.
+    /// `Ok` says that the server has taken the message. `Error::Server`,
+    /// `Error::BadRequest` and `Error::Address` say that it has not. After
+    /// any other error, such as a timeout or a connection that was cut,
+    /// nobody can tell: it may have come between the end of the message and
+    /// the server's answer to it. Sending the message again can then
+    /// deliver it twice.
     pub fn send(&mut self, from: &str, to: &[String], message: &[u8]) -> Result<(), Error> {
-        check_address("MAIL FROM", from)?;
-        for recipient in to {
-            check_address("RCPT TO", recipient)?;
-        }
+        let from = check_address(None, from)?;
+        let to = to.iter().enumerate().map(|(i, to)| check_address(Some(i), to)).collect::<Result<Vec<String>, Error>>()?;
         if to.is_empty() {
             return Err(Error::BadRequest("there is no recipient"));
         }
         if has_bare_line_break(message) {
             return Err(Error::BadRequest("the message has a CR or LF that is not part of a CRLF"));
         }
-        let result = self.transaction(from, to, message);
+        let result = self.transaction(&from, &to, message);
         if matches!(result, Err(Error::Server(..))) {
             // The refusal is what the caller needs to see, not how this goes.
             let _ = self.command("RSET");
@@ -457,21 +471,27 @@ pub(crate) fn cleartext_auth_allowed(peer: IpAddr, allow_cleartext: bool) -> boo
     loopback || allow_cleartext
 }
 
-/// Refuses an address with CR, LF, spaces or angle brackets: they could
-/// inject a new SMTP command.
-fn check_address(command: &'static str, address: &str) -> Result<(), Error> {
+/// The address to write into a command, for the sender or the recipient
+/// with this index. CR, LF, NUL, spaces and angle brackets could inject a
+/// new SMTP command and are refused, also where an address may have them,
+/// in quotes. The rest has to be an address, and what is returned is made
+/// of its parts.
+fn check_address(recipient: Option<usize>, address: &str) -> Result<String, Error> {
     if address.is_empty() {
         return Err(Error::BadRequest("an address is empty"));
     }
     for c in address.chars() {
         if matches!(c, '\r' | '\n' | ' ' | '<' | '>' | '\0') {
-            return Err(Error::BadRequest(match command {
-                "MAIL FROM" => "the sender address contains a character that could inject a command",
-                _ => "a recipient address contains a character that could inject a command",
+            return Err(Error::BadRequest(match recipient {
+                None => "the sender address contains a character that could inject a command",
+                Some(_) => "a recipient address contains a character that could inject a command",
             }));
         }
     }
-    Ok(())
+    match Mailbox::parse(address) {
+        Ok(mailbox) => Ok(mailbox.address()),
+        Err(error) => Err(Error::Address { recipient, error }),
+    }
 }
 
 /// Doubles every line that starts with `.` (RFC 5321 section 4.5.2), so

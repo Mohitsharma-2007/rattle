@@ -1,6 +1,10 @@
-//! Addresses: what is taken and what it is taken apart into, the place and the reason of each mistake, lists and limits.
+//! Addresses: what is taken and what it is taken apart into, the place and the reason of each mistake, lists, limits,
+//! and that nothing but a checked address comes out in a header or in an SMTP command.
 
+use super::{basic_message, fake_server, header_field};
 use crate::address::{Error, ErrorKind, Mailbox, MAX_ADDRESS, MAX_LIST, MAX_LOCAL_PART, MAX_NAME};
+use crate::message::Error as MessageError;
+use crate::smtp::{Client, Error as SmtpError, Options};
 
 /// What a mailbox is made of: its name, its local part and its domain.
 fn parts(mailbox: &Mailbox) -> (Option<&str>, &str, &str) {
@@ -441,4 +445,103 @@ fn a_reason_is_a_sentence_with_its_place() {
     for (kind, mention) in [(ErrorKind::DotInName, "obsolete"), (ErrorKind::Route, "obsolete"), (ErrorKind::PartlyQuoted, "obsolete")] {
         assert!(kind.to_string().contains(mention), "{kind}");
     }
+}
+
+// ---------- in a message ----------
+
+#[test]
+fn a_message_says_which_of_its_addresses_is_wrong() {
+    let ok = "\"Smith, Alice\" <alice@example.com>".to_string();
+    let wrong = |header, index, at, kind| Err(MessageError::Address { header, index, error: error(at, kind) });
+    let mut msg = basic_message();
+    msg.from = "Alice alice@example.com>".to_string();
+    assert_eq!(msg.build(), wrong("From", 0, 6, ErrorKind::NoOpeningBracket));
+    msg.from = ok.clone();
+    msg.to = vec![ok.clone(), ok.clone(), "bob@example,com".to_string()];
+    assert_eq!(msg.build(), wrong("To", 2, 11, ErrorKind::SecondAddress));
+    msg.to = vec![ok.clone()];
+    msg.cc = vec![ok.clone(), "carol@example..com".to_string()];
+    assert_eq!(msg.build(), wrong("Cc", 1, 14, ErrorKind::Dot));
+    // Refused before they are read.
+    msg.cc = vec![ok.clone(), String::new()];
+    assert_eq!(msg.build(), Err(MessageError::Empty("Cc")));
+    msg.cc = vec![ok.clone(), "a@b\r\nBcc: c@d".to_string()];
+    assert_eq!(msg.build(), Err(MessageError::HeaderInjection("Cc")));
+    // An ASCII value goes out as it was given, also beside others.
+    msg.cc = vec![ok.clone(), "J\u{f6}rg <\"j\"@example.com>".to_string()];
+    assert_eq!(header_field(&msg, "From"), format!("From: {ok}\r\n"));
+    assert_eq!(header_field(&msg, "Cc"), format!("Cc: {ok}, =?UTF-8?B?SsO2cmc=?= <j@example.com>\r\n"));
+}
+
+#[test]
+fn each_header_holds_the_addresses_that_were_given() {
+    let texts = [
+        "alice@example.com",
+        "\"a,b\"@example.com",
+        "\"Smith, Alice\" <alice@example.com>",
+        "Alice \"<x@example.org>\" <alice@[192.0.2.1]>",
+        "\"a very long name, with a comma and more words than a line can hold, \\\"quoted\\\" too\" <alice@example.com>",
+    ];
+    let mut msg = basic_message();
+    msg.to = texts.iter().map(|text| text.to_string()).collect();
+    let field = header_field(&msg, "To");
+    let value = field.strip_prefix("To:").unwrap().replace("\r\n", "");
+    assert_eq!(Mailbox::parse_list(&value), texts.iter().map(|text| Mailbox::parse(text)).collect());
+}
+
+#[test]
+fn a_message_id_has_the_domain_of_from_and_not_of_its_name() {
+    for (from, end) in [("\"a <b@example.org>\" <alice@example.com>", "@example.com>"), ("\"b@example.org\"@[192.0.2.1]", "@[192.0.2.1]>")] {
+        let mut msg = basic_message();
+        msg.from = from.to_string();
+        let id = header_field(&msg, "Message-ID");
+        assert!(id.trim_end().ends_with(end) && id.matches('@').count() == 1, "{from}: {id}");
+    }
+}
+
+// ---------- in an SMTP command ----------
+
+#[test]
+fn send_takes_only_addresses_and_says_which_one_is_wrong() {
+    let (addr, handle) = fake_server("220 ready", vec!["250 hello", "221 bye"]);
+    let mut client = Client::connect("127.0.0.1", addr.port(), Options::default()).unwrap();
+    let ok = || "bob@example.com".to_string();
+    let wrong = |recipient, at, kind| Err(SmtpError::Address { recipient, error: error(at, kind) });
+    assert_eq!(client.send("alice@example.com.", &[ok()], b"x"), wrong(None, 17, ErrorKind::Dot));
+    assert_eq!(client.send("alice@example.com", &[ok(), "bob".to_string()], b"x"), wrong(Some(1), 3, ErrorKind::NoAt));
+    assert_eq!(client.send("alice@example.com", &["postmaster".to_string()], b"x"), wrong(Some(0), 10, ErrorKind::NoAt));
+    assert_eq!(client.send("b\u{f6}b@example.com", &[ok()], b"x"), wrong(None, 1, ErrorKind::NotAscii));
+    assert_eq!(client.send("a@b,c@d", &[ok()], b"x"), wrong(None, 3, ErrorKind::SecondAddress));
+    // An address, and refused as before: a space or a bracket never gets
+    // into a command, not even in quotes.
+    for bad in ["\"a b\"@example.com", "\"a>b\"@example.com", "\"a<b\"@example.com", "<a@example.com>", "A <a@example.com>", ""] {
+        let result = client.send(bad, &[ok()], b"x");
+        assert!(matches!(result, Err(SmtpError::BadRequest(_))), "{bad:?}: {result:?}");
+        let result = client.send(&ok(), &[ok(), bad.to_string()], b"x");
+        assert!(matches!(result, Err(SmtpError::BadRequest(_))), "{bad:?}: {result:?}");
+    }
+    let said = client.send("a@b.c", &[ok(), "a@b..c".to_string()], b"x").unwrap_err().to_string();
+    assert_eq!(said, "bad recipient address to[1], byte 4: a dot of an address has to have something on both sides that is no dot");
+    for (from, to, who) in [("a b@c", "d@e", "the sender address"), ("d@e", "a b@c", "a recipient address")] {
+        let said = client.send(from, &[to.to_string()], b"x").unwrap_err().to_string();
+        assert!(said.starts_with(&format!("bad request: {who} ")), "{said}");
+    }
+    let said = client.send("a@", &[ok()], b"x").unwrap_err().to_string();
+    assert_eq!(said, "bad sender address, byte 2: a domain has to come right after the `@`");
+    client.quit().unwrap();
+    let received = String::from_utf8(handle.join().unwrap()).unwrap();
+    assert_eq!(received, "EHLO openrattle.mail\r\nQUIT\r\n");
+}
+
+#[test]
+fn a_command_is_written_from_the_parts_of_an_address() {
+    let (addr, handle) = fake_server("220 ready", vec!["250 hello"]);
+    let mut client = Client::connect("127.0.0.1", addr.port(), Options::default()).unwrap();
+    let to = ["\t\"b\\o\\b\"@example.com".to_string(), "\"a,\\\"b\"@[IPv6:::1]".to_string()];
+    client.send("\"alice\"@example.com\t", &to, b"x").unwrap();
+    client.quit().unwrap();
+    let received = String::from_utf8(handle.join().unwrap()).unwrap();
+    let commands: Vec<&str> = received.split("\r\n").collect();
+    let expected = ["MAIL FROM:<alice@example.com>", "RCPT TO:<bob@example.com>", "RCPT TO:<\"a,\\\"b\"@[IPv6:::1]>", "DATA"];
+    assert_eq!(commands[1..5], expected);
 }
