@@ -6,6 +6,13 @@
 //! `EmptyQueryResponse`), and `ReadyForQuery` last ("Extended Query" in the
 //! protocol docs).
 //!
+//! A statement that is kept between calls (`statements`) has two more
+//! orders. Each may begin with `Close` messages, answered by one
+//! `CloseComplete` each. A new one (`named`) is then answered as above. A
+//! kept one (`kept`) is sent as `Describe` of the statement, `Bind`,
+//! `Execute`, `Sync` and answered `ParameterDescription`, `RowDescription`
+//! (or `NoData`), `BindComplete`, the rows and the rest.
+//!
 //! What it keeps, each with a test:
 //! - The order is checked. A row before its description, a second
 //!   description, a row with the wrong number of columns or a
@@ -20,6 +27,9 @@
 //! - The number of rows and the bytes of their values are limited.
 //! - COPY is refused here (the COPY operations have their own calls in
 //!   `copy`) and `PortalSuspended` (we never ask for a row limit) is refused.
+//! - It counts the `CloseComplete`s, notes `ParseComplete`, and says which
+//!   message an error answered (`Stage`), so that `statements` knows what the
+//!   server did and what it never read.
 
 use crate::error::{Error, ServerError};
 use crate::message::{Backend, Column, TxStatus};
@@ -32,10 +42,32 @@ pub struct Limits {
     pub max_bytes: usize,
 }
 
+/// The message that an error answered. The server reads nothing after it up
+/// to `Sync`, so every later stage did not happen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stage {
+    /// A `Close` of a statement that is no longer used.
+    Close,
+    Parse,
+    /// `Describe` of a kept statement, before `Bind`.
+    Describe,
+    Bind,
+    /// After `BindComplete`: the statement ran, in part or in whole.
+    Run,
+}
+
 enum State {
+    /// `CloseComplete`s are still to come.
+    Close,
     ParseComplete,
     BindComplete,
     Description,
+    /// A kept statement: `ParameterDescription` comes first.
+    Parameters,
+    /// A kept statement: `RowDescription` or `NoData`.
+    StatementDescription,
+    /// A kept statement: `BindComplete`, then rows if it has columns.
+    Bound { rows: bool },
     Rows,
     Tag,
     /// The command is complete; only `ReadyForQuery` is left.
@@ -46,6 +78,19 @@ enum State {
     Closed,
 }
 
+impl State {
+    /// The message that an error in this state answers.
+    fn stage(&self) -> Stage {
+        match self {
+            State::Close => Stage::Close,
+            State::ParseComplete => Stage::Parse,
+            State::Parameters | State::StatementDescription => Stage::Describe,
+            State::BindComplete | State::Bound { .. } => Stage::Bind,
+            _ => Stage::Run,
+        }
+    }
+}
+
 pub struct Exchange {
     state: State,
     limits: Limits,
@@ -53,6 +98,13 @@ pub struct Exchange {
     rows: Vec<Row>,
     bytes: usize,
     tag: String,
+    /// How many `CloseComplete`s come first.
+    closes: usize,
+    /// Whether the statement is a kept one, described before it is bound.
+    kept: bool,
+    closed: usize,
+    parsed: bool,
+    failed: Option<Stage>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -65,8 +117,46 @@ pub enum Outcome {
 }
 
 impl Exchange {
+    /// The answer to `Parse, Bind, Describe, Execute, Sync`.
     pub fn new(limits: Limits) -> Exchange {
-        Exchange { state: State::ParseComplete, limits, columns: Vec::new(), rows: Vec::new(), bytes: 0, tag: String::new() }
+        Exchange::after(limits, 0, false)
+    }
+
+    /// The answer to `closes` `Close` messages and then `Parse, Bind,
+    /// Describe, Execute, Sync`.
+    pub fn named(limits: Limits, closes: usize) -> Exchange {
+        Exchange::after(limits, closes, false)
+    }
+
+    /// The answer to `closes` `Close` messages and then `Describe` of a kept
+    /// statement, `Bind, Execute, Sync`.
+    pub fn kept(limits: Limits, closes: usize) -> Exchange {
+        Exchange::after(limits, closes, true)
+    }
+
+    fn after(limits: Limits, closes: usize, kept: bool) -> Exchange {
+        let state = if closes > 0 { State::Close } else { Exchange::first(kept) };
+        Exchange { state, limits, columns: Vec::new(), rows: Vec::new(), bytes: 0, tag: String::new(), closes, kept, closed: 0, parsed: false, failed: None }
+    }
+
+    /// The state after the `CloseComplete`s.
+    fn first(kept: bool) -> State {
+        if kept { State::Parameters } else { State::ParseComplete }
+    }
+
+    /// How many `CloseComplete`s came.
+    pub fn closed(&self) -> usize {
+        self.closed
+    }
+
+    /// Whether `ParseComplete` came: the server has the statement.
+    pub fn parsed(&self) -> bool {
+        self.parsed
+    }
+
+    /// The message that an error answered, if one came.
+    pub fn failed(&self) -> Option<Stage> {
+        self.failed
     }
 
     pub fn on_message(&mut self, message: Backend) -> Result<Outcome, Error> {
@@ -89,13 +179,32 @@ impl Exchange {
                 return Ok(Outcome::Done(Ok(rows), status));
             }
             (State::Closed | State::Skipping(_), _) => return Err(wrong),
-            (_, Backend::Error(e)) => State::Skipping(e),
-            (State::ParseComplete, Backend::ParseComplete) => State::BindComplete,
+            (state, Backend::Error(e)) => {
+                self.failed = Some(state.stage());
+                State::Skipping(e)
+            }
+            (State::Close, Backend::CloseComplete) => {
+                self.closed += 1;
+                if self.closed < self.closes { State::Close } else { Exchange::first(self.kept) }
+            }
+            (State::ParseComplete, Backend::ParseComplete) => {
+                self.parsed = true;
+                State::BindComplete
+            }
             (State::BindComplete, Backend::BindComplete) => State::Description,
             (State::Description, Backend::NoData) => State::Tag,
             (State::Description, Backend::RowDescription(columns)) => {
                 self.columns = columns;
                 State::Rows
+            }
+            (State::Parameters, Backend::ParameterDescription(_)) => State::StatementDescription,
+            (State::StatementDescription, Backend::NoData) => State::Bound { rows: false },
+            (State::StatementDescription, Backend::RowDescription(columns)) => {
+                self.columns = columns;
+                State::Bound { rows: true }
+            }
+            (State::Bound { rows }, Backend::BindComplete) => {
+                if rows { State::Rows } else { State::Tag }
             }
             (State::Rows, Backend::DataRow(values)) => {
                 if values.len() != self.columns.len() {

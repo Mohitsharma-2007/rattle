@@ -2158,3 +2158,7 @@ fn one_real(db: &mut Connection) {
 // ---- COPY: the tests live beside the fake server they use ----
 
 mod copy_tests;
+
+// ---- statements kept between calls: beside the fake server too ----
+
+mod kept;
