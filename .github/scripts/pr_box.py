@@ -47,7 +47,7 @@ import subprocess
 import sys
 
 import trusted_base
-from model_declaration import declaration_problem
+from model_declaration import FULL_SINCE, declaration_problem
 
 COMMAND = "tools/check.py"
 # Pull requests opened before the box existed never saw it.
@@ -74,6 +74,8 @@ LINE = re.compile(r"^\s*[-*+]\s+\[[xX]\]\s(?![^\n]*\b(?:red|not|failed|fails)\b)
 # The box in any state: not ticked, ticked with no commit, or answered with a failure.
 ANSWER = re.compile(r"^\s*[-*+]\s+\[[ xX]\]\s[^\n]*" + re.escape(COMMAND), re.M)
 
+# The author's licence box (the owner, 26 Dec 2026), asked of pull requests opened from FULL_SINCE on.
+APACHE = re.compile(r"^\s*[-*+]\s+\[[xX]\]\s+I may send this under Apache 2\.0\b", re.M)
 DECLARES = "declares that the checks passed on what it submits"
 AGENT = re.compile(r"^\s*[-*+]\s+\[[xX]\]\s+Agent:[ \t]*([^\n]*?)\s+" + DECLARES + r"\.?\s*$", re.M)
 NO_LLM = re.compile(r"^\s*[-*+]\s+\[[xX]\]\s+No LLM was used\b", re.M)
@@ -90,7 +92,7 @@ def agent_line(name="HARNESS (MODEL)"):
     return f"- [x] Agent: {name} {DECLARES}."
 
 
-def agent_problem(body):
+def agent_problem(body, full=False):
     """Why the agent's own declaration is missing or wrong, or None."""
     text = shown(body)
     if NO_LLM.search(text) and not LLM.search(text):
@@ -101,7 +103,7 @@ def agent_problem(body):
                 f"line itself, with its own name, under LLM use: {agent_line('Claude Code (claude-opus-5-5)')} "
                 "If no LLM was used, tick `No LLM was used` instead.")
     for name in names:
-        wrong = declaration_problem(name)
+        wrong = declaration_problem(name, full)
         if wrong:
             return f"The agent's line must name the agent: {wrong}."
     return None
@@ -172,9 +174,13 @@ def problem(pr):
         return f"The description does not show that you ran the checks. {how}"
     if len(commits) < LISTED and not any(c.startswith(s) for s in shas for c in commits):
         return f"The commit in the {COMMAND} line ({shas[0]}) is not in this pull request. {how}"
-    why = agent_problem(pr.get("body")) if pr["created_at"] >= AGENT_SINCE else None
+    why = agent_problem(pr.get("body"), pr["created_at"] >= FULL_SINCE) if pr["created_at"] >= AGENT_SINCE else None
     if why:
         return f"{why}\n\n{HELP}"
+    if pr["created_at"] >= FULL_SINCE and not APACHE.search(shown(pr.get("body"))):
+        return ("Tick the licence box under Checklist in the description: "
+                "`- [x] I may send this under Apache 2.0`. Only the person who sends the work can say that; "
+                "an agent asks its owner before it ticks.")
     return None
 
 
