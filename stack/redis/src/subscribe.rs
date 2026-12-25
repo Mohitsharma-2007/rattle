@@ -25,7 +25,7 @@
 
 use crate::error::Error;
 use crate::resp::Value;
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
 
 /// One message (`message`): the channel it was published on and its payload.
@@ -191,9 +191,10 @@ pub enum Call {
 /// The call that waits for the server.
 struct Waiting {
     call: Call,
-    /// The channels whose confirmation has not come, one entry for each time
-    /// the command names the channel.
-    left: Vec<Vec<u8>>,
+    /// The channels whose confirmation has not come, each with how many
+    /// times the command still names it. A count and not a list, so that a
+    /// command with many channels does not search a list for each of them.
+    left: BTreeMap<Vec<u8>, usize>,
     /// Whether a confirmation of this call has come.
     confirmed: bool,
 }
@@ -237,7 +238,11 @@ impl Subscriptions {
     /// Notes that `call` was sent, with these channels. One call waits at a
     /// time: the subscriber sends the next only when this one is done.
     pub fn begin(&mut self, call: Call, channels: &[&[u8]]) {
-        self.waiting = Some(Waiting { call, left: channels.iter().map(|channel| channel.to_vec()).collect(), confirmed: false });
+        let mut left = BTreeMap::new();
+        for channel in channels {
+            *left.entry(channel.to_vec()).or_insert(0) += 1;
+        }
+        self.waiting = Some(Waiting { call, left, confirmed: false });
     }
 
     /// Takes one event from the server, in the order it came.
@@ -277,10 +282,13 @@ impl Subscriptions {
         if waiting.call != call {
             return Err(Error::Protocol("a confirmation of another command than the one that waits"));
         }
-        let Some(at) = waiting.left.iter().position(|left| *left == channel) else {
+        let Some(times) = waiting.left.get_mut(&channel) else {
             return Err(Error::Protocol("a confirmation for a channel that the command does not wait for"));
         };
-        waiting.left.remove(at);
+        *times -= 1;
+        if *times == 0 {
+            waiting.left.remove(&channel);
+        }
         waiting.confirmed = true;
         if call == Call::Subscribe {
             self.channels.insert(channel);

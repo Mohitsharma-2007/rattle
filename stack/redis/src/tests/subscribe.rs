@@ -1023,64 +1023,100 @@ fn the_ordinary_connection_sends_the_bytes_it_sent_before() {
 
 // ---- a real server ----
 
+/// The user that the test below adds to a real server. It is deleted when this is dropped, so also when an
+/// assertion fails on the way.
+struct TestUser {
+    admin: Connection,
+    name: String,
+}
+
+impl Drop for TestUser {
+    fn drop(&mut self) {
+        let words: [&[u8]; 3] = [b"ACL", b"DELUSER", self.name.as_bytes()];
+        let _ = self.admin.command(&words);
+    }
+}
+
+/// Sixteen hex digits that no other run has.
+fn random_hex() -> String {
+    let mut bytes = [0u8; 8];
+    crypto::random::fill(&mut bytes).expect("random bytes");
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
 /// What the fake server plays is taken from Redis's documentation. This asks a real server the same things, in
 /// RESP2 and in RESP3: the count in a confirmation, both answers to `PING`, a channel named twice, one that is not
 /// subscribed, a message while a call waits, a refusal by an ACL, and the way back to a `Connection`.
-/// `REDIS_HOST` (and `REDIS_PORT`) name a server of version 6.2 or later, without a password, that this test
-/// may add a user to and publish on: `redis-tests --ignored`.
+///
+/// `REDIS_HOST` (and `REDIS_PORT`) name a server of version 6.2 or later, without a password, whose default user
+/// may manage users: `redis-tests --ignored`. Use a server that is there for tests. Everything this test touches
+/// has a name that begins with `rattle-1782-` and sixteen random hex digits, new for each run: the channels it
+/// publishes on, one key, which it sets for five seconds, and one user. The user has a random password, may only
+/// subscribe, unsubscribe and ping, on one channel, and is deleted at the end, also when the test fails.
 #[test]
 #[ignore = "needs a Redis server: REDIS_HOST, REDIS_PORT; run with --ignored"]
 fn a_real_server_confirms_delivers_refuses_and_lets_go() {
     let host = std::env::var("REDIS_HOST").expect("REDIS_HOST");
     let port = std::env::var("REDIS_PORT").map_or(6379, |port| port.parse().expect("REDIS_PORT"));
     for resp3 in [false, true] {
+        let run = format!("rattle-1782-{}", random_hex());
+        let name = |end: &[u8]| [run.as_bytes(), b"-", end].concat();
+        let (a, odd, never, open, closed) = (name(b"a"), name(b"\xff\x00\r\n"), name(b"never"), name(b"open"), name(b"closed"));
         let config = if resp3 { Config::new(&host, port).resp3() } else { Config::new(&host, port) };
         let mut other = Connection::connect(&config, &options()).unwrap();
         let mut publish = |channel: &[u8], payload: &[u8]| other.command(&[b"PUBLISH", channel, payload]).unwrap();
         let mut sub = Connection::connect(&config, &options()).unwrap().into_subscriber(QueueLimits::default());
-        let odd: &[u8] = b"rattle-1782-\xff\x00\r\n";
 
         sub.ping().unwrap();
-        sub.subscribe(&[b"rattle-1782-a", odd, b"rattle-1782-a"]).unwrap();
-        assert_eq!(sub.channels(), args(&[b"rattle-1782-a", odd]));
+        sub.subscribe(&[&a, &odd, &a]).unwrap();
+        assert_eq!(sub.channels(), args(&[&a, &odd]));
         sub.ping().unwrap();
-        assert_eq!(publish(b"rattle-1782-a", b"one"), Value::Integer(1));
-        assert_eq!(publish(odd, b"\x00\xff\r\n"), Value::Integer(1));
-        assert_eq!(sub.next_message(WAIT), Ok(Some(told(b"rattle-1782-a", b"one"))));
-        assert_eq!(sub.next_message(WAIT), Ok(Some(told(odd, b"\x00\xff\r\n"))));
+        assert_eq!(publish(&a, b"one"), Value::Integer(1));
+        assert_eq!(publish(&odd, b"\x00\xff\r\n"), Value::Integer(1));
+        assert_eq!(sub.next_message(WAIT), Ok(Some(told(&a, b"one"))));
+        assert_eq!(sub.next_message(WAIT), Ok(Some(told(&odd, b"\x00\xff\r\n"))));
         assert_eq!(sub.next_message(Duration::from_millis(200)), Ok(None));
 
         // A message that is sent before the call, and read by it.
-        assert_eq!(publish(b"rattle-1782-a", b"two"), Value::Integer(1));
+        assert_eq!(publish(&a, b"two"), Value::Integer(1));
         std::thread::sleep(Duration::from_millis(200));
-        sub.unsubscribe(&[odd, b"rattle-1782-never"]).unwrap();
+        sub.unsubscribe(&[&odd, &never]).unwrap();
         assert_eq!(sub.pending_messages(), 1);
-        assert_eq!(sub.next_message(WAIT), Ok(Some(told(b"rattle-1782-a", b"two"))));
-        assert_eq!(publish(odd, b"nobody"), Value::Integer(0));
+        assert_eq!(sub.next_message(WAIT), Ok(Some(told(&a, b"two"))));
+        assert_eq!(publish(&odd, b"nobody"), Value::Integer(0));
 
         // A user that may use one channel only. The server refuses the whole command.
-        let mut admin = Connection::connect(&config, &options()).unwrap();
-        // (one that an earlier run that failed left behind goes first)
-        admin.command(&[b"ACL", b"DELUSER", b"rattle-1782"]).unwrap();
-        admin.command(&[b"ACL", b"SETUSER", b"rattle-1782", b"on", b"nopass", b"resetchannels", b"&rattle-1782-open", b"+@all"]).unwrap();
+        let mut user = TestUser { admin: Connection::connect(&config, &options()).unwrap(), name: run.clone() };
+        let password = format!(">{}{}", random_hex(), random_hex());
+        let allowed = [b"&".as_slice(), &open].concat();
+        let words: [&[u8]; 11] = [
+            b"ACL", b"SETUSER", run.as_bytes(), b"on", password.as_bytes(), b"resetchannels", &allowed, b"-@all",
+            b"+subscribe", b"+unsubscribe", b"+ping",
+        ];
+        user.admin.command(&words).unwrap();
         let mut limited = Connection::connect(&config, &options()).unwrap();
-        limited.command(&[b"AUTH", b"rattle-1782", b"any"]).unwrap();
+        limited.command(&[b"AUTH", run.as_bytes(), &password.as_bytes()[1..]]).unwrap();
         let mut limited = limited.into_subscriber(QueueLimits::default());
-        let refused = limited.subscribe(&[b"rattle-1782-open", b"rattle-1782-closed"]);
+        let refused = limited.subscribe(&[&open, &closed]);
         assert!(matches!(&refused, Err(Error::Server(text)) if text.starts_with("NOPERM")), "{refused:?}");
         assert!(limited.is_usable());
         assert!(limited.channels().is_empty());
-        assert_eq!(publish(b"rattle-1782-open", b"nobody"), Value::Integer(0));
-        limited.subscribe(&[b"rattle-1782-open"]).unwrap();
-        let refused = limited.subscribe(&[b"rattle-1782-closed"]);
+        assert_eq!(publish(&open, b"nobody"), Value::Integer(0));
+        limited.subscribe(&[&open]).unwrap();
+        let refused = limited.subscribe(&[&closed]);
         assert!(matches!(&refused, Err(Error::Server(text)) if text.starts_with("NOPERM")), "{refused:?}");
-        assert_eq!(publish(b"rattle-1782-open", b"three"), Value::Integer(1));
-        assert_eq!(limited.next_message(WAIT), Ok(Some(told(b"rattle-1782-open", b"three"))));
-        admin.command(&[b"ACL", b"DELUSER", b"rattle-1782"]).unwrap();
+        assert_eq!(publish(&open, b"three"), Value::Integer(1));
+        assert_eq!(limited.next_message(WAIT), Ok(Some(told(&open, b"three"))));
+        drop(limited);
+        drop(user);
+        let mut admin = Connection::connect(&config, &options()).unwrap();
+        let gone = admin.command(&[b"ACL", b"GETUSER", run.as_bytes()]).unwrap();
+        assert!(matches!(gone, Value::BulkString(None) | Value::Array(None) | Value::Null), "the user is deleted: {gone:?}");
 
         sub.unsubscribe_all().unwrap();
         let mut conn = sub.into_connection().expect("nothing is subscribed");
-        conn.set("rattle-1782-key", b"value", Some(Duration::from_secs(5))).unwrap();
-        assert_eq!(conn.get("rattle-1782-key").unwrap(), Some(b"value".to_vec()));
+        let key = format!("{run}-key");
+        conn.set(&key, b"value", Some(Duration::from_secs(5))).unwrap();
+        assert_eq!(conn.get(&key).unwrap(), Some(b"value".to_vec()));
     }
 }

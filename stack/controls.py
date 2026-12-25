@@ -6088,7 +6088,7 @@ CONTROLS = [
       "subscribe::resp3_confirmations_and_messages_are_pushes")),
     # redis (#1782): a confirmation is taken only for the call that waits for it
     ("redis", "redis/src/subscribe.rs",
-     "waiting.left.remove(at);", "{ let name = waiting.left[at].clone(); waiting.left.retain(|left| *left != name); }",
+     "*times -= 1;", "*times = 0;",
      "subscribe::a_call_is_done_when_each_of_its_channels_is_confirmed"),
     ("redis", "redis/src/subscribe.rs",
      "        self.waiting = None;\n        Ok(Step::Done)", "        Ok(Step::Done)",
@@ -6115,7 +6115,8 @@ CONTROLS = [
      "if waiting.call != call {", "if false {",
      "subscribe::a_confirmation_of_another_command_or_channel_is_a_protocol_error"),
     ("redis", "redis/src/subscribe.rs",
-     "position(|left| *left == channel)", "position(|_| true)",
+     "        let Some(times) = waiting.left.get_mut(&channel) else {\n            return Err(Error::Protocol(\"a confirmation for a channel that the command does not wait for\"));\n        };",
+     "        let times = waiting.left.entry(channel.clone()).or_insert(1);",
      ("subscribe::a_confirmation_of_another_command_or_channel_is_a_protocol_error",
       "subscribe::an_answer_that_does_not_fit_the_call_makes_the_subscriber_unusable")),
     ("redis", "redis/src/subscribe.rs",
