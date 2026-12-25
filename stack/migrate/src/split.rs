@@ -41,7 +41,8 @@ pub fn statements(sql: &str) -> Result<Vec<String>, String> {
             }
             '-' if chars.peek() == Some(&'-') => {
                 for rest in chars.by_ref() {
-                    if rest == '\n' {
+                    // PostgreSQL ends the comment at either one.
+                    if matches!(rest, '\n' | '\r') {
                         break;
                     }
                 }
