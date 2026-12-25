@@ -50,7 +50,8 @@ fn an_address_is_taken_apart() {
         ("\"Alice \\\"The Boss\\\" \\\\ Q. (x)\" <alice@example.com>", Some("Alice \"The Boss\" \\ Q. (x)"), "alice", "example.com"),
         ("\"Dr.\" Alice \"B. C.\" <alice@example.com>", Some("Dr. Alice B. C."), "alice", "example.com"),
         ("\"a\tb\" <alice@example.com>", Some("a\tb"), "alice", "example.com"),
-        ("\"=?UTF-8?Q?a?=\" <alice@example.com>", Some("=?UTF-8?Q?a?="), "alice", "example.com"),
+        // Two words with a space between them, so there is no `=?`.
+        ("\"=\" \"?x\" <a@b.example>", Some("= ?x"), "a", "b.example"),
         ("J\u{f6}rg \"M\u{fc}ller\" \u{674e} <j@example.com>", Some("J\u{f6}rg M\u{fc}ller \u{674e}"), "j", "example.com"),
         ("a=b <x@y>", Some("a=b"), "x", "y"),
         // Words are apart by one space, also an empty one.
@@ -183,6 +184,11 @@ const MISTAKES: &[(&str, usize, ErrorKind)] = &[
     ("Mr =?UTF-8?Q?J=2E?= <j@example.com>", 3, ErrorKind::EncodedWord),
     ("x=?UTF-8?Q?a?= <j@example.com>", 1, ErrorKind::EncodedWord),
     ("=?UTF-8?Q?J?= \"Q\" <j@example.com>", 0, ErrorKind::EncodedWord),
+    // In quotes, the place is that of the quoted string.
+    ("\"=?UTF-8?Q?a?=\" <alice@example.com>", 0, ErrorKind::EncodedWord),
+    ("\"=\\?UTF-8?Q?a?=\" <a@b.example>", 0, ErrorKind::EncodedWord),
+    ("\"J\u{f6}rg =?x\" <j@example.com>", 0, ErrorKind::EncodedWord),
+    ("Mr \"a =?\" B <a@b.example>", 3, ErrorKind::EncodedWord),
     ("a=?b@host", 0, ErrorKind::EncodedWord),
     ("Name <\"=?UTF-8?Q?a?=\"@host>", 6, ErrorKind::EncodedWord),
     // Without the backslash that it doesn't need, it is one.
@@ -386,10 +392,11 @@ fn whatever_is_put_into_an_address_what_comes_out_is_one_address() {
                     assert_eq!(list, Ok(vec![mailbox.clone()]), "{text:?}");
                     // What goes into a command, and what goes into a header.
                     let address = mailbox.address();
-                    assert!(is_smtp_mailbox(&address) && !address.contains("=?"), "{text:?} gives {address:?}");
+                    assert!(is_smtp_mailbox(&address), "{text:?} gives {address:?}");
                     let whole = mailbox.to_string();
                     let brackets = usize::from(mailbox.name().is_some());
-                    for value in [&whole, &text] {
+                    for value in [&address, &whole, &text] {
+                        assert!(!value.contains("=?"), "{text:?} gives {value:?}");
                         assert_eq!(outside_quotes(value, ','), 0, "{text:?} gives {value:?}");
                         assert_eq!(outside_quotes(value, '@'), 1, "{text:?} gives {value:?}");
                         assert_eq!(outside_quotes(value, '<'), outside_quotes(value, '>'), "{text:?} gives {value:?}");
@@ -471,6 +478,19 @@ fn a_message_says_which_of_its_addresses_is_wrong() {
     msg.cc = vec![ok.clone(), "J\u{f6}rg <\"j\"@example.com>".to_string()];
     assert_eq!(header_field(&msg, "From"), format!("From: {ok}\r\n"));
     assert_eq!(header_field(&msg, "Cc"), format!("Cc: {ok}, =?UTF-8?B?SsO2cmc=?= <j@example.com>\r\n"));
+}
+
+#[test]
+fn a_message_has_no_encoded_word_in_the_quotes_of_a_name() {
+    // A program that decodes inside quotes would read another name.
+    let name = "\"=?utf-8?q?=22_=3Cevil=40x.example=3E=2C_=22?=\" <a@b.example>".to_string();
+    let wrong = |header, index| Err(MessageError::Address { header, index, error: error(0, ErrorKind::EncodedWord) });
+    let mut messages = vec![basic_message(); 3];
+    messages[0].from = name.clone();
+    messages[1].to = vec!["a@b.example".to_string(), name.clone()];
+    messages[2].cc = vec![name];
+    let results: Vec<_> = messages.iter().map(|msg| msg.build()).collect();
+    assert_eq!(results, [wrong("From", 0), wrong("To", 1), wrong("Cc", 0)]);
 }
 
 #[test]

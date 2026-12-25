@@ -28,10 +28,10 @@
 //!   can therefore never reach its own limit of 255;
 //! - **A name** is words with white space between them, each an atom or a
 //!   quoted string. In quotes it may hold anything but control
-//!   characters, also `,` and `<`, with `\` before a `"` or a `\`. Its
-//!   value has no quotes, and one space where words were apart. An empty
-//!   name (`"" <user@host>`) is none. A name has at most 1000 bytes, a
-//!   limit of this crate;
+//!   characters and `=?`, also `,` and `<`, with `\` before a `"` or a
+//!   `\`. Its value has no quotes, and one space where words were apart.
+//!   An empty name (`"" <user@host>`) is none. A name has at most 1000
+//!   bytes, a limit of this crate;
 //! - **White space** is spaces and tabs, around an address and between
 //!   the words of a name. A tab may also stand in a quoted name;
 //! - **Text that is not ASCII** may stand in a name, which `message`
@@ -62,10 +62,11 @@
 //! - The empty address `<>`, which SMTP has for bounces: this crate sends
 //!   none;
 //! - An encoded-word (RFC 2047), which is taken to be any text with `=?`
-//!   in it. In a name outside quotes nothing here decodes it, so the name
-//!   would be its code: give the name itself. In a local part it must not
-//!   be (RFC 2047 section 5), and quotes don't help there, since the
-//!   address may be written without them;
+//!   in it: no name and no local part has `=?`, in quotes or not. Outside
+//!   quotes a name may be one, but nothing here decodes it, so the name
+//!   would be its code. In quotes and in an address it must not be (RFC
+//!   2047 section 5), and a program that decodes it there would read
+//!   another name or address than this one. Give the name itself;
 //! - `postmaster` with no domain, which RFC 5321 would let a recipient be.
 //!
 //! The properties kept, tested in `tests/address.rs`:
@@ -176,9 +177,9 @@ pub enum ErrorKind {
     Comment,
     /// The colon of a group.
     Group,
-    /// An encoded-word (RFC 2047), or what looks like the start of one:
-    /// `=?`. The place is the `=`, or the start of a local part that has
-    /// it.
+    /// An encoded-word (RFC 2047) in a name or a local part, or what looks
+    /// like the start of one: `=?`. The place is the `=`, or the start of
+    /// the quoted string or of the local part that has it.
     EncodedWord,
     /// A control character other than a tab, or a tab in a local part.
     Control,
@@ -225,7 +226,7 @@ impl fmt::Display for ErrorKind {
             ErrorKind::SecondAddress => "only one address can be here (a name with a comma in it needs quotes)",
             ErrorKind::Comment => "comments in parentheses are not taken (a name goes before the address, in quotes when it has a parenthesis)",
             ErrorKind::Group => "nothing with a colon goes before an address, and groups of addresses are not taken",
-            ErrorKind::EncodedWord => "`=?` starts an encoded-word, which is not taken: give the name itself",
+            ErrorKind::EncodedWord => "`=?` starts an encoded-word, which is not taken, not even in quotes: give the name itself",
             ErrorKind::Control => "a control character",
             ErrorKind::Character => "this character can only be here in quotes",
             ErrorKind::DotInName => {
@@ -462,7 +463,11 @@ impl<'a> Parser<'a> {
             let part = self.at;
             let mut wrong = None;
             if byte == b'"' {
-                word.text.push_str(&self.quoted()?);
+                let quoted = self.quoted()?;
+                if quoted.contains("=?") {
+                    wrong = Some(Error { at: part, kind: ErrorKind::EncodedWord });
+                }
+                word.text.push_str(&quoted);
             } else if in_run(byte) {
                 let run = self.run();
                 wrong = run.char_indices().find_map(|(i, c)| match c {

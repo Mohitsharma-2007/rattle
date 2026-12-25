@@ -71,7 +71,7 @@ To make one text of a name and an address, put the name in quotes, with `\` befo
 | Before the `@` | Letters, digits and ``!#$%&'*+-/=?^_`{\|}~`` with single dots between them, or text in quotes. ASCII only |
 | Domain | Labels of letters, digits and hyphens, one or more, or an IP address as `[192.0.2.1]` or `[IPv6:2001:db8::1]`. ASCII only |
 
-**Not taken,** though RFC 5322 has them: comments in parentheses, groups (`friends: a@example.com, b@example.com;`), white space beside the `@`, and the obsolete forms of its sections 4.1 and 4.4 (a route before the address, a dot in a name without quotes, white space around the dots of an address, a local part that is partly in quotes, empty places in a list). An encoded-word (anything with `=?`) is not taken either, neither before the `@` nor as a name outside quotes: give the name itself, and `build()` encodes it where it has to be. SMTP's empty address `<>` and `postmaster` without a domain are refused as well.
+**Not taken,** though RFC 5322 has them: comments in parentheses, groups (`friends: a@example.com, b@example.com;`), white space beside the `@`, and the obsolete forms of its sections 4.1 and 4.4 (a route before the address, a dot in a name without quotes, white space around the dots of an address, a local part that is partly in quotes, empty places in a list). An encoded-word (anything with `=?`) is not taken either, neither before the `@` nor in a name, in quotes or not: give the name itself, and `build()` encodes it where it has to be. SMTP's empty address `<>` and `postmaster` without a domain are refused as well.
 
 What comes after the `@` is checked for its form only. Whether the domain exists, and whether mail for the address arrives, only a server can tell.
 
