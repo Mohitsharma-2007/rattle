@@ -5,7 +5,7 @@
 //! pipe (which `exchange` checks one byte at a time and all at once) and to a server of this mode, and the two
 //! answers must be the same bytes.
 
-use super::{answers, dechunk, exchange_to_its_end, own_listener, read_answer, router, sized, status, streams};
+use super::{answers, asks_for_an_interim_status_then_hi, dechunk, exchange_to_its_end, interim, interim_exchanges, own_listener, read_answer, router, sized, status, streams};
 use crate::{AsyncConfig, Call, Handler, Report, Server, Stopper, MAX_BODY, MAX_REQUESTS, MAX_UPGRADED};
 use http::response::Response;
 use http::router::Router;
@@ -239,6 +239,17 @@ fn a_streamed_response_gets_the_answer_of_the_thread_mode() {
         "GET /long HTTP/1.1\r\nHost: a\r\n\r\nGET /hi HTTP/1.1\r\nHost: a\r\n\r\n",
     ]);
     parity(&|_| sized(), &requests);
+}
+
+#[test]
+fn a_status_under_200_that_hands_nothing_over_is_answered_501() {
+    let pulled = Arc::new(AtomicUsize::new(0));
+    let server = up(interim(Arc::clone(&pulled)), config(LONG));
+    for (request, want) in interim_exchanges() {
+        assert_eq!(ask(server.address, request.as_bytes()), want, "{request}");
+    }
+    assert_eq!(pulled.load(Ordering::SeqCst), 0, "no piece is read");
+    asks_for_an_interim_status_then_hi(server.address);
 }
 
 /// No panic is involved, so this test runs the same under rustc and Rattle.
