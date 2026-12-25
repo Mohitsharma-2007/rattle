@@ -9,7 +9,7 @@ DEFLATE (RFC 1951), gzip (RFC 1952) and zlib (RFC 1950) in plain Rust, for the g
 | `inflate` | `inflate(bytes, max) -> Result<Vec<u8>, Error>` | Stored, fixed and dynamic blocks; refuses more than `max` bytes of output |
 | `gzip` | `gzip(bytes)`, `gunzip(bytes, max)` | Writes one member, no name and no time, so the output depends on the input alone; reads a series of members (RFC 1952 §2.2) |
 | `zlib` | `zlib(bytes)`, `unzlib(bytes, max)`, `adler32(bytes)` | The wrapper PNG keeps its pixels in; no preset dictionary |
-| `decoder` | `Decoder::new(format, max)`, `feed(input, output)`, `finish()`, `is_done()` | Decompression a piece at a time, for `Format::Deflate`, `Zlib` or `Gzip`: [below](#a-piece-at-a-time). The three functions above that read are loops around it |
+| `decoder` | `Decoder::new(format, max)`, `feed(input, output)`, `finish()`, `is_done()`, `between_blocks()` | Decompression a piece at a time, for `Format::Deflate`, `Zlib` or `Gzip`: [below](#a-piece-at-a-time). The three functions above that read are loops around it |
 | `encoder` | `Encoder::new(format)`, `feed(input, out)`, `flush(out)`, `finish(out)` | Compression a piece at a time, for the same three formats: [below](#compressing-a-piece-at-a-time) |
 
 ## Example
@@ -59,6 +59,7 @@ decoder.finish()?; // only now are the bytes the stream's
 | `max` | The most output in all, over all gzip members and for as long as the decoder lives; one byte more is `TooLarge`. It does not bound the input: a header's file name, or blocks and members that hold nothing, can go on without a byte of output, so bound the input yourself, in bytes or in time |
 | The end | `finish()` is `Ok` only when a whole stream was read and all its output taken. A stream that stops in the middle is `Truncated`. For raw DEFLATE and zlib, `feed` stops at the last byte of the stream and says how many bytes it used; feeding more is `Trailing`. gzip reads on into the next member, and bytes that do not start one are `Trailing`. When the input has ended, call `finish`: a loop that waits for `is_done` never ends on a stream that was cut short |
 | Errors | Given only after all the output decoded before them, and never by a call that wrote bytes. After one, every call repeats it |
+| `between_blocks()` | True when the input so far ends a block at the end of a byte with no output waiting, as after a sync flush (`00 00 ff ff`), where a message of `permessage-deflate` ends in a stream that stays open. It says that nothing is cut in the middle, not that a flush was seen |
 
 ## Compressing a piece at a time
 

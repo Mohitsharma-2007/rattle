@@ -14,8 +14,8 @@
 //!
 //! `permessage-deflate` (RFC 7692) is available on purpose (`deflate`): the
 //! extension is off unless the caller asks for it, and when it is on,
-//! messages are compressed with `compress` and the size limit applies after
-//! decompression.
+//! messages are compressed with `compress` and the size limit counts
+//! decompressed bytes.
 //!
 //! Not here: other extensions (no extension but `permessage-deflate` is
 //! negotiated, and a reserved bit other than RSV1 is an error), randomness
