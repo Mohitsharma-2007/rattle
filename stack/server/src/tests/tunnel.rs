@@ -1075,6 +1075,7 @@ fn a_handler_that_panics_has_its_stream_reset_and_its_bytes_released() {
 
 #[test]
 fn a_handler_waits_for_room_and_for_bytes_and_the_connection_never_does() {
+    const ROUNDS: usize = 20;
     let wait = Duration::from_millis(150);
     let (says, said) = channel();
     let pipe = piped(
@@ -1084,9 +1085,10 @@ fn a_handler_waits_for_room_and_for_bytes_and_the_connection_never_does() {
             let first = wire.write(&vec![1u8; OUT_ROOM + 10]).unwrap();
             let second = wire.write(&[2u8; 10]).map_err(|e| e.kind());
             says.send((first, second, began.elapsed())).unwrap();
-            // Room is made: the write goes through.
+            // Room is made: the write goes through. It needs all the room many times, so that it surely waits for
+            // some of it, and has to be told, however the two threads run.
             wire.set_write_timeout(Some(LONG)).unwrap();
-            wire.write_all(&[3u8; 10]).unwrap();
+            wire.write_all(&vec![3u8; ROUNDS * OUT_ROOM]).unwrap();
             // A read with a timeout, with nothing to read.
             wire.set_read_timeout(Some(wait)).unwrap();
             let began = Instant::now();
@@ -1112,11 +1114,13 @@ fn a_handler_waits_for_room_and_for_bytes_and_the_connection_never_does() {
     assert_eq!(pipe.send(|_| Err::<usize, u8>(9)), Err(9));
     let mut all = 100;
     let since = Instant::now();
-    while all < OUT_ROOM + 10 {
+    while all < (1 + ROUNDS) * OUT_ROOM {
         assert!(since.elapsed() < LONG);
+        // (Time for the handler to fill the queue and to wait.)
+        std::thread::sleep(Duration::from_millis(1));
         all += pipe.send(|bytes| Ok::<usize, ()>(bytes.len())).unwrap().0;
     }
-    assert_eq!(all, OUT_ROOM + 10);
+    assert_eq!(all, (1 + ROUNDS) * OUT_ROOM);
     let (_, nothing, took) = said.recv_timeout(LONG).unwrap();
     assert_eq!(nothing, Err(ErrorKind::TimedOut));
     assert!(took >= wait, "{took:?}");
