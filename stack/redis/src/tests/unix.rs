@@ -142,3 +142,24 @@ fn returning_a_socket_slot_lets_a_waiting_open_go_ahead() {
         assert!(result.recv().unwrap());
     });
 }
+
+#[test]
+fn an_open_that_the_system_holds_keeps_its_slot_after_the_caller_gave_up() {
+    static ONE: crate::Slots = crate::Slots::new(1);
+    let after = |millis| std::time::Instant::now() + Duration::from_millis(millis);
+    let (release, held) = std::sync::mpsc::channel::<()>();
+    let blocked = crate::open_in(&ONE, after(25), move || {
+        let _ = held.recv();
+        Ok(())
+    });
+    assert_eq!(blocked, Err(Error::Timeout));
+    let (started, second) = std::sync::mpsc::channel();
+    let refused = crate::open_in(&ONE, after(25), move || {
+        let _ = started.send(());
+        Ok(())
+    });
+    assert_eq!(refused, Err(Error::Timeout));
+    assert!(second.recv().is_err(), "the second open never began");
+    release.send(()).unwrap();
+    assert_eq!(crate::open_in(&ONE, after(5000), || Ok(7)), Ok(7));
+}

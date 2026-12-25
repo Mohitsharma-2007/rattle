@@ -268,18 +268,28 @@ impl Drop for Slot<'_> {
 
 #[cfg(unix)]
 fn open_unix(path: &Path, deadline: Instant) -> Result<UnixStream, Error> {
-    // The OS can keep connect blocked past the caller's deadline.
     static PENDING: Slots = Slots::new(16);
 
     Wire::left(deadline)?;
     let address = UnixAddr::from_pathname(path).map_err(|e| Error::Connect(e.kind()))?;
-    let pending = PENDING.take(deadline)?;
-    let stream = connect_before(deadline, move || {
-        let _pending = pending;
-        UnixStream::connect_addr(&address)
-    })?;
+    let stream = open_in(&PENDING, deadline, move || UnixStream::connect_addr(&address))?;
     Wire::left(deadline)?;
     Ok(stream)
+}
+
+/// Opens in one of the `slots`. The system can keep `open` blocked past the
+/// caller's deadline, and the slot is held until it returns.
+#[cfg(unix)]
+fn open_in<T: Send + 'static>(
+    slots: &'static Slots,
+    deadline: Instant,
+    open: impl FnOnce() -> io::Result<T> + Send + 'static,
+) -> Result<T, Error> {
+    let pending = slots.take(deadline)?;
+    connect_before(deadline, move || {
+        let _pending = pending;
+        open()
+    })
 }
 
 /// What setting a timeout on a Unix socket gave. On macOS that fails once the
