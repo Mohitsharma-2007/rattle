@@ -56,6 +56,7 @@ def script(name, *args):
 CHECKS = (
     Check("workflow files (actionlint)", ("actionlint",)),
     Check("paths Windows can check out", script("windows_paths.py")),
+    Check("no build output or huge file is tracked", script("tracked_binaries.py")),  # MISTAKES.yaml build-output-committed
     Check("test ports", script("free_ports.py")),
     Check("tight clocks and shared folders in tests", script("flaky_tests.py")),
     Check("reference copy of the compiler's types", ("bash", "rattle/reference/mounts/generate.sh", "--check")),

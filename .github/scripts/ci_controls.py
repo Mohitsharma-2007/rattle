@@ -317,6 +317,13 @@ CONTROLS = [
     ("scripts/tracked_binaries.py", "if what and size > EXECUTABLE:", "if what and size > LARGEST:",
      "test_tracked_binaries", ("test_a_large_executable_is_refused", "test_a_staged_build_output_fails_and_is_named",
                                 "test_one_git_process_reads_every_large_file")),
+    # The tracked-binary check leaves the one list of quick checks, so a build output
+    # committed with --no-verify lands unnoticed (MISTAKES.yaml build-output-committed).
+    ("scripts/tree_checks.py", '    Check("no build output or huge file is tracked", script("tracked_binaries.py")),  # MISTAKES.yaml build-output-committed\n', "",
+     "test_tracked_binaries", "test_the_repo_checks_run_it"),
+    # ... or leaves the landing, so it reaches main.
+    ("../tools/maintainer/land-pr.sh", "python3 -B .github/scripts/tree_checks.py --base origin/main --upstream refs/upstream/main\n", "",
+     "test_tracked_binaries", "test_the_landing_runs_it_before_the_push"),
     # Only direct dependents count, so a change two crates down skips controls it can break.
     ("scripts/stack_scope.py", "if folder not in reach and deps & reach:", "if folder not in reach and deps & changed:",
      "test_stack_scope", ("test_a_crate_change_reaches_every_crate_built_on_it", "test_parts_follow_the_number_of_controls",
@@ -1106,7 +1113,7 @@ def run(control):
                         ignore=shutil.ignore_patterns("__pycache__"))  # test_crate_checks.py runs it
         shutil.copytree(ROOT / "tools/maintainer", base / "tools/maintainer",
                         ignore=shutil.ignore_patterns("__pycache__"))  # test_land_pr.py runs the landing script
-        shutil.copy2(ROOT / "tools/check.py", base / "tools/check.py")
+        shutil.copy2(ROOT / "tools/check.py", base / "tools/check.py")  # test_check.py and test_tracked_binaries.py read it
         apply(base, rel, old, new)
         out = subprocess.run(
             [sys.executable, "-B", "-m", "unittest", module],
