@@ -22,9 +22,10 @@
 //! label such as `com` or a name that ends in a dot; the path matches
 //! as 5.1.4 says, with the default path taken from the request path; with a
 //! public suffix list, a `Domain` that is the public suffix of the request
-//! host (RFC 6265bis 5.7 step 9) or above it is refused, so a host under a
-//! public suffix sets no cookie for the others under it, and a host that is
-//! a public suffix itself and names itself gets a cookie for that host only; a
+//! host (RFC 6265bis 5.7 step 9) or above it is refused, so a host sets no
+//! cookie for all the names under its public suffix, and a host of several
+//! labels that is a public suffix itself and names itself gets a cookie for
+//! that host only; a
 //! `Secure` cookie is stored only from an `https` request and sent only
 //! over `https`, and an `http` answer cannot replace or delete it; the
 //! `__Secure-` and `__Host-` name prefixes are enforced; `Max-Age` wins over `Expires`, and a non-positive

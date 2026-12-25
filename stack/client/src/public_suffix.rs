@@ -104,8 +104,9 @@ struct Rules {
 impl PublicSuffixList {
     /// Reads the bytes of the list, as <https://publicsuffix.org/list/>
     /// publishes it: with the four marks around its sections, which a list
-    /// of your own needs too. Nothing is skipped: a line that is not a rule
-    /// is an error.
+    /// of your own needs too. No line is passed over: one whose rule cannot
+    /// be read is an error. A rule ends at the first white space of its
+    /// line, as the format has it, and what follows is not read.
     pub fn parse(list: &[u8]) -> Result<PublicSuffixList, ListError> {
         if list.len() > MAX_SIZE {
             return Err(ListError::TooLarge);
@@ -200,13 +201,18 @@ fn canonical(name: &str) -> Result<String, &'static str> {
             return Err("a label longer than 63 bytes");
         }
         let label: String = label.chars().flat_map(char::to_lowercase).collect();
-        // Beyond ASCII: letters and numbers of any script, and the marks that
-        // go with them (`std` has no test for those; the ones in the list are
-        // all below U+2000). A rule with anything else would match no host,
-        // and nobody would see that it protects nothing: U+FFFD where a
-        // program could not read a letter, a space of no width, or a
+        // Beyond ASCII: letters and numbers of any script, and every
+        // character from U+0300 to U+1FFF, where the marks are that go with
+        // them (`std` has no test for marks; the ones in the list are all
+        // below U+2000). A rule with anything else would match no host, and
+        // nobody would see that it protects nothing: U+FFFD where a program
+        // could not read a letter, the space of no width U+200B, or a
         // look-alike of `*`, `.` or `!`, which the format forbids (one of
-        // them is a letter, U+01C3).
+        // them is a letter, U+01C3). This is damage that happens to a file,
+        // not the table of IDNA, which is not here: a character that is not
+        // shown and counts as a letter or lies below U+2000 (U+034F, U+3164)
+        // and a full-width letter still pass, and such a rule matches no
+        // host.
         let in_a_name = |c: char| match c {
             '-' | '_' => true,
             '\u{1c3}' => false,
