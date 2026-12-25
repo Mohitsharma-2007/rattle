@@ -3763,7 +3763,9 @@ rows:
     rust: "Rust UI libraries: rich text editing"
     openrattle: "No"
     issue: 1458
-    reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
+    reason: "The document of the editor is there, with no browser: stack/ui-primitives/src/rich_text.rs has the blocks, bold, italic and links, the selection, undo by the word, compositions of an input method, and the reading of pasted HTML. It stays No: nothing takes typing in a page yet, and the issue asks for browser tests of typing, undo, pasting hostile HTML and an input method."
+    done_steps: [the document with its edits and undo, pasted HTML read down to what the editor knows]
+    open_steps: [the surface that takes typing in a browser, browser tests of typing and undo and pasting and an input method]
   - id: ui-charts
     area: frontend
     feature: "Chart components"
