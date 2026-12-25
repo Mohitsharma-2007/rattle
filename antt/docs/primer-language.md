@@ -695,7 +695,7 @@ Two globs that bring two different things under one name are refused, unless bot
 A thing that is itself named `*` is written `from M use «*»`.
 In the header a `use` path cannot begin with a name that only a glob brings.
 A glob's name that is spelled like a library which another `use` line begins with is refused: write that line behind `package.`.
-For a line below the header it is not refused, and the glob's name wins.
+For a line below the header, that line is refused instead.
 To bring in one more name, add a line `from M use name` below the others; there is no need to read a list and merge it in.
 A `use` line's path begins with `package`, or with one of four things, and the first of them that has the name wins.
 A `mod` child or a named block of the module that you write in; a name that another `use` line brings (`use c.M as Q`, then `from Q use x`);

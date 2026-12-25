@@ -10,14 +10,9 @@ import tempfile
 import threading
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parent / "ui-web"))
+sys.path[:0] = [str(HERE.parent / "ui-web"), str(HERE.parent)]
+import programs  # noqa: E402
 from test import browser  # noqa: E402
-
-# (folder, crate name), each built on the ones before it.
-CRATES = [("ui", "ui"), ("ui-state", "ui_state"), ("json", "json"), ("ui-web", "ui_web"), ("http", "http"),
-          ("http2", "http2"), ("runtime", "runtime"), ("compress", "compress"), ("ws", "ws"), ("server", "server"),
-          ("foreign", "foreign"), ("crypto", "crypto"), ("tls", "tls"), ("x509", "x509"), ("client", "client"),
-          ("ui-live", "ui_live")]
 
 PAGE = """<!doctype html><meta charset="utf-8"><main></main>
 <script type="module">
@@ -88,15 +83,7 @@ await fetch("/result", {method: "POST", body: result});
 
 
 def build(directory):
-    flags = ["rustc", "--edition=2024", "-Dwarnings", "-L", str(directory)]
-    for folder, name in CRATES:
-        target = directory / f"lib{name}.rlib"
-        subprocess.run([*flags, "--crate-type=rlib", "--crate-name", name, HERE.parent / folder / "src/lib.rs",
-                        "-o", target], check=True)
-        flags.extend(["--extern", f"{name}={target}"])
-    server = directory / "form"
-    subprocess.run([*flags, HERE / "examples/form.rs", "-o", server], check=True)
-    return server
+    return programs.build(directory, ["ui-live"], {"form": HERE / "examples/form.rs"})["form"]
 
 
 def run(directory):

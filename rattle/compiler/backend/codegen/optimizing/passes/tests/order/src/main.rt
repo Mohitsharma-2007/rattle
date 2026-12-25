@@ -27,6 +27,7 @@ const ALL: Options = Options {
     doubles: true,
     splits_live_ranges: true,
     shares_tails: true,
+    keeps_moves: false,
     red_zone: 128,
 };
 

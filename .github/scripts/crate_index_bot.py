@@ -389,7 +389,8 @@ def link_tree(source, target):
 
 def apply_changes(root, changes, blobs):
     """Make the tree at `root` (a copy of the old one) the new one, from diff_tree()'s list."""
-    for status, _, new_mode, oid, path in changes:
+    # Removals first: nothing the new tree writes is on disk yet, so no path is read through it.
+    for status, _, new_mode, oid, path in sorted(changes, key=lambda change: change[0] != "D"):
         if not safe_path(path):
             raise TreeRefused("path-form", "the path %s is not a plain path of the index" % ascii_text(path, 80))
         full = os.path.join(root, *path.split("/"))

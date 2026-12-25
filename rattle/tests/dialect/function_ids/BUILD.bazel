@@ -8,5 +8,7 @@ program_test(
     name = "function_ids",
     optimize_too = True,
     output = "expected.txt",
+    # No proof is generated for `Any` at some of its types.
+    proved = False,
     deps = ["//library/std"],
 )

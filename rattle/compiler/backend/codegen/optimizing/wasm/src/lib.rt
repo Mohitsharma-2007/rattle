@@ -8,6 +8,7 @@
 //! - `fold`: what is computed where it is read, on the stack.
 //! - `flow`: blocks inside blocks.
 //! - `effects`, `select`, `tests`, `address`: the instructions.
+//! - `checked`: addresses that need no second check.
 //! - `lanes`: those on vectors.
 //! - `helpers`: the functions that longer instructions call.
 //! - `locals`: jumps and locals that aren't needed, by `live` and `nesting`.
@@ -17,6 +18,7 @@
 #![total(derives)]
 
 mod address;
+mod checked;
 pub mod code;
 mod effects;
 mod facts;
@@ -30,11 +32,13 @@ mod nesting;
 mod select;
 mod tests;
 
+use checked::Checked;
 use code::{Code, Kind, Signature, Written};
 use facts::Facts;
 use fold::Folds;
 use helpers::Helper;
-use mid::Func;
+use ids::{Label, ENTRY};
+use mid::{Addr, Base, Func, Inst};
 use mid_flow::dom::Dom;
 use mid_flow::graph::Graph;
 use mid_flow::live::Live;
@@ -54,12 +58,18 @@ struct Writer<'a> {
     callees: &'a [Callee],
     /// What an `Address` from 1 on names.
     symbols: &'a [Symbol],
+    dom: &'a Dom,
     facts: Facts,
     folds: Folds,
+    checked: Checked,
+    /// The block that is written now.
+    block: Label,
     /// The local of each register.
     homes: Vec<u32>,
     /// The local that holds the frame's address.
     frame: u32,
+    /// How many bytes of the stack it reserves.
+    reserved: u32,
     code: Code,
     refusal: Option<Refusal>,
 }
@@ -104,9 +114,23 @@ pub fn write(
     let frame = parameters + locals.len() as u32;
     locals.push(Kind::I32);
     let code = Code::new();
-    let mut writer = Writer { f, callees, symbols, facts, folds, homes, frame, code, refusal: None };
-    if f.area > 0 {
-        writer.code.i32(f.area);
+    let mut writer = Writer {
+        f,
+        callees,
+        symbols,
+        dom,
+        facts,
+        folds,
+        checked: Checked::new(f, graph),
+        block: ENTRY,
+        homes,
+        frame,
+        reserved: reserved(f),
+        code,
+        refusal: None,
+    };
+    if writer.reserved > 0 {
+        writer.code.i32(writer.reserved);
         writer.code.help(Helper::Enter);
         writer.code.set(frame);
     }
@@ -117,4 +141,20 @@ pub fn write(
     }
     let signature = Signature::of_words(parameters as usize, results);
     Ok(locals::tidy(Written { signature, locals, code: writer.code.clone() }))
+}
+
+/// The size of the function's area, or 0 if the passes left no instruction that names it.
+fn reserved(f: &Func) -> u32 {
+    let names = |addr: Addr| matches!(addr.base, Base::Area);
+    for row in 0..f.ninsts {
+        let is_named = match f.insts[row] {
+            Inst::Lea { addr, .. } | Inst::Load { addr, .. } | Inst::Store { addr, .. } => names(addr),
+            Inst::Copy { dst, src, .. } => names(dst) || names(src),
+            _ => false,
+        };
+        if is_named {
+            return f.area;
+        }
+    }
+    0
 }

@@ -82,28 +82,30 @@ pub fn sasl_response(data: &[u8]) -> Result<Vec<u8>, Error> {
     Ok(out)
 }
 
-/// One whole extended-protocol round trip in one write: `Parse` the SQL as
-/// the unnamed statement, `Bind` the values to the unnamed portal (every
-/// value and every result column in text format), `Describe` the portal so
-/// the column names come back, `Execute` with no row limit, `Sync`.
-///
-/// `None` is SQL NULL. After an error the server skips the rest up to
-/// `Sync` and then answers `ReadyForQuery`, so the connection is in a
-/// known state either way.
-pub fn query(sql: &str, params: &[Option<String>]) -> Result<Vec<u8>, Error> {
+/// Refuses what no statement may have: a NUL byte in the SQL, or more
+/// parameters than the count field holds. Nothing is sent.
+pub fn check(sql: &str, params: usize) -> Result<(), Error> {
     check_text(sql, "the SQL has a NUL byte")?;
-    if params.len() > MAX_PARAMS {
+    if params > MAX_PARAMS {
         return Err(Error::BadRequest("too many parameters"));
     }
-    let mut out = Vec::new();
-    message(&mut out, Some(b'P'), |b| {
-        cstr(b, ""); // the unnamed statement
+    Ok(())
+}
+
+/// `Parse`: the SQL becomes the statement `name` (empty: the unnamed one).
+fn parse(out: &mut Vec<u8>, name: &str, sql: &str) -> Result<(), Error> {
+    message(out, Some(b'P'), |b| {
+        cstr(b, name);
         cstr(b, sql);
         b.extend_from_slice(&0i16.to_be_bytes()); // no types given: the server infers them
-    })?;
-    message(&mut out, Some(b'B'), |b| {
+    })
+}
+
+/// `Bind`: the values to the unnamed portal, from the statement `name`.
+fn bind(out: &mut Vec<u8>, name: &str, params: &[Option<String>]) -> Result<(), Error> {
+    message(out, Some(b'B'), |b| {
         cstr(b, ""); // the unnamed portal
-        cstr(b, ""); // from the unnamed statement
+        cstr(b, name);
         b.extend_from_slice(&0i16.to_be_bytes()); // no format codes: all values are text
         b.extend_from_slice(&(params.len() as i16).to_be_bytes());
         for value in params {
@@ -117,16 +119,82 @@ pub fn query(sql: &str, params: &[Option<String>]) -> Result<Vec<u8>, Error> {
             }
         }
         b.extend_from_slice(&0i16.to_be_bytes()); // no result format codes: all text
-    })?;
-    message(&mut out, Some(b'D'), |b| {
-        b.push(b'P');
-        cstr(b, "");
-    })?;
-    message(&mut out, Some(b'E'), |b| {
+    })
+}
+
+/// `Describe`: of the unnamed portal (`P`), or of the statement `name` (`S`).
+fn describe(out: &mut Vec<u8>, what: u8, name: &str) -> Result<(), Error> {
+    message(out, Some(b'D'), |b| {
+        b.push(what);
+        cstr(b, name);
+    })
+}
+
+/// `Execute` the unnamed portal with no row limit, then `Sync`.
+fn execute_and_sync(out: &mut Vec<u8>) -> Result<(), Error> {
+    message(out, Some(b'E'), |b| {
         cstr(b, "");
         b.extend_from_slice(&0i32.to_be_bytes());
     })?;
-    message(&mut out, Some(b'S'), |_| {})?;
+    message(out, Some(b'S'), |_| {})
+}
+
+/// One `Close` for each statement in `names`.
+fn close(out: &mut Vec<u8>, names: &[String]) -> Result<(), Error> {
+    for name in names {
+        message(out, Some(b'C'), |b| {
+            b.push(b'S');
+            cstr(b, name);
+        })?;
+    }
+    Ok(())
+}
+
+/// One whole extended-protocol round trip in one write: `Parse` the SQL as
+/// the unnamed statement, `Bind` the values to the unnamed portal (every
+/// value and every result column in text format), `Describe` the portal so
+/// the column names come back, `Execute` with no row limit, `Sync`.
+///
+/// `None` is SQL NULL. After an error the server skips the rest up to
+/// `Sync` and then answers `ReadyForQuery`, so the connection is in a
+/// known state either way.
+pub fn query(sql: &str, params: &[Option<String>]) -> Result<Vec<u8>, Error> {
+    check(sql, params.len())?;
+    let mut out = Vec::new();
+    parse(&mut out, "", sql)?;
+    bind(&mut out, "", params)?;
+    describe(&mut out, b'P', "")?;
+    execute_and_sync(&mut out)?;
+    Ok(out)
+}
+
+/// `query` for a statement that is kept (`statements`): first one `Close`
+/// for each name in `close_names`, then the same round trip with the SQL parsed
+/// under `name`, so that it lasts beyond this call.
+pub fn prepare(close_names: &[String], name: &str, sql: &str, params: &[Option<String>]) -> Result<Vec<u8>, Error> {
+    check(sql, params.len())?;
+    let mut out = Vec::new();
+    close(&mut out, close_names)?;
+    parse(&mut out, name, sql)?;
+    bind(&mut out, name, params)?;
+    describe(&mut out, b'P', "")?;
+    execute_and_sync(&mut out)?;
+    Ok(out)
+}
+
+/// A call of the statement kept as `name`: one `Close` for each name in
+/// `close_names`, then `Describe` of the statement, `Bind`, `Execute`, `Sync`. The
+/// SQL is not sent. `Describe` comes first on purpose: the columns are asked
+/// for on every call, never remembered, and if the server no longer knows the
+/// statement or cannot describe it, the error answers `Describe` and the
+/// server discards `Bind` and `Execute` unread.
+pub fn reuse(close_names: &[String], name: &str, params: &[Option<String>]) -> Result<Vec<u8>, Error> {
+    check("", params.len())?;
+    let mut out = Vec::new();
+    close(&mut out, close_names)?;
+    describe(&mut out, b'S', name)?;
+    bind(&mut out, name, params)?;
+    execute_and_sync(&mut out)?;
     Ok(out)
 }
 

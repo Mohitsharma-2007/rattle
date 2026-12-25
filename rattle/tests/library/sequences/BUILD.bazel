@@ -17,6 +17,7 @@ load("//tests:defs.bzl", "program_test")
         "exact_chunks",
         "impls",
         "methods",
+        "one_value",
         "parts",
         "repeats",
         "shrinking",
@@ -121,5 +122,13 @@ program_test(
     srcs = ["against_arrays.rs"],
     output = "against_arrays.stdout",
     root = "against_arrays.rs",
+    deps = ["//library/std"],
+)
+
+program_test(
+    name = "located",
+    srcs = ["located.rt"],
+    output = "located.stdout",
+    root = "located.rt",
     deps = ["//library/std"],
 )

@@ -6,25 +6,25 @@ use crate::decoder::{Decoder, Format};
 use crate::inflate::WINDOW;
 use crate::{Error, deflate, gunzip, gzip, inflate, reference, unzlib, zlib};
 
-fn hex(s: &str) -> Vec<u8> {
+pub(crate) fn hex(s: &str) -> Vec<u8> {
     (0..s.len() / 2).map(|i| u8::from_str_radix(&s[2 * i..2 * i + 2], 16).unwrap()).collect()
 }
 
 /// The next number of a fixed sequence: the same cuts on every run.
-fn next(seed: &mut u32) -> usize {
+pub(crate) fn next(seed: &mut u32) -> usize {
     *seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
     (*seed >> 8) as usize
 }
 
-fn noise(len: usize, seed: u32) -> Vec<u8> {
+pub(crate) fn noise(len: usize, seed: u32) -> Vec<u8> {
     let mut seed = seed;
     (0..len).map(|_| next(&mut seed) as u8).collect()
 }
 
-const TEXT: &[u8] = b"The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. ";
+pub(crate) const TEXT: &[u8] = b"The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. ";
 
 /// 400 letters a..p, which zlib writes with dynamic codes.
-const LETTERS: &[u8] = b"gmgbmikfkckkkiiaeldopeclpjgajgffmnclpibcoecoekbikladkncpcceijnlefllopbdhefdimealeaelkbadnhekgnljbpcmnoffipooncepnjmbkcjgoiehhgcpekopkaimkgmedkjepmajpfgjibccmhaokgjhfgkfelcnlkheoehihleellgnkejjobigbigkahkjcmlfhjiimcggmfaooahhoinfhplikangcddfafghcfdmigfjgjdcomfcdnnjfdbgifapamadlkppieonbkblaodamiplhogakphbhongajnkifgaejpnjdhieefobbkfpofkjnamehehmnpeeciimnapoogghddmdfhmmphfkhoagljakhpdbfmghmgoieoiohjl";
+pub(crate) const LETTERS: &[u8] = b"gmgbmikfkckkkiiaeldopeclpjgajgffmnclpibcoecoekbikladkncpcceijnlefllopbdhefdimealeaelkbadnhekgnljbpcmnoffipooncepnjmbkcjgoiehhgcpekopkaimkgmedkjepmajpfgjibccmhaokgjhfgkfelcnlkheoehihleellgnkejjobigbigkahkjcmlfhjiimcggmfaooahhoinfhplikangcddfafghcfdmigfjgjdcomfcdnnjfdbgifapamadlkppieonbkblaodamiplhogakphbhongajnkifgaejpnjdhieefobbkfpofkjnamehehmnpeeciimnapoogghddmdfhmmphfkhoagljakhpdbfmghmgoieoiohjl";
 
 /// From zlib 1.3: a stored block of 40 bytes, a dynamic block of `LETTERS`,
 /// each ended by the empty stored block of a sync flush, then `TEXT` as a
@@ -119,7 +119,7 @@ fn drive(format: Format, max: usize, pieces: &[&[u8]], room: usize) -> (Vec<u8>,
 }
 
 /// `data` cut into pieces of the lengths that `lengths` gives in turn.
-fn cut(data: &[u8], mut lengths: impl FnMut() -> usize) -> Vec<&[u8]> {
+pub(crate) fn cut(data: &[u8], mut lengths: impl FnMut() -> usize) -> Vec<&[u8]> {
     let mut pieces = Vec::new();
     let mut rest = data;
     while !rest.is_empty() {

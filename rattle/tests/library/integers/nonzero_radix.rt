@@ -1,0 +1,36 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+#![dialect(Rust)]
+
+use std::num::NonZero;
+
+macro_rules! show {
+    ($($T:ident $radix:literal: $($text:literal)*;)*) => {$(
+        print!("{} {}:", stringify!($T), $radix);
+        $(
+            match NonZero::<$T>::from_str_radix($text, $radix) {
+                Ok(number) => print!(" {number}"),
+                Err(error) => print!(" {:?}", error.kind()),
+            }
+        )*
+        println!();
+    )*};
+}
+
+fn main() {
+    show! {
+        u8 2: "11111111" "100000000" "0" "+1" "" "2" "-1";
+        u16 16: "ffff" "FfFe" "10000" "0000" "+" "g";
+        u32 36: "zz" "1z141z3" "1z141z4" "+0" " 1";
+        u64 10: "18446744073709551615" "18446744073709551616" "7";
+        u128 16: "ffffffffffffffffffffffffffffffff" "100000000000000000000000000000000" "0";
+        usize 8: "17" "8" "0";
+        i8 16: "7f" "80" "-80" "-81" "-0" "0" "-" "-1";
+        i16 2: "-101" "101" "-0" "1111111111111111";
+        i32 10: "-2147483648" "2147483648" "0";
+        i64 16: "-8000000000000000" "8000000000000000" "-1";
+        i128 36: "-z" "z" "-0";
+        isize 3: "-12" "3" "00";
+    }
+}

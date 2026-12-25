@@ -550,7 +550,7 @@ impl<'a, 't> Scoper<'a, 't> {
     }
 
     /// Whether `first` is a library that the text may name. With no list of them, a plug-in's root counts where a `*` brings a field of that name.
-    fn is_a_library(&self, first: &str, by_a_star: bool) -> bool {
+    pub(super) fn is_a_library(&self, first: &str, by_a_star: bool) -> bool {
         match &self.libraries {
             Some(all) => all.iter().any(|it| it == first),
             None => by_a_star && self.plugins.of_root(first).is_some(),
@@ -913,7 +913,11 @@ impl<'a, 't> Scoper<'a, 't> {
                 {
                     (name, taken) = (first_name(&below).to_string(), 1 + more);
                     self.asked.asks_for(&name);
+                    let from = table;
                     table = self.held(&name).and_then(Result::ok).map(Arc::clone);
+                    if let Some(from) = &from {
+                        table = table.map(|it| self.behind_the_terms_of(from, it));
+                    }
                     route = name.clone();
                 }
                 while taken + 1 < names.len() {

@@ -81,11 +81,18 @@ fn routes(calls: Arc<AtomicUsize>) -> Router<Handler> {
             response.header("Content-Type", "application/octet-stream").unwrap()
         }) as Handler)
         .route("GET", "/stream", Box::new(|_: &Call| Response::streaming(200, (0..3u8).map(|i| Ok(vec![b'a' + i; 5000])))) as Handler)
+        .route("GET", "/broken", Box::new(|_: &Call| broken()) as Handler)
+        .route("GET", "/broken-to-close", Box::new(|_: &Call| broken().until_close()) as Handler)
         .route("GET", "/big", Box::new(|_: &Call| {
             let mut response = Response::new(200);
             response.body = big();
             response.header("Content-Type", "application/octet-stream").unwrap()
         }) as Handler)
+}
+
+/// A body that fails after its first piece.
+fn broken() -> Response {
+    Response::streaming(200, [Ok(b"half".to_vec()), Err(io::Error::other("disk gone"))].into_iter())
 }
 
 /// 3,000,000 bytes that are not periodic in a record.
@@ -528,6 +535,25 @@ fn a_body_that_ends_with_the_connection_is_ended_by_a_close_notify_so_that_it_is
     running.stop();
 }
 
+#[test]
+fn an_answer_that_breaks_off_ends_with_no_close_notify_so_that_it_is_not_taken_for_whole() {
+    let Some(pki) = pki() else { return };
+    let running = up(&pki);
+    let port = running.address.port();
+    // (`s_client` says `closed` after a `close_notify`, and that the end was unexpected without one)
+    for (request, whole) in [
+        ("GET /stream HTTP/1.0\r\n\r\n", true),
+        ("GET /broken HTTP/1.0\r\n\r\n", false),
+        ("GET /broken-to-close HTTP/1.1\r\nHost: localhost\r\n\r\n", false),
+    ] {
+        let (ok, out) = s_client(&pki, port, &[], request.as_bytes());
+        // What was sent before the fault arrives in each case; only the end differs.
+        assert!(out.contains(if whole { "ccccc" } else { "half" }), "{request}: {out}");
+        assert_eq!(ok, whole, "{request}: {out}");
+    }
+    running.stop();
+}
+
 /// What a TLS server that echoes nothing saw of one connection: the bytes, and how its reading ended.
 type Seen = (Vec<u8>, io::Result<usize>);
 
@@ -903,6 +929,10 @@ impl Transport for Counting {
 
     fn is_secure(&self) -> bool {
         true
+    }
+
+    fn abandon(&self, stream: Counted) {
+        self.tls.abandon(stream.inner);
     }
 }
 

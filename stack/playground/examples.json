@@ -1,0 +1,23 @@
+[
+  {
+    "name": "hello",
+    "title": "Hello, world",
+    "expect": "runs",
+    "status": 0,
+    "covers": "The build proves that the program is safe: no undefined behaviour. It has no contract, so nothing is proved about what it prints."
+  },
+  {
+    "name": "larger",
+    "title": "A proved function",
+    "expect": "runs",
+    "status": 5,
+    "covers": "The build proves that `larger` returns the larger of any two bytes, that it always ends and never panics, and that `main` returns 5. A contract says nothing about running out of stack."
+  },
+  {
+    "name": "mistake",
+    "title": "A proof that fails",
+    "expect": "refused",
+    "because": "`larger` has goals that its tactic doesn't prove",
+    "covers": "Nothing. `larger` breaks its contract, so the build stops with the goal that is left open, and there is no program to run."
+  }
+]

@@ -52,26 +52,13 @@
       "name": "scripts that build a small program on the stack's libraries",
       "files": [
         "stack/app/package.py",
-        "stack/app/test.py",
         "stack/cargo-rattle/tests/test_build.py",
-        "stack/image/test.py",
         "stack/ui-desktop/click.py",
-        "stack/ui-desktop/test.py",
-        "stack/ui-live/test.py",
-        "stack/ui-web/build.py"
+        "stack/ui-desktop/test.py"
       ],
-      "runs": "antt.yml, job `stack`, step of the browser tests (app, ui-live and what ui-web/build.py builds); rattle-programs.yml (cargo-rattle); the others on no runner",
+      "runs": "rattle-programs.yml (cargo-rattle); the others on no runner",
       "blocked_by": "they link the libraries that test.sh makes with rustc",
       "removed_by": "test.sh builds with Rattle (the first row), and these take their compiler from the same package"
-    },
-    {
-      "name": "the browser build",
-      "files": [
-        "stack/ui-state/browser/test.py"
-      ],
-      "runs": "antt.yml, job `stack`, step of the browser tests, after rustup adds the WebAssembly target",
-      "blocked_by": "the compiler does not write WebAssembly yet",
-      "removed_by": "the row browser-wasm32 of rattle-compiler.json is required"
     },
     {
       "name": "the app command asks a machine for rustc",

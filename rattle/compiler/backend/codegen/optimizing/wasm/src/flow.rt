@@ -132,6 +132,7 @@ impl Writer<'_> {
             shape.tasks.push(Task::Close);
             merge = shape.next[merge as usize];
         }
+        self.block = block;
         let run = self.f.blocks[block.id as usize].insts;
         for row in run.first..run.first + run.len {
             self.write_row(row);
@@ -147,9 +148,9 @@ impl Writer<'_> {
             Term::Switch { on, cases, otherwise } => self.write_switch(shape, block, on, cases, otherwise),
             Term::Return { values } => {
                 self.push_words(row, values);
-                if self.f.area > 0 {
+                if self.reserved > 0 {
                     self.code.get(self.frame);
-                    self.code.i32(self.f.area);
+                    self.code.i32(self.reserved);
                     self.code.op(ADD);
                     self.code.with(SET_GLOBAL, STACK_TOP);
                 }

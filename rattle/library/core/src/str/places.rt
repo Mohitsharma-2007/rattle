@@ -1,0 +1,23 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Where a part of a text is.
+
+use super::RefStr;
+use crate::ops::Range;
+use crate::slice::places::range_at;
+
+impl<'a> RefStr<'a> {
+    /// By its address, so an equal text somewhere else has no range here.
+    pub fn substr_range(self, part: &str) -> Option<Range<usize>>
+        ensures {
+            elim result [
+              | Some range ↦ range.start + length part.now ≡ range.end × range.end ≤ length self.now
+              | None ↦ ⊤
+            ]
+        }
+    {
+        let (whole, part) = (self.as_bytes(), part.as_bytes());
+        range_at(part.as_ptr().addr().wrapping_sub(whole.as_ptr().addr()), part.len(), whole.len())
+    }
+}

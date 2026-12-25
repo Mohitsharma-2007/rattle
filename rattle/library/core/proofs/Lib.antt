@@ -829,7 +829,7 @@ pub from Rattle.core.crate.proofs.Unsafe.Any {𝓁} use
     any-unknown-impl-UnknownRef-a-new-by_hand
 pub from Rattle.core.crate.proofs.Sequences.Array.Answers {𝓁} use
     array-from_fn, array-impl-T-N-each_mut, array-impl-T-N-each_ref, array-impl-T-N-map,
-    array-traits-defaults-returns, clone-impl-Clone-for-T-N-clone
+    array-repeat, array-traits-defaults-returns, clone-impl-Clone-for-T-N-clone
 pub from Rattle.core.crate.proofs.Sequences.Array.Dropping use ops-impl-Drop-for-T-N-drop-by_hand
 pub from Rattle.core.crate.proofs.Sequences.Array.Iter {𝓁} use
     array-iter-clear-loop-index-preserved,

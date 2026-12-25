@@ -4,7 +4,8 @@
 
 use core::mem::MaybeUninit;
 use crate::alloc::{allocate_one, allocate_zeroed};
-use crate::boxed::Box;
+use crate::boxed::{Box, BoxSlice};
+use crate::vec::Vec;
 
 impl<T> Box<T> {
     pub fn new_uninit() -> Box<MaybeUninit<T>> {
@@ -13,6 +14,26 @@ impl<T> Box<T> {
 
     pub fn new_zeroed() -> Box<MaybeUninit<T>> {
         unsafe { Box::from_raw(allocate_zeroed::<MaybeUninit<T>>(1).as_ptr()) }
+    }
+}
+
+impl<T> BoxSlice<T> {
+    pub fn new_uninit_slice(len: usize) -> BoxSlice<MaybeUninit<T>> {
+        let mut rooms = Vec::<MaybeUninit<T>>::with_capacity(len);
+        unsafe { rooms.set_len(len) };
+        rooms.into_boxed_slice()
+    }
+
+    pub fn new_zeroed_slice(len: usize) -> BoxSlice<MaybeUninit<T>> {
+        let rooms: Vec<MaybeUninit<T>> = unsafe { Vec::from_parts(allocate_zeroed(len), len, len) };
+        rooms.into_boxed_slice()
+    }
+}
+
+impl<T> BoxSlice<MaybeUninit<T>> {
+    pub unsafe fn assume_init(self) -> BoxSlice<T> {
+        let (buffer, len, capacity) = self.into_vec().into_raw_parts();
+        unsafe { Vec::from_raw_parts(buffer as *mut T, len, capacity) }.into_boxed_slice()
     }
 }
 

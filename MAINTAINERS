@@ -82,6 +82,7 @@ L:	A-docs
 F:	/AGENTS.md
 F:	/CLAUDE.md
 F:	/SECURITY.yaml
+F:	/docs/templates/
 F:	/LICENSE
 F:	/NOTICE
 
@@ -98,6 +99,8 @@ F:	/stack/runtime/
 F:	/stack/gpu/src/
 F:	/stack/ui-web/src/
 F:	/stack/controls.py
+F:	/stack/test.sh
+F:	/stack/reach.sh
 F:	/stack/rattle.sh
 F:	/stack/rattle-std.sh
 

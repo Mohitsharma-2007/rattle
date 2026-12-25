@@ -5,6 +5,7 @@
 
 use crate::{mix, next};
 use std::alloc::{Layout, alloc, dealloc};
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap};
 
 pub fn sorting(seed: u64) -> u64 {
@@ -68,6 +69,70 @@ pub fn text(seed: u64) -> u64 {
         }
         mix(&mut sum, text.to_uppercase().chars().count() as u64);
     }
+    sum
+}
+
+/// Copies and fills of every small length and some long ones, also of parts that overlap and of nothing.
+pub fn moves(seed: u64) -> u64 {
+    let (mut state, mut sum) = (seed, 0);
+    for size in (0..70).chain([127, 128, 129, 1000, 5000]) {
+        let bytes: Vec<u8> = (0..size).map(|_| next(&mut state) as u8).collect();
+        let mut copy = bytes.clone();
+        copy.extend_from_slice(&bytes);
+        let from = next(&mut state) as usize % (size + 1);
+        let to = next(&mut state) as usize % (size + 1);
+        copy.copy_within(from..from + size, to);
+        copy.copy_within(from..from, to);
+        copy[to..to + size / 3].fill(next(&mut state) as u8);
+        copy.insert(from, 7);
+        copy.remove(to);
+        let mut words = vec![next(&mut state); size];
+        for (word, byte) in words.iter_mut().zip(&copy) {
+            *word = *word ^ *byte as u64;
+        }
+        let mut others = vec![0u64; size];
+        for at in 0..size {
+            others[at] = words[at];
+        }
+        others.rotate_left(size / 2);
+        for byte in &copy {
+            mix(&mut sum, *byte as u64);
+        }
+        for word in &others {
+            mix(&mut sum, *word);
+        }
+    }
+    sum
+}
+
+thread_local! {
+    static STEPS: Cell<u8> = const { Cell::new(3) };
+    static SUMS: [Cell<u64>; 9] = const { [const { Cell::new(5) }; 9] };
+    static NAMES: RefCell<Vec<String>> = RefCell::new(vec![String::from("first")]);
+}
+
+/// Variables of a thread: of one byte, with an index, and one that is made at its first use.
+pub fn thread_locals(seed: u64) -> u64 {
+    let (mut state, mut sum) = (seed, 0);
+    for _ in 0..200 {
+        let number = next(&mut state);
+        STEPS.set(STEPS.get().wrapping_add(number as u8));
+        let step = STEPS.get();
+        SUMS.with(|sums| {
+            let place = &sums[step as usize % sums.len()];
+            place.set(place.get().rotate_left(7) ^ number);
+            mix(&mut sum, sums[number as usize % sums.len()].get());
+        });
+        NAMES.with_borrow_mut(|names| {
+            if step % 3 == 0 {
+                names.push(step.to_string());
+            }
+            mix(&mut sum, names[number as usize % names.len()].len() as u64);
+        });
+    }
+    let names = NAMES.replace(Vec::new());
+    mix(&mut sum, names.len() as u64);
+    NAMES.set(vec![names.concat()]);
     sum
 }
 
