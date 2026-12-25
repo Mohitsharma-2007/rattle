@@ -1210,8 +1210,13 @@ impl Model {
                 let (at, mut on_the_way) = (self.var_value(dim), Vec::new());
                 for arg in args.iter_mut().take(tele.len()) {
                     let ty = self.entry_type(&tele, &base, &on_the_way)?;
-                    on_the_way.push(self.coe_value(from, at, dim, ty, *arg)?);
-                    *arg = self.coe_value(from, to, dim, ty, *arg)?;
+                    // (within a field `to` is `at` already: carried twice there too, a list would take 2ⁿ steps)
+                    let carried = self.coe_value(from, to, dim, ty, *arg)?;
+                    on_the_way.push(match self.one_dimension(to, at) {
+                        true => carried,
+                        false => self.coe_value(from, at, dim, ty, *arg)?,
+                    });
+                    *arg = carried;
                 }
                 return self.con_at(c, args);
             }

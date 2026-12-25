@@ -9,6 +9,7 @@ files:
   - {"path": "antt/crates/antt-matches/src/model/cube.rs", "change": "edited", "why": "Match an argument over a dimension beneath a face of another kind (#1823)"}
   - {"path": "antt/crates/antt-matches/src/model/mod.rs", "change": "edited", "why": "Match an argument over a dimension beneath a face of another kind (#1823)"}
   - {"path": "antt/crates/antt-matches/src/model/print.rs", "change": "edited", "why": "Match an argument over a dimension beneath a face of another kind (#1823)"}
+  - {"path": "antt/crates/antt-matches/src/model/tests.rs", "change": "edited", "why": "Match an argument over a dimension beneath a face of another kind (#1823)"}
   - {"path": "antt/crates/antt-matches/src/sem.rs", "change": "edited", "why": "Match an argument over a dimension beneath a face of another kind (#1823)"}
   - {"path": "antt/crates/antt-matches/src/split.rs", "change": "edited", "why": "Match an argument over a dimension beneath a face of another kind (#1823)"}
   - {"path": "antt/crates/antt-matches/src/state.rs", "change": "edited", "why": "Match an argument over a dimension beneath a face of another kind (#1823)"}
