@@ -225,6 +225,15 @@ def _package_table(t, path):
     return pkg
 
 
+def _read_package_toml(path):
+    """The TOML object at PATH, or die with the file and what is wrong."""
+    try:
+        with open(path, "rb") as f:
+            return tomllib.load(f)
+    except (OSError, ValueError) as e:
+        die("%s cannot be read as TOML: %s" % (path, e))
+
+
 def package_manifest(folder):
     """The package's manifest. `Rattle.json` if the author wrote one; else a
     best-effort one synthesised from rattle.toml + BUILD.bazel, so an existing
@@ -237,8 +246,7 @@ def package_manifest(folder):
     if not rt.exists():
         die("no %s and no rattle.toml in %s — write a %s (a package: its name, version and "
             "crates)" % (MANIFEST, folder, MANIFEST))
-    with open(rt, "rb") as f:
-        t = tomllib.load(f)
+    t = _read_package_toml(rt)
     pkg = _package_table(t, rt)
     crates = {c: {"path": "."} for c in crate_names_from_build(folder)}
     # A package is named by its crate (a package name), not by its repo: the
@@ -686,8 +694,7 @@ def cmd_proof_status(args):
     rt = root / "rattle.toml"
     if not rt.exists():
         die("no rattle.toml in %s" % root)
-    with open(rt, "rb") as f:
-        t = tomllib.load(f)
+    t = _read_package_toml(rt)
     pkg = _package_table(t, rt)
     name = pkg.get("name", ".")
     if type(name) is not str:
