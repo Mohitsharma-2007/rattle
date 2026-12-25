@@ -126,7 +126,7 @@ body:
   license-of-contributions-inbound-outbound:
   - Like Rust, we take contributions under the project's own license, with no sign-off and no CLA. By sending a change you
     agree that it is licensed under [Apache 2.0](LICENSE), as section 5 of that license already says, and that you have the
-    right to send it. The PR template has a box that says so, `I may send this under Apache 2.0`: ticking it is required
+    right to send it. Ticking the PR template''s box `I may send this under Apache 2.0` is required
     for PRs opened from 26 December 2026, 00:00 UTC, and without it CI does not start and the PR can not merge.
   - We don't use the Linux kernel's `Signed-off-by:` (DCO). A sign-off is a personal legal statement, and an AI agent can't
     make one; a rule that most commits here could not follow would be a rule on paper only. A `Signed-off-by:` line you add
