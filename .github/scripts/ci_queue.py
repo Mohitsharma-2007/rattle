@@ -71,6 +71,8 @@ MAX_JOB_READS = LIMITS["max_job_reads"]
 MAX_CACHE_DELETES = LIMITS["max_cache_deletes"]
 SETTLE_SECONDS = LIMITS["settle_seconds"]
 DEFAULT_SCAN = "dynamic/github-code-scanning/"
+# Runs made before this that are still queued are the known ones of 20 December 2026, reported to GitHub.
+LOST_KNOWN_BEFORE = dt.datetime(2026, 12, 21, tzinfo=dt.timezone.utc)
 # The checks that our workflows start on a branch for its pull request. Without
 # one nobody waits for them. Any other dispatched run was started by someone who
 # waits for it, such as check-branch.yml or bootstrap.yml.
@@ -251,7 +253,25 @@ def sweep(repo, dry_run, own=None, now=None, api=gh, pages=gh_pages, sleep=time.
         jobs = api(f"repos/{repo}/actions/runs/{run['id']}/jobs?per_page=100", check=False)
         return True if jobs is None else started(jobs.get("jobs", []))
 
-    todo = plan(runs, open_prs, closed_prs, repo, now or dt.datetime.now(dt.timezone.utc), has_started, own)
+    now = now or dt.datetime.now(dt.timezone.utc)
+    todo = plan(runs, open_prs, closed_prs, repo, now, has_started, own)
+    # Said every time: a run that nothing can end must not be left to be found by someone counting the queue.
+    # Any workflow's run can be lost that way: one still queued after GHOST_AFTER fails the sweep that same day.
+    old = [r for r in runs if r.get("status") == "queued" and r["id"] != own and now - when(r["created_at"]) > GHOST_AFTER]
+    known = [r for r in old if when(r["created_at"]) < LOST_KNOWN_BEFORE]
+    if known:
+        log(f"::warning::{len(known)} old run(s) cannot be cancelled or deleted: GitHub was asked to remove them")
+    lost = [r for r in old if r not in known]
+    if lost:
+        log(f"::error::{len(lost)} run(s) queued for over {GHOST_AFTER}, such as {lost[0]['id']}: cancel them now; "
+            "if GitHub refuses, report them in the Actions category of GitHub Community discussions "
+            "(MISTAKES.yaml stuck-scan-runs-left-unsaid)")
+    back_on = sum(1 for r in runs if r.get("status") != "completed" and kind(r, repo) == "scan"
+                  and now - when(r["created_at"]) <= GHOST_AFTER)
+    if back_on:
+        log(f"::error::{back_on} new run(s) of code scanning's default setup: turn it off in Settings, Code security "
+            "(MISTAKES.yaml stuck-scan-runs-left-unsaid)")
+    failed = 1 if back_on or lost else 0
     by_id = {r["id"]: r for r in runs}
     log(f"sweep: {len(runs)} run(s) waiting or running, {len(todo)} nobody waits for"
         + (f"; cancelling the first {MAX_CANCELS}" if len(todo) > MAX_CANCELS else ""))
@@ -272,7 +292,7 @@ def sweep(repo, dry_run, own=None, now=None, api=gh, pages=gh_pages, sleep=time.
             api(f"repos/{repo}/actions/caches/{cache['id']}", "-X", "DELETE", check=False)
     forced = {run_id for run_id, _, force in todo if force is True}
     if dry_run or not forced:
-        return 0
+        return failed
     # A cancelled run still waits for a runner when a job of it says
     # `if: always()` (ci-ok does, so a cancelled run reports as failed, not
     # as skipped). For a run no open pull request needs, that wait is waste.
@@ -281,7 +301,7 @@ def sweep(repo, dry_run, own=None, now=None, api=gh, pages=gh_pages, sleep=time.
         if run["id"] in forced:
             log(f"sweep: {run['id']} still waits after the cancel; force-cancelling")
             api(f"repos/{repo}/actions/runs/{run['id']}/force-cancel", "-X", "POST", check=False)
-    return 0
+    return failed
 
 
 def main(argv):

@@ -517,6 +517,54 @@ async function custom_elements_in_and_out(wasm) {
     first.remove();
     await Promise.resolve();
     check(!instances[0].ui_bytes(1) && instances[1].ui_bytes(1), "removing an element stops only its app");
+
+    // Issue #1714: a failed load says ui-error, and a later connect tries again.
+    const flakyAttempts = [];
+    const loadError = new Error("the module did not load");
+    let failNext = true;
+    define("rattle-flaky", async () => {
+        flakyAttempts.push(failNext ? "failed" : "loaded");
+        if (failNext) {
+            failNext = false;
+            throw loadError;
+        }
+        return new WebAssembly.Instance(wasm).exports;
+    });
+    const waitFor = (target, type, message) => new Promise((done, fail) => {
+        const timer = setTimeout(() => {
+            target.removeEventListener(type, listener);
+            fail(new Error(message));
+        }, 1000);
+        function listener(event) {
+            clearTimeout(timer);
+            done(event);
+        }
+        target.addEventListener(type, listener, {once: true});
+    });
+    const flaky = document.createElement("rattle-flaky");
+    const flakyHolder = document.createElement("section");
+    flakyHolder.append(flaky);
+    let flakyErrors = 0, flakyReady = 0, flakyDetail;
+    flaky.addEventListener("ui-error", event => {
+        flakyErrors++;
+        flakyDetail = event.detail;
+    });
+    flaky.addEventListener("ui-ready", () => flakyReady++);
+    const failed = waitFor(flaky, "ui-error", "no ui-error after a failed load");
+    document.body.append(flakyHolder);
+    await failed;
+    check(flakyDetail === loadError &&
+          flakyErrors === 1 && flakyReady === 0 && flakyAttempts.join(",") === "failed" &&
+          !flaky.shadowRoot.firstElementChild,
+          "a failed load says ui-error once and leaves the element empty");
+    flakyHolder.remove();
+    const loaded = waitFor(flaky, "ui-ready", "no ui-ready after a later connect");
+    document.body.append(flakyHolder);
+    await loaded;
+    check(flakyErrors === 1 && flakyReady === 1 && flakyAttempts.join(",") === "failed,loaded" &&
+          flaky.shadowRoot.firstElementChild, "a later connect retries after ui-error");
+    flakyHolder.remove();
+    await Promise.resolve();
     holder.remove();
 }
 
