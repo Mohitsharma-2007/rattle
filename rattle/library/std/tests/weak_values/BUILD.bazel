@@ -1,9 +1,23 @@
 # Copyright 2026 Open Rattle contributors
 # SPDX-License-Identifier: Apache-2.0
 
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
 load("//bazel:rules.bzl", "rattle_library")
 
 rattle_library(
     name = "weak_values",
     deps = ["//library/std"],
+)
+
+sh_test(
+    name = "refused_test",
+    srcs = ["refused.sh"],
+    args = [
+        "$(rootpath :weak_values.dev)",
+        "$(rootpath src/lib.rt)",
+    ],
+    data = [
+        "src/lib.rt",
+        ":weak_values.dev",
+    ],
 )
