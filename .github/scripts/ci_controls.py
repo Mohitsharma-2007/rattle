@@ -413,7 +413,7 @@ CONTROLS = [
     (CHECK, '"rev-list", "--first-parent", main_ref', '"rev-list", main_ref',
      "test_check.MergeOf", "test_a_merge_with_something_else_than_main_is_refused"),
     # The line names the merge, which exists nowhere but on the runner.
-    (CHECK, '(args.merge_of or git("rev-parse", "HEAD").stdout.strip())[:12]', 'git("rev-parse", "HEAD").stdout.strip()[:12]',
+    (CHECK, "(args.merge_of or current)[:12]", 'git("rev-parse", "HEAD").stdout.strip()[:12]',
      "test_check.Report", "test_a_merge_with_main_names_the_branch_and_not_the_merge"),
     # All branches checked from main share one run, and each new one cancels the last.
     ("workflows/check-branch.yml", "  group: check-branch-${{ inputs.branch && format('refs/heads/{0}', inputs.branch) || github.ref }}",
