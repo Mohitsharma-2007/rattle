@@ -20,7 +20,7 @@
 //! takes the rest with it.
 
 use super::document::{Block, Kind, Level, List, Marks, Refused, Run, MAX_CHARACTERS, MAX_PIECES};
-use super::link::Link;
+use super::link::{Link, MAX_ADDRESS};
 
 /// The longest HTML that is read, in bytes.
 pub const MAX_HTML: usize = 4 * 1024 * 1024;
@@ -76,9 +76,10 @@ pub(super) fn read(html: &str) -> Result<Vec<Block>, Refused> {
     };
     while reader.at < html.len() {
         reader.step();
-        // Far too much: no need to read on. The document itself says what
-        // just fits, since the last space or break of a block may still go.
-        if reader.characters > 2 * MAX_CHARACTERS || reader.pieces + reader.block.runs().len() > 2 * MAX_PIECES {
+        // Too much for any document: no need to read on. The last space or
+        // break may still go, with its run and the address of its link.
+        let pieces = reader.pieces + reader.block.runs().len();
+        if reader.characters > MAX_CHARACTERS + MAX_ADDRESS + 1 || pieces > MAX_PIECES + 2 {
             return Err(Refused::DocumentFull);
         }
     }
@@ -124,8 +125,10 @@ struct Reader<'a> {
     /// The element of [`DROPPED`] that is being passed over, and how many
     /// of its name are open.
     dropped: Option<(String, usize)>,
+    /// The characters read, with the addresses of links as a document
+    /// counts them.
     characters: usize,
-    /// The blocks read, and their runs.
+    /// The line breaks read, the blocks before this one, and their runs.
     pieces: usize,
 }
 
@@ -370,16 +373,28 @@ impl<'a> Reader<'a> {
         let runs = self.block.runs().len();
         let run = Run::new(text, self.marks());
         self.characters += run.text().chars().count();
-        self.pieces += run.text().bytes().filter(|&b| b == b'\n').count();
+        self.pieces += run.text().matches('\n').count();
         self.block.push(run);
         if self.block.runs().len() > runs {
-            self.characters += self.link.as_ref().map_or(0, |link| link.address().chars().count());
+            self.characters += self.block.runs().last().map_or(0, Run::address_length);
+        }
+    }
+
+    /// Takes the last character away again, and all that it counted.
+    fn pop(&mut self) {
+        let runs = self.block.runs().len();
+        let address = self.block.runs().last().map_or(0, Run::address_length);
+        self.pieces -= usize::from(self.block.last() == Some('\n'));
+        self.block.pop();
+        self.characters -= 1;
+        if self.block.runs().len() < runs {
+            self.characters -= address;
         }
     }
 
     fn drop_space(&mut self) {
         if self.space {
-            self.block.pop();
+            self.pop();
             self.space = false;
         }
     }
@@ -397,12 +412,13 @@ impl<'a> Reader<'a> {
             (None, Some(level)) => Kind::Heading(level),
             (None, None) => Kind::Paragraph,
         };
-        let mut block = std::mem::replace(&mut self.block, Block::empty(kind));
-        if !block.is_empty() {
-            // The last break of a block only gives it its height.
-            if block.last() == Some('\n') {
-                block.pop();
-            }
+        let is_block = !self.block.is_empty();
+        // The last break of a block only gives it its height.
+        if self.block.last() == Some('\n') {
+            self.pop();
+        }
+        let block = std::mem::replace(&mut self.block, Block::empty(kind));
+        if is_block {
             self.pieces += 1 + block.runs().len();
             self.blocks.push(block);
         }

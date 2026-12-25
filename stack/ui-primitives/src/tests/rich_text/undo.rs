@@ -1,7 +1,7 @@
 //! What one step of undo is, and how much is kept.
 
 use super::*;
-use crate::rich_text::{MAX_BYTES, MAX_STEPS};
+use crate::rich_text::{MAX_BYTES, MAX_HTML, MAX_STEPS};
 
 /// Types `text` as a keyboard does: a character at a time, and after each
 /// the platform says where the caret is.
@@ -319,4 +319,139 @@ fn a_paste_of_nearly_the_limit_undone_and_redone_stays_within_what_is_kept() {
         assert_eq!(editor.document(), &after);
     }
     assert!(editor.held().0 < 5);
+}
+
+/// A paragraph of short runs, bold and not in turn.
+fn many_runs() -> RichText {
+    let mut editor = paragraph("");
+    editor.paste_html(&"<b>x</b>y".repeat(1_000)).unwrap();
+    RichText::new(editor.document().clone())
+}
+
+/// What is cut out of a long text must not keep the memory of all of it.
+#[test]
+fn a_step_holds_the_memory_of_what_changed_and_not_of_what_it_was_cut_from() {
+    let long = || paragraph(&"a".repeat(100_000));
+    let delete_first = |editor: &mut RichText| {
+        caret(editor, 0, 0);
+        editor.delete();
+    };
+    type Case = (&'static str, RichText, usize, fn(&mut RichText));
+    let cases: [Case; 7] = [
+        ("backspace, in the longest paragraph", paragraph(&"a".repeat(MAX_CHARACTERS)), MAX_STEPS, |editor| {
+            caret(editor, 0, 1);
+            editor.backspace();
+        }),
+        ("delete", long(), 20, delete_first),
+        ("typing over a selection", long(), 20, |editor| {
+            select(editor, (0, 0), (0, 2));
+            editor.insert_text("b").unwrap();
+        }),
+        ("bold", long(), 20, |editor| {
+            select(editor, (0, 0), (0, 1));
+            editor.toggle(Mark::Bold).unwrap();
+        }),
+        ("an input method over a selection", long(), 20, |editor| {
+            select(editor, (0, 0), (0, 2));
+            editor.compose_start();
+            editor.compose("bc").unwrap();
+            editor.compose_end("b").unwrap();
+        }),
+        ("delete, in many runs", many_runs(), 20, delete_first),
+        ("a selection over two blocks", many_runs(), 30, |editor| {
+            // Each turn is three steps: a cut in two, a letter, and both gone.
+            caret(editor, 0, 1);
+            editor.split().unwrap();
+            editor.insert_text("z").unwrap();
+            select(editor, (0, 1), (1, 1));
+            editor.backspace();
+        }),
+    ];
+    for (name, mut editor, steps, edit) in cases {
+        let small = |editor: &RichText| {
+            let (steps, bytes) = editor.held();
+            assert!(bytes < 200 * steps, "{name}: {steps} steps hold {bytes} bytes");
+        };
+        while editor.held().0 < steps {
+            edit(&mut editor);
+            editor.end_step();
+            small(&editor);
+        }
+        let after = editor.document().clone();
+        while editor.can_undo() {
+            editor.undo();
+            small(&editor);
+        }
+        while editor.can_redo() {
+            editor.redo();
+            small(&editor);
+        }
+        assert_eq!(editor.document(), &after, "{name}");
+    }
+}
+
+#[test]
+fn the_document_holds_no_memory_of_what_was_cut_off() {
+    // A text as long as the paragraph would stay in each of the blocks.
+    let mut editor = paragraph(&"a".repeat(100_000));
+    for block in 0..50 {
+        caret(&mut editor, block, 1);
+        editor.split().unwrap();
+    }
+    let held = editor.document().held();
+    assert!(held < 300_000, "100,000 letters take {held} bytes");
+    // The same with room for the runs of the paragraph.
+    let mut editor = many_runs();
+    let before = editor.document().held();
+    for block in 0..50 {
+        caret(&mut editor, block, 0);
+        editor.split().unwrap();
+    }
+    let held = editor.document().held();
+    assert!(held < 2 * before, "2,000 runs took {before} bytes and take {held}");
+}
+
+#[test]
+fn a_paste_that_is_refused_by_itself_leaves_the_composition_open() {
+    let pastes: [fn(&mut RichText) -> Result<(), Refused>; 7] = [
+        |editor| editor.paste_html(&" ".repeat(MAX_HTML + 1)),
+        |editor| editor.paste_html(&"x".repeat(2 * MAX_CHARACTERS)),
+        |editor| editor.paste_text(&"x".repeat(2 * MAX_CHARACTERS)),
+        // One too much.
+        |editor| editor.paste_html(&"x".repeat(MAX_CHARACTERS + 1)),
+        |editor| editor.paste_text(&"x".repeat(MAX_CHARACTERS + 1)),
+        |editor| editor.paste_html(&("<p>x".repeat(MAX_PIECES / 2) + "<b>x")),
+        |editor| editor.paste_text(&("x\n".repeat(MAX_PIECES / 2) + "\n")),
+    ];
+    for paste in pastes {
+        let mut editor = paragraph("a");
+        editor.insert_text("b").unwrap();
+        editor.undo();
+        editor.compose_start();
+        editor.compose("x").unwrap();
+        let before = editor.clone();
+        assert!(paste(&mut editor).is_err());
+        assert_eq!(editor, before);
+        editor.compose_cancel();
+        editor.redo();
+        assert_eq!(shown(&editor), "ab");
+    }
+}
+
+#[test]
+fn a_paste_with_no_room_in_the_document_makes_the_composition_final() {
+    let pastes: [fn(&mut RichText) -> Result<(), Refused>; 2] =
+        [|editor| editor.paste_html("yy"), |editor| editor.paste_text("yy")];
+    for paste in pastes {
+        let mut editor = paragraph(&"a".repeat(MAX_CHARACTERS - 1));
+        let start = editor.document().clone();
+        editor.compose_start();
+        editor.compose("x").unwrap();
+        let composed = editor.document().clone();
+        assert_eq!(paste(&mut editor), Err(Refused::DocumentFull));
+        editor.compose_cancel();
+        assert_eq!(editor.document(), &composed);
+        editor.undo();
+        assert_eq!((editor.document(), editor.can_undo()), (&start, false));
+    }
 }

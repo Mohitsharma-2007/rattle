@@ -9,13 +9,15 @@ use super::document::{Block, Document, Kind, Position, Run};
 use super::Selection;
 use std::collections::VecDeque;
 
-/// The most steps that can be undone.
+/// The most steps that can be undone. After that each new one drops the
+/// oldest.
 pub const MAX_STEPS: usize = 100;
 
 /// The most that all steps hold, in bytes: their text, the addresses of
 /// links, and [`PIECE`] for each block and run. A step counts with both of
 /// its sides, so undoing and redoing change nothing. The largest step there
-/// can be, one full document in place of another, fits.
+/// can be, one full document in place of another, fits. Past it the oldest
+/// steps go, and no edit is refused.
 pub const MAX_BYTES: usize = 16 * 1024 * 1024;
 
 /// What a block or a run counts besides its text.
@@ -155,16 +157,21 @@ impl History {
         Some(after)
     }
 
-    /// The steps held and what they really hold, counted anew.
+    /// The steps held, and the memory that their text really takes, which
+    /// is never more than they count.
     #[cfg(test)]
     pub(super) fn held(&self) -> (usize, usize) {
-        let held = |step: &Step| match &step.change {
-            Change::Text { other, .. } => bytes(other),
-            Change::Kinds { other, .. } => std::mem::size_of::<Kind>() * other.len(),
-        };
-        let counted: usize = self.undo.iter().chain(&self.redo).map(|step| step.bytes).sum();
+        let (mut counted, mut held) = (0, 0);
+        for step in self.undo.iter().chain(&self.redo) {
+            let holds = match &step.change {
+                Change::Text { other, .. } => super::document::held(other),
+                Change::Kinds { other, .. } => std::mem::size_of::<Kind>() * other.capacity(),
+            };
+            assert!(holds <= step.bytes, "a step that counts {} bytes holds {holds}", step.bytes);
+            (counted, held) = (counted + step.bytes, held + holds);
+        }
         assert_eq!(counted, self.bytes, "the sum that is kept is the sum of the steps");
-        (self.undo.len() + self.redo.len(), self.undo.iter().chain(&self.redo).map(held).sum())
+        (self.undo.len() + self.redo.len(), held)
     }
 }
 

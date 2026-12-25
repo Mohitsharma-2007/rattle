@@ -194,6 +194,27 @@ fn html_with_more_than_a_document_holds_is_refused_whole() {
     assert_eq!(pasted(&"<p>x".repeat(MAX_PIECES / 2)).len(), MAX_PIECES - 1);
 }
 
+/// The space or break that ends a block goes, and counts for nothing: not
+/// itself, nor the run it was, nor the address of its link.
+#[test]
+fn what_goes_from_the_end_of_a_block_leaves_no_count() {
+    let link = format!("<a href=https://a.example/{}>", "x".repeat(2_000));
+    for (html, characters, pieces) in [
+        (format!("<p>x{link} </a></p>").repeat(1_000), 1_000, 2_000),
+        (format!("<p>x{link}<br></a></p>").repeat(1_000), 1_000, 2_000),
+        (format!("<p>{} </p>", "x".repeat(100)).repeat(10_000), MAX_CHARACTERS, MAX_PIECES),
+        ("<p>x<br></p>".repeat(10_000), 10_000, MAX_PIECES),
+        ("<p>x<b> </b><br></p>".repeat(10_000), 10_000, MAX_PIECES),
+    ] {
+        let mut editor = editor(Vec::new());
+        assert_eq!(editor.paste_html(&html), Ok(()), "{}", &html[..20]);
+        let blocks = editor.document().blocks();
+        let runs = blocks.iter().map(|block| block.runs().len()).sum::<usize>();
+        let length = blocks.iter().map(Block::len).sum::<usize>();
+        assert_eq!((length, blocks.len() + runs), (characters, pieces), "{}", &html[..20]);
+    }
+}
+
 #[test]
 fn no_hostile_page_gets_an_element_or_an_attribute_in() {
     let known = ["div", "p", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "li", "strong", "em", "a", "br"];

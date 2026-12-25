@@ -20,13 +20,17 @@ pub const MAX_CHARACTERS: usize = 1_000_000;
 /// together. Each is an element of the page.
 pub const MAX_PIECES: usize = 20_000;
 
-/// Why an edit was refused. The document is as it was.
+/// Why an edit was refused. The text is as it was. An edit in the middle of
+/// a composition makes the text composed so far final before it looks for
+/// room, so that text stays when the edit is refused, as a step of undo.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Refused {
     /// The pasted HTML is longer than [`super::MAX_HTML`]. The plain text
-    /// that came with it may still fit.
+    /// that came with it may still fit. A composition goes on.
     HtmlTooLong,
-    /// The document would pass [`MAX_CHARACTERS`] or [`MAX_PIECES`].
+    /// The document would pass [`MAX_CHARACTERS`] or [`MAX_PIECES`]. If that
+    /// is a paste that even an empty document has no room for, a composition
+    /// goes on too.
     DocumentFull,
 }
 
@@ -90,7 +94,7 @@ impl Run {
         &self.marks
     }
 
-    fn address_length(&self) -> usize {
+    pub(super) fn address_length(&self) -> usize {
         self.marks.link.as_ref().map_or(0, |link| link.address().chars().count())
     }
 }
@@ -209,6 +213,20 @@ impl Block {
         Block { kind: self.kind, runs: after }
     }
 
+    /// Gives back memory of which most is not used: a text that was cut
+    /// still has the room for all of it. Not at each edit, since that would
+    /// copy a long text for each letter.
+    fn settle(&mut self) {
+        for run in &mut self.runs {
+            if run.text.capacity() > 2 * run.text.len() + 64 {
+                run.text.shrink_to_fit();
+            }
+        }
+        if self.runs.capacity() > 2 * self.runs.len() + 4 {
+            self.runs.shrink_to_fit();
+        }
+    }
+
     /// A copy of the characters from `from` to `to`.
     fn copy(&self, from: usize, to: usize) -> Block {
         let mut copy = Block::empty(self.kind);
@@ -311,6 +329,11 @@ impl Size {
         Size { addresses, pieces: blocks.len() + runs().count(), ..Size::default() }
     }
 
+    /// All that `blocks` hold.
+    fn whole(blocks: &[Block]) -> Size {
+        Size { characters: characters(blocks), breaks: breaks(blocks), ..Size::of(blocks) }
+    }
+
     fn fits(&self) -> bool {
         self.characters + self.addresses <= MAX_CHARACTERS && self.pieces + self.breaks <= MAX_PIECES
     }
@@ -323,7 +346,32 @@ fn characters(blocks: &[Block]) -> usize {
 /// The line breaks inside `blocks`.
 fn breaks(blocks: &[Block]) -> usize {
     let runs = blocks.iter().flat_map(|block| &block.runs);
-    runs.map(|run| run.text.bytes().filter(|&b| b == b'\n').count()).sum()
+    runs.map(|run| run.text.matches('\n').count()).sum()
+}
+
+/// `blocks`, unless no document has room for them.
+pub(super) fn fitting(blocks: Vec<Block>) -> Result<Vec<Block>, Refused> {
+    if Size::whole(&blocks).fits() { Ok(blocks) } else { Err(Refused::DocumentFull) }
+}
+
+/// Gives back all memory that `blocks` don't use. For what leaves the
+/// document: a step of undo holds it, and counts only what is in it.
+fn compact(blocks: &mut Vec<Block>) {
+    for block in blocks.iter_mut() {
+        block.runs.iter_mut().for_each(|run| run.text.shrink_to_fit());
+        block.runs.shrink_to_fit();
+    }
+    blocks.shrink_to_fit();
+}
+
+/// The memory that `blocks` take, with what is allocated and not used.
+#[cfg(test)]
+pub(super) fn held(blocks: &Vec<Block>) -> usize {
+    let run = |run: &Run| run.text.capacity() + run.marks.link.as_ref().map_or(0, |link| link.address().len());
+    let block = |block: &Block| {
+        block.runs.capacity() * std::mem::size_of::<Run>() + block.runs.iter().map(run).sum::<usize>()
+    };
+    blocks.capacity() * std::mem::size_of::<Block>() + blocks.iter().map(block).sum::<usize>()
 }
 
 /// The text of a rich text, without a selection: what an app keeps.
@@ -347,12 +395,17 @@ impl Document {
         if blocks.is_empty() {
             return Ok(Document::default());
         }
-        let size = Size { characters: characters(&blocks), breaks: breaks(&blocks), ..Size::of(&blocks) };
+        let size = Size::whole(&blocks);
         if size.fits() { Ok(Document { blocks, size }) } else { Err(Refused::DocumentFull) }
     }
 
     pub fn blocks(&self) -> &[Block] {
         &self.blocks
+    }
+
+    #[cfg(test)]
+    pub(crate) fn held(&self) -> usize {
+        held(&self.blocks)
     }
 
     /// The place in the document nearest to `at`.
@@ -378,7 +431,8 @@ impl Document {
     /// back what was there and where the new text ends. `with` has at least
     /// one block. Its first block goes on from the text before `start`, its
     /// last goes on with the text after `end`, and both keep the kinds of
-    /// `with`. So the same call with what it gave back undoes it.
+    /// `with`. So the same call with what it gave back undoes it. What it
+    /// gives back holds no memory besides its own text.
     pub(super) fn swap(&mut self, start: Position, end: Position, with: Vec<Block>) -> (Vec<Block>, Position) {
         let (length, last) = (with.len(), with.last().map_or(0, Block::len));
         let from = if length == 1 { start.offset } else { 0 };
@@ -403,6 +457,9 @@ impl Document {
         self.size.breaks -= breaks(&removed);
         self.size.addresses = self.size.addresses + new.addresses - old.addresses;
         self.size.pieces = self.size.pieces + new.pieces - old.pieces;
+
+        self.blocks[start.block..=new_end.block].iter_mut().for_each(Block::settle);
+        compact(&mut removed);
         (removed, new_end)
     }
 

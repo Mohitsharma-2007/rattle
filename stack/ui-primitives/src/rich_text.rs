@@ -6,7 +6,8 @@
 //!
 //! A step of undo is a typed word with the spaces after it, the letters
 //! deleted in a row, one composition of an input method, or one other edit.
-//! An edit that the document has no room for changes nothing and says so.
+//! An edit that the document has no room for is refused. Undo refuses
+//! nothing: past its limits the oldest steps go.
 //!
 //! Owns: [`RichText`], its edits and its view. The document is
 //! `rich_text/document.rs`, undo `history.rs`, the reading of HTML
@@ -19,6 +20,7 @@ mod history;
 mod html;
 mod link;
 
+use document::fitting;
 pub use document::{Block, Document, Kind, Level, List, Marks, Position, Refused, Run, MAX_CHARACTERS, MAX_PIECES};
 pub use history::{MAX_BYTES, MAX_STEPS};
 pub use html::MAX_HTML;
@@ -332,30 +334,32 @@ impl RichText {
     /// in it is dropped (`rich_text/html.rs`). HTML that holds no text
     /// changes nothing.
     pub fn paste_html(&mut self, html: &str) -> Result<(), Refused> {
+        let blocks = fitting(html::read(html)?)?;
         self.finish_draft();
-        self.paste(html::read(html)?)
+        self.paste(blocks)
     }
 
     /// Pastes plain text: each line is a block, an item if the caret is in
     /// a list.
     pub fn paste_text(&mut self, text: &str) -> Result<(), Refused> {
-        self.finish_draft();
         // No text this long fits, even if it is line breaks of two characters
         // as far as those fit.
         if text.chars().nth(MAX_CHARACTERS + 2 * MAX_PIECES).is_some() {
             return Err(Refused::DocumentFull);
         }
-        let kind = match self.document.blocks()[self.selection.start().block].kind() {
-            Kind::Item(list) => Kind::Item(list),
-            _ => Kind::Paragraph,
-        };
-        let run = Run::new(text, self.marks());
-        let text = run.text().strip_suffix('\n').unwrap_or(run.text());
+        let run = Run::new(text, Marks::default());
+        let line = |line: &str| Block::new(Kind::Paragraph, [Run::new(line, Marks::default())]);
+        let lines = run.text().strip_suffix('\n').unwrap_or(run.text()).split('\n').map(line);
+        let mut blocks = fitting(lines.collect())?;
+        self.finish_draft();
         if run.text().is_empty() {
             return Ok(());
         }
-        let line = |line: &str| Block::new(kind, [Run::new(line, run.marks().clone())]);
-        self.paste(text.split('\n').map(line).collect())
+        let typed = self.marks();
+        if let Kind::Item(list) = self.document.blocks()[self.selection.start().block].kind() {
+            blocks.iter_mut().for_each(|block| block.kind = Kind::Item(list));
+        }
+        self.paste(blocks.into_iter().map(|block| block.marked(|marks| *marks = typed.clone())).collect())
     }
 
     /// Puts `blocks` in place of the selection. The first goes on in the
