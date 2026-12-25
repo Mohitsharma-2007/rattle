@@ -3,8 +3,11 @@
 set -uo pipefail
 top=$(git rev-parse --show-toplevel) || exit 1
 [ -f "$top/.github/scripts/fork_changes.py" ] || exit 0
-git -C "$top" fetch -q https://github.com/anthropics/rattle.git main:refs/upstream/main 2>/dev/null || { echo "pre-push: could not fetch upstream; fork-changes check NOT RUN" >&2; exit 0; }
-python3 -B "$top/.github/scripts/fork_changes.py" refs/upstream/main || { echo "pre-push: add the missing entries to FORK-CHANGES.yaml" >&2; exit 1; }
+if git -C "$top" fetch -q https://github.com/anthropics/rattle.git main:refs/upstream/main 2>/dev/null; then
+  python3 -B "$top/.github/scripts/fork_changes.py" refs/upstream/main || { echo "pre-push: add the missing entries to FORK-CHANGES.yaml" >&2; exit 1; }
+else
+  echo "pre-push: could not fetch upstream; fork-changes check NOT RUN" >&2
+fi
 # Every MISTAKES.yaml lesson keeps a guard that exists; a Mistake: KEY trailer
 # with no lesson gets a TODO stub written for you to fill in before pushing.
 if [ -f "$top/.github/scripts/mistakes.py" ]; then
