@@ -427,6 +427,18 @@ class Running(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertEqual([c.split()[0] for c in self.calls()], ["build"])
 
+    def test_a_cycle_between_crates_is_refused_before_building(self):
+        write(self.package, {
+            "Rattle.json": '{"name": "tiny", "version": "0.1.0", "crates": {"a": {"path": ".", "deps": ["b"]}, "b": {"path": ".", "deps": ["a"]}}}',
+            "src/lib.rt": "/// ```\n/// assert!(true);\n/// ```\npub fn f() {}\n"})
+        code, out, err = self.run_doc("--no-run")
+        self.assertEqual(code, 1, out + err)
+        self.assertEqual(out, "")
+        self.assertIn("the crates need each other in a circle: a -> b -> a", err)
+        self.assertNotIn("Traceback", err)
+        self.assertEqual(self.calls(), [])
+        self.assertFalse((self.package / "target").exists())
+
     def test_no_run_still_fails_when_the_example_does_not_compile(self):
         self.lib(("no_run", "COMPILE_ERROR"))
         self.assertEqual(self.run_doc()[0], 101)
