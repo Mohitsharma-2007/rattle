@@ -388,7 +388,16 @@ class Sweep(unittest.TestCase):
         fake = self.fake([old])[1]
         with mock.patch.object(Q, "log", said.append):
             self.assertEqual(Q.sweep(REPO, False, **fake), 0)
-        self.assertIn("1 old code-scanning run(s)", "\n".join(said))
+        self.assertIn("1 old run(s)", "\n".join(said))
+
+    def test_a_run_of_any_workflow_left_queued_for_a_day_fails_the_sweep(self):
+        lost = dict(a_run(5, "schedule", "main", minutes=-60 * 24), status="queued")
+        waiting = dict(a_run(6, "schedule", "main", minutes=-60 * 80), status="queued")
+        said = []
+        fake = self.fake([lost, waiting])[1]
+        with mock.patch.object(Q, "log", said.append):
+            self.assertEqual(Q.sweep(REPO, True, **{**fake, "now": NOW + dt.timedelta(days=4)}), 1)
+        self.assertIn("1 run(s) queued for over", "\n".join(said))
 
     def test_caches_of_closed_pull_requests_are_deleted(self):
         caches = [{"id": 1, "ref": "refs/pull/7/merge"}, {"id": 2, "ref": "refs/pull/8/merge"},
