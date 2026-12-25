@@ -29,6 +29,7 @@ mod UnfoldInASignature
 mod UnfoldInAWhereFunction
 mod UnfoldInOverARecursiveCallAtABoundVariable
 mod UnfoldInOverARecursiveCallsResult
+mod UnfoldInThatLeansOnARecursiveCall
 mod UnfoldInUnderADimension
 mod UnfoldInWaits
 mod UnfoldingIsTransitive

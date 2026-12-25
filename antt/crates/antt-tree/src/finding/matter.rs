@@ -484,8 +484,7 @@ super::matters! {
         UnfoldInTakesAnIdleVariable = "unfold-in-takes-an-idle-variable" { variable: Thing },
         /// An `unfold … in` uses the result of a recursive call over which it cannot be lifted: the argument that gets smaller
         /// names a variable that is bound inside the form, or fits the call only there, or the call is not served where the form is lifted, or the type of a variable around the form
-        /// names it, or the
-        /// form leans on what a `let` that holds the call stands for.
+        /// names it.
         UnfoldInUsesARecursiveCall = "unfold-in-uses-a-recursive-call",
     }
     NumeralTooLarge {

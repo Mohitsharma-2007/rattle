@@ -1224,6 +1224,10 @@ wrong_type : (n : N) → Eq N (plus n z) n
 wrong_type z = unfold plus in rfl
 wrong_type (s n) = unfold plus in cong_s n n (wrong_type n)
 
+leans : N → N
+leans z = z
+leans (s n) = let r = leans n in unfold two in let e : Eq N r (leans n) = rfl in r
+
 under_a_binder : N → N → N
 under_a_binder z = λ m. m
 under_a_binder (s n) = unfold two in λ m. under_a_binder n m
@@ -1232,14 +1236,13 @@ in_a_case : N → N → N
 in_a_case z = λ m. m
 in_a_case (s n) = unfold plus in λ m. elim m [ z ↦ z | s k ↦ plus z (in_a_case n k) ]
 
+through_its_type : N → N
+through_its_type z = z
+through_its_type (s n) = let e : Eq N (through_its_type n) (through_its_type n) = rfl in unfold plus in let d : Eq N (through_its_type n) (plus z (through_its_type n)) = e in z
+
 under_a_binder_two : (m : N) → Eq N (under_a_binder two m) m
 unfolding under_a_binder two
 under_a_binder_two m = rfl
-
--- rejected NotYetSupported unfold-in-uses-a-recursive-call
-leans : N → N
-leans z = z
-leans (s n) = let r = leans n in unfold two in let e : Eq N r (leans n) = rfl in r
 
 -- rejected NotYetSupported unfold-in-uses-a-recursive-call
 in_the_type_of_a_variable : N → N

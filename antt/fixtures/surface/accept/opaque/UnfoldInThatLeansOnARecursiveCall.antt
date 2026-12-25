@@ -1,0 +1,123 @@
+-- expect: accept
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+-- docs/elaborator/s4 §4.15: a form whose text leans on what a `let` that holds a recursive call stands for. The constant takes
+-- the call's function, and has the `let` over it.
+-- twin: reject/opaque/UnfoldInBesideAVariableAtARecursiveCall.antt
+data ℕ : Type 0 where
+  zero : ℕ
+  suc : ℕ → ℕ
+
+data At (n : ℕ) : Type 0 where
+  at : At n
+
+data Family : ℕ → Type 0 where
+  start : Family zero
+  all : ((k : ℕ) → Family k) → Family zero
+
+infix 4 ◌≡◌
+abbrev ◌≡◌ {ℓ} : {A : Type ℓ} → A → A → Type ℓ
+◌≡◌ {A = A} a b = (i : 𝕀) → A [ i = 0 ↦ a | i = 1 ↦ b ]
+
+abbrev refl {ℓ} : {A : Type ℓ} {a : A} → a ≡ a
+refl {a = a} = λ _. a
+
+infixl 6 ◌+◌
+◌+◌ : ℕ → ℕ → ℕ
+zero + n = n
+suc m + n = suc (m + n)
+
+r : ℕ → ℕ
+r zero = suc zero
+r (suc n) = let x : ℕ = r n in unfold ◌+◌ in (let e : x ≡ zero + r n = refl in suc x)
+
+-- The `let` is more than the call, and the next one names it.
+chain : ℕ → ℕ
+chain zero = zero
+chain (suc n) =
+  let a : ℕ = suc (chain n) in let b : ℕ = suc a in
+    unfold ◌+◌ in (let e : b ≡ zero + suc (suc (chain n)) = refl in b)
+
+-- Its type alone names the call.
+of_its_type : ℕ → ℕ
+of_its_type zero = zero
+of_its_type (suc n) =
+  let a : At (of_its_type n) = at in unfold ◌+◌ in (let b : At (zero + of_its_type n) = a in zero)
+
+-- It is a function, and the call stands under its binder.
+function : ℕ → ℕ → ℕ
+function zero = λ m. m
+function (suc n) =
+  let g : ℕ → ℕ = λ m. function n (suc m) in
+    unfold ◌+◌ in λ m. let e : g m ≡ zero + function n (suc m) = refl in g m
+
+at_zero : (ℕ → ℕ) → ℕ
+at_zero g = g zero
+
+-- The `let` stands beside another that the form does not name, and that holds a call too.
+beside : ℕ → ℕ → ℕ
+beside zero m = m
+beside (suc n) m = let x : ℕ = beside n m in
+  let y : ℕ = at_zero (unfold ◌+◌ in λ j. zero + beside n j) in
+    unfold ◌+◌ in (let e : x ≡ zero + beside n m = refl in x)
+
+-- What is open in that one is found after the form.
+open_beside : ℕ → ℕ
+open_beside zero = zero
+open_beside (suc n) = let x : ℕ = open_beside n in let y : ℕ = open_beside n + _ in
+  let u : ℕ = (unfold ◌+◌ in (let e : x ≡ zero + open_beside n = refl in x)) in
+    let q : y ≡ open_beside n + zero = refl in u
+
+-- The variable goes to a call of two columns, which the `let` holds under a binder.
+two_columns : ℕ → ℕ → ℕ
+two_columns zero m = m
+two_columns (suc n) m =
+  let g : ℕ → ℕ = λ k. two_columns n (suc k) in
+    unfold ◌+◌ in (let e : g m ≡ zero + two_columns n (suc m) = refl in g m)
+
+-- A `where` function that calls itself has calls of its own.
+with_a_recursion : ℕ → ℕ → ℕ
+with_a_recursion zero = λ m. m
+with_a_recursion (suc n) =
+  let g : ℕ → ℕ = λ m. with_a_recursion n (suc m) in
+    unfold ◌+◌ in λ m. let e : g m ≡ zero + with_a_recursion n (suc m) = refl in g m
+  where
+    h : ℕ → ℕ
+    h zero = zero
+    h (suc zero) = h zero
+    h (suc (suc k)) = k
+
+-- The form names a `where` function.
+with_a_helper : ℕ → ℕ
+with_a_helper zero = zero
+with_a_helper (suc n) =
+  let x : ℕ = with_a_helper n in unfold ◌+◌ in (let e : x ≡ zero + with_a_helper n = refl in h x)
+  where
+    h : ℕ → ℕ
+    h k = suc k
+
+-- The index fits the field at `zero` alone.
+at_an_index : (n : ℕ) → Family n → ℕ
+at_an_index n start = zero
+at_an_index n (all f) = let x : ℕ = at_an_index zero (f zero) in
+  unfold ◌+◌ in (let e : x ≡ zero + at_an_index zero (f zero) = refl in suc x)
+
+r_is : r (suc (suc zero)) ≡ suc (suc (suc zero))
+unfolding r ◌+◌
+r_is = refl
+
+chain_is : chain (suc (suc zero)) ≡ suc (suc (suc (suc zero)))
+unfolding chain ◌+◌
+chain_is = refl
+
+two_columns_is : two_columns (suc zero) zero ≡ suc zero
+unfolding two_columns ◌+◌
+two_columns_is = refl
+
+with_a_helper_is : with_a_helper (suc (suc zero)) ≡ suc (suc zero)
+unfolding with_a_helper ◌+◌
+with_a_helper_is = refl
+
+function_is : function (suc (suc zero)) zero ≡ suc (suc zero)
+unfolding function ◌+◌
+function_is = refl

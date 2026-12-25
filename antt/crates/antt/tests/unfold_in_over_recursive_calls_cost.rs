@@ -1,7 +1,7 @@
 // Copyright 2026 Anthropic PBC
 // SPDX-License-Identifier: Apache-2.0
 
-//! An `unfold … in` over many recursive calls or in many others costs in proportion to its text.
+//! An `unfold … in` over many recursive calls, over a long chain of `let`s, or in many others costs in proportion to its text.
 //!
 //! Each text is measured at a size and at twice that size. Where forms stand in forms it is held to the same text with the call's
 //! function handed in by a `let`, since the forms by themselves cost more the deeper they stand.
@@ -41,6 +41,18 @@ fn many_calls(count: usize) -> u64 {
     ))
 }
 
+/// `r (suc n) = let x0 : ℕ = r n in let x1 : ℕ = suc x0 in … unfold ◌+◌ in (let e : x0 ≡ zero + r n = λ _. x0 in …)`
+fn many_lets(count: usize) -> u64 {
+    let lets: String = (1..count)
+        .map(|k| format!("let x{k} : ℕ = suc x{} in ", k - 1))
+        .collect();
+    let last = count - 1;
+    steps_of_r(format!(
+        "r : ℕ → ℕ\nr zero = zero\nr (suc n) = let x0 : ℕ = r n in {lets}\
+         unfold ◌+◌ in (let e : x0 ≡ zero + r n = λ _. x0 in x{last})\n"
+    ))
+}
+
 /// `r (suc n) m = unfold ◌+◌ in (r n (c0 m) + (r n (c1 m) + …))`: each call passes another argument to one function.
 fn many_arguments(count: usize) -> u64 {
     let calls: String = (0..count).map(|k| format!("r n (c{k} m) + (")).collect();
@@ -48,6 +60,15 @@ fn many_arguments(count: usize) -> u64 {
     steps_of_r(format!(
         "{}r : ℕ → ℕ → ℕ\nr zero m = m\nr (suc n) m = unfold ◌+◌ in ({calls}m{close})\n",
         functions('c', count)
+    ))
+}
+
+/// `r (suc n) = let x : ℕ = r n in f (unfold ◌+◌ in (let e : x ≡ zero + r n = λ _. x in x)) (f (unfold ◌+◌ in …) …)`
+fn many_forms(count: usize) -> u64 {
+    let form = "f (unfold ◌+◌ in (let e : x ≡ zero + r n = λ _. x in x)) (";
+    let (forms, close) = (form.repeat(count), ")".repeat(count));
+    steps_of_r(format!(
+        "f : ℕ → ℕ → ℕ\nf m n = m\n\nr : ℕ → ℕ\nr zero = zero\nr (suc n) = let x : ℕ = r n in {forms}zero{close}\n"
     ))
 }
 
@@ -84,6 +105,16 @@ fn a_form_over_many_calls_costs_in_proportion_to_them() {
 #[test]
 fn a_form_over_many_arguments_costs_in_proportion_to_them() {
     grows_with_its_text("arguments of a call in a form", many_arguments, 60);
+}
+
+#[test]
+fn many_forms_cost_in_proportion_to_them() {
+    grows_with_its_text("forms after a `let`", many_forms, 30);
+}
+
+#[test]
+fn a_form_after_many_lets_costs_in_proportion_to_them() {
+    grows_with_its_text("`let`s before a form", many_lets, 60);
 }
 
 #[test]

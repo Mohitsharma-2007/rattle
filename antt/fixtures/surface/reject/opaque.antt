@@ -20,6 +20,7 @@ mod ReflAtAnOpaqueDefinitionWithoutTheClause
 mod UnfoldInAMutualBlockStaysSealedOutside
 mod UnfoldInASignatureDoesNotOpenTheBody
 mod UnfoldInAroundARecursiveCall
+mod UnfoldInBesideAVariableAtARecursiveCall
 mod UnfoldInDecidesNoBlankOutside
 mod UnfoldInStaysSealedOutside
 mod UnfoldInWhereNoTypeIsKnown

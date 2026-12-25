@@ -417,14 +417,15 @@ fn a_form_is_lifted_over_a_recursive_calls_result() {
     assert!(!matches!(ts.get(rest), Tm::Pi(..)), "one argument");
 }
 
-/// A form is lifted over a recursive call that names a variable bound inside it. The constant takes the call as a function, and
-/// computes where what it names unfolds.
+/// A form is lifted over a recursive call that names a variable bound inside it, and one whose text leans on what a `let` that holds a
+/// call stands for. The constant takes the call as a function, before the `let`, and computes where what it names unfolds.
 #[test]
 fn a_form_is_lifted_over_a_recursive_call_as_a_function() {
     for text in [
         "r : ℕ → ℕ → ℕ\nr zero = λ m. m\nr (suc n) = unfold ◌+◌ in λ m. zero + r n m\n\nr-is : (n m : ℕ) → r (suc n) m ≡ r n m\nunfolding r ◌+◌\nr-is n m = refl\n",
         "r : (n : ℕ) → n + zero ≡ n\nr zero = unfold ◌+◌ in refl\nr (suc n) = unfold ◌+◌ in λ i. suc (r n i)\n\nr-is : (n : ℕ) (i : 𝕀) → unfold ◌+◌ in (r (suc n) i ≡ suc (r n i))\nunfolding r ◌+◌\nr-is n i = refl\n",
         "r : (n m : ℕ) → D m → ℕ\nr zero m d = m\nr (suc n) m d = unfold ◌+◌ in r n (zero + m) d\n",
+        "r : ℕ → ℕ\nr zero = zero\nr (suc n) = let x : ℕ = r n in unfold ◌+◌ in (let e : x ≡ r n = refl in x)\n\nr-is : (n : ℕ) → r (suc n) ≡ r n\nunfolding r ◌+◌\nr-is n = refl\n",
     ] {
         let c = run(text);
         assert_eq!(refused(&c), [], "{text}");
@@ -447,11 +448,6 @@ fn a_recursive_call_inside_the_form_is_refused_where_it_cannot_be_handed_in() {
     );
     only(
         "r : ℕ → ℕ\nr zero = zero\nr (suc n) = let g : D (r n) → ℕ = λ d. unfold ◌+◌ in (let e : D (zero + r n) = d in zero) in g (mk (r n))\n",
-        "r",
-        words,
-    );
-    only(
-        "r : ℕ → ℕ\nr zero = zero\nr (suc n) = let x : ℕ = r n in unfold ◌+◌ in (let e : x ≡ r n = refl in x)\n",
         "r",
         words,
     );
@@ -490,6 +486,26 @@ fn a_recursive_call_inside_the_form_is_refused_where_it_cannot_be_handed_in() {
         )),
         []
     );
+}
+
+/// A hole in a `let` that the form does not name is a goal, whatever the form leans on.
+#[test]
+fn a_hole_in_a_let_beside_a_form_that_leans_on_a_recursive_call_is_a_goal() {
+    for lets in [
+        "let x : ℕ = ? in let y : ℕ = r n in",
+        "let y : ℕ = r n in let x : ℕ = r n + ? in",
+    ] {
+        let c = run(&format!(
+            "r : ℕ → ℕ\nr zero = zero\nr (suc n) = {lets} unfold ◌+◌ in (let e : y ≡ zero + r n = refl in y)\n"
+        ));
+        let r = c.decls.iter().find(|d| d.name == "r").expect("reported");
+        assert_eq!(
+            (r.status, r.goals.len(), r.errors.len()),
+            (Status::HasHoles, 1, 0),
+            "{lets}: {:?}",
+            r.errors
+        );
+    }
 }
 
 /// A hole in a form in such a clause is a goal at the leaf.

@@ -15,4 +15,5 @@ files:
   - {"path": "antt/docs/elaborator/s4-bidirectional-rules.md", "change": "edited", "why": "Say which recursive calls an `unfold … in` can be lifted over (#1825)"}
   - {"path": "antt/docs/surface-syntax.md", "change": "edited", "why": "Say which recursive calls an `unfold … in` can be lifted over (#1825)"}
   - {"path": "antt/fixtures/surface/accept/opaque.antt", "change": "edited", "why": "Hold the texts that are now accepted to what they compute to, and refuse those that still cannot be lifted (#1825)"}
+  - {"path": "antt/fixtures/surface/reject/opaque.antt", "change": "edited", "why": "Hold the texts that are now accepted to what they compute to, and refuse those that still cannot be lifted (#1825)"}
   - {"path": "antt/fixtures/surface/reject/opaque/UnfoldInAroundARecursiveCall.antt", "change": "edited", "why": "Hold the texts that are now accepted to what they compute to, and refuse those that still cannot be lifted (#1825)"}

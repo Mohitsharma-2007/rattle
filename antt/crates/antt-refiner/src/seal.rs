@@ -157,6 +157,8 @@ enum Over {
     Results,
     /// what serves them, as functions of what the calls pass
     Functions,
+    /// the same, and the `let`s that hold a call are bound again over the functions
+    FunctionsAndLets,
 }
 
 fn takes_nothing_apart(tree: &syntax::Tree, p: syntax::PatId) -> bool {
@@ -2056,9 +2058,13 @@ impl El<'_, '_> {
 
     fn lift_form(&mut self, cx: Cx, as_read: Form, goal: Val) -> Res<Out> {
         let (at, owed) = (self.tree.at(as_read.text), self.owed_so_far());
-        // (`within` extends `cx` by a variable for each recursive call's result that the form is lifted over)
+        // (`within` extends `cx` by a variable for each recursive call's result that the form is lifted over, and by the `let`s that are
+        // bound again after them)
         let (mut within, mut form, mut calls) = (cx, as_read.clone(), Vec::new());
-        let (mut ways, mut tried) = ([Over::Results, Over::Functions].into_iter(), None);
+        let (mut ways, mut tried) = (
+            [Over::Results, Over::Functions, Over::FunctionsAndLets].into_iter(),
+            None,
+        );
         let mut refused = None;
         let mut c = loop {
             let inner = self.unfolding(within, &form.psi);
@@ -2102,7 +2108,7 @@ impl El<'_, '_> {
             }
         };
         let inner = self.unfolding(within, &form.psi);
-        // (the text names each call whose result the constant takes)
+        // (the text names each call whose result the constant takes, and each `let` that is bound again after them)
         let results = cx.depth()..cx.depth() + calls.len() as u32;
         form.parameters.extend(results);
         self.ask_dropped_from(owed)?;
@@ -2167,7 +2173,8 @@ impl El<'_, '_> {
     /// The form over the results of the recursive calls in it (s4 §4.15): a context that extends `cx` by a variable for each, the form
     /// with each call put as its variable, and what the form hands in for them. [`Over::Results`]: a call that is served and names
     /// nothing bound inside the form is its own result. [`Over::Functions`]: calls that one hypothesis serves are a function's.
-    /// A `let` of `cx` whose value holds a call is taken as a variable. None: there is nothing to lift it over.
+    /// A `let` of `cx` whose value holds a call is taken as a variable, or stands after them as a `let` ([`Over::FunctionsAndLets`]).
+    /// None: there is nothing to lift it over.
     fn over_recursive_calls(
         &mut self,
         cx: Cx,
@@ -2180,7 +2187,12 @@ impl El<'_, '_> {
         if recursion.is_empty() || [ty, tm].iter().any(|&t| self.m.terms.hole(t)) {
             return None;
         }
-        let lets = self.lets_that_hold_a_call(cx, &recursion);
+        let again = matches!(how, Over::FunctionsAndLets);
+        let mut lets = self.lets_that_hold_a_call(cx, &recursion, again);
+        if again {
+            lets = self.those_that_are_named(cx, lets, [ty, tm])?;
+        }
+        let levels = Vec::from_iter(lets.iter().map(|it| it.0));
         // (a call's type is the kernel's, outside the form: its result is handed in there)
         let (mut calls, mut generals) = (Vec::new(), None);
         match how {
@@ -2193,10 +2205,15 @@ impl El<'_, '_> {
                     calls.push((call, self.m.infer_in(cx.k, call).ok()?));
                 }
             }
-            Over::Functions => {
-                let served = self.lifts.forms.served.get(form.since..);
+            Over::Functions | Over::FunctionsAndLets => {
+                // (a `let`'s value was read before the form)
+                let served = self
+                    .lifts
+                    .forms
+                    .served
+                    .get(if again { 0 } else { form.since }..);
                 let served = served.unwrap_or_default().to_vec();
-                let all = self.as_functions(cx, &served, &[]);
+                let all = self.as_functions(cx, &served, if again { &levels } else { &[] });
                 calls.extend(all.handed());
                 generals = Some(all);
             }
@@ -2212,7 +2229,7 @@ impl El<'_, '_> {
         let mut done = Map::default();
         let Some(generals) = &generals else {
             let [ty, tm] = [ty, tm].map(|t| self.over_calls(&calls, t, 0, &mut done));
-            let form = form.clone();
+            let (lets, form) = (levels, form.clone());
             return Some((
                 within,
                 Form {
@@ -2228,13 +2245,29 @@ impl El<'_, '_> {
             generals,
             depth: n,
             recursion: &recursion,
-            lets: &[],
+            lets: if again { &levels } else { &[] },
         };
         let (ty, tm) = (
             self.over_functions(&over, ty, 0, &mut done)?,
             self.over_functions(&over, tm, 0, &mut done)?,
         );
-        let form = form.clone();
+        if again {
+            let from = within.depth() + lets.len() as u32;
+            // (the names of the last come first)
+            let names = self.names_at(cx, &Vec::from_iter(levels.iter().rev().copied()));
+            for ((l, value, ty), name) in lets.into_iter().zip(names.into_iter().rev()) {
+                let to = within.depth();
+                let [ty, value] = [ty, value].map(|t| {
+                    let t = self.m.shift(t, n - l);
+                    let t = self.over_functions(&over, t, 0, &mut done)?;
+                    // (it names no later one)
+                    let t = self.m.moved_by(t, [from, to, to], &|_, _| None)?;
+                    Some(self.eval(within, t))
+                });
+                within = self.define(within, Called::Hint(name), ty?, value?);
+            }
+        }
+        let (lets, form) = (if again { Vec::new() } else { levels }, form.clone());
         Some((
             within,
             Form {
@@ -2247,20 +2280,57 @@ impl El<'_, '_> {
         ))
     }
 
-    /// The `let`s of the context whose values name one of these functions or hypotheses, or such a `let`.
-    fn lets_that_hold_a_call(&mut self, cx: Cx, recursion: &[u32]) -> Vec<u32> {
-        let mut lets = Vec::<u32>::new();
+    /// The `let`s of the context whose values name one of these functions or hypotheses, or such a `let`; `typed`: or whose types do.
+    /// Each with its value and type in the context before it.
+    fn lets_that_hold_a_call(
+        &mut self,
+        cx: Cx,
+        recursion: &[u32],
+        typed: bool,
+    ) -> Vec<(u32, Tm, Tm)> {
+        let mut lets = Vec::<(u32, Tm, Tm)>::new();
         for l in recursion.iter().min().map_or(cx.depth(), |&l| l)..cx.depth() {
             if self.m.entry_at(cx.k, l) == Entry::Let {
                 let (outer, value) = (self.m.outer(cx.k, l), self.m.value_at(cx.k, l));
-                let value = self.m.quote(outer, value);
-                let mut held = recursion.iter().chain(&lets);
-                if held.any(|&k| k < l && self.m.terms.mentions(value, l - 1 - k, l - k)) {
-                    lets.push(l);
+                let ty = self.m.type_at(cx.k, l);
+                let [value, ty] = [value, ty].map(|v| self.m.quote(outer, v));
+                let mut held = recursion.iter().copied().chain(lets.iter().map(|it| it.0));
+                let names = |t, k| self.m.terms.mentions(t, l - 1 - k, l - k);
+                if held.any(|k| k < l && (names(value, k) || typed && names(ty, k))) {
+                    lets.push((l, value, ty));
                 }
             }
         }
         lets
+    }
+
+    /// Those of these `let`s that the terms name, or one of those that are named. None: there is none, or something in one is open.
+    fn those_that_are_named(
+        &mut self,
+        cx: Cx,
+        lets: Vec<(u32, Tm, Tm)>,
+        terms: [Tm; 2],
+    ) -> Option<Vec<(u32, Tm, Tm)>> {
+        let named_in = |el: &Self, t, depth: u32| {
+            let free = el.free_in(t).into_iter();
+            Vec::from_iter(free.map(|x| depth - 1 - x))
+        };
+        let levels = terms.map(|t| named_in(self, t, cx.depth())).concat();
+        let (mut named, mut kept) = (Set::from_iter(levels), Vec::new());
+        for it @ (l, value, ty) in lets.into_iter().rev() {
+            if !named.contains(&l) {
+                continue;
+            }
+            if self.m.terms.hole(value) || self.m.terms.hole(ty) {
+                return None;
+            }
+            for t in [value, ty] {
+                named.extend(named_in(self, t, l));
+            }
+            kept.push(it);
+        }
+        kept.reverse();
+        (!kept.is_empty()).then_some(kept)
     }
 
     /// Collects the served calls in `t`, under `depth[1]` binders of its own in a context of `depth[0]`, that name a function or
