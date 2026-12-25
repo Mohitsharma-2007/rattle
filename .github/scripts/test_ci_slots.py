@@ -121,7 +121,7 @@ class AdmitStep(Quiet):
     def full(self, path, *a, **k):
         if "/jobs" in path:
             return {"jobs": [{"name": "stack", "status": "in_progress", "labels": ["ubuntu-latest"]}]}
-        return {"workflow_runs": [run(n, "bob") for n in range(1, 1 + LIMITS["pr_runs"])]}
+        return {"workflow_runs": [run(n, "bob") for n in range(100, 100 + LIMITS["pr_runs"])]}
 
     def test_a_full_line_fails_the_step(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -711,7 +711,7 @@ class Budget(unittest.TestCase):
         self.assertLess(LIMITS["author_runs"], LIMITS["pr_runs"])
         with tempfile.TemporaryDirectory() as tmp:
             budget = Path(tmp) / "ci-budget.yaml"
-            budget.write_text(S.BUDGET.read_text().replace(f"pr_runs: {LIMITS['pr_runs']}\n", "pr_runs: 9\n"))
+            budget.write_text(S.BUDGET.read_text().replace(f"pr_runs: {LIMITS['pr_runs']}\n", "pr_runs: 30\n"))
             self.assertTrue(any("more than slots" in p for p in S.check(WF, budget)))
 
     def test_a_workflow_that_is_not_in_the_budget_is_refused(self):
