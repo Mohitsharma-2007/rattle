@@ -1,0 +1,9 @@
+# Copyright 2026 Open Rattle contributors
+# SPDX-License-Identifier: Apache-2.0
+
+files:
+  - {"path": "rattle/library/core/src/array.rt", "change": "edited", "why": "Contracts for `array::from_mut` and `array::repeat` (#1809)"}
+  - {"path": "rattle/library/core/proofs/Sequences/Array/Answers.antt", "change": "edited", "why": "The proof of `array::repeat` (#1809)"}
+  - {"path": "rattle/library/core/proofs/Lib.antt", "change": "edited", "why": "Names the proof of `array::repeat` (#1809)"}
+  - {"path": "rattle/library/core/README.md", "change": "edited", "why": "`array::from_mut` and `array::repeat` have contracts now (#1809)"}
+  - {"path": "rattle/tests/library/sequences/BUILD.bazel", "change": "edited", "why": "Runs `one_value`, a test of `array::repeat` and `array::from_mut` (#1809)"}

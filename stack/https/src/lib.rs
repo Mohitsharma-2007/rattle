@@ -128,12 +128,12 @@ impl Tls {
         if pem::certificate_p256_key(first)? != key.public_key() {
             return Err(ConfigError::KeyDoesNotMatch);
         }
-        let config = |chain, alpn, key| ServerConfig {
-            chain,
-            alpn,
-            signer: Box::new(EcdsaP256(key)),
+        let config = |chain, alpn, key| {
+            let mut config = ServerConfig::new(chain, Box::new(EcdsaP256(key)));
+            config.alpn = alpn;
             // (a hello is a few kilobytes; nothing else that is read before the handshake is done is larger)
-            limits: Limits { max_message: 16 * 1024, ..Limits::default() },
+            config.limits = Limits { max_message: 16 * 1024, ..Limits::default() };
+            config
         };
         // (HTTP/3 has a list of its own, since it is spoken over QUIC and nowhere else: RFC 9114 section 3.1)
         let quic = config(chain.clone(), vec![b"h3".to_vec()], key.clone());

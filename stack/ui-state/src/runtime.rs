@@ -12,12 +12,14 @@
 //! in one message, handled like any other.
 
 use crate::events::{Control, Event, EventResult};
+use crate::timers::Timers;
 use std::collections::VecDeque;
 use std::future::{Future, ready};
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::{Context, Poll, Wake, Waker};
+use std::time::Duration;
 use ui::diff::{Patch, diff};
 use ui::element::Element;
 
@@ -80,6 +82,13 @@ pub trait App {
     /// The message an event names. An element asks for one with an attribute
     /// such as `data-on-click="add"`; the renderer passes `"add"` here.
     fn message(name: &str) -> Option<Self::Msg>;
+
+    /// The timers of the app's components, for the renderer to run. An app
+    /// that uses `Scope::interval` or `Scope::timeout` keeps one `Timers` in
+    /// its state and gives it here; without this, no timer of it ever runs.
+    fn timers(_state: &Self::State) -> Option<&Timers> {
+        None
+    }
 
     /// Handle a named listener while an event bubbles. A handler can write
     /// signals in the state and send follow-ups. Existing apps handle the
@@ -181,6 +190,31 @@ impl<A: App> Runtime<A> {
         let patches = diff(&self.shown, &view);
         self.shown = view;
         Ok(patches)
+    }
+
+    /// Tells the app's timers the time and runs none of them. A renderer
+    /// calls this before each event, so that a timer the event starts counts
+    /// from the event. Times are since any fixed start.
+    pub fn set_now(&self, now: Duration) {
+        if let Some(timers) = A::timers(&self.state) {
+            timers.set_now(now);
+        }
+    }
+
+    /// Runs the app's timers that are due at `now`, then gives the patches to
+    /// the new view. When none is due the view is not made again.
+    pub fn tick(&mut self, now: Duration) -> Result<Vec<Patch>, Runaway> {
+        match A::timers(&self.state).map(|timers| timers.advance(now)) {
+            None | Some(0) => Ok(Vec::new()),
+            Some(_) => self.run(VecDeque::new(), 0),
+        }
+    }
+
+    /// How long until the renderer should call `tick`, from the time it last
+    /// told; `None` while no timer runs. Ask after each event and each tick.
+    pub fn wait(&self) -> Option<Duration> {
+        let timers = A::timers(&self.state)?;
+        Some(timers.next_deadline()?.saturating_sub(timers.now()))
     }
 
     fn adopt(&mut self, tasks: Vec<Task<A::Msg>>) {

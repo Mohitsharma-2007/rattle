@@ -48,7 +48,7 @@ The same port speaks HTTP/2 with prior knowledge ([RFC 9113 section 3.3](https:/
 | Malformed request (RFC 9113 sections 8.2, 8.3) | `RST_STREAM` `PROTOCOL_ERROR`, the handler never runs. Malformed is: an upper-case name, a connection-specific field, `te` other than `trailers`, a pseudo-field late, twice or unknown, a missing `:method`, `:scheme` or `:path`, a `:path` that is not an absolute path, a NUL, CR or LF in a value or a blank at its ends, a bad `:authority`, a `host` that differs from it, a wrong `content-length` |
 | `CONNECT` (other than a WebSocket's, [below](#websockets-over-http2)) / more than 100 fields / body over 1 MiB | 501 / 431 / 413 (a body over the limit also gets `RST_STREAM` `NO_ERROR` after the answer, section 8.1, so the client stops sending) |
 | Streamed body that fails or is not as long as promised | `RST_STREAM` `INTERNAL_ERROR`, never `END_STREAM`: the client sees a cut body, never a wrong one that looks whole |
-| `101` | 501: there is no upgrade in HTTP/2. The one `101` that is served is the answer to a WebSocket's `CONNECT` ([below](#websockets-over-http2)) |
+| `101`, or another status under 200 | 501: an interim answer can't be the last one, and there is no upgrade in HTTP/2. The one `101` that is served is the answer to a WebSocket's `CONNECT` ([below](#websockets-over-http2)) |
 | Handler panics | 500 on that stream; the connection goes on |
 | Protocol error by the client | `GOAWAY` and the connection ends. Requests that had arrived but were not answered yet are dropped, so the stream named in `last_stream` may not have been answered |
 | Stop | `GOAWAY` `NO_ERROR` once the request in hand is answered; the deadline cuts what is left. With a WebSocket open: [below](#websockets-over-http2) |

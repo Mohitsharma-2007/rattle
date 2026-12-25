@@ -321,6 +321,14 @@ def waiting(prs: list[dict], runs: list[dict], limits: dict) -> list[dict]:
     return out
 
 
+def turned(cands: list[dict], now: dt.datetime, reads: int) -> list[dict]:
+    """The line, begun `reads` further on at every ten minutes, when more wait than can be read."""
+    if len(cands) <= reads:
+        return cands
+    turn = int(now.timestamp() // 600) * reads % len(cands)
+    return cands[turn:] + cands[:turn]
+
+
 def fair(cands: list[dict], runs: list[dict], core_shas: set, limits: dict, confirm, reads: int,
          start=lambda c: True) -> list[dict]:
     """The waiting runs started now, in order.
@@ -342,6 +350,9 @@ def fair(cands: list[dict], runs: list[dict], core_shas: set, limits: dict, conf
     core_going = sum(1 for r in going if r.get("head_sha") in core_shas)
     free = limits["pr_runs"] - len(going)
     left = list(cands)
+    # Whose jobs may be read is the start of the line, not whoever has waited longest: a dozen failed runs would
+    # otherwise take every read at every sweep.
+    readable = {c["run"]["id"] for c in [c for c in cands if c["run"].get("conclusion") != "cancelled"][:reads]}
     out = []
     while free > 0 and left and len(out) < limits["max_starts"]:
         ok = [c for c in left
@@ -352,9 +363,8 @@ def fair(cands: list[dict], runs: list[dict], core_shas: set, limits: dict, conf
                                       count[c["who"]], c["since"], c["run"]["id"]))
         left.remove(pick)
         if pick["run"].get("conclusion") != "cancelled":
-            if reads <= 0:
+            if pick["run"]["id"] not in readable:
                 continue
-            reads -= 1
             if not confirm(pick["run"]):
                 continue
         if not start(pick):
@@ -450,8 +460,13 @@ def pump(repo: str, dry_run: bool, now: dt.datetime | None = None, api=None) -> 
     tests = []
     for page in (1, 2, 3):
         tests += api(f"repos/{repo}/actions/workflows/{TESTS}/runs?event=pull_request&per_page=100&page={page}")["workflow_runs"]
-    long_runs = (api(f"repos/{repo}/actions/workflows/{LANE}/runs?event=pull_request&per_page=100", check=False)
-                 or {}).get("workflow_runs", [])
+    long_runs = []
+    for page in (1, 2, 3):
+        got = (api(f"repos/{repo}/actions/workflows/{LANE}/runs?event=pull_request&per_page=100&page={page}", check=False)
+               or {}).get("workflow_runs", [])
+        long_runs += got
+        if len(got) < 100:
+            break
     prs = []
     for page in (1, 2, 3):
         got = api(f"repos/{repo}/pulls?state=open&per_page=100&page={page}")
@@ -465,9 +480,7 @@ def pump(repo: str, dry_run: bool, now: dt.datetime | None = None, api=None) -> 
 
     jobs_of = jobs_reader(api, repo)
     cands = waiting(prs, tests, limits)
-    if len(cands) > limits["max_job_reads"]:
-        turn = int(now.timestamp() // 600) % len(cands)
-        cands = cands[turn:] + cands[:turn]
+    cands = turned(cands, now, limits["max_job_reads"])
     core_shas = {p["head"]["sha"] for p in prs if p.get("author_association") in CORE}
 
     def start(c):

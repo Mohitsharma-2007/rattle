@@ -3,7 +3,7 @@
 //! They sit in a file of their own so that `stack/controls.py` counts only the test that a planted change names.
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::sync::Arc;
 
     use crate::builder::{Hello, X25519};
@@ -29,28 +29,28 @@ mod tests {
     }
 
     /// A client made for the tests, from the formats and the key schedule.
-    struct Client {
+    pub(crate) struct Client {
         layer: RecordLayer,
         secret: [u8; 32],
         /// The suite that the server has to choose, in a HelloRetryRequest and in the ServerHello.
-        suite: Suite,
+        pub(crate) suite: Suite,
         /// Every handshake message so far, as bytes: hashed with SHA-256 from the crypto crate, so that the
         /// `message_hash` of section 4.4.1 is built here by hand and not by `Transcript`.
         transcript: Vec<u8>,
         /// The second hello of a client that starts with a share for P-256, and the first one's message.
-        second: Option<Hello>,
+        pub(crate) second: Option<Hello>,
         handshake: Option<HandshakeSecret>,
-        client_hs: Option<TrafficSecret>,
+        pub(crate) client_hs: Option<TrafficSecret>,
         server_hs: Option<TrafficSecret>,
         /// The Finished to send in place of the right one.
         finished_override: Option<Vec<u8>>,
         /// Do not send the Finished: the test does it.
-        hold: bool,
+        pub(crate) hold: bool,
         held: Option<(Vec<u8>, TrafficSecret, TrafficSecret)>,
         out: Vec<u8>,
-        types: Vec<u8>,
-        data: Vec<u8>,
-        alerts: Vec<Alert>,
+        pub(crate) types: Vec<u8>,
+        pub(crate) data: Vec<u8>,
+        pub(crate) alerts: Vec<Alert>,
         /// The current application secrets of the client, and what it saw of key updates and data.
         read_secret: Option<TrafficSecret>,
         write_secret: Option<TrafficSecret>,
@@ -60,11 +60,13 @@ mod tests {
         /// 'D' for a record of data and 'K' for a KeyUpdate, in the order they came from the server.
         events: String,
         alpn: Option<Vec<u8>>,
-        done: bool,
+        pub(crate) done: bool,
         /// The `legacy_session_id_echo` of the ServerHello.
         echoed_id: Vec<u8>,
         /// The session id of the last hello that this client sent.
         sent_id: Vec<u8>,
+        /// The body of the server's CertificateRequest.
+        pub(crate) request: Option<Vec<u8>>,
         /// The client's handshake secret, for records that the layer does not write.
         hs_client: Option<TrafficSecret>,
         /// The client's application secret, for records that the layer does not write.
@@ -72,7 +74,7 @@ mod tests {
     }
 
     impl Client {
-        fn new() -> Client {
+        pub(crate) fn new() -> Client {
             let mut layer = RecordLayer::new(1 << 16);
             layer.set_ccs_window(true);
             Client {
@@ -102,6 +104,7 @@ mod tests {
                 sent_id: Vec::new(),
                 app_client: None,
                 hs_client: None,
+                request: None,
             }
         }
 
@@ -117,7 +120,7 @@ mod tests {
         }
 
         /// The first record of the connection: a hello with a session id of 32 bytes, ALPN http/1.1 and h2.
-        fn hello(&mut self) -> Vec<u8> {
+        pub(crate) fn hello(&mut self) -> Vec<u8> {
             let h = self.hello_message(&[0xaa; 32], &[b"http/1.1", b"h2"]);
             self.send_hello(&h)
         }
@@ -131,12 +134,12 @@ mod tests {
             record
         }
 
-        fn hash(&self) -> [u8; 32] {
+        pub(crate) fn hash(&self) -> [u8; 32] {
             crypto::sha2::sha256(&self.transcript)
         }
 
         /// A first hello with a share for P-256 only; the second one (a share for X25519) is sent on a retry.
-        fn hello_for_retry(&mut self, session_id: &[u8]) -> Vec<u8> {
+        pub(crate) fn hello_for_retry(&mut self, session_id: &[u8]) -> Vec<u8> {
             let second = self.hello_message(session_id, &[b"http/1.1", b"h2"]);
             let mut first = second.clone();
             let p256 = [0x22u8; 65];
@@ -146,12 +149,12 @@ mod tests {
             self.send_hello(&first)
         }
 
-        fn take_output(&mut self) -> Vec<u8> {
+        pub(crate) fn take_output(&mut self) -> Vec<u8> {
             std::mem::take(&mut self.out)
         }
 
         /// Takes what the server sent, in pieces of `chunk`.
-        fn process(&mut self, bytes: &[u8], chunk: usize) {
+        pub(crate) fn process(&mut self, bytes: &[u8], chunk: usize) {
             let mut at = 0;
             while at < bytes.len() {
                 let n = self.layer.push(&bytes[at..bytes.len().min(at + chunk)]);
@@ -221,6 +224,10 @@ mod tests {
                     self.alpn = body.get(types::ALPN).map(|d| extension::parse_alpn_selected(d).unwrap().to_vec());
                     self.transcript.extend_from_slice(message);
                 }
+                13 => {
+                    self.request = Some(m.body().to_vec());
+                    self.transcript.extend_from_slice(message);
+                }
                 11 => {
                     let certificate = server::Certificate::parse(m.body()).unwrap();
                     let got: Vec<Vec<u8>> = certificate.entries().map(|e| e.cert_data.to_vec()).collect();
@@ -288,6 +295,21 @@ mod tests {
             sent
         }
 
+        /// A handshake message of the client's before its Finished, under its handshake keys: hashed and protected.
+        pub(crate) fn say(&mut self, message: &[u8]) -> Vec<u8> {
+            self.transcript.extend_from_slice(message);
+            self.protected(ContentType::Handshake, message)
+        }
+
+        /// The Finished over everything said so far (the held one is over the server's flight alone), and then the
+        /// application keys.
+        pub(crate) fn finish(&mut self) -> Vec<u8> {
+            let (_, c, s) = self.held.take().expect("a held Finished");
+            let verify = self.client_hs.as_ref().unwrap().finished_key().verify_data(&self.hash());
+            self.send_finished(handshake::write_message(20, &verify).unwrap(), c, s);
+            self.take_output()
+        }
+
         /// Sends the held Finished.
         fn release(&mut self) {
             let (finished, c, s) = self.held.take().expect("a held Finished");
@@ -295,7 +317,7 @@ mod tests {
         }
 
         /// A record under the client's current write keys, as the layer makes it.
-        fn protected(&mut self, ty: ContentType, content: &[u8]) -> Vec<u8> {
+        pub(crate) fn protected(&mut self, ty: ContentType, content: &[u8]) -> Vec<u8> {
             match ty {
                 ContentType::ApplicationData => self.layer.write_data(content).unwrap(),
                 ContentType::Alert => self.layer.write_alert(Alert::parse(content).unwrap()).unwrap(),
@@ -306,7 +328,7 @@ mod tests {
     }
 
     /// Offers `bytes` to the server in pieces of `chunk`, as the caller of `receive` does.
-    fn feed(conn: &mut ServerConnection, bytes: &[u8], chunk: usize) -> std::result::Result<(), Failed> {
+    pub(crate) fn feed(conn: &mut ServerConnection, bytes: &[u8], chunk: usize) -> std::result::Result<(), Failed> {
         let mut at = 0;
         while at < bytes.len() {
             let n = conn.receive(&bytes[at..bytes.len().min(at + chunk)])?;
@@ -317,7 +339,7 @@ mod tests {
     }
 
     /// Server and client until neither has anything more to say.
-    fn run(conn: &mut ServerConnection, client: &mut Client, chunk: usize) {
+    pub(crate) fn run(conn: &mut ServerConnection, client: &mut Client, chunk: usize) {
         for _ in 0..20 {
             let from_server = conn.output();
             let from_client = client.take_output();
@@ -353,7 +375,7 @@ mod tests {
         (conn, client)
     }
 
-    fn alert_of(conn: &ServerConnection) -> Failed {
+    pub(crate) fn alert_of(conn: &ServerConnection) -> Failed {
         match conn.status() {
             Status::Failed(f) => f,
             other => panic!("{other:?}"),

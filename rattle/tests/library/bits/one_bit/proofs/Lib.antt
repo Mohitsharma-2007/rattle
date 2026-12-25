@@ -1,0 +1,42 @@
+-- Copyright 2026 Open Rattle contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use log2, suc, zero, ℕ, ◌%◌, ◌*◌, ◌/◌, ◌^◌
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+from Rattle.one_bit.crate.needs {𝓁} use
+    halves-returns-goal, lowest_of_minus_twelve-returns-goal, lowest_of_twelve-returns-goal
+from native.Bits use log2_self-le, lt-log2_self
+from native.Nat use div-add-mod, mul_assoc, pow-suc
+from std.Path use refl, ◌∙◌, ◌≡◌
+
+-- Such a number has zeros in its places 0 and 1, and its first one in place 2.
+third_place : (n place : ℕ) → n % 8 ≡ 4 → n % 2 ^ place ≡ 0 → n / 2 ^ place % 2 ≡ 1 → 2 ^ place ≡ 4
+third_place _ zero ends _ one = absurd (omega only (ends, one))
+third_place _ (suc zero) ends _ one = absurd (omega only (ends, one))
+third_place _ (suc (suc zero)) _ _ _ = refl
+third_place n (suc (suc (suc more))) ends zeros _ =
+    let unit = 2 ^ suc (suc (suc more)) in
+    let eight : unit ≡ 8 * 2 ^ more =
+      omega (pow-suc 2 more, pow-suc 2 (suc more), pow-suc 2 (suc (suc more))) in
+    let whole = div-add-mod n unit in
+    let product = mul_assoc 8 (2 ^ more) (n / unit) in
+    let multiple : 8 * (2 ^ more * (n / unit)) ≡ n = grind_qf only (eight, whole, product, zeros) in
+    absurd (omega only (ends, multiple))
+
+pub lowest_of_twelve-returns : lowest_of_twelve-returns-goal
+lowest_of_twelve-returns known =
+    let (place, is, zeros, one) = known.isolate_lowest_one.ensures.value.1 omega in
+    is ∙ third_place 12 place omega zeros one
+
+pub lowest_of_minus_twelve-returns : lowest_of_minus_twelve-returns-goal
+lowest_of_minus_twelve-returns known =
+    let (place, is, zeros, one) = known.isolate_lowest_one.ensures.value.1 omega in
+    let four = is ∙ third_place 4294967284 place omega zeros one in
+    grind (four)
+
+pub halves-returns : halves-returns-goal
+halves-returns known =
+    let number = known.args.number in
+    grind (log2_self-le number, lt-log2_self number, pow-suc 2 (log2 number))

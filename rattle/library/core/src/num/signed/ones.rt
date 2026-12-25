@@ -26,12 +26,22 @@ macro_rules! ones {
             }
 
             #[inline]
-            pub const fn isolate_lowest_one(self) -> $T {
+            pub const fn isolate_lowest_one(self) -> $T
+                ensures {
+                    $at usize_bits λ bits.
+                      specs.bits.IsLowestOneAlone (specs.int.unsigned bits result) (specs.int.unsigned bits self)
+                }
+            {
                 self.cast_unsigned().isolate_lowest_one().cast_signed()
             }
 
             #[inline]
-            pub const fn isolate_highest_one(self) -> $T {
+            pub const fn isolate_highest_one(self) -> $T
+                ensures {
+                    $at usize_bits λ bits.
+                      specs.bits.IsHighestOneAlone (specs.int.unsigned bits result) (specs.int.unsigned bits self)
+                }
+            {
                 self.cast_unsigned().isolate_highest_one().cast_signed()
             }
         }

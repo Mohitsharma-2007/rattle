@@ -13,7 +13,7 @@ use crate::{upgrade, Tls};
 use crypto::p256::SigningKey;
 use std::io;
 use std::sync::Arc;
-use tls::connection::{EcdsaP256, Limits, ServerConfig, ServerConnection, Status, SystemRandom};
+use tls::connection::{EcdsaP256, ServerConfig, ServerConnection, Status, SystemRandom};
 use tls::stream::Error as TlsError;
 use tls::AlertDescription;
 use x509::oid;
@@ -154,12 +154,8 @@ struct Secure {
 
 impl Secure {
     fn new(tcp: TcpStream, pki: &Pki, alpn: &[&[u8]]) -> Secure {
-        let config = ServerConfig {
-            chain: pki.chain.clone(),
-            alpn: alpn.iter().map(|a| a.to_vec()).collect(),
-            signer: Box::new(EcdsaP256(key(9))),
-            limits: Limits::default(),
-        };
+        let mut config = ServerConfig::new(pki.chain.clone(), Box::new(EcdsaP256(key(9))));
+        config.alpn = alpn.iter().map(|a| a.to_vec()).collect();
         Secure { tcp, conn: ServerConnection::new(Arc::new(config), Box::new(SystemRandom)) }
     }
 

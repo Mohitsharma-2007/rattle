@@ -31,11 +31,17 @@
 //! And in `decoder_tests.rs`: every cut of the input, down to one byte, gives
 //! the bytes and the error of the whole, which are those of the decoder as
 //! it was before (`reference.rs`); see `decoder` for the rest.
+//!
+//! `encoder::Encoder` compresses an input that comes a piece at a time, with
+//! the same search and the same three forms of block, cut every 65 535
+//! bytes of input at most, and a flush; see `encoder`. `deflate`, `gzip` and
+//! `zlib` write the bytes they wrote before it (`pin_tests.rs`).
 
 pub mod crc32;
 pub mod decoder;
 pub mod deflate;
 mod dynamic;
+pub mod encoder;
 pub mod gzip;
 pub mod inflate;
 pub mod zlib;
@@ -43,6 +49,7 @@ pub mod zlib;
 pub use crc32::crc32;
 pub use decoder::{Decoder, Format};
 pub use deflate::deflate;
+pub use encoder::Encoder;
 pub use gzip::{gunzip, gzip};
 pub use inflate::inflate;
 pub use zlib::{adler32, unzlib, zlib};
@@ -95,3 +102,9 @@ mod reference;
 
 #[cfg(test)]
 mod decoder_tests;
+
+#[cfg(test)]
+mod encoder_tests;
+
+#[cfg(test)]
+mod pin_tests;

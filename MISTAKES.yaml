@@ -2,6 +2,8 @@ schema: mistakes
 document: MISTAKES
 # key -> the checks that fail if the mistake returns (test:PATH::NAME, gate:PATH, lint:PATH, workflow:PATH::STEP, RT-/OPT- id)
 enforcement:
+  a-check-ran-a-file-nobody-owns:
+  - test:.github/scripts/test_tree_checks.py::test_every_file_a_check_runs_has_an_owner
   a-proof-not-tried-was-called-failed:
   - test:.github/scripts/test_prove_crates.py::test_a_program_is_proved_by_its_verdict
   - test:.github/scripts/test_prove_crates.py::test_a_proof_that_was_not_tried_is_not_called_failed
@@ -380,6 +382,10 @@ enforcement:
   - test:.github/scripts/test_check.py::test_every_folder_of_python_tests_in_stack_has_a_step
   - test:.github/scripts/test_check.py::test_ci_runs_what_check_runs
   - workflow:.github/workflows/antt.yml::The tests of cargo rattle
+  the-same-failed-runs-took-every-read:
+  - test:.github/scripts/test_ci_slots.py::test_a_run_behind_a_dozen_failed_ones_is_read_within_two_sweeps
+  the-slot-step-missed-a-new-import:
+  - test:.github/scripts/test_ci_slots.py::test_the_admit_step_fetches_every_file_it_imports
   three-dot-diff-hides-merge-result:
   - test:.github/scripts/test_automerge_gate.py::test_a_revert_hidden_by_two_merge_bases_is_seen
   - test:.github/scripts/test_trusted_base.py::test_a_revert_hidden_by_two_merge_bases_is_seen
@@ -388,6 +394,11 @@ enforcement:
   - test:.github/scripts/test_ci_slots.py::test_the_report_opens_one_issue_for_it
   - gate:.github/scripts/ci_controls.py
   - workflow:.github/workflows/ci-report.yml::Report
+  unsafe-code-with-no-owner:
+  - test:.github/scripts/test_unsafe_owners.py::test_no_unsafe_code_of_the_tree_lacks_an_owner
+  - test:.github/scripts/test_unsafe_owners.py::test_without_their_owners_the_unsafe_crates_beneath_the_kernel_are_named
+  - gate:.github/scripts/unsafe_owners.py
+  - gate:.github/scripts/ci_controls.py
   vague-model-declaration:
   - gate:.github/scripts/model_declaration.py
   - test:.github/scripts/test_model_declaration.py::test_a_bare_tool_or_a_bare_model_fails
@@ -414,6 +425,10 @@ enforcement:
   - gate:tools/hooks/pre-commit
 # key -> cause, prevention, guards; a fix commit adds or cites one with a Mistake: KEY trailer
 lessons:
+  a-check-ran-a-file-nobody-owns:
+    cause: A check of the whole tree ran a program that CODEOWNERS gave no owner, so a change of it needed no person to read it
+    prevention: Every program that a check runs has an owner, held by a test over the list of checks
+    guards: [.github/scripts/test_tree_checks.py in the repo checks job]
   a-proof-not-tried-was-called-failed:
     cause: prove_crates.py gave every crate to a theorem_test, which takes only a library, so Bazel stopped at the program compiler/cli/verified before it proved anything, and the report said that its proof had failed (24 Dec 2026)
     prevention: Call a proof failed only when a step of that crate's own proof failed, and everything else that stops the build not tried, with Bazel's reason; prove a program by its verdict
@@ -752,7 +767,7 @@ lessons:
     guards: [stack/postgres/src/tests.rs a_server_that_reads_slowly_cannot_hold_a_write_past_the_deadline on macOS]
   stack-controls-run-whole-on-every-pr:
     cause: every pull request touching stack/ ran all 1484 negative controls on five runners, each also rebuilding and testing every crate (about an hour of runners), whatever one crate it changed; with only so many runners at once core could not merge (22 Dec 2026)
-    prevention: stack_scope.py gives a pull request the controls of the crates it changes and every crate built on them, on one part for every 300 of them, and of the crates whose rows it changes in controls.py or test.sh; any other change to a shared stack file, the workflow or the scope script runs everything, and so does every run on main; the crate tests run once, on the first part
+    prevention: stack_scope.py gives a pull request the controls of the crates it changes and every crate built on them, on one part for every 300 of them, and of the crates whose rows it changes in controls.py or test.sh; any other change to a shared stack file, the workflow or the scope script runs everything; a push to main is judged the same way by what main changed since its last green run, and every control runs after a red run and in the whole run that main-whole.yml asks of main once a day; the crate tests run once, on the first part
     guards: [.github/scripts/test_stack_scope.py in the repo checks job, test_ci_queue.py WhatAPushToMainStarts, ci_controls.py control on stack_scope.py]
   stack-was-rattle-in-name-only:
     cause: "stack/ was written as Rattle's Rust dialect (.rs files, which the Rattle compiler reads as Rattle), but CI built and tested it with rustc alone, and stack/rattle.sh, the build with Rattle, was run by hand. rustc accepts more than Rattle does, so the code drifted and nothing turned red: from 21 Dec 2026 stack/http had head.rt beside head.rs, which Rattle refuses, so http and the crates built on it did not build with Rattle on main; lsp did not build either, the tests of https and gpu did not, and tests were kept out of the Rattle build with #[cfg(panic = \"unwind\")]. The stack's own README called it plain Rust in one place and Rattle's dialect in another, and on 24 Dec 2026 a reader asked whether we were writing Rust at all."
@@ -794,6 +809,14 @@ lessons:
     cause: stack/cargo-rattle grew to over 500 Python tests while the stack job of the pull request ran only the Rust crates, so a green pull request said nothing about them and only tools/check.py ran them (found 22 Dec 2026)
     prevention: A folder of tests lands with the CI step that runs it; tools/check.py names for each step the CI job that runs the same command, and a test compares the two, so --before-ci can leave out only what CI runs
     guards: [.github/scripts/test_check.py in the repo checks job, the cargo rattle step of the stack job in antt.yml]
+  the-same-failed-runs-took-every-read:
+    cause: The pump gave its job reads to whoever had waited longest among the failed runs, so a dozen that may not start again kept every other one unread at every sweep
+    prevention: The line begins further on at every ten minutes and only its start is read, held by a test with more failed runs than reads
+    guards: [.github/scripts/test_ci_slots.py in the repo checks job]
+  the-slot-step-missed-a-new-import:
+    cause: 'ci_slots.py began to import red_runs.py (#1952) while the slot step of antt.yml still fetched ci_slots.py alone, so "does this touch antt" failed on every pull request based on the new main (25 Dec 2026); the pull request itself ran the old base''s copy and passed'
+    prevention: The step fetches every file its script imports, and a test imports it from those files alone
+    guards: [.github/scripts/test_ci_slots.py in the repo checks job]
   three-dot-diff-hides-merge-result:
     cause: The auto-merge gate, trusted-base and the antt path filter judged a PR by a three-dot diff, which reads from one merge base; with two (a criss-cross history) a merge commit could revert a trusted file that the real merge changes yet the diff never shows
     prevention: Judge what the merge itself makes (git merge-tree --write-tree, then a two-dot diff from the base to that tree) and treat a conflict as unreadable, never a three-dot diff
@@ -802,6 +825,10 @@ lessons:
     cause: The time limit of the stack tests stood at their usual run time, 15 minutes, so a slow machine cut off parts whose every control had passed and the required check went red with nothing wrong; raised to 25, it was too close again within days (21 to 23 Dec 2026)
     prevention: A required job gets at least twice the time of its slowest run; the daily report reads a day of runs and opens one issue naming each required job over half its limit
     guards: [.github/scripts/test_ci_slots.py NearLimit tests and their planted bugs in ci_controls.py, .github/workflows/ci-report.yml daily]
+  unsafe-code-with-no-owner:
+    cause: CODEOWNERS left all of antt/crates/ open but the crates that it names, so three crates with unsafe code that are built into one program with the kernel (antt-appendvec, antt-process-sys, antt-values) had no owner, and the bot would have merged a change to them with no maintainer
+    prevention: Give each such crate an owner, and fail the repo checks when a Cargo package that is built with owned code has no owner and does not forbid unsafe code
+    guards: [.github/scripts/unsafe_owners.py, run by test_unsafe_owners.py in the repo checks job and by the merge bot on the merged tree]
   vague-model-declaration:
     cause: Contributors disclosed AI help as a bare tool name such as Antigravity or Cursor, which runs many models, or a model with no version, so no one could tell which model wrote a change (21 Dec 2026)
     prevention: Every disclosure is Harness (exact model), such as Claude Code (claude-opus-5-5) or Antigravity (gemini-4-neon), in the PR's LLM box and in an Assisted-by trailer on each commit, and an AI Co-authored-by needs one too

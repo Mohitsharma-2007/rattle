@@ -1,5 +1,6 @@
 use crate::components::{Scope, Tree};
 use crate::props::Callback;
+use crate::runtime::{App, Outbox, Runtime};
 use crate::timers::{Timer, Timers};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -272,4 +273,63 @@ fn an_interval_can_cancel_itself() {
     assert_eq!(timers.advance(ms(10)), 1);
     assert_eq!(timers.advance(ms(20)), 0);
     assert_eq!(Rc::strong_count(&own), 1, "its body is released");
+}
+
+/// Shows how often its interval of 100 ms ticked, and `m` starts a timeout of 100 ms.
+struct Counted;
+
+struct Counts {
+    timers: Timers,
+    ticks: Rc<Cell<u32>>,
+    views: Cell<u32>,
+    running: Vec<Timer>,
+}
+
+impl App for Counted {
+    type State = Counts;
+    type Msg = bool;
+
+    fn update(state: &mut Counts, start: bool, _: &mut Outbox<bool>) {
+        let ticks = Rc::clone(&state.ticks);
+        state.running.clear();
+        if start {
+            state.running.push(state.timers.timeout(ms(100), move || ticks.set(ticks.get() + 1)));
+        }
+    }
+
+    fn view(state: &Counts) -> Element {
+        state.views.set(state.views.get() + 1);
+        Element::text(&state.ticks.get().to_string())
+    }
+
+    fn message(_: &str) -> Option<bool> {
+        None
+    }
+
+    fn timers(state: &Counts) -> Option<&Timers> {
+        Some(&state.timers)
+    }
+}
+
+#[test]
+fn a_runtime_runs_the_timers_its_app_names_and_says_when_to_come_back() {
+    let state = Counts { timers: Timers::new(), ticks: Rc::default(), views: Cell::new(0), running: Vec::new() };
+    let mut app = Runtime::<Counted>::new(state);
+    assert_eq!(app.wait(), None);
+    // A timer that an event starts counts from the event, not from the last tick.
+    app.set_now(ms(5000));
+    assert!(app.dispatch(true).unwrap().is_empty());
+    assert_eq!(app.wait(), Some(ms(100)));
+    // An event tells the time and runs nothing, even what is due.
+    app.set_now(ms(5100));
+    assert_eq!((app.state().ticks.get(), app.wait()), (0, Some(ms(0))));
+    assert_eq!(app.tick(ms(5100)).unwrap().len(), 1);
+    assert_eq!(app.shown(), &Element::text("1"));
+    // The view is made again only when a timer ran.
+    let views = app.state().views.get();
+    assert!(app.tick(ms(9000)).unwrap().is_empty());
+    assert_eq!((app.state().views.get(), app.wait()), (views, None));
+    app.dispatch(true).unwrap();
+    app.dispatch(false).unwrap();
+    assert_eq!(app.wait(), None);
 }

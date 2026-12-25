@@ -541,11 +541,11 @@ class WhatAPushToMainStarts(unittest.TestCase):
         self.git("commit", "-qm", "c")
         return self.git("rev-parse", "HEAD")
 
-    def outputs(self, event="push", ref="main", passed=None, base="", head=""):
+    def outputs(self, event="push", ref="main", passed=None, base="", head="", whole=""):
         out = self.dir / "out"
         out.write_text("")
         env = {k: v for k, v in os.environ.items() if k != "STUB_BASE"}
-        env.update(EVENT=event, REF=ref, BASE=base, HEAD=head, GITHUB_OUTPUT=str(out))
+        env.update(EVENT=event, REF=ref, BASE=base, HEAD=head, WHOLE=whole, GITHUB_OUTPUT=str(out))
         if passed:
             env["STUB_BASE"] = passed
         subprocess.run(["bash", "-e", "run.sh"], cwd=self.dir, env=env, check=True, capture_output=True)
@@ -608,12 +608,27 @@ class WhatAPushToMainStarts(unittest.TestCase):
         self.move("antt/a.rs", "docs/a.rs")
         self.assertEqual(self.outputs(passed=base), {"antt": "true", "stack": "false"})
 
-    def test_main_runs_every_control(self):
-        self.commit({"stack/c/y.rs": "2"})
+    def test_a_push_to_main_runs_only_its_scope(self):
+        # Every control on every push took three machine-hours a merge, to test again what the pull request had tested.
+        self.commit({"stack/a/x.rs": "2"})
         self.assertEqual(self.outputs(passed=self.first), {"antt": "false", "stack": "true"})
-        self.assertEqual(self.scope(), ("", "true", "[1,2,3,4]"))
+        self.assertEqual(self.scope(), ("a b", "true", "[1]"))
+        # What main changed since its last green run counts, not the newest push alone.
+        self.commit({"stack/c/y.rs": "2"})
+        self.outputs(passed=self.first)
+        self.assertEqual(self.scope(), ("a b c", "true", "[1,2,3,4]"))
+        self.outputs("workflow_dispatch", passed=self.first)
+        self.assertEqual(self.scope(), ("a b c", "true", "[1,2,3,4]"))
         self.outputs()  # no commit passed: everything()
         self.assertEqual(self.scope(), ("", "true", "[1,2,3,4]"))
+
+    def test_a_run_asked_to_be_whole_runs_everything(self):
+        self.commit({"docs/d.md": "2"})
+        for event, ref in (("workflow_dispatch", "main"), ("workflow_dispatch", "topic")):
+            self.assertEqual(self.outputs(event, ref, passed=self.first, whole="true"), {"antt": "true", "stack": "true"})
+            self.assertEqual(self.scope(), ("", "true", "[1,2,3,4]"))
+        # GitHub writes `false` for the input that was not set.
+        self.assertEqual(self.outputs("workflow_dispatch", passed=self.first, whole="false"), {"antt": "false", "stack": "false"})
 
     def test_a_push_of_only_pages_and_docs_starts_no_heavy_job(self):
         self.commit({"docs/d.md": "2", "site/index.html": "2", "rfcs/r.md": "2", "README.md": "2"})

@@ -7,6 +7,8 @@
 //!
 //! Also refuses a release build under another workspace's profile.
 
+#![forbid(unsafe_code)]
+
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     let release = std::env::var("PROFILE").as_deref() == Ok("release");

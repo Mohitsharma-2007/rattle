@@ -101,6 +101,7 @@ workflows:
   codeql.yml: no-pr
   last-compiler.yml: no-pr
   macos-build.yml: no-pr
+  main-whole.yml: no-pr
   nightly.yml: no-pr
   outside-projects.yml: no-pr
   pages.yml: no-pr

@@ -48,6 +48,51 @@ fn decode_one(bytes: &[u8], index: usize) -> Option<(u32, usize)> {
     Some((value, length))
 }
 
+/// The units of a code point: one, or a surrogate pair.
+fn units_of(value: u32) -> (u16, Option<u16>) {
+    if value < 0x10000 {
+        return (value as u16, None);
+    }
+    let rest = value - 0x10000;
+    ((0xD800 + (rest >> 10)) as u16, Some((0xDC00 + (rest & 0x3FF)) as u16))
+}
+
+/// The UTF-16 units of UTF-8 bytes, one after the other: zeros too, and none added at the end. A byte that starts no
+/// character of UTF-8 gives U+FFFD.
+#[derive(Clone, Drop)]
+pub struct Units<'a> {
+    bytes: &'a [u8],
+    at: usize,
+    /// The second half of a surrogate pair whose first half was given last.
+    second: Option<u16>,
+}
+
+impl<'a> Units<'a> {
+    pub fn new(bytes: &'a [u8]) -> Units<'a> {
+        Units { bytes, at: 0, second: None }
+    }
+}
+
+impl Iterator for Units<'_> {
+    type Item = u16;
+
+    #[partial]
+    #[unconfined]
+    fn next(&mut self) -> Option<u16> {
+        if let Some(second) = self.second.take() {
+            return Some(second);
+        }
+        if self.at >= self.bytes.len() {
+            return None;
+        }
+        let (value, length) = decode_one(self.bytes, self.at).unwrap_or((REPLACEMENT as u32, 1));
+        self.at += length;
+        let (first, second) = units_of(value);
+        self.second = second;
+        Some(first)
+    }
+}
+
 /// UTF-8 bytes to UTF-16 units, with one zero unit at the end for Windows' functions. An embedded zero byte is
 /// refused (`EINVAL`), since Windows would stop at it. At most `bytes.len() + 1` units.
 #[partial]
@@ -63,12 +108,10 @@ pub fn to_wide(bytes: &[u8]) -> Result<Vec<u16>, u16> {
         if value == 0 {
             return Err(EINVAL);
         }
-        if value < 0x10000 {
-            units.push(value as u16);
-        } else {
-            let rest = value - 0x10000;
-            units.push((0xD800 + (rest >> 10)) as u16);
-            units.push((0xDC00 + (rest & 0x3FF)) as u16);
+        let (first, second) = units_of(value);
+        units.push(first);
+        if let Some(second) = second {
+            units.push(second);
         }
         index += length;
     }

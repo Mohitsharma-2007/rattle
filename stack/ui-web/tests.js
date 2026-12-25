@@ -993,6 +993,43 @@ function the_app_speaks_the_browsers_languages(wasm) {
     }
 }
 
+// The page wakes the app for each tick, and lets it sleep when no timer runs.
+// The stopwatch ticks every 100 ms while its hand is on the page.
+async function timers_tick_and_stop(wasm) {
+    const host = document.createElement("section");
+    document.body.append(host);
+    const wait = ms => new Promise(done => setTimeout(done, ms));
+    const exports = new WebAssembly.Instance(wasm).exports;
+    let calls = 0;
+    const stop = mount(host, {...exports, ui_event: () => (calls++, exports.ui_event())});
+    const ticks = () => Number(host.querySelector("output").textContent);
+    const press = () => host.querySelector("button").click();
+    const face = () => host.querySelector("p").textContent;
+    check(ticks() === 0 && face() === "running", "the first frame");
+    await wait(550);
+    check(ticks() >= 2 && ticks() <= 5, "it ticks by itself: " + ticks());
+
+    press();
+    const [shown, asked] = [ticks(), calls];
+    check(face() === "stopped", "the hand is gone");
+    await wait(450);
+    check(ticks() === shown && calls === asked, "nothing runs and nothing wakes the app: " + (calls - asked));
+
+    // The time without a timer does not count towards the first tick.
+    press();
+    check(face() === "running" && ticks() === shown, "started again");
+    await wait(50);
+    check(ticks() === shown, "no tick is early: " + (ticks() - shown));
+    await wait(400);
+    check(ticks() > shown && ticks() <= shown + 4, "it ticks again: " + (ticks() - shown));
+
+    stop();
+    const last = calls;
+    await wait(250);
+    check(calls === last && host.childNodes.length === 0, "a stopped app is not woken");
+    host.remove();
+}
+
 async function a_waiting_handler_leaves_the_page_live(wasm) {
     const host = document.createElement("section");
     document.body.append(host);

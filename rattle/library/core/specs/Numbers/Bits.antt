@@ -26,6 +26,16 @@ IsLowestOne result n = elim result [
   | none ↦ n ≡ 0
 ]
 
+-- Of the ones of `n`, `result` has only the lowest. It is 0 if `n` is.
+abbrev pub IsLowestOneAlone : (result n : ℕ) → Type 0
+IsLowestOneAlone result n =
+    (n ≡ 0 → result ≡ 0)
+    × (0 < n → (place : ℕ) × (result ≡ 2 ^ place) × (n % 2 ^ place ≡ 0) × (n / 2 ^ place % 2 ≡ 1))
+
+-- The same for the highest.
+abbrev pub IsHighestOneAlone : (result n : ℕ) → Type 0
+IsHighestOneAlone result n = (n ≡ 0 → result ≡ 0) × (0 < n → result ≡ 2 ^ log2 n)
+
 abbrev pub IsWidth : (count n : ℕ) → Type 0
 IsWidth count n = (n ≡ 0 → count ≡ 0) × (0 < n → count ≡ log2 n + 1)
 

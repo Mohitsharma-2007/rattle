@@ -378,7 +378,8 @@ The first tests every answer to the window without one, on any system. `click.py
 page tries to leave for another site, which must not get a request, and a message from the app must not pass for a click
 of the user. `test.py` opens real windows on macOS, off the screen.
 [examples/window.rs](examples/window.rs) resizes its own and turns it from light to dark or back, and the test checks
-what the app heard. Then comes one (`--show` puts it on the screen) with [examples/check.rs](examples/check.rs), where a script in the page clicks, types and submits,
+what the app heard. [examples/ticks.rs](examples/ticks.rs) has a timer that ticks by itself, stops with its component
+and starts again. Then comes one (`--show` puts it on the screen) with [examples/check.rs](examples/check.rs), where a script in the page clicks, types and submits,
 runs a script of the app, loads assets, chooses items of the menu bar and of the tray icon's menu, registers, presses
 and gives back a shortcut, asks for one that another program holds, opens a second window that is resized, moved, zoomed and refuses to close once, puts itself in a frame, tries to leave for another
 site, goes to another page and back, and then has the app quit. Then it runs

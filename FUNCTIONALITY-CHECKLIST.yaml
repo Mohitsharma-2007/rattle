@@ -3129,11 +3129,16 @@ rows:
     area: frontend
     feature: "Intervals and timeouts owned by a component, stopped when it unmounts"
     rust: "Rust UI libraries: interval and timeout hooks"
-    openrattle: "No"
+    openrattle: "Yes"
     issue: 1469
-    reason: "stack/ui-state/src/timers.rs has Scope::interval and Scope::timeout, stopped on unmount; no renderer drives them yet."
-    done_steps: [intervals and timeouts that stop with their component]
-    open_steps: [Web - the page drives them, macOS - the window drives them]
+    origin: fork
+    evidence: [stack/ui-state/src/timers.rs, stack/ui-web/src/clock.rs]
+    test_file: stack/ui-state/src/tests/timers.rs
+    test_name: removing_a_parent_cancels_its_descendants_timers_and_releases_their_bodies
+    web_test: stack/ui-web/tests.js::timers_tick_and_stop
+    macos_test: stack/ui-desktop/test.py::timers
+    reason: "Scope::interval and Scope::timeout stop with their component. An app returns its Timers from App::timers; the web page and the macOS window wake it when the next one is due and sleep when none is."
+    achieved_at: 2026-12-22
   - id: ui-web-workers
     area: frontend
     feature: "Heavy work in a browser worker, so the page stays responsive"

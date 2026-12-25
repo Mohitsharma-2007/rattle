@@ -275,13 +275,19 @@ pub(crate) fn dynamic_size_bits(tables: &Tables, freqs: &Frequencies) -> u64 {
 /// 15 bits for the literal/length and distance codes, and at most 7 bits
 /// for the code length code.
 pub(crate) fn dynamic_block(tokens: &[u32], tables: &Tables) -> Vec<u8> {
+    let mut bits = Bits::new(tokens.len() / 2 + 64);
+    dynamic_into(&mut bits, tokens, tables, true);
+    bits.finish()
+}
+
+/// The same block, last or not, after what `bits` holds.
+pub(crate) fn dynamic_into(bits: &mut Bits, tokens: &[u32], tables: &Tables, last: bool) {
     let litlen_codes = canonical_codes(&tables.litlen);
     let dist_codes = canonical_codes(&tables.dist);
     let code_len_codes = canonical_codes(&tables.code_len);
 
     // Write the block.
-    let mut bits = Bits::new(tokens.len() / 2 + 64);
-    bits.put(1, 1); // the last block
+    bits.put(u32::from(last), 1);
     bits.put(2, 2); // dynamic codes
     bits.put((tables.hlit - 257) as u32, 5);
     bits.put((tables.hdist - 1) as u32, 5);
@@ -319,5 +325,4 @@ pub(crate) fn dynamic_block(tokens: &[u32], tables: &Tables) -> Vec<u8> {
 
     // The end-of-block symbol.
     bits.code(litlen_codes[256], tables.litlen[256] as u32);
-    bits.finish()
 }

@@ -126,14 +126,18 @@ macro_rules! unsigned {
             }
 
             #[inline]
-            pub const fn isolate_highest_one(self) -> Self {
+            pub const fn isolate_highest_one(self) -> Self
+                ensures { specs.bits.IsHighestOneAlone result self }
+            {
                 // A number that isn't 0 always has the bit.
                 let Some(bit) = NonZero::new(self.get().isolate_highest_one()) else { return self };
                 bit
             }
 
             #[inline]
-            pub const fn isolate_lowest_one(self) -> Self {
+            pub const fn isolate_lowest_one(self) -> Self
+                ensures { specs.bits.IsLowestOneAlone result self }
+            {
                 let Some(bit) = NonZero::new(self.get().isolate_lowest_one()) else { return self };
                 bit
             }

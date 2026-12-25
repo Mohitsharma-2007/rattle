@@ -62,8 +62,9 @@ pub(super) fn client_tls(alpn: &[u8]) -> Arc<ClientConfig> {
 
 pub(super) fn server_tls() -> Arc<ServerConfig> {
     let signer = Box::new(EcdsaP256(key()));
-    let (chain, alpn) = (vec![LEAF.to_vec()], vec![b"h3".to_vec()]);
-    Arc::new(ServerConfig { chain, alpn, signer, limits: Default::default() })
+    let mut config = ServerConfig::new(vec![LEAF.to_vec()], signer);
+    config.alpn = vec![b"h3".to_vec()];
+    Arc::new(config)
 }
 
 pub(super) fn random(seed: u64) -> Box<dyn Random> {

@@ -598,7 +598,7 @@ fn runtime(system: &System) -> Option<Start> {
     };
     [EVERY_USER, THIS_USER].into_iter().find_map(|root| {
         let mut path = vec![0_u16; 1024];
-        let mut size = size_of_val(&path[..]) as u32;
+        let mut size = (size_of::<u16>() * path.len()) as u32;
         let (key, value) = (wide(KEY), wide("EBWebView"));
         // SAFETY: both names end in a zero, and `size` is what `path` has room for, in bytes.
         let failed = unsafe {

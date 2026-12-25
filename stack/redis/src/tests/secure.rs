@@ -139,12 +139,7 @@ struct Secure {
 
 /// The settings of the server's end, made here only.
 fn server_config(pki: &Pki) -> ServerConfig {
-    ServerConfig {
-        chain: pki.chain.clone(),
-        alpn: Vec::new(),
-        signer: Box::new(EcdsaP256(key(9))),
-        limits: tls::connection::Limits::default(),
-    }
+    ServerConfig::new(pki.chain.clone(), Box::new(EcdsaP256(key(9))))
 }
 
 impl Secure {

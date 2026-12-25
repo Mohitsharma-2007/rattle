@@ -32,9 +32,10 @@
 //!
 //! What a response is made of: the status and the fields in lower case
 //! without the connection-specific ones, `content-length` where the length
-//! is known, the body in DATA frames within the client's windows. A `101` is
-//! answered 501 (there is no upgrade in HTTP/2; a WebSocket's handshake is the one
-//! request whose `101` is served, below). A streamed body that fails,
+//! is known, the body in DATA frames within the client's windows. A status
+//! under 200 becomes a 501 (HTTP/2 has no upgrade, and an interim answer can't
+//! be the last one; a WebSocket's handshake is the one request whose `101` is
+//! served, below). A streamed body that fails,
 //! or is not as long as it promised, ends the stream with RST_STREAM
 //! INTERNAL_ERROR, never with END_STREAM, so the client sees a cut body, never
 //! a wrong one that looks whole. A handler that panics gets 500 and the
@@ -512,9 +513,10 @@ impl<S: Read + Write> Session<'_, S> {
         match event {
             Event::Request { stream, headers, end_stream } => {
                 self.active = Instant::now();
+                let head = headers.iter().any(|it| it.name == b":method" && it.value == b"HEAD");
                 match request_with(headers.into_iter().map(|it| (it.name, it.value)), self.life.can_switch) {
                     Err(Bad::Malformed) => self.conn.reset(stream, ErrorCode::PROTOCOL_ERROR),
-                    Err(Bad::Answer(response)) => self.todo.push_back(Task::Send { stream, response, head: false, stop_body: !end_stream }),
+                    Err(Bad::Answer(response)) => self.todo.push_back(Task::Send { stream, response, head, stop_body: !end_stream }),
                     // The handshake of a WebSocket (RFC 8441): it is answered when its turn comes (`connect`), and
                     // what the client sends meanwhile is kept, not taken for a request's body.
                     Ok((request, _)) if is_handshake(&request) => {
@@ -523,7 +525,7 @@ impl<S: Read + Write> Session<'_, S> {
                     }
                     Ok((_, declared)) if declared.is_some_and(|n| n > MAX_BODY) => {
                         let response = Response::text(413, "body too large");
-                        self.todo.push_back(Task::Send { stream, response, head: false, stop_body: !end_stream });
+                        self.todo.push_back(Task::Send { stream, response, head, stop_body: !end_stream });
                     }
                     Ok((request, declared)) => {
                         let open = Open { request, declared, body: Vec::new(), since: Instant::now() };
@@ -551,9 +553,10 @@ impl<S: Read + Write> Session<'_, S> {
                 let Some(open) = self.open.get_mut(&stream) else { return Ok(()) };
                 open.body.extend_from_slice(&data);
                 if open.body.len() > MAX_BODY {
+                    let head = open.request.method == "HEAD";
                     self.open.remove(&stream);
                     let response = Response::text(413, "body too large");
-                    self.todo.push_back(Task::Send { stream, response, head: false, stop_body: true });
+                    self.todo.push_back(Task::Send { stream, response, head, stop_body: true });
                 } else if open.declared.is_some_and(|n| open.body.len() > n) {
                     self.open.remove(&stream);
                     self.conn.reset(stream, ErrorCode::PROTOCOL_ERROR);
@@ -690,8 +693,8 @@ impl<S: Read + Write> Session<'_, S> {
     /// Sends `response` on `stream`. A stream that the client has reset on
     /// the way is dropped without a word.
     fn respond(&mut self, stream: u32, response: Response, head: bool) -> io::Result<()> {
-        // There is no upgrade in HTTP/2 (RFC 9113 section 8.6).
-        let response = if response.is_switching() { Response::text(501, "this connection cannot switch protocols") } else { response };
+        // HTTP/2 has no 101, and no other status under 200 ends an answer (RFC 9113 sections 8.1 and 8.6).
+        let response = if response.status < 200 { Response::text(501, "this connection cannot switch protocols") } else { response };
         let streamed = response.is_streamed();
         let has_body = !head && response.has_body();
         // As for HTTP/1.1, the first piece is read before the head is sent,

@@ -85,6 +85,7 @@
 /stack/rattle.sh               @noler-projects @openrattleorg/core-maintainers
 /stack/rattle-std.sh           @noler-projects @openrattleorg/core-maintainers
 /docs/templates/                 @noler-projects @openrattleorg/core-maintainers
+/rattle/tests/unproved/std_windows/twins/ @noler-projects @openrattleorg/core-maintainers
 /.github/                      @noler-projects
 /tools/                        @noler-projects
 /skills/                       @noler-projects @openrattleorg/core-maintainers

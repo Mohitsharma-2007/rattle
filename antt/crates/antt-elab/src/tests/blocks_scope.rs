@@ -1126,6 +1126,29 @@ mod X where
     open f use *
     g : Id N (one + one) one
   from L.M use ◌+◌
+### star-above-a-line-under-an-axiom no further down
+== A
+from L.O use N, z, s, one, Box
+abbrev box : N → Box N
+box n = record { it = n }
+it : N
+it = one
+mod X where
+  pub record Q : Type 0 where
+    pub f : Box N
+    open f use *
+    pub h : Path (Box N) f (box z)
+    pub g : Path N it one
+  from L.O use one as it
+axiom q : X.Q
+r : Path N (box z).it one
+r = λ i. hcom 0 1 (X.Q.g q i) [ i = 0 ↦ j. (X.Q.h q j).it | i = 1 ↦ _. one ]
+code : N → Type 0
+code z = N
+code (s n) = ⊥
+boom : ⊥
+unfolding code one
+boom = coe 0 1 (i. code (r i)) z
 ### star-above-a-line-for-another-name ok
 == A
 from L.O use N, Box
