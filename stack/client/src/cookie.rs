@@ -6,9 +6,10 @@
 //! dropped. The jar is off unless the caller creates one: nothing here
 //! runs on its own, and `send` and `open` never touch it.
 //! Never absorbs: the clock (every method takes `now`, seconds since
-//! 1970), the network, or a public suffix list (there is none: a `Domain`
-//! attribute that is a single label such as `com`, or that ends in a
-//! dot, is refused).
+//! 1970), the network, or the public suffix list, which the caller gives
+//! (`Jar::set_public_suffixes`, read by `public_suffix`). A jar without one
+//! refuses a `Domain` that is a single label such as `com`, and accepts
+//! `Domain=co.uk` from any host under `co.uk`.
 //!
 //! The name and value grammar is the one `session::cookie` uses (a token
 //! name, cookie octets as the value, quotes kept); `client` does not depend
@@ -19,7 +20,12 @@
 //! `Domain` must domain-match the request host (RFC 6265bis 5.1.3) or the
 //! cookie is refused; an IP address cannot have one, nor can a single
 //! label such as `com` or a name that ends in a dot; the path matches
-//! as 5.1.4 says, with the default path taken from the request path; a
+//! as 5.1.4 says, with the default path taken from the request path; with a
+//! public suffix list, a `Domain` that is the public suffix of the request
+//! host (RFC 6265bis 5.7 step 9) or above it is refused, so a host sets no
+//! cookie for all the names under its public suffix, and a host of several
+//! labels that is a public suffix itself and names itself gets a cookie for
+//! that host only; a
 //! `Secure` cookie is stored only from an `https` request and sent only
 //! over `https`, and an `http` answer cannot replace or delete it; the
 //! `__Secure-` and `__Host-` name prefixes are enforced; `Max-Age` wins over `Expires`, and a non-positive
@@ -28,7 +34,9 @@
 //! evicting the oldest cookies; a field that is not well formed is
 //! ignored and the rest are still stored.
 
+use crate::public_suffix::PublicSuffixList;
 use std::net::{Ipv4Addr, Ipv6Addr};
+use std::sync::Arc;
 
 /// The limits of a jar: how many cookies it holds per host and in total.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -56,9 +64,13 @@ pub struct Cookie {
     /// The domain the cookie belongs to. For a host-only cookie this is
     /// the exact host that set it, lowercased.
     pub domain: String,
-    /// True when set without a `Domain` attribute: only the exact host
-    /// gets it, never its subdomains.
+    /// True when set without a `Domain` attribute, or by a host that is a
+    /// public suffix and named itself: only the exact host gets it, never
+    /// its subdomains.
     pub host_only: bool,
+    /// The host that set the cookie, lowercased: `domain` itself or a host
+    /// below it. A new public suffix list judges the cookie by it.
+    pub set_by: String,
     pub path: String,
     /// True when the `Secure` attribute was present: the cookie is sent
     /// only over `https`.
@@ -76,12 +88,23 @@ pub struct Cookie {
 pub struct Jar {
     cookies: Vec<Cookie>,
     limits: Limits,
+    public_suffixes: Option<Arc<PublicSuffixList>>,
 }
 
 impl Jar {
-    /// A jar with no cookies and the given limits.
+    /// A jar with no cookies and the given limits, and no public suffix list.
     pub fn new(limits: Limits) -> Jar {
-        Jar { cookies: Vec::new(), limits }
+        Jar { cookies: Vec::new(), limits, public_suffixes: None }
+    }
+
+    /// Refuses from now on a cookie for a whole public suffix, such as
+    /// `co.uk` or `github.io`, or for a domain above the public suffix of
+    /// the host that sets it. Cookies that the jar holds already are judged
+    /// by the same rule, and those that `list` refuses are dropped. So a
+    /// newer list can take the place of this one at any time.
+    pub fn set_public_suffixes(&mut self, list: Arc<PublicSuffixList>) {
+        self.cookies.retain(|c| c.host_only || !covers_a_suffix(&list, &c.set_by, &c.domain));
+        self.public_suffixes = Some(list);
     }
 
     /// Stores the `Set-Cookie` fields of an answer to a request for `host`
@@ -91,13 +114,14 @@ impl Jar {
     ///
     /// Each field is parsed as RFC 6265bis section 5.2 says. A field that
     /// is not well formed, whose `Domain` does not domain-match `host`,
-    /// whose `Domain` is a single label or ends in a dot, or whose
-    /// `Secure` attribute came over plain `http` is ignored; the rest are
-    /// still stored.
+    /// whose `Domain` is a single label or ends in a dot, whose `Domain` is
+    /// the public suffix of `host` or above it (with `set_public_suffixes`,
+    /// and unless it is `host` itself), or whose `Secure` attribute came
+    /// over plain `http` is ignored; the rest are still stored.
     pub fn store(&mut self, host: &str, target: &str, secure: bool, now: u64, fields: &[&str]) {
         let path = target.split('?').next().unwrap_or(target);
         for field in fields {
-            if let Some(cookie) = parse(field, host, path, secure, now) {
+            if let Some(cookie) = parse(field, host, path, secure, now, self.public_suffixes.as_deref()) {
                 self.put(cookie, secure, now);
             }
         }
@@ -203,7 +227,7 @@ impl Jar {
 /// Parses one `Set-Cookie` field for a request to `host` and `path`,
 /// received over `secure` (`https`) at `now`. Returns the cookie to store,
 /// or `None` when the field is refused.
-fn parse(field: &str, host: &str, request_path: &str, secure: bool, now: u64) -> Option<Cookie> {
+fn parse(field: &str, host: &str, request_path: &str, secure: bool, now: u64, public_suffixes: Option<&PublicSuffixList>) -> Option<Cookie> {
     let host = host.to_ascii_lowercase();
     let mut parts = field.split(';');
     let pair = parts.next()?;
@@ -263,6 +287,7 @@ fn parse(field: &str, host: &str, request_path: &str, secure: bool, now: u64) ->
         return None;
     }
     // The domain and the host-only flag.
+    let names_a_domain = domain_attr.is_some();
     let (domain, host_only) = match domain_attr {
         Some(d) => {
             // A leading dot is ignored (RFC 6265bis section 5.2.3).
@@ -278,8 +303,8 @@ fn parse(field: &str, host: &str, request_path: &str, secure: bool, now: u64) ->
             if d.starts_with('.') || d.contains("..") {
                 return None;
             }
-            // A single-label domain is refused: there is no public suffix
-            // list to tell a public suffix from a private one.
+            // A single-label domain is refused, with a public suffix list or
+            // without one, and also from the host of that name.
             if !d.contains('.') {
                 return None;
             }
@@ -291,17 +316,25 @@ fn parse(field: &str, host: &str, request_path: &str, secure: bool, now: u64) ->
             if is_ip(&host) {
                 return None;
             }
-            (d, false)
+            // No cookie for a whole public suffix, but a host that is one
+            // may name itself: the cookie is then for that host only (RFC
+            // 6265bis section 5.7, step 9).
+            let covers = public_suffixes.is_some_and(|list| covers_a_suffix(list, &host, &d));
+            if covers && d != host {
+                return None;
+            }
+            (d, covers)
         }
         None => (host.clone(), true),
     };
     // The name prefixes (RFC 6265bis section 4.1.3), in any case: both ask
-    // for `Secure`, and `__Host-` also for no `Domain` and `Path=/`.
+    // for `Secure`, and `__Host-` also for no `Domain` and `Path=/`. A host
+    // that is a public suffix and names itself has given a `Domain` too.
     let has_prefix = |prefix: &str| name.get(..prefix.len()).is_some_and(|start| start.eq_ignore_ascii_case(prefix));
     if has_prefix("__Secure-") && !secure_attr {
         return None;
     }
-    if has_prefix("__Host-") && !(secure_attr && host_only && path_attr.as_deref() == Some("/")) {
+    if has_prefix("__Host-") && !(secure_attr && !names_a_domain && path_attr.as_deref() == Some("/")) {
         return None;
     }
     // The path: an attribute that is empty or does not start with `/` is
@@ -317,7 +350,18 @@ fn parse(field: &str, host: &str, request_path: &str, secure: bool, now: u64) ->
         Some(n) => Some(now.saturating_add(n as u64)),
         None => expires,
     };
-    Some(Cookie { name: name.to_string(), value: value.to_string(), domain, host_only, path, secure: secure_attr, expires, creation: now })
+    Some(Cookie { name: name.to_string(), value: value.to_string(), domain, host_only, set_by: host, path, secure: secure_attr, expires, creation: now })
+}
+
+/// Whether a cookie that `host` sets for `domain`, itself or a name above
+/// it, would reach every name under a public suffix: `domain` is the public
+/// suffix of `host` or above that. RFC 6265bis asks only for the first, but
+/// `amazonaws.com` from a host under the suffix `s3.amazonaws.com` covers
+/// all of that suffix too, and browsers refuse both. True also when the
+/// suffix of `host` cannot be told.
+fn covers_a_suffix(list: &PublicSuffixList, host: &str, domain: &str) -> bool {
+    // Both are ends of `host`, so the longer one has more labels.
+    list.public_suffix(host).is_none_or(|suffix| domain.len() <= suffix.len())
 }
 
 /// RFC 6265bis section 5.2.2: the `Max-Age` value, a DIGIT or `-`

@@ -896,6 +896,7 @@ mod tls;
 mod client_auth;
 mod expect100;
 mod cookie;
+mod public_suffix;
 mod websocket;
 mod pool;
 mod pooled_tls;
