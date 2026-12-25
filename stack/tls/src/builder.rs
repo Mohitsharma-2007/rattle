@@ -65,6 +65,19 @@ impl Hello {
         self.extensions.retain(|(k, _)| *k != kind);
     }
 
+    /// Offers a PSK with this ticket, `psk_dhe_ke`, and a binder of zeros. The extension is the last one.
+    pub fn offer_psk(&mut self, ticket: &[u8]) {
+        self.set(types::PSK_KEY_EXCHANGE_MODES, vec![1, 1]);
+        self.remove(types::PRE_SHARED_KEY);
+        let mut data = ((ticket.len() + 6) as u16).to_be_bytes().to_vec();
+        data.extend_from_slice(&(ticket.len() as u16).to_be_bytes());
+        data.extend_from_slice(ticket);
+        data.extend_from_slice(&[0, 0, 0, 0]);
+        data.extend_from_slice(&[0, 33, 32]);
+        data.extend_from_slice(&[0; 32]);
+        self.extensions.push((types::PRE_SHARED_KEY, data));
+    }
+
     /// The bytes of the body.
     pub fn body(&self) -> Vec<u8> {
         let mut b = Vec::new();

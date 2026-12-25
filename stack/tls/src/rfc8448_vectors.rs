@@ -2,8 +2,8 @@
 // Copyright 2026 Open Rattle contributors
 // SPDX-License-Identifier: Apache-2.0
 
-//! The values of the key schedule of RFC 8448 (the traces of TLS 1.3): sections 3, 5, 6 and 7. All lowercase
-//! hex. The handshake messages of the same traces are in `rfc8448.rs`.
+//! The values of the key schedule of RFC 8448 (the traces of TLS 1.3): sections 3, 5, 6 and 7, and of the
+//! resumption in section 4. All lowercase hex. The handshake messages of the same traces are in `rfc8448.rs`.
 
 pub struct Trace {
     pub name: &'static str,
@@ -191,4 +191,43 @@ pub const TRACE_7: Trace = Trace {
             "c5f30d34b0e91b7d6c8eea65",
         ),
     ],
+};
+
+/// How the session of section 3 is resumed in section 4: from its ticket to the main secret.
+pub struct Resumed {
+    pub hash_to_client_finished: &'static str,
+    pub resumption: &'static str,
+    pub nonce: &'static str,
+    pub psk: &'static str,
+    pub early: &'static str,
+    pub binder_hash: &'static str,
+    pub binder_key: &'static str,
+    pub binder_finished_key: &'static str,
+    pub binder: &'static str,
+    pub derived_for_handshake: &'static str,
+    pub ecdhe: &'static str,
+    pub handshake: &'static str,
+    pub hash_to_server_hello: &'static str,
+    pub client_handshake_traffic: &'static str,
+    pub server_handshake_traffic: &'static str,
+    pub main: &'static str,
+}
+
+pub const TRACE_4: Resumed = Resumed {
+    hash_to_client_finished: "209145a96ee8e2a122ff810047cc952684658d6049e86429426db87c54ad143d",
+    resumption: "7df235f2031d2a051287d02b0241b0bfdaf86cc856231f2d5aba46c434ec196c",
+    nonce: "0000",
+    psk: "4ecd0eb6ec3b4d87f5d6028f922ca4c5851a277fd41311c9e62d2c9492e1c4f3",
+    early: "9b2188e9b2fc6d64d71dc329900e20bb41915000f678aa839cbb797cb7d8332c",
+    binder_hash: "63224b2e4573f2d3454ca84b9d009a04f6be9e05711a8396473aefa01e924a14",
+    binder_key: "69fe131a3bbad5d63c64eebcc30e395b9d8107726a13d074e389dbc8a4e47256",
+    binder_finished_key: "5588673e72cb59c87d220caffe94f2dea9a3b1609f7d50e90a48227db9ed7eaa",
+    binder: "3add4fb2d8fdf822a0ca3cf7678ef5e88dae990141c5924d57bb6fa31b9e5f9d",
+    derived_for_handshake: "5f1790bbd82c5e7d376ed2e1e52f8e6038c9346db61b43be9a52f77ef3998e80",
+    ecdhe: "f44194756ff9ec9d25180635d66ea6824c6ab3bf179977be37f723570e7ccb2e",
+    handshake: "005cb112fd8eb4ccc623bb88a07c64b3ede1605363fc7d0df8c7ce4ff0fb4ae6",
+    hash_to_server_hello: "f736cb34fe25e701551bee6fd24c1cc7102a7daf9405cb15d97aafe16f757d03",
+    client_handshake_traffic: "2faac08f851d35fea3604fcb4de82dc62c9b164a70974d0462e27f1ab278700f",
+    server_handshake_traffic: "fe927ae271312e8bf0275b581c54eef020450dc4ecffaa05a1a35d27518e7803",
+    main: "e2d32d4ed66dd37897a0e80c84107503ce58bf8aad4cb55a5002d77ecb890ece",
 };

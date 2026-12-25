@@ -152,6 +152,103 @@ fn the_client_that_sends_no_share_answers_the_hello_retry_request_of_openssl() {
     live(CHACHA20, true, None);
 }
 
+/// `s_server` gives tickets and takes them: the client keeps the session of a first connection and comes back with it,
+/// and the second handshake is resumed (a key share goes with the PSK: `s_server` takes no other kind from this hello).
+/// A line goes through on each, so both sides have the same keys.
+#[test]
+fn the_client_resumes_a_session_with_openssl_s_server() {
+    if !openssl_is_usable() {
+        return;
+    }
+    let folder = Folder(std::env::temp_dir().join(format!("rattle-tls-client-resume-{}", std::process::id())));
+    std::fs::create_dir_all(&folder.0).unwrap();
+    let (key_path, cert_path) = (folder.0.join("key.der"), folder.0.join("cert.der"));
+    let (key_arg, cert_arg) = (key_path.to_str().unwrap(), cert_path.to_str().unwrap());
+    let key = openssl(&["ecparam", "-name", "prime256v1", "-genkey", "-noout", "-outform", "DER"]);
+    std::fs::write(&key_path, key.expect("OpenSSL makes a P-256 key")).unwrap();
+    let request = ["req", "-new", "-x509", "-key", key_arg, "-keyform", "DER", "-subj", "/CN=localhost", "-days", "1"];
+    let made = openssl(&[&request[..], &["-outform", "DER", "-out", cert_arg]].concat());
+    assert!(made.is_some(), "openssl made no certificate");
+    let spki = openssl(&["pkey", "-in", key_arg, "-inform", "DER", "-pubout", "-outform", "DER"]).expect("a public key");
+    assert_eq!(spki.len(), 91);
+    let public = crypto::p256::VerifyingKey::from_bytes(&spki[26..]).expect("a P-256 point");
+    let mut child = Command::new("openssl")
+        .args(["s_server", "-accept", "127.0.0.1:0", "-tls1_3", "-alpn", "h2,http/1.1"])
+        .args(["-cert", cert_arg, "-certform", "DER", "-key", key_arg, "-keyform", "DER"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("openssl starts");
+    let _stdin = child.stdin.take().unwrap();
+    let stdout = child.stdout.take().unwrap();
+    let (sender, lines) = mpsc::channel();
+    thread::spawn(move || {
+        for heard in BufReader::new(stdout).lines().map_while(Result::ok) {
+            if sender.send(heard).is_err() {
+                break;
+            }
+        }
+    });
+    let server = Server { child, lines };
+    let port = listening_port(&server);
+    let connect = || {
+        let stream = TcpStream::connect(("127.0.0.1", port)).expect("s_server listens");
+        stream.set_read_timeout(Some(Duration::from_millis(50))).unwrap();
+        stream
+    };
+    let mut config = harness::config(Box::new(Pinned { leaf: std::fs::read(&cert_path).unwrap(), key: public }));
+    config.server_name = crate::client::ServerName::parse("localhost").unwrap();
+    config.resumption = Some(Box::new(crate::ticket::SystemClock));
+
+    // The first connection: a full handshake, a line, and the ticket that comes after our Finished.
+    let mut stream = connect();
+    let mut conn = ClientConnection::new(Arc::new(config), Box::new(Scripted::new(77))).unwrap();
+    pump(&mut stream, &mut conn, |c| matches!(c.status(), Status::Connected { .. }));
+    assert!(!conn.is_resumed());
+    conn.write(b"the first connection\n").unwrap();
+    pump(&mut stream, &mut conn, |_| true);
+    line(&server, "the first connection");
+    let mut session = None;
+    pump(&mut stream, &mut conn, |c| {
+        session = session.take().or_else(|| c.take_session());
+        session.is_some()
+    });
+    let session = session.expect("a ticket from s_server");
+    conn.close();
+    pump(&mut stream, &mut conn, |_| true);
+    drop(stream);
+
+    // The second: its hello offers the session, and OpenSSL takes it.
+    let mut stream = connect();
+    let mut conn = ClientConnection::resume(session, Box::new(Scripted::new(78))).unwrap();
+    pump(&mut stream, &mut conn, |c| matches!(c.status(), Status::Connected { .. }));
+    assert!(conn.is_resumed(), "s_server did not take the session");
+    assert_eq!(conn.status(), Status::Connected { alpn: Some(b"h2".to_vec()) });
+    assert_eq!(harness::chain(&conn), [std::fs::read(&cert_path).unwrap()], "the certificate of the first handshake");
+    conn.write(b"the second connection\n").unwrap();
+    pump(&mut stream, &mut conn, |_| true);
+    line(&server, "the second connection");
+    // And the session of the resumed connection resumes again.
+    let mut session = None;
+    pump(&mut stream, &mut conn, |c| {
+        session = session.take().or_else(|| c.take_session());
+        session.is_some()
+    });
+    conn.close();
+    pump(&mut stream, &mut conn, |_| true);
+    drop(stream);
+    let mut stream = connect();
+    let mut conn = ClientConnection::resume(session.unwrap(), Box::new(Scripted::new(79))).unwrap();
+    pump(&mut stream, &mut conn, |c| matches!(c.status(), Status::Connected { .. }));
+    assert!(conn.is_resumed(), "s_server did not take the session of a resumed connection");
+    conn.write(b"the third connection\n").unwrap();
+    pump(&mut stream, &mut conn, |_| true);
+    line(&server, "the third connection");
+    conn.close();
+    pump(&mut stream, &mut conn, |_| true);
+}
+
 /// `suites` is the server's list, in its order of preference: the first one is what it has to choose.
 fn live(suites: &str, ask_for_retry: bool, groups: Option<&str>) {
     if !openssl_is_usable() {

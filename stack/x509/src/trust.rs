@@ -216,6 +216,21 @@ impl CertVerifier for RootVerifier {
         let key = verified.leaf_key().map_err(|_| CertError::Bad)?;
         check_handshake_signature(&key, presented.scheme, presented.signature, presented.signed)
     }
+
+    /// The chain of an earlier handshake, judged as `verify` judges one, at the time of this call and against the roots
+    /// of this verifier: a session is not resumed past the end of a certificate of its chain, or for a name that the
+    /// chain is not good for. There is no signature to check: the server shows by the session's key who it is.
+    fn verify_again(&self, chain: &[&[u8]], name: &ServerName) -> Result<(), CertError> {
+        let now = self.clock.now()?;
+        let name = match name {
+            ServerName::Dns(host) => verify::ServerName::dns(host),
+            ServerName::Ip(address) => Ok(verify::ServerName::ip(*address)),
+        }
+        .map_err(refusal)?;
+        let anchors = self.roots.anchors();
+        Verifier::new(&anchors, &NO_DENIED_KEYS).verify_server(chain, &name, now).map_err(refusal)?;
+        Ok(())
+    }
 }
 
 /// Judges the certificates of a client and its `CertificateVerify` against `roots` (see "Clients" in the module doc), for
