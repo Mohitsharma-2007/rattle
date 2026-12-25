@@ -35,11 +35,11 @@
 //! - A session is its configuration: the name, the verifier and the protocols of the connection that it came from
 //!   are in it, and `resume` takes no others.
 //! - Before it is offered, the ticket's age is checked: under its lifetime, 7 days at most, by the clock of the
-//!   configuration and also by the time that this process has counted since the ticket came, so a clock that was set
-//!   back gains nothing. A session ends 7 days after its full handshake, whatever tickets came on resumed
-//!   connections since: the certificate has to be shown again. And the verifier is asked whether it still takes the
-//!   certificates of the first handshake for the name (`CertVerifier::verify_again`: by default no). So no session
-//!   outlives its certificate.
+//!   configuration and also by the time that this process has counted since the ticket came. A session ends 7 days
+//!   after its full handshake, by the same two measures, whatever tickets came on resumed connections since: the
+//!   certificate has to be shown again. So a clock that was set back gains no more than the time that the machine
+//!   slept, which the process may not count. And the verifier is asked whether it still takes the certificates of the
+//!   first handshake for the name (`CertVerifier::verify_again`: by default no). So no session outlives its certificate.
 //! - The server takes it with `pre_shared_key` 0 and a `key_share`. Without the share (`psk_ke`), with another index or
 //!   with a suite of another hash: `illegal_parameter`. A server that does not take it sends its certificates, and the
 //!   handshake is a full one, judged as any other.
@@ -326,8 +326,9 @@ pub struct Session {
     lifetime: u64,
     received: u64,
     received_at: Instant,
-    /// When the full handshake of the session was done, by the clock of the configuration.
+    /// When the full handshake of the session was done, by the same two clocks.
     first: u64,
+    first_at: Instant,
     hash: HashAlgorithm,
     /// The certificates of the server, as the full handshake of the session had them.
     chain: Vec<Vec<u8>>,
@@ -346,13 +347,17 @@ impl Session {
             return None;
         }
         now.checked_sub(self.first).filter(|age| *age < LONGEST_SESSION)?;
+        // The same for the session: its newest ticket may have come long after its full handshake.
+        if self.first_at.elapsed().as_millis() >= u128::from(LONGEST_SESSION) {
+            return None;
+        }
         let chain: Vec<&[u8]> = self.chain.iter().map(|c| &c[..]).collect();
         self.config.verifier.verify_again(&chain, &self.config.server_name).ok()?;
         // Section 4.3.11.1: the age in milliseconds plus `ticket_age_add`, modulo 2^32. (A lifetime is at most 7 days,
         // which is under 2^32 milliseconds.)
         let obfuscated_age = u32::try_from(age).ok()?.wrapping_add(self.age_add);
-        let (psk, ticket, first) = (self.psk, self.ticket, self.first);
-        Some(Offer { psk, ticket, obfuscated_age, hash: self.hash, chain: self.chain, first })
+        let (psk, ticket, first, first_at) = (self.psk, self.ticket, self.first, self.first_at);
+        Some(Offer { psk, ticket, obfuscated_age, hash: self.hash, chain: self.chain, first, first_at })
     }
 }
 
@@ -370,6 +375,7 @@ struct Offer {
     hash: HashAlgorithm,
     chain: Vec<Vec<u8>>,
     first: u64,
+    first_at: Instant,
 }
 
 /// The newest ticket of the server, as it came.
@@ -421,8 +427,8 @@ pub struct ClientConnection {
     /// The server took the session that was offered.
     resumed: bool,
     /// When the session of this connection began, if tickets are kept: at the end of this handshake, or of the full
-    /// one that a resumed session goes back to.
-    began: Option<u64>,
+    /// one that a resumed session goes back to. By the clock of the configuration, and by the clock of this process.
+    began: Option<(u64, Instant)>,
     /// What the PSK of a ticket comes from, if tickets are kept.
     resumption: Option<ResumptionSecret>,
     kept: Option<Kept>,
@@ -801,7 +807,7 @@ impl ClientConnection {
         if self.state != State::Connected || self.failed.is_some() || self.chain.is_empty() {
             return None;
         }
-        let first = self.began?;
+        let (first, first_at) = self.began?;
         let psk = self.resumption.as_ref()?.psk(&self.kept.as_ref()?.nonce);
         let kept = self.kept.take()?;
         Some(Session {
@@ -813,6 +819,7 @@ impl ClientConnection {
             received: kept.received,
             received_at: kept.received_at,
             first,
+            first_at,
             hash: self.layer.suite().hash(),
             chain: self.chain.clone(),
         })
@@ -974,7 +981,7 @@ impl ClientConnection {
                 // The server is who it was: only the one that sealed the ticket has its key, and its `Finished`
                 // will show that it has. Its certificates are those of the session.
                 self.chain = offer.chain;
-                self.began = Some(offer.first);
+                self.began = Some((offer.first, offer.first_at));
                 self.resumed = true;
                 EarlySecret::with_psk(&offer.psk)
             }
@@ -1147,7 +1154,7 @@ impl ClientConnection {
             self.transcript.add(&finished).map_err(|_| internal("the transcript refused a message"))?;
             self.resumption = Some(main.resumption(&self.transcript.hash()));
             // A session begins with its full handshake, and a resumed connection goes on with the one it came with.
-            self.began = self.began.or_else(|| clock.now());
+            self.began = self.began.or_else(|| Some((clock.now()?, Instant::now())));
         }
         self.state = State::Connected;
         Ok(())
@@ -1316,6 +1323,11 @@ pub(crate) mod harness {
     /// When the session began, for a test to change as no caller can.
     pub(crate) fn session_first(session: &mut Session) -> &mut u64 {
         &mut session.first
+    }
+
+    /// The same by the clock of this process.
+    pub(crate) fn session_first_at(session: &mut Session) -> &mut Instant {
+        &mut session.first_at
     }
 
     /// Makes the ticket of a session `by` older by the clock of this process, as if it had come that much earlier.

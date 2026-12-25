@@ -103,8 +103,8 @@ pub trait Clock: Send + Sync {
 }
 
 /// The clock of the system. It may be set back. A server then drops its ticket keys (see the module doc). A client
-/// offers no ticket that is too old by this clock or by the time that the process itself has measured since the
-/// ticket came, so a step back does not lengthen a ticket's life there either.
+/// offers no ticket that is too old, and none of a session that began too long ago, by this clock or by the time that
+/// the process itself has measured since then, so a step back gains no more there than the time that the machine slept.
 pub struct SystemClock;
 
 impl Clock for SystemClock {

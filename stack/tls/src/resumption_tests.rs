@@ -8,6 +8,7 @@
 mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
+    use std::time::{Duration, Instant};
 
     use crate::builder::Hello;
     use crate::client::harness::{self as client_harness, Pinned};
@@ -461,6 +462,41 @@ mod tests {
         let (_, _, mut session) = world.first();
         *client_harness::session_first(&mut session) += 1;
         assert!(offered(session).is_none(), "a session from the future");
+    }
+
+    /// The same week by the time that the process has counted. A clock that was set back makes a session look younger,
+    /// and the age of its newest ticket says nothing of when it began.
+    #[test]
+    fn a_clock_that_was_set_back_does_not_lengthen_a_session_whatever_tickets_came_since() {
+        const HOUR: u64 = 60 * MINUTE;
+        const DAY: u64 = 24 * HOUR;
+        let ago = |by: u64| Instant::now().checked_sub(Duration::from_millis(by));
+        if ago(8 * DAY).is_none() {
+            println!("skipped: the clock of this system cannot say a time so long before it started");
+            return;
+        }
+        // a resumed connection begins no session by this clock either: its ticket goes with the start of the first one
+        let mut world = World::new();
+        let (_, _, mut session) = world.first();
+        let first_at = ago(HOUR).unwrap();
+        *client_harness::session_first_at(&mut session) = first_at;
+        let (mut client, _, _) = world.again(session);
+        assert!(client.is_resumed());
+        let mut session = client.take_session().unwrap();
+        assert_eq!(*client_harness::session_first_at(&mut session), first_at, "a new start on a resumed connection");
+        // A ticket of 7 days came on day 6 of the session. So many hours later, with a clock that was set back by some
+        // hours since, the ticket and the session are both young enough by the clock, and so is the ticket by the time
+        // that was counted. The session is not, from the 24th hour on.
+        for (hours, back, offer) in [(23, 1, true), (24, 1, false), (30, 24, false)] {
+            let (_, _, mut session) = world.first();
+            *client_harness::session_first_at(&mut session) = ago(6 * DAY + hours * HOUR).unwrap();
+            client_harness::make_older(&mut session, Duration::from_millis(hours * HOUR));
+            *client_harness::session_first(&mut session) -= 6 * DAY + (hours - back) * HOUR;
+            let (_, lifetime, received) = client_harness::session_parts(&mut session);
+            *lifetime = 7 * DAY;
+            *received -= (hours - back) * HOUR;
+            assert_eq!(offered(session).is_some(), offer, "{hours} hours after the ticket, set back by {back}");
+        }
     }
 
     #[test]
