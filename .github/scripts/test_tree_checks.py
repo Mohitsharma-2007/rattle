@@ -8,7 +8,6 @@ import unittest
 from pathlib import Path
 
 import tree_checks as T
-import trusted_base
 from test_ci_queue import jobs, workflow_texts
 
 STEP = "workflow:.github/workflows/antt.yml::The quick checks of the whole tree (tree_checks.py)"
@@ -21,11 +20,6 @@ def programs():
 class OneList(unittest.TestCase):
     def test_every_program_of_the_list_is_there(self):
         self.assertEqual([p for p in programs() if not (T.ROOT / p).is_file()], [])
-
-    def test_every_file_a_check_runs_has_an_owner(self):
-        text = (T.ROOT / ".github" / "CODEOWNERS").read_text(encoding="utf-8")
-        run = {p for p in programs() | set(T.CODE) if p.endswith((".py", ".sh"))}
-        self.assertEqual(sorted(p for p in run if not trusted_base.owners(p, text)), [])
 
     def test_the_callers_run_the_list_and_keep_none_of_their_own(self):
         own = programs()

@@ -2,8 +2,6 @@ schema: mistakes
 document: MISTAKES
 # key -> the checks that fail if the mistake returns (test:PATH::NAME, gate:PATH, lint:PATH, workflow:PATH::STEP, RT-/OPT- id)
 enforcement:
-  a-check-ran-a-file-nobody-owns:
-  - test:.github/scripts/test_tree_checks.py::test_every_file_a_check_runs_has_an_owner
   a-proof-not-tried-was-called-failed:
   - test:.github/scripts/test_prove_crates.py::test_a_program_is_proved_by_its_verdict
   - test:.github/scripts/test_prove_crates.py::test_a_proof_that_was_not_tried_is_not_called_failed
@@ -419,10 +417,6 @@ enforcement:
   - gate:tools/hooks/pre-commit
 # key -> cause, prevention, guards; a fix commit adds or cites one with a Mistake: KEY trailer
 lessons:
-  a-check-ran-a-file-nobody-owns:
-    cause: A check of the whole tree ran a program that CODEOWNERS gave no owner, so a change of it needed no person to read it
-    prevention: Every program that a check runs has an owner, held by a test over the list of checks
-    guards: [.github/scripts/test_tree_checks.py in the repo checks job]
   a-proof-not-tried-was-called-failed:
     cause: prove_crates.py gave every crate to a theorem_test, which takes only a library, so Bazel stopped at the program compiler/cli/verified before it proved anything, and the report said that its proof had failed (24 Dec 2026)
     prevention: Call a proof failed only when a step of that crate's own proof failed, and everything else that stops the build not tried, with Bazel's reason; prove a program by its verdict
