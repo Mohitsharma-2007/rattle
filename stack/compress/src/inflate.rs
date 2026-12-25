@@ -286,6 +286,12 @@ impl Inflater {
         matches!(self.state, State::End)
     }
 
+    /// Whether the input so far ends a block exactly at the end of a byte,
+    /// as it does after the empty stored block of a sync flush.
+    pub(crate) fn between_blocks(&self) -> bool {
+        matches!(self.state, State::Block) && self.bits.count == 0
+    }
+
     /// How many bytes of output wait to be taken.
     pub(crate) fn waiting(&self) -> usize {
         self.waiting

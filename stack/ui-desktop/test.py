@@ -56,7 +56,7 @@ def window(directory, home):
     lines = [line.rsplit(", ", 2) for line in done.stdout.splitlines()]
     sizes = ["640 by 480, wide, turned 0", "560 by 400, wide, turned 0", "320 by 400, narrow, turned 1",
              "320 by 400, narrow, turned 1"]
-    # This Mac says whether it starts dark and whether motion is reduced. The last line has the other scheme.
+    # This computer says whether it starts dark and whether motion is reduced. The last line has the other scheme.
     schemes, motions = [line[1] for line in lines], {line[2] for line in lines}
     if (done.returncode or [line[0] for line in lines] != sizes or len(set(schemes[:3])) != 1
             or set(schemes) != {"dark", "light"} or len(motions) != 1):

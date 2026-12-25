@@ -800,7 +800,7 @@ rows:
     rust: "Rust UI libraries: desktop renderers"
     openrattle: "No"
     issue: 261
-    reason: "macOS done: stack/ui-desktop opens a native window with the system's web view, and stack/ui-desktop/test.py drives a real one. Windows has the window too, without menus, shortcuts, pictures and the calls that change a window (stack/ui-desktop/README.md), and stack/ui-desktop/click.py clicks in a real one. Linux is missing."
+    reason: "macOS done: stack/ui-desktop opens a native window with the system's web view, and stack/ui-desktop/test.py drives a real one. Windows has the window too, without menus, shortcuts and pictures (stack/ui-desktop/README.md), and stack/ui-desktop/click.py clicks in a real one. Linux is missing."
     done_steps: [macOS - a native window, macOS - a test drives a real window, Windows - a native window, Windows - a test drives a real window]
     open_steps: [Linux - a native window, Linux - a test drives a real window]
   - id: ui-mobile-renderer
@@ -2742,9 +2742,9 @@ rows:
     rust: "Rust UI libraries: window-size and media-query hooks"
     openrattle: "No"
     issue: 882
-    reason: "Part done, macOS desktop only: stack/ui-desktop feeds the window's size, dark or light and reduced motion to stack/ui-state's signals. In a browser, on Windows and on Linux nothing does yet."
-    done_steps: [the signals in the shared code, macOS - the window feeds them]
-    open_steps: [Web - the page feeds them, Windows - the window feeds them, Linux - the window feeds them]
+    reason: "Part done, desktop on macOS and Windows only: stack/ui-desktop feeds the window's size, dark or light and reduced motion to stack/ui-state's signals (stack/ui-desktop/test.py and click.py). In a browser and on Linux nothing does yet."
+    done_steps: [the signals in the shared code, macOS - the window feeds them, Windows - the window feeds them]
+    open_steps: [Web - the page feeds them, Linux - the window feeds them]
   - id: ui-translations
     area: frontend
     feature: "Translations for apps in several languages"
