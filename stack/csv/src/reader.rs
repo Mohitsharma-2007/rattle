@@ -166,7 +166,9 @@ impl Reader {
 
     /// The place of the column the header row calls `name`, compared
     /// exactly. Ask once and use it for every record: `record.get(place)` is
-    /// `None` for a record too short to have the field.
+    /// `None` for a record too short to have the field. A place holds only
+    /// for the header it came from: ask again for another file, or after a
+    /// second `with_header`.
     pub fn column(&self, name: &str) -> Result<usize, ColumnError> {
         let header = self.header.as_ref().ok_or(ColumnError::NoHeader)?;
         let mut places = header.iter().enumerate().filter(|(_, h)| *h == name).map(|(place, _)| place);

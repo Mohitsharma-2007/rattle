@@ -14,7 +14,7 @@ CSV (RFC 4180) reading and writing in plain Rust, standard library only and pure
 
 ## Columns by name
 
-`Reader::new(b',', limits).with_header()` takes the first record as the names: `feed` and `finish` do not return it, and `header` shows it. `column(name)` gives the place of that column, so a program that names its columns goes on working when a column moves. Ask once and use the place for every record:
+`Reader::new(b',', limits).with_header()` takes the first record as the names: `feed` and `finish` do not return it, and `header` shows it. `column(name)` gives the place of that column, so a program that names its columns goes on working when a column moves. Ask once and use the place for every record under that header; another file, or a second `with_header`, needs a new one:
 
 ```rust
 let city = reader.column("city")?; // after the first record has ended
