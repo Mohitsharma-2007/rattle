@@ -138,7 +138,7 @@ body:
     `Assisted-by: TOOL SURFACE on OS / MACHINE (model)`, such as
     `Assisted-by: Claude Code CLI on macOS / Mac Studio M5 Ultra (claude-opus-5-5)`. The surface is CLI, desktop app,
     web app, IDE extension, cloud agent or API; a web app or cloud agent writes `cloud` instead of a machine.
-    Name the machine's model only, never its memory, disk or other specs: they are private. Tick the box in the
+    Name the machine''s model only, never its memory, disk or other specs: they are private. Tick the box in the
     PR template and the agent''s line with the same text. PRs opened before 26 December 2026, 00:00 UTC, may keep
     `Harness (model)`. A bare tool name ("Antigravity", "Cursor") or a model with no version ("Claude",
     "Gemini") fails the trusted-base check, and so does an AI `Co-authored-by:` with no `Assisted-by:`. In the PR, say which parts the tool wrote, a summary of what you asked it, and how you tested the
