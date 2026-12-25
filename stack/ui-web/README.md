@@ -155,6 +155,7 @@ define("rattle-dial", () => new WebAssembly.Instance(module).exports, {attribute
 |---|---|
 | Runs its own Wasm instance in an open shadow root | The page's styles and other apps cannot reach inside by accident |
 | Sends an observed attribute as `ui-attribute` to the app's root element, detail `{name, value}` | The app decides what an attribute means; `value` is `null` once removed |
+| Dispatches `ui-error` with the thrown error in `detail` when loading fails, and tries again on a later connect | A page waiting for `ui-ready` hears why the app stayed empty |
 | Dispatches each emitted event from itself, bubbling and composed | A page or another app listens as it would to any element |
 | Keeps its app when moved, stops it when removed | A move is a disconnect and a connect in one task |
 
