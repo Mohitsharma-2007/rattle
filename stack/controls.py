@@ -780,7 +780,11 @@ CONTROLS = [
      "a_body_that_ends_with_the_connection_closes_it_also_for_http_1_1"),
     ("server", "server/src/lib.rs",
      "let from = seen.saturating_sub(3);", "let from = 0;",
-     "a_head_that_arrives_in_pieces_is_looked_at_once"),
+     # (Looking at a long head again for each byte is slow: on a busy machine these fail too, probably at `TIMEOUT`.)
+     ("a_head_that_arrives_in_pieces_is_looked_at_once",
+      "?asynch::a_request_gets_the_answer_of_the_thread_mode_for_every_kind_of_request_and_refusal",
+      "?drain::every_kind_of_last_answer_arrives_whole_with_bytes_behind_the_request",
+      "?refused_requests_get_their_status_and_never_reach_a_handler")),
     ("server", "server/src/lib.rs",
      "if buffer.len() < MAX_HEAD && ", "if buffer.len() <= MAX_HEAD && ",
      "a_head_that_arrives_in_pieces_is_looked_at_once"),
