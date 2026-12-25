@@ -23,8 +23,8 @@
 //!
 //! RFC 7692 section 7.2 gives a compressed payload as a raw DEFLATE stream
 //! flushed with a sync flush, its trailing `00 00 ff ff` removed by the
-//! sender and appended back by the receiver. `compress` writes only complete
-//! streams, so the encoder uses the other form the RFC allows (section
+//! sender and appended back by the receiver. `compress` below makes a
+//! message a complete stream, so it uses the other form the RFC allows (section
 //! 7.2.3.4): a stream with its final block set, followed by one zero octet,
 //! which is the start of the empty block that the receiver's `00 00 ff ff`
 //! completes. `Inflate` reads both forms, a piece of the payload at a time,
