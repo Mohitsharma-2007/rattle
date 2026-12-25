@@ -450,10 +450,14 @@ fn the_app_hears_why_a_save_was_refused() {
     assert_eq!(ann.load("two"), Err(Error::Unavailable("status 503".into())));
 
     // With nothing in front of our routes the errors come back as they were; from anything else, the status decides.
-    for error in [Error::NotSignedIn, Error::BadName, Error::TooLarge { max: 5 }, Error::TooManySlots { max: 5 }, Error::TooManyVersions, Error::Damaged] {
+    for error in [Error::NotSignedIn, Error::BadName, Error::TooLarge { max: 5 }, Error::TooManySlots { max: 5 }, Error::TooManyVersions, Error::Damaged, Error::Refused("the body is not what Content-Digest says".into())] {
         let (status, body) = wire::write_error(&error);
         assert_eq!(wire::read_error(status, body.as_bytes()), error);
     }
+    assert_eq!(wire::read_error(400, br#"{"error":"refused"}"#), Error::Refused("status 400".into()));
+    assert_eq!(wire::read_error(400, br#"{"error":"refused","why":7}"#), Error::Refused("status 400".into()));
+    assert_eq!(wire::read_error(503, br#"{"error":"refused","why":"x"}"#), Error::Unavailable("status 503".into()));
+    assert_eq!(wire::read_error(429, br#"{"error":"refused","why":"x"}"#), Error::Unavailable("status 429".into()));
     assert_eq!(wire::read_error(502, b"<html>"), Error::Unavailable("status 502".into()));
     assert_eq!(wire::read_error(429, b""), Error::Unavailable("status 429".into()));
     assert_eq!(wire::read_error(413, b"too large"), Error::Refused("status 413".into()));
@@ -483,6 +487,14 @@ fn scripted(answers: Vec<(u16, String, String)>) -> Remote {
         }
     });
     Remote::new(&address, ("Cookie", "a=b"), client::Options::default()).unwrap()
+}
+
+#[test]
+fn a_refused_save_keeps_the_servers_reason() {
+    let why = "the body is not what Content-Digest says";
+    let body = format!("{{\"error\":\"refused\",\"why\":\"{why}\"}}");
+    let server = scripted(vec![(400, "Content-Type: application/json".into(), body)]);
+    assert_eq!(server.save("main", b"one", &[]), Err(Error::Refused(why.into())));
 }
 
 #[test]
