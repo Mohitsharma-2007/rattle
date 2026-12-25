@@ -62,7 +62,7 @@ Not there: 0-RTT, server push, WebSockets over HTTP/3 (RFC 9220), `100 Continue`
 
 ## What this does not do
 
-- The client side of `wss://` (`client` has no TLS client yet). A `101` works: a WebSocket route is served over TLS as over plain HTTP, and the stream the route is given is the `TlsStream`.
+- The client side of `wss://` (`client` has no TLS client yet). A `101` works: a WebSocket route is served over TLS as over plain HTTP, and the stream the route is given is the `TlsStream`. A client that chose `h2` opens it as one stream of its connection instead ([RFC 8441](https://www.rfc-editor.org/rfc/rfc8441), [`server`](../server/README.md#websockets-over-http2)): the same route, and the stream it is given is that HTTP/2 stream. `src/tests/wss.rs` has both, the second with an HTTP/2 client written out frame by frame.
 - Certificate reload. Client certificates. Session resumption and 0-RTT. SNI-based choice of certificate (one chain is served; the name is in `tls`'s `Status::Connected`). OCSP stapling. RSA and Ed25519 keys, and other curves. Reading the certificate (names, expiry): the key is compared with the certificate's, and nothing else of the certificate is looked at.
 - **Slow clients from one address.** 64 clients that stall their handshakes keep new clients out for as long as they keep reconnecting. A limit per address belongs to a proxy or a later step.
 - Wiping keys from memory, timing checks, a proof. See the README of `tls`.

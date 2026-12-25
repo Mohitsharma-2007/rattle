@@ -581,7 +581,7 @@ fn signals_that_never_end_keep_no_connection_past_a_stop_or_its_deadline() {
         // Idle: it waits on, until the server stops.
         let stopping = AtomicBool::new(false);
         let mut stream = Signals { limit: 5, stopping: Some(&stopping), ..Signals::new(b"", 1, false) };
-        let life = Life { stopping: &stopping, set_timeout: None, set_write_timeout: None, timeout: Duration::from_secs(10), peer: None, can_switch: false, prior_knowledge, reserve: None };
+        let life = Life { stopping: &stopping, set_timeout: None, set_write_timeout: None, timeout: Duration::from_secs(10), peer: None, can_switch: false, prior_knowledge, reserve: None, reserve_tunnel: None, release_tunnel: None };
         run(&mut stream, &router, &life).map(drop).unwrap();
         assert!(stream.row >= 5 && stream.pipe.output.is_empty(), "{} reads", stream.row);
         // A request that has begun: until its deadline.
@@ -1319,7 +1319,7 @@ impl Write for Slow {
 /// What `run` makes of `client` when one request may take `timeout`.
 fn serve_slow(client: &mut Slow, router: &Router<Handler>, timeout: Duration) -> std::io::Result<()> {
     let never = AtomicBool::new(false);
-    run(client, router, &Life { stopping: &never, set_timeout: None, set_write_timeout: None, timeout, peer: None, can_switch: false, prior_knowledge: true, reserve: None }).map(drop)
+    run(client, router, &Life { stopping: &never, set_timeout: None, set_write_timeout: None, timeout, peer: None, can_switch: false, prior_knowledge: true, reserve: None, reserve_tunnel: None, release_tunnel: None }).map(drop)
 }
 
 fn big() -> Router<Handler> {
@@ -1442,3 +1442,4 @@ mod asynch;
 mod drain;
 mod switch;
 mod transport;
+mod tunnel;

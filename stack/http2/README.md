@@ -43,7 +43,7 @@ assert_eq!(decoder.decode(&block).unwrap(), vec![header]);
 
 ### Tunnels and the setting of RFC 8441
 
-This crate has the transport's half of a WebSocket over HTTP/2 ([RFC 8441](https://www.rfc-editor.org/rfc/rfc8441)) and knows nothing of WebSockets. Nothing uses it yet: the `server` crate still answers every CONNECT with 501 ([#1794](https://github.com/openrattleorg/rattle/issues/1794)).
+This crate has the transport's half of a WebSocket over HTTP/2 ([RFC 8441](https://www.rfc-editor.org/rfc/rfc8441)) and knows nothing of WebSockets. The [`server`](../server/README.md#websockets-over-http2) crate uses it: it sets the switch, answers the CONNECT, and moves the tunnel's bytes to a handler.
 
 | What | How |
 |---|---|

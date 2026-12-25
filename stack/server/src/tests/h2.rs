@@ -16,7 +16,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-const LONG: Duration = Duration::from_secs(30);
+pub(super) const LONG: Duration = Duration::from_secs(30);
 
 fn pieces(parts: Vec<std::io::Result<Vec<u8>>>) -> impl Iterator<Item = std::io::Result<Vec<u8>>> + Send + 'static {
     parts.into_iter()
@@ -90,24 +90,24 @@ fn router(calls: Arc<AtomicUsize>) -> Router<Handler> {
 
 /// What the client sends: the preface, its SETTINGS, then whatever frames
 /// the test adds.
-struct Client {
+pub(super) struct Client {
     enc: Encoder,
-    sent: Vec<u8>,
+    pub(super) sent: Vec<u8>,
 }
 
 impl Client {
-    fn new() -> Client {
+    pub(super) fn new() -> Client {
         let mut client = Client { enc: Encoder::new(true), sent: frame::PREFACE.to_vec() };
         client.frame(Frame::Settings { ack: false, params: vec![] });
         client
     }
 
-    fn frame(&mut self, f: Frame) -> &mut Client {
+    pub(super) fn frame(&mut self, f: Frame) -> &mut Client {
         frame::encode(&f, &mut self.sent);
         self
     }
 
-    fn headers(&mut self, stream: u32, fields: &[(&str, &str)], end_stream: bool) -> &mut Client {
+    pub(super) fn headers(&mut self, stream: u32, fields: &[(&str, &str)], end_stream: bool) -> &mut Client {
         let list: Vec<Header> = fields.iter().map(|(n, v)| Header::new(n.as_bytes(), v.as_bytes())).collect();
         let mut block = Vec::new();
         self.enc.encode(&list, &mut block);
@@ -115,18 +115,18 @@ impl Client {
     }
 
     /// A request with no body.
-    fn get(&mut self, stream: u32, path: &str) -> &mut Client {
+    pub(super) fn get(&mut self, stream: u32, path: &str) -> &mut Client {
         self.headers(stream, &[(":method", "GET"), (":scheme", "http"), (":path", path), (":authority", "a")], true)
     }
 
     /// The head of a request whose body follows.
-    fn post(&mut self, stream: u32, path: &str, extra: &[(&str, &str)]) -> &mut Client {
+    pub(super) fn post(&mut self, stream: u32, path: &str, extra: &[(&str, &str)]) -> &mut Client {
         let mut fields = vec![(":method", "POST"), (":scheme", "http"), (":path", path), (":authority", "a")];
         fields.extend_from_slice(extra);
         self.headers(stream, &fields, false)
     }
 
-    fn data(&mut self, stream: u32, data: &[u8], end_stream: bool) -> &mut Client {
+    pub(super) fn data(&mut self, stream: u32, data: &[u8], end_stream: bool) -> &mut Client {
         self.frame(Frame::Data { stream, end_stream, data: data.to_vec() })
     }
 
@@ -613,7 +613,7 @@ fn a_stream_that_the_client_resets_before_it_is_answered_is_dropped() {
 fn a_stop_ends_the_connection_after_what_is_in_hand() {
     let (_, router) = counted();
     let stopping = AtomicBool::new(true);
-    let life = Life { stopping: &stopping, set_timeout: None, set_write_timeout: None, timeout: Duration::from_secs(10), peer: None, can_switch: false, prior_knowledge: true, reserve: None };
+    let life = Life { stopping: &stopping, set_timeout: None, set_write_timeout: None, timeout: Duration::from_secs(10), peer: None, can_switch: false, prior_knowledge: true, reserve: None, reserve_tunnel: None, release_tunnel: None };
     // The client stays, so a server that did not look at the stop would wait for it.
     let mut stalled = Stalled::new(&Client::new().get(1, "/hi").sent, Duration::from_secs(3));
     run(&mut stalled, &router, &life).map(drop).unwrap();
@@ -664,7 +664,7 @@ impl Write for Stalled {
 /// What `run` makes of `client`, with `timeout` for a request, a wait and idling.
 fn serve_stalled(client: &mut Stalled, router: &Router<Handler>, timeout: Duration) -> std::io::Result<()> {
     let never = AtomicBool::new(false);
-    run(client, router, &Life { stopping: &never, set_timeout: None, set_write_timeout: None, timeout, peer: None, can_switch: false, prior_knowledge: true, reserve: None }).map(drop)
+    run(client, router, &Life { stopping: &never, set_timeout: None, set_write_timeout: None, timeout, peer: None, can_switch: false, prior_knowledge: true, reserve: None, reserve_tunnel: None, release_tunnel: None }).map(drop)
 }
 
 const SHORT: Duration = Duration::from_millis(300);
@@ -746,14 +746,14 @@ fn a_short_http_1_request_is_not_held_back_by_the_look_for_a_preface() {
 // ---------------------------------------------------------------------------
 
 /// A client over a socket: frames in, frames out.
-struct Wire {
-    stream: TcpStream,
-    client: Client,
-    dec: Decoder,
+pub(super) struct Wire {
+    pub(super) stream: TcpStream,
+    pub(super) client: Client,
+    pub(super) dec: Decoder,
 }
 
 impl Wire {
-    fn open(address: std::net::SocketAddr) -> Wire {
+    pub(super) fn open(address: std::net::SocketAddr) -> Wire {
         let stream = TcpStream::connect(address).unwrap();
         stream.set_read_timeout(Some(LONG)).unwrap();
         let mut wire = Wire { stream, client: Client::new(), dec: Decoder::new(4096, 1 << 20) };
@@ -762,19 +762,19 @@ impl Wire {
     }
 
     /// Sends what the client has built since the last time.
-    fn send(&mut self) {
+    pub(super) fn send(&mut self) {
         let bytes = std::mem::take(&mut self.client.sent);
         self.stream.write_all(&bytes).unwrap();
     }
 
-    fn frame(&mut self) -> Frame {
+    pub(super) fn frame(&mut self) -> Frame {
         let mut first = [0u8; 1];
         self.stream.read_exact(&mut first).unwrap();
         self.rest_of_frame(first[0])
     }
 
     /// The frame whose first byte is `first`.
-    fn rest_of_frame(&mut self, first: u8) -> Frame {
+    pub(super) fn rest_of_frame(&mut self, first: u8) -> Frame {
         let mut head = [first, 0, 0, 0, 0, 0, 0, 0, 0];
         self.stream.read_exact(&mut head[1..]).unwrap();
         let length = u32::from_be_bytes([0, head[0], head[1], head[2]]) as usize;
@@ -785,7 +785,7 @@ impl Wire {
     }
 
     /// The next frame, or none if nothing comes for a moment.
-    fn quiet_frame(&mut self) -> Option<Frame> {
+    pub(super) fn quiet_frame(&mut self) -> Option<Frame> {
         self.stream.set_read_timeout(Some(Duration::from_millis(400))).unwrap();
         let mut first = [0u8; 1];
         let read = self.stream.read(&mut first);
@@ -798,7 +798,7 @@ impl Wire {
     }
 
     /// The response head of the next HEADERS frame, skipping what is not one.
-    fn status(&mut self, stream: u32) -> u16 {
+    pub(super) fn status(&mut self, stream: u32) -> u16 {
         loop {
             if let Frame::Headers { stream: s, block, .. } = self.frame() {
                 assert_eq!(s, stream);
@@ -1084,7 +1084,7 @@ fn a_client_that_opens_the_window_a_byte_at_a_time_ends_the_connection() {
     let (_, router) = counted();
     let mut client = Dribbles { stalled: Stalled::new(&Client::new().get(1, "/big").sent, PATIENCE) };
     let never = AtomicBool::new(false);
-    let life = Life { stopping: &never, set_timeout: None, set_write_timeout: None, timeout: SHORT, peer: None, can_switch: false, prior_knowledge: true, reserve: None };
+    let life = Life { stopping: &never, set_timeout: None, set_write_timeout: None, timeout: SHORT, peer: None, can_switch: false, prior_knowledge: true, reserve: None, reserve_tunnel: None, release_tunnel: None };
     let start = Instant::now();
     let error = run(&mut client, &router, &life).map(drop).unwrap_err();
     assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
