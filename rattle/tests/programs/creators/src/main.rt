@@ -1,0 +1,59 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Two threads create a file each and write to it. Each tries the folder `p` first. If that fails, it gets its
+//! session back, and tries the working directory.
+
+#![never_panics]
+
+use std::fs::{self, File, PathSession};
+use std::fs::logged::Logged;
+use std::thread;
+
+/// Writes to the file that a session has just created, and closes it.
+fn fill(mut file: File, text: &[u8])
+    requires claim { specs.IsClaim File-ghosts.allows }
+    requires is_new { specs.IsToFill file text.now }
+    ensures { specs.IsDone file.session }
+{
+    let _ = file.write(text);
+    let _ = file.close();
+}
+
+fn create_one(paths: PathSession, inside: &str, here: &str, text: &[u8])
+    requires claim { specs.IsClaim PathSession-ghosts.allows }
+    requires is_new { specs.IsToCreate paths inside.now here.now text.now }
+    ensures { specs.IsDone paths }
+{
+    match paths.create(inside) {
+        Ok(file) => fill(file, text),
+        Err((paths, _)) => match paths.create(here) {
+            Ok(file) => fill(file, text),
+            Err(_) => {}
+        },
+    }
+}
+
+#[never_panics]
+fn main() -> u8
+    always io { specs.Kept specs.EachItsOwn io.log }
+    ensures io { specs.BothAreDone io.log }
+{
+    let one = fs::path_session();
+    let other = fs::path_session();
+    thread::join(
+        move ||
+            requires { specs.IsClaim PathSession-ghosts.allows × specs.IsFresh one 1 }
+            ensures { specs.IsDone one }
+        {
+            create_one(one, "p/a", "a", b"one\n")
+        },
+        move ||
+            requires { specs.IsClaim PathSession-ghosts.allows × specs.IsFresh other 2 }
+            ensures { specs.IsDone other }
+        {
+            create_one(other, "p/b", "b", b"two\n")
+        },
+    );
+    0
+}

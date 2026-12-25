@@ -40,6 +40,56 @@ impl Unit for u8 {
 #[derive(Debug)]
 struct Reading<U: Unit>(U::Raw, Option<U::Raw>);
 
+#[derive(Debug)]
+struct DefaultTuple<T = (u8, u8)> {
+    x: T,
+}
+
+#[derive(Debug)]
+struct DefaultFn<T = fn(u8, u8)> {
+    x: T,
+}
+
+#[derive(Debug)]
+struct DefaultLess<const N: usize = { (1 < 2) as usize }> {
+    x: u8,
+}
+
+#[derive(Debug)]
+struct DefaultGreater<const N: usize = { (1 > 0) as usize }, T = (u8, u8)> {
+    x: T,
+}
+
+#[derive(Debug)]
+struct DefaultNested<T = Result<(u8, u8), Option<u8>>> {
+    x: T,
+}
+
+#[derive(Debug)]
+enum DefaultEnum<T = (u8, u8)> {
+    One(T),
+    None,
+}
+
+trait BoundTrait<A> {}
+
+#[derive(Debug)]
+struct BoundArg;
+
+impl BoundTrait<BoundArg> for BoundArg {}
+
+impl BoundTrait<u8> for u8 {}
+
+#[derive(Debug)]
+struct NestedBound<T: BoundTrait<u8>> {
+    x: T,
+}
+
+#[derive(Debug)]
+struct BoundDefault<T: BoundTrait<BoundArg>=BoundArg> {
+    x: T,
+}
+
 struct Unique;
 
 impl Unit for bool {
@@ -65,6 +115,35 @@ fn main() {
     assert_eq!(finished.get(), 1);
 
     assert!(format!("{:?}", Reading::<u8>(3, Some(4))).as_str() == "Reading(3, Some(4))");
+    assert!(
+        format!("{:?}", DefaultTuple { x: (1u8, 2u8) }).as_str()
+            == "DefaultTuple { x: (1, 2) }"
+    );
+    assert!(
+        format!("{:?}", DefaultLess::<0> { x: 3 }).as_str()
+            == "DefaultLess { x: 3 }"
+    );
+    assert!(
+        format!("{:?}", DefaultGreater::<1> { x: (4u8, 5u8) }).as_str()
+            == "DefaultGreater { x: (4, 5) }"
+    );
+    assert!(
+        format!("{:?}", DefaultNested::<Result<(u8, u8), Option<u8>>> { x: Ok((6u8, 7u8)) })
+            .as_str()
+            == "DefaultNested { x: Ok((6, 7)) }"
+    );
+    assert!(
+        format!("{:?}", DefaultEnum::One((8u8, 9u8))).as_str()
+            == "One((8, 9))"
+    );
+    assert!(
+        format!("{:?}", NestedBound { x: 7u8 }).as_str()
+            == "NestedBound { x: 7 }"
+    );
+    assert!(
+        format!("{:?}", BoundDefault { x: BoundArg }).as_str()
+            == "BoundDefault { x: BoundArg }"
+    );
     assert_eq!(Visited(5u8).0, 5);
 
     let _copy: Shared<bool> = Shared(std::rc::Rc::new(Unique)).clone();

@@ -1,0 +1,3 @@
+files:
+  - {"path": "rattle/compiler/cli/src/disk.rt", "change": "edited", "why": "Keep the caller's bytes when a file's tail is short or changed (#1535)"}
+  - {"path": "rattle/compiler/driver/tests/src/lib.rt", "change": "edited", "why": "Run the tests of a file's tail (#1535)"}

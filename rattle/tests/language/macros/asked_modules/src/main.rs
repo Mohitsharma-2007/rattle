@@ -18,6 +18,10 @@ first! {
     }
 }
 
+#[path = r"raw.rs"]
+mod raw;
+
 fn main() {
     assert!(one::ONE + one::two() == system::THREE);
+    assert!(raw::FOUR == 4);
 }

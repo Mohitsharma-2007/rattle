@@ -180,3 +180,28 @@ fn the_comparisons_have_a_budget() {
     let mut used = MAX_NAME_COMPARISONS - 1;
     assert_eq!(check_with(true, &[], &[dns("x.nowhere"), dns("y.nowhere")], &names(1), &mut used), Err(VerifyError::TooMuchWork));
 }
+
+#[test]
+fn a_name_and_a_subtree_of_two_kinds_are_a_comparison() {
+    let side = 500;
+    let names = |n: usize| -> Vec<Vec<u8>> { (0..n).map(|i| dns(&format!("h{i}.example.com"))).collect() };
+    let others = |n: usize, other: &[u8]| -> Vec<Vec<u8>> { vec![other.to_vec(); n] };
+    for other in [ip(&[192, 0, 2, 0, 255, 255, 255, 0]), tlv(0x81, b"example.org")] {
+        let mut used = 0;
+        assert_eq!(check_with(false, &[], &others(side, &other), &names(side), &mut used), Ok(()));
+        assert_eq!(used, MAX_NAME_COMPARISONS);
+        let mut used = 0;
+        assert_eq!(check_with(false, &[], &others(side + 1, &other), &names(side), &mut used), Err(VerifyError::TooMuchWork));
+        // Permitted: the one subtree of the names' own kind is the last, so each name is compared with all of them.
+        let permitted = |n: usize| -> Vec<Vec<u8>> {
+            let mut v = others(n - 1, &other);
+            v.push(dns("example.com"));
+            v
+        };
+        let mut used = 0;
+        assert_eq!(check_with(false, &permitted(side), &[], &names(side), &mut used), Ok(()));
+        assert_eq!(used, MAX_NAME_COMPARISONS);
+        let mut used = 0;
+        assert_eq!(check_with(false, &permitted(side + 1), &[], &names(side), &mut used), Err(VerifyError::TooMuchWork));
+    }
+}

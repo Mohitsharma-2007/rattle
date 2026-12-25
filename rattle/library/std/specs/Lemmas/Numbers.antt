@@ -108,15 +108,17 @@ with_no_file Fact a_stream is_over wrong how starts arguments =
     if_started true (_ ∷ _) = wrong
     if_started false _ = wrong
 
--- A call allowed at started but refused at standard can go in a fresh session of its own.
+-- A call allowed at started but refused at standard can go in a fresh session of its own, if it is no `openat`.
 -- It stays in all_calls even as that session's first entry.
 pub alone_after_start : (call : Exchange)
+    → is_named "openat" call.request.name ≡ false
     → is_standard call ≡ false
     → ¬ (next_stage started call ≡ misused)
     → (next_stage unopened call ≡ over) × (is_start call ≡ false)
-alone_after_start call other fits =
+alone_after_start call no_open other fits =
     (single (is_standard call) (is_named "openat" call.request.name) (naming call)
-        (elim call.result as (λ _. Stage) [ pos own ↦ open_as own | _ ↦ over ]) other fits,
+        (elim call.result as (λ _. Stage) [ pos own ↦ open_as own | _ ↦ over ])
+        (elim call.result as (λ _. Stage) [ pos own ↦ open_as own | _ ↦ started ]) no_open other fits,
       either_way (is_start call) (λ e. absurd (not_start e)) (λ e. e))
   where
     not_start : ¬ (is_start call ≡ true)
@@ -124,16 +126,19 @@ alone_after_start call other fits =
         let empty = sym (named "" call.request.name (both_of _ _ is).0) in
         fits (λ i. next_stage started (record call { request = record call.request { name = empty i } }))
 
-    single : (normal is_open : Bool) (how : Naming) (opened : Stage)
+    single : (normal is_open : Bool) (how : Naming) (opened again : Stage)
+        → is_open ≡ false
         → normal ≡ false
-        → ¬ (cond (normal || (not is_open && is_here how call.request.arguments)) started misused ≡ misused)
+        → ¬ (cond is_open again
+              (cond (normal || (not is_open && is_here how call.request.arguments)) started misused)
+            ≡ misused)
         → cond is_open opened (without_opening how (is_start call) call.request.arguments) ≡ over
-    single true _ _ _ e _ = absurd (cc only e)
-    single false true _ _ _ bad = absurd (bad refl)
-    single false false by_descriptor _ _ bad = absurd (bad refl)
-    single false false no_file _ _ bad = absurd (bad refl)
-    single false false unlisted _ _ bad = absurd (bad refl)
-    single false false by_path _ _ good =
+    single _ true _ _ _ e _ _ = absurd (cc only e)
+    single true false _ _ _ _ e _ = absurd (cc only e)
+    single false false by_descriptor _ _ _ _ bad = absurd (bad refl)
+    single false false no_file _ _ _ _ bad = absurd (bad refl)
+    single false false unlisted _ _ _ _ bad = absurd (bad refl)
+    single false false by_path _ _ _ _ good =
         either_way (are_here call.request.arguments) (λ e. ap (λ b. cond b over misused) e)
           λ e. absurd (good (ap (λ b. cond b started misused) e))
 
@@ -238,16 +243,22 @@ mod _ (n : ℕ) where
     is_not_here no_file _ is = grind only is
     is_not_here unlisted _ is = grind only is
 
-    from_started : (streams is_open is_low has_none here is_given is_used is_close stays : Bool)
+    -- An `openat` that fails leaves the session without a descriptor.
+    from_started : (streams is_open is_low has_none here is_used is_close stays : Bool) (result : ℤ)
         → ((is_low || has_none) ≡ true → is_used ≡ false)
         → (here ≡ true → is_used ≡ false)
         → (((streams && (not is_open && is_low)) || (not is_open && has_none)) || (not is_open && here))
           ≡ stays
-        → ¬ (cond stays started misused ≡ misused)
-        → Change 0 (held (cond stays started misused)) (is_open && is_given) (not is_open && is_used)
-            is_close
-    from_started _ _ _ _ _ _ _ _ false _ _ _ fits = absurd (fits refl)
-    from_started _ _ _ _ _ _ _ _ true unused apart is _ =
+        → let after =
+              cond is_open
+                (elim result as (λ _. Stage) [ pos own ↦ open_as own | _ ↦ started ])
+                (cond stays started misused) in
+          ¬ (after ≡ misused)
+        → Change 0 (held after) (is_open && is_the_answer n result) (not is_open && is_used) is_close
+    from_started _ true _ _ _ _ _ _ (pos _) _ _ _ _ = record { balance = grind; has_it = grind }
+    from_started _ true _ _ _ _ is_close _ (negsuc _) _ _ _ _ = unchanged is_close
+    from_started _ false _ _ _ _ _ false _ _ _ _ fits = absurd (fits refl)
+    from_started _ false _ _ _ _ _ true _ unused apart is _ =
         record { balance = grind only (unused, apart, is); has_it = grind only (unused, apart, is) }
 
     mod _ (call : Exchange) where
@@ -270,8 +281,8 @@ mod _ (n : ℕ) where
       change_of started =
           from_started (is_among call [ "read", "write", "fstat" ]) is_an_open
             (starts_with (λ own. ltb own 3) its_numbers) (is_no_file (naming call))
-            (is_here (naming call) call.request.arguments) (is_the_answer n call.result)
-            (starts_with (λ own. eqb own n) its_numbers) is_a_close _
+            (is_here (naming call) call.request.arguments)
+            (starts_with (λ own. eqb own n) its_numbers) is_a_close _ call.result
             (is_not_on (naming call) call.request.arguments)
             (is_not_here (naming call) call.request.arguments) refl
       change_of unopened =

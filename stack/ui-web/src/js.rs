@@ -141,10 +141,11 @@ pub fn fetch(channel: &str, url: &str, method: &str, body: Option<&str>) -> Resu
     Ok(())
 }
 
-/// The snippet `ticks` sends.
+/// The snippet `ticks` sends. A waiting timer is cleared when `channel.signal`
+/// aborts, and no tick is sent after that.
 pub fn ticks_snippet(every_ms: u32, count: u32) -> String {
     format!(
-        "for (let i = 1; i <= {count}; i++) {{\n  await new Promise(done => setTimeout(done, {every_ms}));\n  channel.send(i);\n}}\nreturn {count};"
+        "const sleep = ms => new Promise(done => {{\n  if (channel.signal.aborted) return done();\n  let timer;\n  const stop = () => {{ clearTimeout(timer); done(); }};\n  timer = setTimeout(() => {{ channel.signal.removeEventListener(\"abort\", stop); done(); }}, ms);\n  channel.signal.addEventListener(\"abort\", stop, {{once: true}});\n}});\nfor (let i = 1; i <= {count}; i++) {{\n  await sleep({every_ms});\n  if (channel.signal.aborted) break;\n  channel.send(i);\n}}\nreturn {count};"
     )
 }
 

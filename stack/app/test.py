@@ -5,10 +5,11 @@
 1. hold one of the starter's scripts back, as a slow network does: the counter
    can't be pressed until the page listens, and then the first click counts;
 2. click the counter of an app as it is three times;
-3. edit a text node of index.html: the new text shows and the counter still
+3. edit the page before it has asked the server for changes: the edit shows;
+4. edit a text node of index.html: the new text shows and the counter still
    reads three, in the same page (nothing reloaded);
-4. edit the style sheet: it swaps in place and the counter stays;
-5. add an element to the page: that needs a reload, which starts the counter
+5. edit the style sheet: it swaps in place and the counter stays;
+6. add an element to the page: that needs a reload, which starts the counter
    over and shows the new element.
 
 Run: python3 -B stack/app/test.py (CHROME picks the browser).
@@ -89,6 +90,32 @@ BUTTON = "document.getElementById('count')?.textContent"
 DISABLED = "document.getElementById('count')?.disabled"
 
 
+# The page's connection for changes is made only when the test calls connect().
+HELD = """window.EventSource = class {
+  constructor(url) {
+    this.asked = [];
+    window.connect = () => { const real = new Real(url); for (const each of this.asked) real.addEventListener(...each); };
+  }
+  addEventListener(...each) { this.asked.push(each); }
+};"""
+# The test learns when the server watches for the page: an edit before that reloads the page.
+WATCHED = """window.EventSource = class extends Real {
+  constructor(url) { super(url); this.addEventListener("open", () => { window.watching = true; }); }
+};"""
+
+
+def early_edit(chrome, app):
+    """An edit from before the page asks for changes is not lost."""
+    script = chrome.page("Page.addScriptToEvaluateOnNewDocument", {"source": "{ const Real = EventSource; " + HELD + " }"})
+    chrome.page("Page.navigate", {"url": app.url})
+    chrome.wait("typeof window.connect", "function", "the page is about to ask for changes")
+    edit(app.site / "index.html", "<h1>early</h1>", "<h1>Edited early</h1>")
+    chrome.page("Page.removeScriptToEvaluateOnNewDocument", script)
+    chrome.evaluate("window.connect()")
+    chrome.wait("document.querySelector('h1')?.textContent", "Edited early", "an edit before the page asks for changes")
+    print("ok an edit before the page asks for changes shows")
+
+
 def first_click(chrome, app):
     """A click is heard as soon as the button takes one, however late the scripts come."""
     label = app.site / "assets/label.js"
@@ -113,7 +140,10 @@ def main():
         chrome = Chrome(work / "profile")
         try:
             chrome.page("Runtime.enable")
+            chrome.page("Page.enable")
             first_click(chrome, Served(program, work, "slow"))
+            with Served(program, work, "early") as app:
+                early_edit(chrome, app)
             with Served(program, work, "shop") as app:
                 hot_reload(chrome, app)
         finally:
@@ -122,11 +152,10 @@ def main():
 
 def hot_reload(chrome, app):
     site = app.site
+    chrome.page("Page.addScriptToEvaluateOnNewDocument", {"source": "{ const Real = EventSource; " + WATCHED + " }"})
     chrome.page("Page.navigate", {"url": app.url})
     chrome.wait(BUTTON, "Clicked 0 times", "first load")
-    # The reload script fetches the markup it compares against.
-    chrome.wait("performance.getEntriesByType('resource').some(e => e.name.endsWith('/index.html'))",
-                True, "the reload script started")
+    chrome.wait("window.watching", True, "the server watches for the page")
     chrome.wait(DISABLED, False, "the button can be pressed")
     chrome.evaluate("window.same = true; for (let i = 0; i < 3; i++) document.getElementById('count').click()")
     chrome.wait(BUTTON, "Clicked 3 times", "three clicks")
