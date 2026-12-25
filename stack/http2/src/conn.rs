@@ -7,6 +7,16 @@
 //! Pure: the caller reads the socket into `recv`, writes what `take_output`
 //! returns, and answers requests with `send_headers` and `send_data`. The
 //! server never pushes.
+//!
+//! After `go_away` the connection keeps what its GOAWAY said (section 6.8):
+//! the streams that were open go on, and frames on a stream the client opens
+//! above the last one named are dropped, with no event and no answer. Their
+//! header blocks are still decoded and their DATA still counted, so the
+//! HPACK tables and the connection's window stay in step with the client's.
+//!
+//! A tunnel (section 8.5) is a stream that the caller marks with `tunnel`
+//! when it answers a CONNECT with a 2xx: this crate reads no field of a
+//! request, so it cannot tell by itself. `tunnel` says what changes.
 
 use crate::frame::{self, setting, ErrorCode, Frame, FrameError, DEFAULT_MAX_FRAME_SIZE, LARGEST_MAX_FRAME_SIZE};
 use crate::hpack::{Decoder, Encoder, Header, DEFAULT_TABLE_SIZE};
@@ -22,6 +32,11 @@ pub struct Config {
     /// From 16,384 to 16,777,215.
     pub max_frame_size: u32,
     pub max_header_list_size: u32,
+    /// Sends SETTINGS_ENABLE_CONNECT_PROTOCOL 1 (RFC 8441 section 3): the
+    /// client may then send a CONNECT with `:protocol`. Only for a caller
+    /// that answers such a request, since the setting cannot be taken back.
+    /// Nothing else changes here: the request comes as any other does.
+    pub enable_connect_protocol: bool,
 }
 
 impl Default for Config {
@@ -31,6 +46,7 @@ impl Default for Config {
             initial_window_size: 1 << 20,
             max_frame_size: DEFAULT_MAX_FRAME_SIZE,
             max_header_list_size: 64 << 10,
+            enable_connect_protocol: false,
         }
     }
 }
@@ -70,6 +86,8 @@ pub struct Connection {
     peer_max_frame_size: u32,
     /// Set once GOAWAY is sent for a connection error: nothing more is read.
     closed: bool,
+    /// The last stream that the GOAWAY of `go_away` named, once it is sent.
+    going_away: Option<u32>,
 }
 
 impl Connection {
@@ -94,14 +112,20 @@ impl Connection {
             streams: Streams::new(config.max_concurrent_streams, config.initial_window_size),
             peer_max_frame_size: DEFAULT_MAX_FRAME_SIZE,
             closed: false,
+            going_away: None,
         };
-        let params = vec![
+        let mut params = vec![
             (setting::ENABLE_PUSH, 0),
             (setting::MAX_CONCURRENT_STREAMS, config.max_concurrent_streams),
             (setting::INITIAL_WINDOW_SIZE, config.initial_window_size),
             (setting::MAX_FRAME_SIZE, config.max_frame_size),
             (setting::MAX_HEADER_LIST_SIZE, config.max_header_list_size),
         ];
+        // This is the one SETTINGS frame the connection sends that is not an
+        // acknowledgment, so a 1 is never followed by a 0 (RFC 8441 section 3).
+        if config.enable_connect_protocol {
+            params.push((setting::ENABLE_CONNECT_PROTOCOL, 1));
+        }
         c.queue(&Frame::Settings { ack: false, params });
         // The connection window is not set by SETTINGS (6.9.2): open it up front.
         let extra = config.initial_window_size - DEFAULT_WINDOW;
@@ -164,7 +188,11 @@ impl Connection {
                     if matches!(e, FrameError::Stream(..)) && self.input[at + 3] == 0x1 {
                         e = FrameError::Connection(ErrorCode::PROTOCOL_ERROR);
                     }
-                    self.error(e, &mut events);
+                    // (A frame of a stream that a GOAWAY left out is dropped,
+                    // whatever is wrong with it: section 6.8.)
+                    if !matches!(e, FrameError::Stream(stream, _) if self.drops(stream)) {
+                        self.error(e, &mut events);
+                    }
                     if self.closed || self.input.len() - at < frame::HEADER_LEN + length {
                         break;
                     }
@@ -197,6 +225,12 @@ impl Connection {
         let last_stream = self.streams.last_peer();
         self.queue(&Frame::GoAway { last_stream, code, debug: Vec::new() });
         self.closed = true;
+    }
+
+    /// Whether frames on `stream` are dropped: a stream of the client's above
+    /// the last one that the GOAWAY of `go_away` named (section 6.8).
+    fn drops(&self, stream: u32) -> bool {
+        matches!(self.going_away, Some(last) if stream > last && stream % 2 == 1)
     }
 
     fn handle(&mut self, f: Frame, flow_len: u32, events: &mut Vec<Event>) -> Result<(), FrameError> {
@@ -233,7 +267,18 @@ impl Connection {
                 }
             }
             Frame::Continuation { .. } => Err(protocol),
+            // Dropped, but still counted against the connection's window, which
+            // gets the room back at once (section 6.8).
+            Frame::Data { stream, .. } if self.drops(stream) => {
+                self.streams.recv_dropped_data(flow_len)?;
+                if flow_len > 0 {
+                    self.queue(&Frame::WindowUpdate { stream: 0, increment: flow_len });
+                }
+                Ok(())
+            }
+            Frame::RstStream { stream, .. } | Frame::WindowUpdate { stream, .. } if self.drops(stream) => Ok(()),
             Frame::Data { stream, end_stream, data } => {
+                let tunnel = self.streams.is_tunnel(stream);
                 if let Err(e) = self.streams.recv_data(stream, flow_len, end_stream) {
                     // A refused frame still used the connection window: give it back.
                     if let FrameError::Stream(..) = e {
@@ -243,7 +288,16 @@ impl Connection {
                     }
                     return Err(e);
                 }
-                // Padding is not handed on, so give its share back now.
+                // A tunnel's bytes are held against its own window alone, so
+                // the connection has its share back now.
+                if tunnel {
+                    for f in self.streams.release(0, flow_len)? {
+                        self.queue(&f);
+                    }
+                }
+                // Padding is not handed on, so give its share back now. (For
+                // a tunnel that this frame ended that is only the count that
+                // `Streams` keeps of what the application still holds.)
                 let padding = flow_len - data.len() as u32;
                 if padding > 0 {
                     for f in self.streams.release(stream, padding)? {
@@ -300,6 +354,9 @@ impl Connection {
         // Decode first, even for a stream about to be refused: the dynamic
         // table must stay in step with the client's.
         let headers = self.decoder.decode(block).map_err(|_| FrameError::Connection(ErrorCode::COMPRESSION_ERROR))?;
+        if self.drops(stream) {
+            return Ok(());
+        }
         let new = self.streams.state(stream) == State::Idle;
         self.streams.recv_headers(stream, end_stream)?;
         events.push(if new {
@@ -311,7 +368,8 @@ impl Connection {
     }
 
     /// Request body bytes the application has consumed: queues the
-    /// WINDOW_UPDATE frames that let the client send more.
+    /// WINDOW_UPDATE frames that let the client send more. For a tunnel
+    /// (`tunnel`) that is the stream's window alone.
     pub fn release(&mut self, stream: u32, n: u32) -> Result<(), FrameError> {
         for f in self.streams.release(stream, n)? {
             self.queue(&f);
@@ -364,6 +422,42 @@ impl Connection {
         }
     }
 
+    /// Says that `stream` is a tunnel from now on (section 8.5): call it when
+    /// the 2xx answer to a CONNECT is sent. True when the stream is open in
+    /// both directions, and it is a tunnel then. False for any other stream
+    /// (one that was never opened, a closed one, one that either side has
+    /// ended), and nothing changes. A second call for a tunnel changes nothing.
+    ///
+    /// Two things differ for a tunnel. HEADERS from the client are a stream
+    /// error (PROTOCOL_ERROR): it carries DATA and nothing else. And its
+    /// bytes are held against its own window alone: the connection's window
+    /// gets them back when they arrive, also those that came before this
+    /// call, and `release` gives back the stream's window only. So a tunnel
+    /// that nobody reads stops at `initial_window_size` and holds up no other
+    /// stream.
+    ///
+    /// What the connection's window bounds is then only what the other
+    /// streams hold. A connection can make its caller hold at most
+    /// `initial_window_size` unreleased bytes for each tunnel and at most
+    /// that for all its other streams together: with every stream a tunnel
+    /// whose window is shut, less than
+    /// `(max_concurrent_streams + 1) * initial_window_size`, where without
+    /// tunnels it is `initial_window_size`.
+    ///
+    /// The bound holds when tunnels end, too. A tunnel that ends while the
+    /// caller still holds bytes of it keeps its place among the
+    /// `max_concurrent_streams` until `release` has been told of them all
+    /// (no frame is sent for them). So release every byte of every `Data`
+    /// event, as for any stream, also after the tunnel's `Reset` or end: a
+    /// caller that only drops them leaves the place taken for good.
+    pub fn tunnel(&mut self, stream: u32) -> bool {
+        let Some(frames) = self.streams.tunnel(stream) else { return false };
+        for f in frames {
+            self.queue(&f);
+        }
+        true
+    }
+
     /// Resets one of the client's streams, for example when the handler fails.
     pub fn reset(&mut self, stream: u32, code: ErrorCode) {
         self.streams.send_reset(stream);
@@ -371,9 +465,11 @@ impl Connection {
     }
 
     /// Starts a graceful shutdown: tells the client the last stream that will
-    /// be answered.
+    /// be answered. Streams that are open go on; frames on a stream the
+    /// client opens after this are dropped (section 6.8).
     pub fn go_away(&mut self) {
         let last_stream = self.streams.last_peer();
+        self.going_away = Some(last_stream);
         self.queue(&Frame::GoAway { last_stream, code: ErrorCode::NO_ERROR, debug: Vec::new() });
     }
 }
