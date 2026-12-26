@@ -51,8 +51,6 @@ pub struct Session {
     /// See [`Session::start_from`].
     pub(crate) loaded: Option<Loaded>,
     pub(crate) configuration: Configuration,
-    /// Whether the crate is for Windows. See [`Session::set_windows`].
-    pub(crate) is_windows: bool,
     pub(crate) may_be_library: bool,
 
     /// The modules edited since the crate last resolved, or `None` if all of it has to resolve again.
@@ -151,7 +149,6 @@ impl Session {
             },
             loaded: None,
             configuration: Configuration::without_features(tests),
-            is_windows: false,
             may_be_library: true,
             edited: None,
             batches,

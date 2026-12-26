@@ -539,7 +539,7 @@ mod tests {
     fn wycheproof_p384_vectors() {
         // `ecdsa_secp384r1_{sha256,sha384,sha512}`: every case, valid and invalid, that the small file
         // keeps (the first three of each result and set of flags).
-        let n = run_wycheproof(include_str!("../testdata/wycheproof/ecdsa_p384.txt"));
+        let n = run_wycheproof(include_str!("testdata/wycheproof/ecdsa_p384.txt"));
         assert!(n >= 400, "{n} cases");
     }
 
@@ -558,7 +558,7 @@ mod tests {
         let mut out = Vec::new();
         let mut key = None;
         let mut last: Option<(String, Vec<u8>)> = None;
-        for line in include_str!("../testdata/p384_made.txt").lines().filter(|l| !l.starts_with('#')) {
+        for line in include_str!("testdata/p384_made.txt").lines().filter(|l| !l.starts_with('#')) {
             let f: Vec<&str> = line.split(' ').collect();
             match f[0] {
                 "key" => key = Some(VerifyingKey::from_bytes(&unhex(&format!("04{}{}", f[1], f[2]))).unwrap()),

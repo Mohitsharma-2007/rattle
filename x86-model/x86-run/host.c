@@ -350,12 +350,12 @@ static int answered(struct line *line, long microseconds) {
   return sem_timedwait(&line->answered, &limit) == 0;
 }
 
-static int ended(int end) { return poll(&(struct pollfd){end, POLLIN, 0}, 1, 0) > 0; }
+static int ended(int end) { return end < 0 || poll(&(struct pollfd){end, POLLIN, 0}, 1, 0) > 0; }
 
 // Once the lines are open, a process whose partner vanishes counts as killed.
-static void await_lines(struct shared *fresh, int end) {
+static void await_lines(struct shared *fresh, int end, int watch_end) {
   for (size_t i = 0; i < lines; i++)
-    while (!answered(&fresh->lines[i], 1000) && !ended(end)) continue;
+    while (!answered(&fresh->lines[i], 1000) && !(watch_end && ended(end))) continue;
   fresh->signal = SIGKILL;
 }
 
@@ -372,12 +372,17 @@ static void fork_child(struct line *line) {
   int number = line->result;
   sem_post(&line->answered);
   if (number < 0) return (void)shmdt(fresh);
-  children[NEW_CHILD] = (struct child){fresh, number, syscall(SYS_pidfd_open, number, 0)};
-  await_lines(fresh, children[NEW_CHILD].end);
+  int end = syscall(SYS_pidfd_open, number, 0);
+  must(end >= 0 || errno == ESRCH, "pidfd_open");
+  children[NEW_CHILD] = (struct child){fresh, number, end};
+  await_lines(fresh, end, 1);
 }
 
 static void forget(struct child *child) {
-  if (child->memory) shmdt(child->memory), close(child->end);
+  if (child->memory) {
+    shmdt(child->memory);
+    if (child->end >= 0) close(child->end);
+  }
   child->memory = NULL;
 }
 
@@ -465,7 +470,7 @@ lean_obj_res host_start(b_lean_obj_arg folder, b_lean_obj_arg file, uint64_t sta
   first->args[4] = processors;
   start_thread(watch, NULL);
   sem_post(&first->asked);
-  await_lines(shared, -1);
+  await_lines(shared, -1, 0);
   shmdt(old);
   return lean_box(0);
 }
@@ -474,8 +479,10 @@ uint64_t host_lines(void) { return lines; }
 
 lean_obj_res host_yield(void) {
   int null = open("/dev/null", O_RDWR);
+  must(null >= 0, "/dev/null");
   for (size_t i = 0; i < sizeof inherited; i++)
     if (inherited[i] && i != 2) dup2(null, i);
+  if ((size_t)null >= sizeof inherited || !inherited[null]) close(null);
   return lean_box(0);
 }
 

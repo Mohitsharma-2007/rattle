@@ -140,7 +140,7 @@ fn resolve_mut_walks_a_deep_document_as_a_loop() {
     // stack here, a loop does not care how deep the document is.
     let mut doc = Value::Null;
     for _ in 0..200_000 {
-        doc = Value::Object(vec![("a".into(), doc)]);
+        doc = Value::Object(vec![("a".into(), doc)].into());
     }
     let path = "/a".repeat(200_000);
     assert!(resolve_mut(&mut doc, &path).is_ok());

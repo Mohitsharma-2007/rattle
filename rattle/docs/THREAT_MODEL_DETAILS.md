@@ -35,7 +35,7 @@ let _count = all.len();
 
 Other functions' contracts are proved only of their MIR, and count only once a proved program uses them. A library may build with some functions unproved, if its rule has `unproved`. One with an `extern` block assumes its functions' contracts, so a false one lets it prove anything. Only an `unsafe` block can have written clauses. But a function with none is still assumed to be safe and, unless it is `#[unconfined]`, not to exit, which can be false too.
 
-A build with `proved = False` guarantees nothing, and safe code in it can corrupt memory. For example, a closure or a returned `impl Trait` can count as `'static` while one of its associated types borrows, and only the prover refuses the use after free that this allows. A program that foreign code calls needs such a build. `rattle_join` always makes one, and checks no proof, even if its crate doesn't say `proved = False`. Every step but the verdict refuses to write an executable without `--unproved`.
+A build with `proved = False` guarantees nothing, and safe code in it can corrupt memory. For example, a closure or a returned `impl Trait` can count as `'static` while one of its associated types borrows, and only the prover refuses the use after free that this allows. A program that foreign code calls needs such a build. `rattle_join`, `rattle_shared_library` and `rattle_static_library` always make one, and check no proof, even if their crate doesn't say `proved = False`. Every step but the verdict refuses to write an executable without `--unproved`.
 
 A proved executable runs [an `asm fn`](../logic/assembly/README.md)'s machine code, and not its body, unless the code needs AVX-512 and its crate isn't built for that. The guarantees above are proved with that code in the program. Only the function's contract relates it to the body. The code can use the bits of a NaN that it computes, so a verdict may rest on which NaN the processor makes. For FMA and AVX-512 on AMD's processors, our model assumes that this is Intel's choice (its notes N28 and N30).
 
@@ -144,8 +144,8 @@ The compiler accepts these with no warning, except where a line says that it ref
 
 Equality can say less than it does in code:
 
-- A clause sees nothing inside a `Cell`, `RefCell`, `OnceCell`, `Mutex`, `RwLock`, `OnceLock`, `LazyCell`, `LazyLock`, `TakeOnce`, atomic or `Weak`, even as a field, except for a lock's level. So `result ≡ a` holds of a function that takes two cells and returns `b`. The `.field-0` of an `Rc` or `Arc` of a cell of a `dyn` reads as that `dyn`, but isn't what the cell holds.
-- Any two C function pointers are equal too, as are any two `Waker`s, and any two `Weak`s of a `dyn`.
+- A clause sees nothing inside a `Cell`, `RefCell`, `OnceCell`, `Mutex`, `RwLock`, `OnceLock`, `LazyCell`, `LazyLock`, `TakeOnce`, atomic or `rc::Weak`, even as a field, except for a lock's level. So `result ≡ a` holds of a function that takes two cells and returns `b`. The `.field-0` of an `Rc` or `Arc` of a cell of a `dyn` reads as that `dyn`, but isn't what the cell holds.
+- Any two C function pointers are equal too, as are any two `Waker`s, and any two `Weak`s of a `dyn`. A `sync::Weak` of a sized type is seen as an `Option` of the value that its `Arc` had when it was made, `None` if it is from `Weak::new`.
 - Any two `MaybeUninit`s that a clause sees as `None` are equal, whatever bytes they hold. That holds in an import's clause too.
 - Equal `dyn`s behind a reference, a `Box`, an `Rc` or an `Arc` have the same impls. But a proof by hand picks how their hidden values are read, so those may differ, even if they are functions. Any two guards of a `dyn`, such as `Ref`s or `MutexGuard`s, are equal.
 - Equal function pointers are the same function, but a proof by hand can show that two pointers to one function differ. Likewise two values of [some recursive types](../compiler/proving/statements/README.md#recursive-types) may differ though their fields are equal.
@@ -338,7 +338,7 @@ Such a program can get a verdict, which is about the code that runs.
 - A borrowed `const` block may compute the size of an `async` block without the function's type parameters, if only a variable that is never assigned names them.
 - A derive macro can miss its type's own doc, so another of its rules can match.
 - An ambiguous call of a macro, after a `#[macro_use] mod` that redefines it in one expansion, can run the older macro.
-- In a `.rs` file, `r#gen` matches a macro rule's `gen`, and a `$t:ty` takes `gen`, so another rule can run.
+- In a `.rs` file, `r#gen` matches a macro rule's `gen`, and a `$t:ty` takes `gen`, so another rule can run. The same holds for `ensures`, `ghost` and `requires`. `r#a` matches a rule's `a`, and `'r#a` its `'a`.
 - A `where` clause can decide a number differently: one about a type with no parameter, as `P: Into<u64>`, is taken as a hint, and one about `<W<T> as A>::Out` isn't, if an impl gave a callee's result that type. Write the number's type.
 
 The library has a few more. Some collections drop in an unusual order, forgetting a `drain` also loses the items before its range, and `zip` may take an extra item. An impossible atomic ordering from a variable doesn't panic. An exit can lose an unfinished line that another thread is slow to write out.

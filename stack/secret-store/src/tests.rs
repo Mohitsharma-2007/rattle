@@ -214,7 +214,7 @@ fn plain_http_never_leaves_this_machine() {
     }
 }
 
-const GOOGLE: &str = r#"{"name":"projects/123456789012/secrets/database/versions/7","payload":{"data":"RVhBTVBMRS1QQVNTV09SRA==","dataCrc32c":"1"}}"#;
+const GOOGLE: &str = r#"{"name":"projects/123456789012/secrets/database/versions/7","payload":{"data":"RVhBTVBMRS1QQVNTV09SRA==","dataCrc32c":"3838302237"}}"#;
 const AZURE: &str = r#"{"value":"EXAMPLE-PASSWORD","id":"https://myvault.vault.azure.net/secrets/mysecretname/4387e9f3d6e14c459867679a90fd0f79","attributes":{"enabled":true}}"#;
 const AZURE_ID: &str = "4387e9f3d6e14c459867679a90fd0f79";
 
@@ -277,6 +277,27 @@ fn google_and_azure_refuse_an_answer_about_something_else() {
     assert_eq!(ask_google("200 OK", GOOGLE, "database", Version::Id("8")).0.map(|_| ()), version);
     assert_eq!(ask_azure("200 OK", AZURE, "mysecret", Version::Latest).0.map(|_| ()), secret);
     assert_eq!(ask_azure("200 OK", AZURE, "mysecretname", Version::Id("5")).0.map(|_| ()), version);
+}
+
+#[test]
+fn google_answers_are_held_to_their_checksum() {
+    let ask = |body: &str| ask_google("200 OK", body, "database", Version::Latest).0.map(|secret| secret.text().map(str::to_string));
+    let damaged = Err(Error::BadAnswer("its value does not fit its checksum"));
+    assert_eq!(ask(&GOOGLE.replace("3838302237", "3838302238")), damaged);
+    assert_eq!(ask(&GOOGLE.replace("RVhB", "RVhC")), damaged);
+    // A number that is no text, or no number at all, is not taken for a missing one.
+    assert_eq!(ask(&GOOGLE.replace("\"3838302237\"", "3838302237")), damaged);
+    assert_eq!(ask(&GOOGLE.replace("3838302237", "")), damaged);
+    assert_eq!(ask(&GOOGLE.replace(",\"dataCrc32c\":\"3838302237\"", "")), Ok(Some(PASSWORD.to_string())));
+}
+
+#[test]
+fn a_token_of_google_storage_is_taken() {
+    let tokens = google_storage::Tokens::new(|| Ok((google_storage::Token::new(TOKEN)?, std::time::Duration::from_secs(3600))));
+    let config = google::Config { project: "my-project".to_string(), token: tokens.get().unwrap().text().to_string() };
+    let (address, thread) = serve("200 OK", GOOGLE);
+    google::Store::on_this_machine(config, address).unwrap().get("database", Version::Latest).unwrap();
+    assert!(thread.join().unwrap().contains(&format!("\r\nauthorization: Bearer {TOKEN}\r\n")));
 }
 
 #[test]

@@ -1,0 +1,7 @@
+# Copyright 2026 Open Rattle contributors
+# SPDX-License-Identifier: Apache-2.0
+
+files:
+  - {"path": "antt/crates/antt-elab/src/elab/forms/grind/told.rs", "change": "edited", "why": "fix(antt): keep every failing value of a grind refusal in the report (anthropics/rattle#189)"}
+  - {"path": "antt/crates/antt-elab/src/elab/shows/told/tactics/grind_cc.rs", "change": "edited", "why": "fix(antt): keep every failing value of a grind refusal in the report (anthropics/rattle#189)"}
+  - {"path": "antt/crates/antt/tests/grind.rs", "change": "edited", "why": "fix(antt): keep every failing value of a grind refusal in the report (anthropics/rattle#189)"}

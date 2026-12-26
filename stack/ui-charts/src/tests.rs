@@ -10,10 +10,13 @@ mod table;
 use crate::{Chart, Words};
 use ui::element::{Element, Node};
 
+static NUMBER: fn(f64) -> String = |number| format!("{number}");
+static PERCENT: fn(f64) -> String = |share| format!("{}%", (share * 100.0).round());
+
 fn words() -> Words<'static> {
     Words {
-        number: &|number| format!("{number}"),
-        percent: &|share| format!("{}%", (share * 100.0).round()),
+        number: &NUMBER,
+        percent: &PERCENT,
         label: "Month",
         share: "Share",
         missing: "No data",

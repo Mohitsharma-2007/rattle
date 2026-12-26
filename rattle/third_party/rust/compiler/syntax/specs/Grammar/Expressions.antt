@@ -71,6 +71,24 @@ suffix left =
     ∣ "[" ⇒ is (Ast.index left) · expr ~ "]"
     ∣ is (Ast.call left) <· any_token · list expr ")"
 
+-- A token that goes after an expression and can't start one, as the `.` of `|| .. .clone()` or
+-- the `==` of `x = 1.. == ()`.
+abbrev pub at_infix_only : Test
+at_infix_only =
+    next "."
+    or next "?"
+    or at_operator 1
+      and non (next "-"
+        or next "*"
+        or next "&"
+        or next "&&"
+        or next "|"
+        or next "||"
+        or next "<"
+        or next "<<"
+        or next ".."
+        or next "..=")
+
 abbrev pub maybe_operand : (lowest : ℕ) (structs : Bool) → Rule (Ast (Sort.maybe Sort.expr))
 maybe_operand lowest structs =
     when
@@ -82,6 +100,7 @@ maybe_operand lowest structs =
         or at CloseFragment
         or next "=>"
         or at End
+        or at_infix_only
         or non (holds structs) and next "{")
       (is Ast.none)
     ∣ is Ast.some · operand lowest structs
@@ -133,6 +152,9 @@ prove = is Ast.ghost_macro · (is name_path · any_token) <· any_token · antt
 abbrev pub at_asm : Test
 at_asm = at_word (codes "asm") and second "fn"
 
+abbrev pub at_modifier_word : Test
+at_modifier_word = at_word (codes "safe") and (second "fn" or second "static") or at_asm
+
 -- `union` is a name everywhere else.
 abbrev pub at_union : Test
 at_union = at_word (codes "union") and second_is Identifier
@@ -141,7 +163,7 @@ abbrev pub at_item : Test
 at_item =
     next "#"
     or next "pub"
-    or next "async" and (second "fn" or second "unsafe")
+    or next "async" and (second "fn" or second "unsafe" or second "extern")
     or next "const" and non at_const_block
     or next "final"
     or next "unsafe" and non (second "{") and non (second_is OpenBlock)
@@ -157,7 +179,7 @@ at_item =
     or next "use"
     or next "extern"
     or at_macro_rules
-    or at_asm
+    or at_modifier_word
     or at_union
 
 abbrev pub else_block : Rule (Ast (Sort.many Sort.statement))

@@ -250,7 +250,9 @@ See [`args::parse` and `Command`](src/args.rs) for command parsing and
 
 Build and test: `stack/test.sh app`. Negative controls: `stack/controls.py app`.
 In a real browser: `python3 -B stack/app/test.py` serves a new app to
-headless Chrome, clicks its counter, then edits the page's text (the counter
+headless Chrome, sees that its button takes no click before its script listens,
+edits the page before it has asked for changes (the edit shows),
+clicks its counter, then edits the page's text (the counter
 keeps its clicks, nothing reloads), its style sheet (swapped in place) and
 its shape (the page reloads).
 On a Mac: `python3 -B stack/app/package.py` packages a program, asks `codesign`,

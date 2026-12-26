@@ -17,7 +17,7 @@ pub(super) fn contested_starts<'s>(
     let (mut starts, mut latest) = (Vec::new(), None);
     for progress in imports {
         let import = progress.import;
-        let start = (import.module, import.first_name());
+        let start = import.start(names.root());
         if latest == Some(start) {
             continue;
         }
@@ -46,10 +46,16 @@ pub(super) fn were_declared(names: &Names, earlier: usize, starts: &[(ItemId, &s
 
 fn is_contested(names: &Names, progress: &Progress<'_, '_>) -> bool {
     let (import, types) = (progress.import, Namespace::Types);
-    let (module, first) = (import.module, import.first_name());
-    matches!(
-        names.fallback(module, first, types),
-        Some(Target::Module(_))
-    ) && (!matches!(names.through_globs(module, first, types), Ok(None))
-        || (names.get(module, first, types).is_some() && !has_bound(progress, first, types)))
+    let (module, first) = import.start(names.root());
+    let is_crate = if import.is_from_root {
+        names.crate_named(first).is_some()
+    } else {
+        matches!(
+            names.fallback(module, first, types),
+            Some(Target::Module(_))
+        )
+    };
+    let is_own = module == import.module && has_bound(progress, first, types);
+    is_crate && (!matches!(names.through_globs(module, first, types), Ok(None))
+        || (names.get(module, first, types).is_some() && !is_own))
 }

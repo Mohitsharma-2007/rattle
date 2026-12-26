@@ -7,17 +7,38 @@
 # pull request still has to pass ci-ok.
 #
 # Who has write access starts it: gh workflow run check-branch.yml --ref BRANCH
+#
+# A branch that main has left behind has an old tools/check.py. With
+#   gh workflow run check-branch.yml --ref main -f branch=BRANCH -f commit=FULL_SHA -f check=before-ci
+# the run merges that branch into main on the runner, as CI does, and checks the
+# merge; nothing is pushed. The run is named "check BRANCH at FULL_SHA", so a
+# script finds the run of a commit by its displayTitle.
 name: check a branch
-run-name: check ${{ github.ref_name }}
+run-name: "check ${{ inputs.branch && format('{0} at {1}', inputs.branch, inputs.commit) || github.ref_name }}"
 
 on:
   workflow_dispatch:
+    inputs:
+      branch:
+        description: Branch to merge into main and check (empty = check the ref itself, as it is)
+        type: string
+        default: ""
+      commit:
+        description: The full commit that is the head of that branch
+        type: string
+        default: ""
+      check:
+        description: The whole check, or only what the pull request's CI does not run
+        type: choice
+        options: [whole, before-ci]
+        default: whole
 
 permissions:
   contents: read
 
 concurrency:
-  group: check-branch-${{ github.ref }}
+  # One run per checked branch, also when the ref is main for all of them.
+  group: check-branch-${{ inputs.branch && format('refs/heads/{0}', inputs.branch) || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -31,6 +52,25 @@ jobs:
           # The branch is compared with main, and with upstream's history.
           fetch-depth: 0
           persist-credentials: false
+      - name: Merge the branch into main
+        if: ${{ inputs.branch != '' || inputs.commit != '' }}
+        env:
+          BRANCH: ${{ inputs.branch }}
+          COMMIT: ${{ inputs.commit }}
+        run: |
+          if ! head=$(git show-ref --verify --hash "refs/remotes/origin/$BRANCH"); then
+            echo "::error::This repository has no branch of the name given as 'branch'."
+            exit 1
+          fi
+          if [ "$head" != "$COMMIT" ]; then
+            echo "::error::The head of the branch is $head, not the commit given as 'commit'. Start the check again with its head."
+            exit 1
+          fi
+          git switch --quiet --detach origin/main
+          if ! git -c user.name=check-branch -c user.email=check-branch@localhost merge --no-ff -m "Merge $COMMIT into main" "$COMMIT"; then
+            echo "::error::The branch does not merge cleanly into main, so nothing was checked. Merge main into it first."
+            exit 1
+          fi
       - name: Install the pinned toolchain
         working-directory: antt
         run: |
@@ -39,11 +79,18 @@ jobs:
       # antt/ pins its own toolchain; the browser tests of stack/ use the runner's.
       - name: Let the default toolchain build for the browser too
         run: rustup target add wasm32-unknown-unknown
-      - name: The whole check
+      - name: The check
+        id: check
+        env:
+          CHECK: ${{ inputs.check }}
+          COMMIT: ${{ inputs.commit }}
         run: |
           set -o pipefail
-          python3 -u -B tools/check.py 2>&1 | tee check.log
+          options=()
+          if [ "$CHECK" = before-ci ]; then options+=(--before-ci); fi
+          if [ -n "$COMMIT" ]; then options+=(--merge-of "$COMMIT"); fi
+          python3 -u -B tools/check.py "${options[@]}" 2>&1 | tee check.log
       - name: Show the result and the line for the description
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.check.outcome != 'skipped' }}
         run: |
           { echo '````text'; tail -n 40 check.log; echo '````'; } >> "$GITHUB_STEP_SUMMARY"

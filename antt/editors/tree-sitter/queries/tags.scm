@@ -7,3 +7,4 @@
 (module_declaration name: (name) @name) @definition.module
 (mod_declaration name: (name) @name) @definition.module
 (ruleset_declaration name: (name) @name) @definition.constant
+(instances_declaration name: (name) @name) @definition.constant

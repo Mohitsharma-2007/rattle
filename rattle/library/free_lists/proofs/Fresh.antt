@@ -1,0 +1,191 @@
+-- Copyright 2026 Open Rattle contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+-- A new block, from the host.
+from RattleGenerated.Prelude use ThisTarget
+mod Fresh {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.bump.contracts {𝓁} as bump
+use Rattle.bump.specs as bump_specs
+from Prim.Native.Nat use ℕ
+use Rattle.bump.mir as bump_mir
+use Rattle.bump.types {𝓁} as bump_types
+from Rattle.core.specs.Lemmas.Objects.Tails.Structs use IsStruct, is_struct, without_fields
+from Rattle.core.specs.Lemmas.Steps.Answer {𝓁} use ok_or_err
+from Rattle.core.specs.Lemmas.Steps.ByHand {𝓁} use
+    and_scalar, calls_down, naming_size, nth_number, plain_part, rewriting_latest, scalars,
+    size_by_model, starred_result, the_callee, typing_latest, with_plain
+from Rattle.core.specs.Lemmas.Steps.Entering {𝓁} use entered, passed_on
+from Rattle.core.specs.Lemmas.Steps.Invoking use invoking
+from Rattle.core.specs.Lemmas.Steps.Listed {𝓁} use implementing_listed
+from Rattle.core.specs.Lemmas.Unsafe.Allocator.Static {𝓁} use after_self, kept_for_good, with_self
+from Rattle.core.specs.Lemmas.Unsafe.Slices {𝓁} use from_fields
+use Rattle.core.specs.Lemmas.Written
+from Rattle.core.specs.Lemmas.Written use asked_possible, fact_among
+from Rattle.core.specs.Unsafe.Allocator.Words use if_ok, lent_bytes, may_free, outlives
+from Rattle.core.specs.Unsafe.Span use IsSpan
+use Rattle.free_lists.crate.contracts {𝓁} as private
+use Rattle.free_lists.crate.goals {𝓁} as goals
+from Rattle.free_lists.crate.invariants {𝓁} use HOST
+from Rattle.free_lists.crate.proofs.Methods {𝓁} use Error, Result, result_type
+from Rattle.free_lists.crate.proofs.Numbers use is_alignment
+from Rattle.free_lists.crate.proofs.Places {𝓁} use null
+use Rattle.free_lists.crate.src
+from Rattle.free_lists.specs use alignment, room
+from RattleAssertions.Assertion {𝓁} use Resources, emp, ◌⊢◌
+from RattleAssertions.Shares use half, whole
+from RattleContracts.Steps {𝓁, 𝓁} use leaving
+from RattleContracts.Threads.Start {𝓁} use HasStatic, static_begins
+from RattleContracts.Threads.Statics {𝓁} use finding_static
+from RattleDescriptions.Crate {𝓁} use as_described
+from RattleDescriptions.Derived {𝓁} use arguments_of
+from RattleGenerated.Linking {𝓁} use static_use
+from RattleLanguage.Types use Concrete, Declarations, to_args
+from RattleLanguage.Value use Pointer, Value, aggregate, no_values, ptr
+from RattleOwnership.Formula {𝓁} use Formula
+from RattleOwnership.Formula.Binders use ftruth
+from RattleOwnership.Meaning {𝓁} use mean, own
+from RattleOwnership.Name {𝓁} use Name, concrete_of
+from RattleOwnership.Place {𝓁} use lent_points, only_partly, points
+from RattleOwnership.Proofs.Lifetime use ⊑_static
+from RattleOwnership.Setting {𝓁} use
+    Setting, the_base, the_declarations, the_lifetimes, the_machine, the_notes
+from RattleOwnership.Values use a_usize, layout_for, raw_pointer_type
+from RattleSep.Obtaining use learn
+from RattleSep.Places.Laws {𝓁} use same_shares
+from RattleSep.Places.Typing use declared_variants
+from RattleSep.Script {𝓁} use ◌▸◌
+from RattleSep.Statements.Copies {𝓁} use past_copies
+from RattleSep.Statements.Effects {𝓁} use addressing_part
+from RattleSep.Statements.Steps {𝓁} use assigning, returning, switching
+from RattleSpecs.Contract {𝓁} use the_logic
+from RattleSpecs.Proofs.SepAssertion {𝓁} use alone, along, itself, mono, ◌⨾◌
+from RattleSpecs.Proofs.SepDerived {𝓁} use on_left, on_right
+from RattleSpecs.Proofs.SepObtaining use obtain
+from RattleSpecs.Proofs.SepQuantifiers use give
+from RattleSpecs.Proofs.SepScript {𝓁} use entailed, have, update, ◌>>=◌, ◌>>◌
+from RattleStatements.DataType {𝓁} use layout_use
+from RattleStatements.Proofs.Calls {𝓁} use known_by
+from RattleStatements.Use {𝓁} use calls_function
+from RattleTriples.Memory {𝓁} use bytes_at
+from RattleTypes.Builtin.Shared {𝓁} use ref_in
+from RattleTypes.Lifetime use ⊑_meet
+from RattleTyping.Givens {𝓁} use use_among
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr
+from std.Option use none
+from std.Path use ap, refl, sym, ◌∙◌
+
+abbrev Host : Name
+Host = bump_types.PerThread-name
+
+-- What `allocate` gives.
+abbrev new_block : ⦃D : Declarations⦄ → (size align : ℕ) → Pointer → List Formula
+new_block size align p =
+    [ ftruth (IsSpan p size align), outlives bump_specs.the_heap Host,
+      lent_bytes bump_specs.the_heap p size,
+      may_free bump_specs.Extra bump_specs.the_heap p size align ]
+
+mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
+  -- A read-only static starts with half of its bytes. A type without bytes needs no more.
+  nothing_lent : {c : Concrete} → IsStruct c [] → (p : Pointer) (v : Value)
+      → points c (half whole) p v ⊢ lent_points c whole p v
+  unfolding points lent_points bytes_at
+  nothing_lent {c} it p v =
+      same_shares c (λ _. half whole) (only_partly (layout_for c).niche.bytes whole) p v
+        λ laid i l. absurd (omega only ((without_fields it laid).0, l))
+
+  pub HOST-by_hand : goals.HOST
+  HOST-by_hand G callees uses p =
+      let instance builtins = G.runtime.builtins in
+      let value = aggregate (concrete_of Host) 0 no_values in
+      let owned : emp ⊢ own Host HOST.model value =
+        from_fields (bump.PerThread-type bump_mir.PerThread)
+          (use_among G callees goals.HOST-uses uses bump.PerThread-ownership refl)
+          (arguments_of Host) 0 [] [] refl (λ _. tt) in
+      let is_empty = is_struct (known_by G callees goals.HOST-uses uses) refl refl in
+      entailed (mono itself (nothing_lent is_empty p value ⨾ alone ⨾ mono itself owned))
+      ▸ static_begins ⦃G = G.runtime.globals⦄ HOST.mir.id Host HOST.model p value
+
+  pub fresh-by_hand : goals.fresh
+  fresh-by_hand G B x uses _ _ =
+      let used = goals.fresh-uses in
+      let has = use_among G B.callees used uses in
+      let fact = fact_among G B.callees used uses in
+      let instance globals = G.runtime.globals in
+      let instance builtins = G.runtime.builtins in
+      let host = static_use (as_described HOST) in
+      let listed : HasStatic HOST.mir.id Host HOST.model = record { listed = (has host refl).found } in
+      implementing_listed src.fresh [] private.fresh-contract none B x
+        (known_by G B.callees used uses) refl refl
+        λ allocates g τ t _ suits. do
+          let instance allocating = allocates
+          let instance calm = entered B t suits
+          let kind = nth_number g.0.models 0
+          let size = room kind
+          let align = alignment kind
+          have [ "pre" ] [ "arguments", "requires", "_" ] itself
+          _ ← naming_size _ _ G 0 "arguments" refl
+          asked ← learn [ "requires" ] (asked_possible _)
+          let is_kind = asked.1.0
+          all ← finding_static t listed "host" refl
+          is_found ← typing_latest refl
+          addressing_part refl refl is_found
+          found ←
+              invoking τ t
+                    (the_callee G B private.room-contract (record {})
+                      (has (calls_function private.room-contract) refl) (tt, tt))
+                    (scalars [ a_usize kind ]) [] "size" refl ⊑_static
+                    (passed_on B t _ suits) (calls_down B 1)
+                    (and_scalar G _ (a_usize kind) itself ⨾ with_plain λ _. Written.asking_fallibly refl B.wanted is_kind)
+          typed ← typing_latest refl
+          said ← learn [ "size" ] (plain_part G _ _ found)
+          rewriting_latest refl ((size_by_model typed).0 ∙ ap a_usize said.1.lower)
+          other ←
+              invoking τ t
+                    (the_callee G B private.alignment-contract (record {})
+                      (has (calls_function private.alignment-contract) refl) (tt, tt))
+                    (scalars [ a_usize kind ]) [] "align" refl ⊑_static
+                    (passed_on B t _ suits) (calls_down B 1)
+                    (and_scalar G _ (a_usize kind) itself ⨾ with_plain λ _. Written.asking_fallibly refl B.wanted is_kind)
+          typed_too ← typing_latest refl
+          said_too ← learn [ "align" ] (plain_part G _ _ other)
+          rewriting_latest refl ((size_by_model typed_too).0 ∙ ap a_usize said_too.1.lower)
+          _ ←
+              invoking τ t
+                (the_callee G B bump.impl-Allocator-for-PerThread-allocate-contract (record {})
+                  (has (calls_function bump.impl-Allocator-for-PerThread-allocate-contract) refl) (tt, tt))
+                (with_self [] HOST.model (ptr all) [ a_usize size, a_usize align ]) [ "host" ] "answer" refl
+                (⊑_meet ⊑_static ⊑_static) (passed_on B t _ suits) (calls_down B 1)
+                (ref_in [] Host HOST.model (ptr all)
+                  ⨾ alone
+                  ⨾ after_self _ _
+                      (and_scalar G _ (a_usize size) (and_scalar G _ (a_usize align) itself))
+                      λ _. Written.asking_fallibly refl B.wanted (is_alignment kind))
+          has_type ← typing_latest refl
+          o ← obtain "answer" itself
+          have [ "answer" ] [ "result", "_", "block" ] itself
+          e ← obtain "result" itself
+          elim (ok_or_err (concrete_of Result) (concrete_of Error)
+              (declared_variants (fact (layout_use result_type) refl)
+                (to_args [ raw_pointer_type, concrete_of Error ]) refl) has_type) [
+            | inl (p, is_ok) ↦ do
+              have [ "block" ] [ "span", "_", "bytes", "_" ]
+                  (along (λ w. mean (if_ok w (new_block size align))) (sym e ∙ is_ok))
+              span ← obtain "span" itself
+              update [ "bytes" ] [ "bytes" ] (kept_for_good bump_specs.chunks_static emp p size)
+              rewriting_latest refl is_ok
+              assigning refl
+              switching refl
+              assigning refl
+              past_copies refl
+              returning refl
+              leaving [ "bytes" ] refl
+                  (starred_result G _ _ _ (ptr p) (λ _. tt) (give (is_kind, span) ⨾ on_right _))
+            | inr (_, _, is_err) ↦ do
+              rewriting_latest refl is_err
+              assigning refl
+              switching refl
+              past_copies refl
+              returning refl
+              leaving [] refl (starred_result G _ _ _ (ptr null) (λ _. tt) (give refl ⨾ on_left _))
+          ]

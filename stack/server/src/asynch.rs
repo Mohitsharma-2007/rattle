@@ -23,7 +23,7 @@
 
 use crate::{
     closing, ends_at_close, parse_more, pull, refusal, sweep, Call, Conn, Drain, DrainPlace, End, Handle, Handler, Patience, Plain,
-    Server, Shared, CONTINUE, DRAIN_TIME, MAX_BODY, MAX_DRAIN, MAX_REQUESTS, MAX_UPGRADED, TIMEOUT,
+    Sent, Server, Shared, CONTINUE, DRAIN_TIME, MAX_BODY, MAX_DRAIN, MAX_REQUESTS, MAX_UPGRADED, TIMEOUT,
 };
 use http::chunked::{self, Decoder};
 use http::request::{Framing, Parsed};
@@ -105,24 +105,24 @@ impl Server<Plain> {
     pub(crate) fn serve_async_with(self, router: Router<Handler>, config: AsyncConfig, patience: Patience) -> io::Result<()> {
         config.check()?;
         let Server { listener, shared, transport: _ } = self;
+        // One socket and one handle to it for every loop (on Windows a second handle can block a loop for ever, see
+        // `runtime::net::TcpListener`): each takes what comes, and the system hands a connection to one of them.
+        let listener = runtime::net::TcpListener::from_std(listener)?;
         let ctx = Arc::new(Ctx {
             router: Arc::new(router),
             shared: Arc::clone(&shared),
             workers: Workers::default(),
-            accepting: AtomicUsize::new(0),
-            loops: AtomicUsize::new(0),
+            accepting: AtomicUsize::new(config.loops),
+            loops: AtomicUsize::new(config.loops),
             fatal: Mutex::new(None),
             patience,
             config,
         });
-        // One socket for every loop: each takes what comes, and the system hands a connection to one of them.
-        let mut listeners = Vec::new();
-        for _ in 1..ctx.config.loops {
-            listeners.push(listener.try_clone()?);
-        }
-        listeners.push(listener);
+        // Before the first loop starts, so that a `stop` finds the gates of all of them or of none.
+        let gates: Vec<_> = (0..ctx.config.loops).map(|_| Arc::new(Gate::new())).collect();
+        shared.acceptors.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone_from(&gates);
         let mut loops = Vec::new();
-        let started = start_threads(&ctx, listeners, &mut loops);
+        let started = start_threads(&ctx, listener, gates, &mut loops);
         if let Err(error) = started {
             // Whatever started is stopped again, and the server is not left half running.
             shared.stopping.store(true, Ordering::SeqCst);
@@ -159,24 +159,22 @@ impl Server<Plain> {
     }
 }
 
-fn start_threads(ctx: &Arc<Ctx>, listeners: Vec<std::net::TcpListener>, loops: &mut Vec<std::thread::JoinHandle<()>>) -> io::Result<()> {
+fn start_threads(
+    ctx: &Arc<Ctx>,
+    listener: runtime::net::TcpListener,
+    gates: Vec<Arc<Gate>>,
+    loops: &mut Vec<std::thread::JoinHandle<()>>,
+) -> io::Result<()> {
     for index in 0..ctx.config.workers {
         let ours = Arc::clone(ctx);
         // (A worker is not joined: it may be in a handler that never ends, and `serve` need not wait for it.)
         start(ctx, format!("{}-work{index}", ctx.config.name), move || ours.workers.run())?;
     }
-    for (index, listener) in listeners.into_iter().enumerate() {
-        ctx.accepting.fetch_add(1, Ordering::SeqCst);
-        ctx.loops.fetch_add(1, Ordering::SeqCst);
+    // (The last loop gets the listener itself, so that it is closed when the loops have dropped theirs.)
+    let listeners = vec![listener; gates.len()];
+    for (index, (listener, gate)) in listeners.into_iter().zip(gates).enumerate() {
         let ours = Arc::clone(ctx);
-        match start(ctx, format!("{}-loop{index}", ctx.config.name), move || run_loop(ours, listener)) {
-            Ok(thread) => loops.push(thread),
-            Err(error) => {
-                ctx.accepting.fetch_sub(1, Ordering::SeqCst);
-                ctx.loops.fetch_sub(1, Ordering::SeqCst);
-                return Err(error);
-            }
-        }
+        loops.push(start(ctx, format!("{}-loop{index}", ctx.config.name), move || run_loop(ours, listener, gate))?);
     }
     Ok(())
 }
@@ -210,7 +208,8 @@ struct Ctx {
     router: Arc<Router<Handler>>,
     shared: Arc<Shared>,
     workers: Workers,
-    /// Loops whose accept task has not ended, and loops that have not ended.
+    /// Loops whose accept task has not ended, and loops that have not ended (from the start, one that is not running
+    /// yet as well).
     accepting: AtomicUsize,
     loops: AtomicUsize,
     /// The first error that ended an accept task for good.
@@ -291,7 +290,7 @@ enum Stop {
 /// stopping, first.
 async fn guarded<T>(gate: &Gate, stopping: Option<&AtomicBool>, until: Option<Instant>, fut: impl Future<Output = T>) -> Result<T, Stop> {
     let mut fut = std::pin::pin!(fut);
-    let mut timer = std::pin::pin!(until.map(runtime::sleep_until));
+    let mut timer = until.map(runtime::sleep_until);
     std::future::poll_fn(move |cx| {
         // The waker first, then the flags: a cut that comes in between has set its flag before it wakes.
         gate.register(cx.waker());
@@ -304,8 +303,8 @@ async fn guarded<T>(gate: &Gate, stopping: Option<&AtomicBool>, until: Option<In
         if stopping.is_some_and(|flag| flag.load(Ordering::SeqCst)) {
             return Poll::Ready(Err(Stop::Stopping));
         }
-        if let Some(timer) = timer.as_mut().as_pin_mut() {
-            if timer.poll(cx).is_ready() {
+        if let Some(timer) = &mut timer {
+            if std::pin::Pin::new(timer).poll(cx).is_ready() {
                 return Poll::Ready(Err(Stop::Timeout));
             }
         }
@@ -454,9 +453,7 @@ impl Drop for Booking {
     }
 }
 
-fn run_loop(ctx: Arc<Ctx>, listener: std::net::TcpListener) {
-    let gate = Arc::new(Gate::new());
-    ctx.shared.acceptors.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).push(Arc::clone(&gate));
+fn run_loop(ctx: Arc<Ctx>, listener: runtime::net::TcpListener, gate: Arc<Gate>) {
     let ended = Arc::new(AtomicBool::new(false));
     let ran = catch_unwind(AssertUnwindSafe(|| runtime::block_on(loop_main(&ctx, listener, gate, &ended))));
     if ran.is_err() {
@@ -469,18 +466,13 @@ fn run_loop(ctx: Arc<Ctx>, listener: std::net::TcpListener) {
     }
 }
 
-async fn loop_main(ctx: &Arc<Ctx>, listener: std::net::TcpListener, gate: Arc<Gate>, ended: &AtomicBool) {
+async fn loop_main(ctx: &Arc<Ctx>, listener: runtime::net::TcpListener, gate: Arc<Gate>, ended: &AtomicBool) {
     let live = Rc::new(Live::default());
-    match runtime::net::TcpListener::from_std(listener) {
-        Ok(listener) => {
-            let result = accept_connections(ctx, &listener, &gate, &live).await;
-            // Closed before anyone is told: from here on a new connection is refused by the system.
-            drop(listener);
-            if let Err(error) = result {
-                ctx.fail(error);
-            }
-        }
-        Err(error) => ctx.fail(error),
+    let result = accept_connections(ctx, &listener, &gate, &live).await;
+    // Closed before anyone is told: once the last loop is here, a new connection is refused by the system.
+    drop(listener);
+    if let Err(error) = result {
+        ctx.fail(error);
     }
     ctx.accept_ended(ended);
     drained(&live).await;
@@ -636,7 +628,8 @@ async fn connection(ctx: Arc<Ctx>, stream: TcpStream, gate: Arc<Gate>, peer: Opt
     match run(&io, &mut booking).await {
         Ok(End::Switch(response, early)) => hand_over(io, booking, response, early, &live.0),
         // (It keeps its place meanwhile: the booking is dropped at the end.)
-        Ok(End::Answered) => {
+        // (A plain socket has one way to end, so a cut answer ends like a whole one.)
+        Ok(End::Answered | End::Cut) => {
             // (A stop wakes this task, so it need not look every tick.)
             let limits = Drain { tick: DRAIN_TIME, ..Drain::new(DRAIN_TIME, MAX_DRAIN) };
             drain(&io.stream, &io.gate, &io.ctx.shared.stopping, limits).await;
@@ -702,15 +695,18 @@ async fn run(io: &Io, booking: &mut Booking) -> io::Result<End<Response>> {
                 _ if !reserve(&io.ctx.shared, booking) => Response::text(503, "too many switched connections"),
                 _ => return Ok(End::Switch(answer.response, buffer)),
             };
-            io.put(&closing(refusal).to_bytes()).await?;
+            // A refused switch still answers a `HEAD` with no body.
+            let refusal = closing(refusal);
+            io.put(&if answer.head { refusal.to_head_bytes() } else { refusal.to_bytes() }).await?;
             return Ok(End::Answered);
         }
         let response = if keep { answer.response } else { closing(answer.response) };
         if response.is_streamed() {
-            if !send_streamed(io, &response, answer.head).await? || !keep {
-                return Ok(End::Answered);
+            match send_streamed(io, &response, answer.head).await? {
+                Sent::Whole if keep => continue,
+                Sent::Whole | Sent::Refused => return Ok(End::Answered),
+                Sent::Cut => return Ok(End::Cut),
             }
-            continue;
         }
         io.put(&if answer.head { response.to_head_bytes() } else { response.to_bytes() }).await?;
         if !keep {
@@ -780,6 +776,10 @@ async fn answer(io: &Io, buffer: &mut Vec<u8>) -> io::Result<Option<Answer>> {
     let keep = framing == Framing::Length(0) && !request.wants_close();
     let head = request.method == "HEAD";
     let answer = |response| Ok(Some(Answer { response, head, keep }));
+    // Past the parsing, an error still answers a `HEAD` with no body; the connection closes, since the body
+    // was not read in full or the handler panicked. `end` above is only for errors before the method could be
+    // read.
+    let failed = |response| Ok(Some(Answer { response, head, keep: false }));
     if length > MAX_BODY {
         return Ok(Some(Answer { response: Response::text(413, "body too large"), head, keep: false }));
     }
@@ -799,7 +799,7 @@ async fn answer(io: &Io, buffer: &mut Vec<u8>) -> io::Result<Option<Answer>> {
     let body = if framing == Framing::Chunked {
         match read_chunked(io, buffer, &mut chunk, deadline).await? {
             Ok(body) => body,
-            Err(response) => return end(response),
+            Err(response) => return failed(response),
         }
     } else {
         let mut body = std::mem::take(buffer);
@@ -808,7 +808,7 @@ async fn answer(io: &Io, buffer: &mut Vec<u8>) -> io::Result<Option<Answer>> {
             let want = (length - body.len()).min(chunk.len());
             let n = io.read(&mut chunk[..want], deadline).await?;
             if n == 0 {
-                return end(Response::text(400, "the body ended early"));
+                return failed(Response::text(400, "the body ended early"));
             }
             body.extend_from_slice(&chunk[..n]);
         }
@@ -831,7 +831,7 @@ async fn answer(io: &Io, buffer: &mut Vec<u8>) -> io::Result<Option<Answer>> {
             let response = if version == (1, 0) { response.until_close() } else { response };
             Ok(Some(Answer { response, head, keep: !wants_close }))
         }
-        None => end(Response::text(500, "internal server error")),
+        None => failed(Response::text(500, "internal server error")),
     }
 }
 
@@ -862,17 +862,17 @@ async fn next_piece(io: &Io, response: &Response) -> io::Result<Option<io::Resul
     Ok(io.worker(move || pull(&ours)).await?.unwrap_or_else(|| Some(Err(io::Error::other("a piece panicked")))))
 }
 
-/// Writes a streamed response: `send_streamed` of `lib.rs`. False when it was cut short or refused.
-async fn send_streamed(io: &Io, response: &Response, head: bool) -> io::Result<bool> {
+/// Writes a streamed response: `send_streamed` of `lib.rs`.
+async fn send_streamed(io: &Io, response: &Response, head: bool) -> io::Result<Sent> {
     let has_body = !head && response.has_body();
     let mut next = if has_body { Some(next_piece(io, response).await?) } else { None };
     if let Some(Some(Err(_))) = next {
         io.put(&closing(Response::text(500, "internal server error")).to_bytes()).await?;
-        return Ok(false);
+        return Ok(Sent::Refused);
     }
     io.put(&response.to_head_bytes()).await?;
     if !has_body {
-        return Ok(true);
+        return Ok(Sent::Whole);
     }
     let promised = response.promised_length();
     let mut sent: u64 = 0;
@@ -885,7 +885,7 @@ async fn send_streamed(io: &Io, response: &Response, head: bool) -> io::Result<b
             Some(Ok(piece)) => {
                 sent += piece.len() as u64;
                 if promised.is_some_and(|promised| sent > promised) {
-                    return Ok(false);
+                    return Ok(Sent::Cut);
                 }
                 let bytes = if response.is_chunked() { http::response::chunk(&piece) } else { piece };
                 if !bytes.is_empty() {
@@ -894,14 +894,14 @@ async fn send_streamed(io: &Io, response: &Response, head: bool) -> io::Result<b
             }
             None => {
                 if promised.is_some_and(|promised| sent < promised) {
-                    return Ok(false);
+                    return Ok(Sent::Cut);
                 }
                 if response.is_chunked() {
                     io.put(LAST_CHUNK).await?;
                 }
-                return Ok(true);
+                return Ok(Sent::Whole);
             }
-            Some(Err(_)) => return Ok(false),
+            Some(Err(_)) => return Ok(Sent::Cut),
         }
     }
 }

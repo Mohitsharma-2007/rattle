@@ -300,6 +300,25 @@ fn a_scrape_in_the_middle_of_updates_still_adds_up() {
 }
 
 #[test]
+fn a_snapshot_has_the_values_of_each_bucket_alone() {
+    use crate::snapshot::{Family, Reading, Series};
+    let r = Registry::new();
+    r.counter_vec("c_total", HELP, &["route"]).unwrap().with(&["/"]).unwrap().add(2);
+    r.gauge("g", HELP).unwrap().set(-0.5);
+    let h = r.histogram("h", HELP, &[1.0, 5.0]).unwrap();
+    [0.5, 2.0, 3.0, 9.0].iter().for_each(|x| h.observe(*x));
+    let of = |name: &str, labels, reading| Family { name: name.into(), help: HELP.into(), series: vec![Series { labels, reading }] };
+    let expected = [
+        of("c_total", vec![("route".to_string(), "/".to_string())], Reading::Counter(2)),
+        of("g", Vec::new(), Reading::Gauge(-0.5)),
+        of("h", Vec::new(), Reading::Histogram { bounds: vec![1.0, 5.0], counts: vec![1, 2, 1], sum: 14.5 }),
+    ];
+    let mut all = r.snapshot();
+    all.retain(|family| !family.name.starts_with("metrics_"));
+    assert_eq!(all, expected);
+}
+
+#[test]
 fn the_endpoint_answers_with_the_formats_content_type() {
     let r = Registry::new();
     r.counter("c_total", HELP).unwrap().inc();
@@ -335,7 +354,7 @@ fn an_unrepresentable_timeout_means_no_deadline() {
     assert!(empty.ok);
     assert!(empty.checks.is_empty());
     assert_eq!(empty.response().status, 200);
-    assert_eq!(String::from_utf8(empty.response().body).unwrap(), "ok\n");
+    assert_eq!(String::from_utf8(empty.response().body.clone()).unwrap(), "ok\n");
 
     let health = Health::new().timeout(Duration::MAX).ready_check("ok", || Ok(()));
     let report = health.ready();
@@ -473,6 +492,7 @@ fn no_part_of_the_metrics_code_can_panic_by_construction() {
         ("instrument.rs", include_str!("instrument.rs")),
         ("lib.rs", include_str!("lib.rs")),
         ("registry.rs", include_str!("registry.rs")),
+        ("snapshot.rs", include_str!("snapshot.rs")),
     ] {
         let found = no_panic::sites(source);
         assert!(found.is_empty(), "{file} can panic here: {found:?}");

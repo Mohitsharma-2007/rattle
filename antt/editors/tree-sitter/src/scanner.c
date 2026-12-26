@@ -10,7 +10,7 @@
 #include <string.h>
 
 // The order is that of 'externals' in grammar.js.
-enum Token { BLOCK_OPEN, SEPARATOR, BLOCK_CLOSE, INSTANCE, PATTERN, FROM, BLOCK_COMMENT, ERROR_SENTINEL };
+enum Token { BLOCK_OPEN, SEPARATOR, BLOCK_CLOSE, INSTANCE, PATTERN, FROM, INSTANCES, BLOCK_COMMENT, ERROR_SENTINEL };
 
 enum { MAX_BLOCKS = 64, WORD_SIZE = 16 };
 
@@ -113,11 +113,16 @@ static void eat_word(TSLexer *lexer, char *word, bool ends_the_token) {
 
 static bool is(const char *word, const char *other) { return strcmp(word, other) == 0; }
 
-// 'pattern' before 'abbrev', and 'instance' before another mark or a signature.
-static bool scan_mark(TSLexer *lexer) {
+// 'pattern' before 'abbrev', 'instance' before another mark or a signature, and 'instances' before a name and '='.
+static bool scan_mark(TSLexer *lexer, const bool *valid) {
     char first[WORD_SIZE], second[WORD_SIZE], third[WORD_SIZE];
     eat_word(lexer, first, true);
     eat_word(lexer, second, false);
+    if (is(first, "instances")) {
+        eat_word(lexer, third, false);
+        lexer->result_symbol = INSTANCES;
+        return valid[INSTANCES] && *second && !is(second, ":") && !is(second, "=") && is(third, "=");
+    }
     // the levels of a signature
     if (eat(lexer, '{')) {
         while (!lexer->eof(lexer) && !eat(lexer, '}')) advance(lexer);
@@ -162,10 +167,10 @@ bool tree_sitter_antt_external_scanner_scan(void *payload, TSLexer *lexer, const
     Scanner *scanner = payload;
     bool in_recovery = valid[ERROR_SENTINEL];
     // Where a mark may stand, a declaration is beginning, so the layout has been read.
-    if (!in_recovery && !valid[INSTANCE]) return scan_layout(scanner, lexer, valid);
+    if (!in_recovery && !valid[INSTANCE] && !valid[INSTANCES]) return scan_layout(scanner, lexer, valid);
     while (is_blank(lexer->lookahead)) lexer->advance(lexer, true);
-    if (!in_recovery && valid[INSTANCE] && (lexer->lookahead == 'i' || lexer->lookahead == 'p')) {
-        return scan_mark(lexer);
+    if (!in_recovery && (valid[INSTANCE] || valid[INSTANCES]) && (lexer->lookahead == 'i' || lexer->lookahead == 'p')) {
+        return scan_mark(lexer, valid);
     }
     if (!in_recovery && valid[FROM] && lexer->lookahead == 'f') return scan_from(scanner, lexer);
     if (eat(lexer, '{') && eat(lexer, '-')) {

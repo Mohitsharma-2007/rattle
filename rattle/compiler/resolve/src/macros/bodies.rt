@@ -85,7 +85,7 @@ impl Locals {
             return Ok(());
         };
         if let ItemKind::Use(import) = item.kind() {
-            add_block_imports(import, block, &mut self.imports);
+            add_block_imports(self.edition, import, block, &mut self.imports);
         } else if let ItemKind::ExternCrate { name, alias } = item.kind() {
             add_block_crate(name, alias.unwrap_or(name), block, &mut self.imports);
         } else if let ItemKind::MacroRules { name, rules } = item.kind() {

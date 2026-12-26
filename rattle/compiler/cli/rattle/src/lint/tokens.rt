@@ -1,0 +1,137 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! A function's tokens, and what is around each.
+
+use super::levels::token_from;
+
+#[derive(Clone, Copy)]
+pub struct Token<'a> {
+    pub start: usize,
+    pub text: &'a str,
+    /// The bracket that opens the innermost group it is in.
+    pub around: Option<usize>,
+    /// For a bracket that opens a group, the one that closes it. For any other token, itself.
+    pub close: usize,
+}
+
+#[derive(Drop)]
+pub struct Tokens<'a> {
+    all: Vec<Token<'a>>,
+}
+
+impl<'a> Tokens<'a> {
+    /// It gives `None` if the brackets don't match, as may happen in a contract.
+    #[never_panics]
+    pub fn within(text: &'a str, start: usize, end: usize) -> Option<Self> {
+        let (mut all, mut open) = (Vec::<Token<'a>>::new(), Vec::<usize>::new());
+        let mut position = start;
+        while position < end {
+            let (start, text) = token_from(text, position);
+            position = start.saturating_add(text.len().max(1));
+            if text.is_empty() || start >= end {
+                continue;
+            }
+
+            let index = all.len();
+            if matches!(text, ")" | "]" | "}") {
+                let opened = all.get_mut(open.pop()?)?;
+                if !matches!((opened.text, text), ("(", ")") | ("[", "]") | ("{", "}")) {
+                    return None;
+                }
+                opened.close = index;
+            }
+            all.push(Token {
+                start,
+                text,
+                around: open.last().copied(),
+                close: index,
+            });
+            if matches!(text, "(" | "[" | "{") {
+                open.push(index);
+            }
+        }
+        if open.is_empty() { Some(Tokens { all }) } else { None }
+    }
+
+    #[never_panics]
+    pub fn len(&self) -> usize {
+        self.all.len()
+    }
+
+    #[never_panics]
+    pub fn get(&self, index: usize) -> Option<Token<'a>> {
+        self.all.get(index).copied()
+    }
+
+    /// It is empty where there is no token.
+    #[never_panics]
+    pub fn text(&self, index: usize) -> &'a str {
+        self.all.get(index).map_or("", |it| it.text)
+    }
+
+    /// The text of the token that is `by` before that one.
+    #[never_panics]
+    pub fn before(&self, index: usize, by: usize) -> &'a str {
+        index.checked_sub(by).map_or("", |it| self.text(it))
+    }
+
+    /// The text of the token after the group that opens there.
+    #[never_panics]
+    pub fn after_group(&self, open: usize) -> &'a str {
+        self.all.get(open).map_or("", |it| self.text(it.close.saturating_add(1)))
+    }
+
+    /// Whether a macro's call or rules hold that token, except for the macros that only read what they
+    /// are given.
+    #[never_panics]
+    pub fn is_in_macro(&self, index: usize) -> bool {
+        let mut around = self.all.get(index).and_then(|it| it.around);
+        while let Some(open) = around {
+            let name = self.before(open, 1);
+            if (self.before(open, 2) == "!" && is_name(name))
+                || (name == "!" && is_name(self.before(open, 2)) && !only_reads(self.before(open, 2)))
+            {
+                return true;
+            }
+            around = self.all.get(open).and_then(|it| it.around);
+        }
+        false
+    }
+}
+
+/// The name without the `r#` that keeps it from being a keyword.
+#[never_panics]
+pub fn bare(text: &str) -> &str {
+    text.strip_prefix("r#").unwrap_or(text)
+}
+
+/// A keyword counts too, but not a literal.
+#[never_panics]
+pub fn is_name(text: &str) -> bool {
+    matches!(text.as_bytes().first(), Some(b'a'..=b'z' | b'A'..=b'Z' | b'_'))
+        && !text.ends_with('"')
+        && !text.ends_with('#')
+        && !text.ends_with('\'')
+}
+
+#[never_panics]
+pub fn only_reads(name: &str) -> bool {
+    matches!(
+        name,
+        "assert"
+            | "assert_eq"
+            | "assert_ne"
+            | "debug_assert"
+            | "debug_assert_eq"
+            | "debug_assert_ne"
+            | "eprint"
+            | "eprintln"
+            | "format"
+            | "matches"
+            | "panic"
+            | "print"
+            | "println"
+            | "vec"
+    )
+}

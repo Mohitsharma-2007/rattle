@@ -27,5 +27,5 @@
 ## LLM use
 
 - [ ] No LLM was used.
-- [ ] An LLM helped. Model(s): <!-- Harness (exact model), e.g. Claude Code (claude-opus-5-5) or Antigravity (gemini-4-neon); never a bare tool name --> and what it did: <!-- code / proofs / tests / docs --> Each commit carries an `Assisted-by: Harness (model)` trailer.
-- [ ] Agent: HARNESS (MODEL) declares that the checks passed on what it submits. <!-- Required when an LLM helped. The agent that sends this writes its own name and ticks it, only after `tools/check.py` passed. If a check failed: help your owner get it green first, then submit. -->
+- [ ] An LLM helped. Model(s): <!-- TOOL SURFACE on OS / MACHINE (exact model), e.g. Claude Code CLI on macOS / Mac Studio M5 Ultra (claude-opus-5-5); surface: CLI, desktop app, web app, IDE extension, cloud agent or API; web app or cloud agent: "/ cloud"; machine model only, never memory or other specs; never a bare tool name --> and what it did: <!-- code / proofs / tests / docs --> Each commit carries an `Assisted-by:` trailer with the same text.
+- [ ] Agent: HARNESS (MODEL) declares that the checks passed on what it submits. <!-- Required when an LLM helped. The agent that sends this writes its own name, in the same form as under Model(s), and ticks it, only after `tools/check.py` passed. If a check failed: help your owner get it green first, then submit. -->

@@ -1,0 +1,39 @@
+# Copyright 2026 Open Rattle contributors
+# SPDX-License-Identifier: Apache-2.0
+
+load("//bazel:rules.bzl", "rattle_binary", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "x86_forms",
+    proves_on_build = False,
+    const_eval = True,
+    logic = "//compiler:backend_logic",
+    deps = [
+        "//compiler/backend/object",
+        "//compiler/backend/x86/assembler",
+        "//compiler/backend/x86/encode:x64_encode",
+        "//compiler/backend/x86/inst:x64",
+        "//compiler/backend/x86/machine",
+        "//compiler/lemmas/goals:goal_lemmas",
+        "//library/std",
+    ],
+)
+
+rattle_test(
+    name = "x86_forms_run",
+    args = ["600"],
+    const_eval = True,
+    crate = ":x86_forms",
+    proved = False,
+)
+
+# Writes src/forms.tsv anew: bazel run //compiler/backend/x86/tests/forms:write_forms > FILE
+rattle_binary(
+    name = "write_forms",
+    const_eval = True,
+    proved = False,
+    deps = [
+        ":x86_forms",
+        "//library/std",
+    ],
+)

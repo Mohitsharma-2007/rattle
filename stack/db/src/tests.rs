@@ -102,12 +102,34 @@ fn select_orders_limits_offsets_and_counts() {
     // NULL sorts first.
     assert_eq!(rows(&mut t, "SELECT id FROM item ORDER BY price"), vec![vec![int(2)], vec![int(3)], vec![int(1)]]);
     assert_eq!(rows(&mut t, "SELECT count(*) FROM item WHERE price IS NOT NULL"), vec![vec![int(2)]]);
-    assert_eq!(rows(&mut t, "SELECT count(*) FROM item LIMIT 2 OFFSET 0"), vec![vec![int(2)]]);
+    // LIMIT and OFFSET apply to the one row a count returns, not to the rows it counted.
+    assert_eq!(rows(&mut t, "SELECT count(*) FROM item LIMIT 2 OFFSET 0"), vec![vec![int(3)]]);
+    assert!(rows(&mut t, "SELECT count(*) FROM item LIMIT 0").is_empty());
+    assert!(rows(&mut t, "SELECT count(*) FROM item LIMIT 1 OFFSET 1").is_empty());
+    assert_eq!(run(&mut t, "SELECT count(*), count(*) AS n FROM item LIMIT 0").unwrap().columns, vec!["count", "n"]);
     let out = run(&mut t, "SELECT id, price * 2 AS double, name || '!' FROM item WHERE id = 1").unwrap();
     assert_eq!(out.columns, vec!["id", "double", "column3"]);
     assert_eq!(out.rows, vec![vec![int(1), int(6), text("tea!")]]);
     assert!(run(&mut t, "SELECT id FROM item LIMIT -1").unwrap_err().contains("LIMIT"));
     assert!(run(&mut t, "SELECT count(*), id FROM item").is_err());
+}
+
+#[test]
+fn count_counts_every_row_before_limit_and_offset() {
+    let mut t = Tables::new();
+    run(&mut t, "CREATE TABLE n (x INTEGER)").unwrap();
+    for i in 0..10 {
+        run(&mut t, &format!("INSERT INTO n VALUES ({i})")).unwrap();
+    }
+    // count(*) is one row holding the count of every row kept; LIMIT and
+    // OFFSET cut or skip that row, never the rows it counts.
+    assert_eq!(rows(&mut t, "SELECT count(*) FROM n"), vec![vec![int(10)]]);
+    assert_eq!(rows(&mut t, "SELECT count(*) FROM n LIMIT 5"), vec![vec![int(10)]]);
+    assert_eq!(rows(&mut t, "SELECT count(*) FROM n LIMIT 1 OFFSET 0"), vec![vec![int(10)]]);
+    assert_eq!(rows(&mut t, "SELECT count(*) FROM n LIMIT 0"), Vec::<Vec<Value>>::new());
+    assert_eq!(rows(&mut t, "SELECT count(*) FROM n LIMIT 10 OFFSET 1"), Vec::<Vec<Value>>::new());
+    assert_eq!(rows(&mut t, "SELECT count(*) FROM n LIMIT 5 OFFSET 1"), Vec::<Vec<Value>>::new());
+    assert_eq!(rows(&mut t, "SELECT count(*) FROM n WHERE x < 4"), vec![vec![int(4)]]);
 }
 
 #[test]
@@ -217,15 +239,21 @@ fn a_bad_table_definition_is_refused() {
 #[test]
 fn null_is_unknown_and_where_keeps_only_true() {
     let mut t = shop();
+    // Each condition is read by a plain SELECT and by a grouped one, which count(*) makes.
+    let mut kept = |condition: &str, ids: &[i64]| {
+        let wanted: Vec<_> = ids.iter().map(|id| vec![int(*id)]).collect();
+        assert_eq!(rows(&mut t, &format!("SELECT id FROM item WHERE {condition}")), wanted, "{condition}");
+        assert_eq!(rows(&mut t, &format!("SELECT count(*) FROM item WHERE {condition}")), vec![vec![int(ids.len() as i64)]], "{condition}");
+    };
     // cake's price is NULL: neither = nor != keeps it.
-    assert_eq!(rows(&mut t, "SELECT count(*) FROM item WHERE price = 3"), vec![vec![int(1)]]);
-    assert_eq!(rows(&mut t, "SELECT count(*) FROM item WHERE price != 3"), vec![vec![int(1)]]);
-    assert_eq!(rows(&mut t, "SELECT count(*) FROM item WHERE NOT (price = 3)"), vec![vec![int(1)]]);
-    assert_eq!(rows(&mut t, "SELECT count(*) FROM item WHERE price = NULL"), vec![vec![int(0)]]);
-    assert_eq!(rows(&mut t, "SELECT id FROM item WHERE price IS NULL"), vec![vec![int(2)]]);
+    kept("price = 3", &[1]);
+    kept("price != 3", &[3]);
+    kept("NOT (price = 3)", &[3]);
+    kept("price = NULL", &[]);
+    kept("price IS NULL", &[2]);
     // Unknown OR true is true; unknown AND false is false.
-    assert_eq!(rows(&mut t, "SELECT count(*) FROM item WHERE price > 0 OR id = 2"), vec![vec![int(3)]]);
-    assert_eq!(rows(&mut t, "SELECT count(*) FROM item WHERE NOT (price > 0 AND id = 9)"), vec![vec![int(3)]]);
+    kept("price > 0 OR id = 2", &[1, 2, 3]);
+    kept("NOT (price > 0 AND id = 9)", &[1, 2, 3]);
     assert_eq!(rows(&mut t, "SELECT price + 1 FROM item WHERE id = 2"), vec![vec![Value::Null]]);
     // UPDATE and DELETE skip unknown rows too.
     assert_eq!(run(&mut t, "DELETE FROM item WHERE price < 100").unwrap().changed, 2);
@@ -253,6 +281,28 @@ fn overflow_and_division_by_zero_are_errors_not_numbers() {
     assert_eq!(rows(&mut t, "SELECT 7 / 2 FROM n"), vec![vec![int(3)]]);
     assert!(run(&mut t, "SELECT x + 'a' FROM n").is_err());
     assert!(run(&mut t, "SELECT x FROM n WHERE 'yes'").is_err());
+}
+
+#[test]
+fn integer_literals_take_their_sign_and_the_boundaries_are_checked() {
+    let mut t = Tables::new();
+    run(&mut t, "CREATE TABLE n (x INTEGER)").unwrap();
+    run(&mut t, "INSERT INTO n VALUES (-9223372036854775808), (-1), (0), (9223372036854775807)").unwrap();
+    assert_eq!(
+        rows(&mut t, "SELECT x FROM n ORDER BY x"),
+        vec![vec![int(i64::MIN)], vec![int(-1)], vec![int(0)], vec![int(i64::MAX)]]
+    );
+    assert_eq!(rows(&mut t, "SELECT -9223372036854775808 FROM n LIMIT 1"), vec![vec![int(i64::MIN)]]);
+    assert_eq!(rows(&mut t, "SELECT 9223372036854775807 FROM n LIMIT 1"), vec![vec![int(i64::MAX)]]);
+    assert_eq!(rows(&mut t, "SELECT -9223372036854775807 - 1 FROM n LIMIT 1"), vec![vec![int(i64::MIN)]]);
+    for sql in [
+        "SELECT 9223372036854775808 FROM n",
+        "SELECT -9223372036854775809 FROM n",
+        "INSERT INTO n VALUES (9223372036854775808)",
+        "INSERT INTO n VALUES (-9223372036854775809)",
+    ] {
+        assert!(run(&mut t, sql).unwrap_err().contains("too large"), "{sql}");
+    }
 }
 
 // ---- atomic statements and transactions --------------------------------

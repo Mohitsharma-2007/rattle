@@ -150,8 +150,9 @@ impl<'a> Codegen<'a> {
     pub fn leave(&mut self)
         ensures { Adds self.old self.new spec.Leave }
     {
-        self.emit(Lea(Rsp, at(Rbp, 8)));
-        self.emit(Mov(Rbp, Mem(at(Rbp, 0))));
+        self.emit(Lea(Rsp, at(Rbp, 0)));
+        self.emit(Mov(Rbp, Mem(at(Rsp, 0))));
+        self.emit(Lea(Rsp, at(Rsp, 8)));
         self.emit(Ret);
     }
 

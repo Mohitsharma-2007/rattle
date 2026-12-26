@@ -17,6 +17,8 @@
                                    5000 --json number,state`
   PR_BODY=... plan.py --check      also: an issue this pull request closes
                                    ("Closes #12") is left behind by nothing
+  plan.py --check --commits RANGE  the same for the messages of its commits:
+                                   GitHub closes the issues they name as well
 
 What it refuses:
   - a PLAN.yaml goal without an issue number, or an issue named twice there
@@ -38,6 +40,7 @@ import argparse
 import json
 import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -90,11 +93,16 @@ def roadmap_orders(text: str) -> list[str]:
 
 
 def closes(body: str) -> set[int]:
-    """Issues a pull request description closes with a GitHub keyword."""
+    """Issues that a pull request's description or a commit's message closes with a GitHub keyword."""
     found: set[int] = set()
     for group in CLOSING.findall(body or ""):
         found.update(int(n) for n in NUMBER.findall(group))
     return found
+
+
+def messages(commits: str, root: Path = ROOT) -> str:
+    """The messages of a range of commits."""
+    return subprocess.run(["git", "log", "--format=%B", commits, "--"], cwd=root, check=True, capture_output=True, text=True).stdout
 
 
 def pointers(root: Path) -> list[tuple[str, int]]:
@@ -134,7 +142,7 @@ def problems(root: Path, closed: set[int] = frozenset(), closing: set[int] = fro
         if issue in closed:
             out.append(f"{what} points at #{issue}, which is closed: finish the row, or point it at the open issue that holds the rest")
         elif issue in closing:
-            out.append(f"{what} points at #{issue}, which this pull request closes: settle it in the same pull request, or do not close the issue")
+            out.append(f"{what} points at #{issue}, which this pull request closes, in its text or in a commit's message: settle it in the same pull request, or do not close the issue")
     return out
 
 
@@ -142,11 +150,13 @@ def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--check", action="store_true", required=True)
     ap.add_argument("--issues", help="JSON list of {number, state} for every issue")
+    ap.add_argument("--commits", help="git rev range of the change, whose messages may close issues")
     args = ap.parse_args(argv)
     closed: set[int] = set()
     if args.issues:
         closed = {i["number"] for i in json.loads(Path(args.issues).read_text()) if i["state"].upper() == "CLOSED"}
-    found = problems(ROOT, closed, closes(os.environ.get("PR_BODY", "")))
+    closing = closes(os.environ.get("PR_BODY", "")) | closes(messages(args.commits) if args.commits else "")
+    found = problems(ROOT, closed, closing)
     for p in found:
         print(f"plan: {p}", file=sys.stderr)
     if found:

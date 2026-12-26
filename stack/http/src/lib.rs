@@ -11,7 +11,7 @@
 
 pub mod chunked;
 pub mod negotiate;
-mod head;
+mod read_head;
 pub mod request;
 pub mod response;
 pub mod router;

@@ -74,6 +74,12 @@ impl Room {
     }
 }
 
+impl Drop for Room {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 const UNIT: &str = "pub T : Type 0\nT = Unit {0}\n\npub mk : T\nunfolding T\nmk = tt\n";
 const EMPTY: &str = "pub T : Type 0\nT = ⊥\n\npub out : T → ⊥\nunfolding T\nout x = x\n";
 
@@ -130,6 +136,23 @@ fn no_interface_is_written_over_a_source() {
         1,
         "no interface was written",
     );
+}
+
+/// A FILE that is empty or names a folder is refused before the check, and no record is left beside it.
+#[test]
+fn no_interface_is_written_without_a_file_name() {
+    let room = Room::new("no-file-name");
+    room.library("a", "a", &[], UNIT);
+    // (`b` fails its check, which would end with status 1)
+    room.library("b", "b", &[], "pub mod Prim\n");
+    for file in ["", "a", ".", "a/"] {
+        for dir in ["a", "b"] {
+            room.is(&["interface", dir, file], 2, "so no interface is written");
+        }
+    }
+    for stray in [".record", "a.record", "..record", "a/.record"] {
+        assert!(!room.0.join(stray).exists(), "{stray} was written");
+    }
 }
 
 /// `d.T` is a path into `d` if the text may name that library, also while its root file cannot be had. Else it is the opened field's.

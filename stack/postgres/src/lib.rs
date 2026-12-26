@@ -9,12 +9,14 @@
 //! TCP, or TLS 1.3 when `Config::tls` gives the roots to trust (`SSLRequest`, or
 //! `sslnegotiation=direct`): the certificate is always checked, against the
 //! roots and the host name, and a server that does not do TLS is an error,
-//! never a fall back to plain text. Without `Config::tls` the connection is
+//! never a fall back to plain text. Over TLS the password proof is bound to that
+//! certificate when the server offers it (`binding`), and
+//! `Tls::require_channel_binding` insists on it. Without `Config::tls` the connection is
 //! plain: use that on a private network only. Clear-text and MD5 password
 //! requests are refused.
 //!
 //! Everything it decides is in the pure modules: `message` decodes what the
-//! server sends, `frontend` writes what we send, `scram` and `login` sign
+//! server sends, `frontend` writes what we send, `scram`, `binding` and `login` sign
 //! in, `exchange` reads one answer, `copy` runs the COPY operations, `row`
 //! and `param` are the values, `notify` quotes channel names and holds the
 //! notifications in a bounded queue, and `value` is the text form of the rest
@@ -44,10 +46,18 @@
 //! `Pool` (module `pool`, decisions in `reuse`) keeps connections to use again;
 //! its doc lists what it keeps and the test of each.
 //!
+//! With `Options::max_statements` above 0 a connection keeps statements
+//! prepared on the server between calls (module `statements`, which lists
+//! what it keeps; the tests are in `tests/kept.rs`): a bounded number, never
+//! a name twice, the columns asked for on every call, and a call sent a
+//! second time only when the server never read its `Bind` and `Execute`. It
+//! is off by default, and then the bytes sent are the same as before.
+//!
 //! Like `ui`, these files are Rattle's Rust dialect (`.rs`), so rustc builds
 //! them today; contracts come when a file is renamed to `.rt`.
 
 pub mod base64;
+pub mod binding;
 pub mod copy;
 pub mod error;
 pub mod exchange;
@@ -61,6 +71,7 @@ pub mod pool;
 pub mod reuse;
 pub mod row;
 pub mod scram;
+pub mod statements;
 pub mod upgrade;
 pub mod value;
 
@@ -75,7 +86,8 @@ pub use row::{Row, Rows};
 pub use x509::trust::Roots;
 pub use value::{Bytea, CivilTime, Date, DateDay, FromText, TimestampTz};
 
-use exchange::{Exchange, Limits, Outcome};
+use exchange::{Exchange, Limits, Outcome, Stage};
+use statements::{Plan, Statements};
 use login::{Login, Step};
 use message::{Backend, Decoder};
 use std::io::{self, Read, Write};
@@ -128,11 +140,16 @@ pub struct Tls {
     /// `sslnegotiation=direct` (PostgreSQL 17 and later): the TLS handshake starts at once, with ALPN `postgresql`,
     /// and no `SSLRequest` is sent. Otherwise `SSLRequest` is sent first, as before.
     pub direct: bool,
+    /// `channel_binding=require`: sign in only with a password that is bound to the server's certificate
+    /// (`SCRAM-SHA-256-PLUS`), and refuse a server that does not offer that or asks for no password. Otherwise
+    /// (`prefer`) it is used when the server offers it, and someone in the middle whose certificate `roots` trust can
+    /// still get around it (see the README).
+    pub require_channel_binding: bool,
 }
 
 impl Tls {
     pub fn new(roots: Arc<Roots>) -> Tls {
-        Tls { roots, server_name: None, direct: false }
+        Tls { roots, server_name: None, direct: false, require_channel_binding: false }
     }
 }
 
@@ -179,6 +196,7 @@ impl std::fmt::Debug for Tls {
             .field("roots", &self.roots.len())
             .field("server_name", &self.server_name)
             .field("direct", &self.direct)
+            .field("require_channel_binding", &self.require_channel_binding)
             .finish()
     }
 }
@@ -209,6 +227,12 @@ pub struct Options {
     /// counts the bytes of a result. A notification that would pass the bound
     /// is `Error::TooLarge` and makes the connection unusable.
     pub max_notification_bytes: usize,
+    /// The most statements one connection keeps prepared on the server
+    /// between calls, so that a statement sent again is not parsed again
+    /// (`statements` has the rules, the README what to know before turning
+    /// it on). 0, the default, keeps none: every call is sent as it always
+    /// was. Do not set it behind a pooler in transaction or statement mode.
+    pub max_statements: usize,
     pub nonce: NonceSource,
 }
 
@@ -223,6 +247,7 @@ impl Default for Options {
             max_iterations: 600_000,
             max_notifications: 1000,
             max_notification_bytes: 64 * 1024 * 1024,
+            max_statements: 0,
             nonce: urandom,
         }
     }
@@ -438,6 +463,8 @@ pub struct Connection {
     wire: Wire,
     options: Options,
     tx: TxStatus,
+    /// The statements kept prepared on the server (none unless `Options::max_statements` says so).
+    statements: Statements,
     unusable: bool,
     ended: bool,
     params: Vec<(String, String)>,
@@ -478,6 +505,7 @@ impl Connection {
         let _ = stream.set_nodelay(true);
         // TLS comes first and carries everything else: the start-up message, which names the user, and the
         // password proof only go out once the server's certificate has been checked.
+        let mut login = Login::new(config.password.clone(), options.nonce, options.max_iterations);
         let transport = match (secure, &config.tls) {
             (Some(secure), Some(tls)) => {
                 let mut stream = stream;
@@ -490,6 +518,8 @@ impl Connection {
                         if tls.direct && stream.alpn().as_deref() != Some(ALPN) {
                             return Err(Error::Protocol("the server did not agree to the ALPN name postgresql"));
                         }
+                        let certificate = stream.peer_certificate().ok_or(Error::Protocol("the server presented no certificate"))?;
+                        login = login.over_tls(certificate.to_vec(), tls.require_channel_binding);
                         Transport::Tls(Box::new(stream))
                     }
                     Err(tls::stream::ConnectError::Tls(e)) => return Err(Error::Tls(e)),
@@ -501,7 +531,6 @@ impl Connection {
         let mut wire = Wire { transport, decoder: Decoder::new(options.max_message) };
         wire.write(&startup, deadline)?;
         let mut notifications = notify::Queue::new(options.max_notifications, options.max_notification_bytes);
-        let mut login = Login::new(config.password.clone(), options.nonce, options.max_iterations);
         let tx = loop {
             let message = match wire.read_message(deadline)? {
                 Backend::Notification { pid, channel, payload } => {
@@ -516,7 +545,12 @@ impl Connection {
                 Step::Ready(status) => break status,
             }
         };
-        Ok(Connection { wire, options: *options, tx, unusable: false, ended: false, params: login.params, key: login.key, notifications, channels: Vec::new() })
+        // The names of kept statements carry random bytes of this connection (and a hash of their SQL), so that no
+        // two connections share a name. Without a source of random bytes nothing is kept.
+        let mut token = [0u8; 8];
+        let max_statements = if options.max_statements > 0 && (options.nonce)(&mut token).is_ok() { options.max_statements } else { 0 };
+        let statements = Statements::new(max_statements, &token);
+        Ok(Connection { wire, options: *options, tx, statements, unusable: false, ended: false, params: login.params, key: login.key, notifications, channels: Vec::new() })
     }
 
     /// Runs one statement. `$1`, `$2`, ... in `sql` stand for `params`; the
@@ -536,11 +570,17 @@ impl Connection {
     }
 
     /// `query` without the LISTEN refusal: `listen` and `unlisten` build
-    /// those statements themselves and track them in `channels`.
+    /// those statements themselves and track them in `channels`. With
+    /// `Options::max_statements` at 0 the bytes sent are those of
+    /// `frontend::query`, as they always were.
     fn statement(&mut self, sql: &str, params: &[&dyn ToParam]) -> Result<Rows, Error> {
         let values: Vec<Option<String>> = params.iter().map(|p| p.to_param()).collect();
-        let bytes = frontend::query(sql, &values)?;
-        let result = self.run(&bytes);
+        let result = if self.statements.is_on() {
+            self.keeping(sql, &values)
+        } else {
+            let bytes = frontend::query(sql, &values)?;
+            self.run(&bytes)
+        };
         if let Err(e) = &result
             && !e.leaves_connection_usable()
         {
@@ -720,10 +760,57 @@ impl Connection {
         }
     }
 
+    /// One statement on a connection that keeps statements. `statements`
+    /// says what to send: the unnamed statement as ever, a new statement
+    /// under a name, or one that is kept. There is one deadline for the whole
+    /// call. A call is sent a second time, parsed anew, in one case only
+    /// (`statements::may_send_again`): the server no longer knows the kept
+    /// statement or its columns changed, it said so in answer to `Describe`,
+    /// and the session is outside a transaction, so the server never read
+    /// the `Bind` and the `Execute`. The second answer is the
+    /// caller's, whatever it is.
+    fn keeping(&mut self, sql: &str, values: &[Option<String>]) -> Result<Rows, Error> {
+        // Refused before the record of kept statements changes.
+        frontend::check(sql, values.len())?;
+        let deadline = Instant::now().checked_add(self.options.timeout).ok_or(Error::BadRequest("the timeout is too long"))?;
+        let before = self.tx;
+        let plan = self.statements.plan(sql, before);
+        let (result, failed) = self.attempt(&plan, sql, values, deadline)?;
+        let sqlstate = result.as_ref().err().map_or("", |e| e.sqlstate.as_str());
+        if !statements::may_send_again(&plan, failed, sqlstate, before, self.tx) {
+            return result.map_err(Error::Server);
+        }
+        // `settle` has dropped the statement, so this parses the SQL under a new name.
+        let again = self.statements.plan(sql, self.tx);
+        let (result, _) = self.attempt(&again, sql, values, deadline)?;
+        result.map_err(Error::Server)
+    }
+
+    /// Sends what `plan` says and reads the whole answer, then tells
+    /// `statements` what the server acknowledged. `Err` is a failure of the
+    /// connection; a server error that left it at `ReadyForQuery` comes back
+    /// with the message it answered.
+    fn attempt(&mut self, plan: &Plan, sql: &str, values: &[Option<String>], deadline: Instant) -> Result<(Result<Rows, ServerError>, Option<Stage>), Error> {
+        let limits = Limits { max_rows: self.options.max_rows, max_bytes: self.options.max_result_bytes };
+        let (bytes, mut exchange) = match plan {
+            Plan::Plain => (frontend::query(sql, values)?, Exchange::new(limits)),
+            Plan::Prepare { name, close } => (frontend::prepare(close, name, sql, values)?, Exchange::named(limits, close.len())),
+            Plan::Reuse { name, close } => (frontend::reuse(close, name, values)?, Exchange::kept(limits, close.len())),
+        };
+        let result = self.converse(&bytes, &mut exchange, deadline)?;
+        self.statements.settle(plan, sql, exchange.closed(), exchange.parsed(), exchange.failed());
+        Ok((result, exchange.failed()))
+    }
+
     fn run(&mut self, bytes: &[u8]) -> Result<Rows, Error> {
         let deadline = Instant::now().checked_add(self.options.timeout).ok_or(Error::BadRequest("the timeout is too long"))?;
-        self.wire.write(bytes, deadline)?;
         let mut exchange = Exchange::new(Limits { max_rows: self.options.max_rows, max_bytes: self.options.max_result_bytes });
+        self.converse(bytes, &mut exchange, deadline)?.map_err(Error::Server)
+    }
+
+    /// Writes `bytes` and reads the answer with `exchange` up to `ReadyForQuery`.
+    fn converse(&mut self, bytes: &[u8], exchange: &mut Exchange, deadline: Instant) -> Result<Result<Rows, ServerError>, Error> {
+        self.wire.write(bytes, deadline)?;
         loop {
             let message = match self.wire.read_message(deadline)? {
                 Backend::Notification { pid, channel, payload } => {
@@ -737,7 +824,7 @@ impl Connection {
                 Outcome::Fatal(e) => return Err(Error::Server(e)),
                 Outcome::Done(result, status) => {
                     self.tx = status;
-                    return result.map_err(Error::Server);
+                    return Ok(result);
                 }
             }
         }

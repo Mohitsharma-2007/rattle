@@ -1,0 +1,14 @@
+# Every file or wire format the project reads or writes, and its version.
+# Enforced by: check_project_yaml.py (shape); a round-trip test per format
+schema: formats-v1
+document: FORMATS
+purpose: "Every file or wire format the project reads or writes, and its version."
+enforced_by: "check_project_yaml.py (shape); a round-trip test per format"
+row_shapes:
+  formats: [id, used_for, version, test]
+formats: []
+# formats row:
+# - id: kebab-case id
+#   used_for: what it carries
+#   version: the current version
+#   test: the round-trip test

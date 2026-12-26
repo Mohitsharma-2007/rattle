@@ -1,0 +1,55 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! What a caller can prove from the contracts of `isolate_lowest_one` and `isolate_highest_one`.
+
+use std::num::NonZero;
+
+#[total]
+pub fn lowest_of_twelve() -> u32
+    ensures { result ≡ 4 }
+{
+    12_u32.isolate_lowest_one()
+}
+
+#[total]
+pub fn highest_of_twelve() -> u32
+    ensures { result ≡ 8 }
+{
+    12_u32.isolate_highest_one()
+}
+
+/// In two's complement, -12 ends in the same `100` as 12.
+#[total]
+pub fn lowest_of_minus_twelve() -> i32
+    ensures { result ≡ pos 4 }
+{
+    (-12_i32).isolate_lowest_one()
+}
+
+#[total]
+pub fn none_of_zero() -> (u64, i64)
+    ensures { (result.0 ≡ 0) × (result.1 ≡ pos 0) }
+{
+    (0_u64.isolate_lowest_one(), 0_i64.isolate_highest_one())
+}
+
+/// The highest one of a word is at most the word, and more than half of it.
+#[total]
+pub fn halves(number: NonZero<usize>) -> usize
+    ensures { result ≤ number × number < 2 * result }
+{
+    number.isolate_highest_one().get()
+}
+
+/// The first place that is free, as a mask, of a set whose ones are the free places.
+#[total]
+pub fn first_free(free: u64) -> u64
+    ensures taken {
+        0 < free
+        → (place : ℕ) × (result ≡ 2 ^ place) × (free % 2 ^ place ≡ 0) × (free / 2 ^ place % 2 ≡ 1)
+    }
+    ensures full { free ≡ 0 → result ≡ 0 }
+{
+    free.isolate_lowest_one()
+}

@@ -171,6 +171,13 @@ pub fn image_error(path: &str, error: &hosted::Error) -> String {
             "exactly one of the crate and the foreign code in {path} must have a `main`, so link it again with this program's imports"
         ),
         Error::TooLarge => format!("{path} takes more than {} bytes", limits::MAX_IMAGE_BYTES),
+        Error::NoLibrary => String::from(
+            "a static library's crate exports a function to C and has no `main`",
+        ),
+        Error::TooLargeToArchive => format!(
+            "a static library takes at most {} bytes in memory",
+            hosted::MAX_ARCHIVED_BYTES
+        ),
         Error::MayBeUnloaded => format!(
             "{path} is a shared object that has to stay loaded, so link it again with `-z nodelete`"
         ),

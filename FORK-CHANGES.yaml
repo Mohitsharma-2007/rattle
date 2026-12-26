@@ -21,8 +21,8 @@ files:
   - {"path": "NOTICE", "change": "edited", "why": "Upstream's notice kept; a paragraph saying this is a community fork added"}
   - {"path": "README.md", "change": "edited", "why": "Fork name, how to contribute, roadmap and governance links"}
   - {"path": "rattle/REPO.bazel", "change": "edited", "why": "`tests/packages` is a module of its own (#69)"}
-  - {"path": "rattle/docs/REFERENCE.md", "change": "edited", "why": "How to use a package through cargo rattle (#69); clarify that `cargo rattle` packs crates but has no full package manager index or dependency resolution; `--target x86_64-windows`, which `build` refuses, the files `NAME.windows.rt` and `link` through the program `link_windows`, with the Windows functions that it imports (#294); a Windows `rattle` reads a root given with `\\`, and `#![targets]` may list `x86_64-windows`, and what a crate with no such line supports, and what `std` supports on Windows (#291); a step that lays out a crate checks its `#![targets]` against `--target` (#294); a table of how a process ends (a panic prints a message, running out of room and a refused `spawn` print nothing), and to use `Builder::spawn` to stay alive; what `as` does in `rattle build --unproved` and with `--lossy-casts`; a Windows program may give Windows an `extern \"win64\"` function to call, through `_enter`, and a pointer to an `extern \"C\"` function for Windows is still refused (#294); `static mut` is supported (#227); Where `spec`, `always` and the other clause words are names, in a list of bounds (#129)"}
-  - {"path": "rattle/docs/REFERENCE.md", "change": "edited", "why": "`extern \"system\"` is no longer refused, and what it means (#886)"}
+  - {"path": "rattle/docs/REFERENCE.md", "change": "edited", "why": "How to use a package through cargo rattle (#69); clarify that `cargo rattle` packs crates but has no full package manager index or dependency resolution; `--target x86_64-windows`, which `build` refuses, the files `NAME.windows.rt` and `link` through the program `link_windows`, with the Windows functions that it imports (#294); a Windows `rattle` reads a root given with `\\`, and `#![targets]` may list `x86_64-windows`, and what a crate with no such line supports, and what `std` supports on Windows (#291); a step that lays out a crate checks its `#![targets]` against `--target` (#294); a table of how a process ends (a panic prints a message, running out of room and a refused `spawn` print nothing), and to use `Builder::spawn` to stay alive; what `as` does in `rattle build --unproved` and with `--lossy-casts`; a Windows program may give Windows an `extern \"win64\"` function to call, through `_enter`, and a pointer to an `extern \"C\"` function for Windows is still refused (#294); `static mut` is supported (#227); Where `spec`, `always` and the other clause words are names, in a list of bounds (#129); `build` for Windows takes `-O3` (#294)"}
+  - {"path": "rattle/docs/REFERENCE.md", "change": "edited", "why": "`extern \"system\"` is no longer refused, and what it means (#886); `emit_ptx`, which writes kernels as PTX, and `#[kernel]`"}
   - {"path": "rattle/docs/REFERENCE.md", "change": "edited", "why": "the default hook's line starts with `thread 'NAME' `"}
   - {"path": "rattle/docs/REFERENCE.md", "change": "edited", "why": "what `as` does in `rattle build --unproved`, with `--lossy-casts` and with `proved = False`"}
   - {"path": "rattle/docs/REFERENCE.md", "change": "edited", "why": "`rattle build --unproved -g` writes line tables at the level of functions, and what still lacks them (#234)"}
@@ -54,8 +54,8 @@ files:
   - {"path": "antt/docs/tooling.md", "change": "edited", "why": "Document how to read a project's goals in one run (#127)"}
   - {"path": "antt/README.md", "change": "edited", "why": "macOS cache support, the gate CI runs, Linux and ARM64 notes"}
   - {"path": "antt/crates/antt/Cargo.toml", "change": "edited", "why": "Drop the direct test dependency on the memory meter; CLI integration tests exercise it through the binary"}
-  - {"path": "antt/crates/antt-cli/src/lib.rs", "change": "edited", "why": "`antt init --project-notes` writes the project YAML templates a repository lacks"}
-  - {"path": "antt/crates/antt/build.rs", "change": "edited", "why": "Windows: ask the linker for a hash of the program, the build id there (#16)"}
+  - {"path": "antt/crates/antt-cli/src/lib.rs", "change": "edited", "why": "`antt check` of a project and `antt init --project-notes` write the project YAML templates a repository lacks"}
+  - {"path": "antt/crates/antt/build.rs", "change": "edited", "why": "Windows: ask the linker for a hash of the program, the build id there (#16). Forbids unsafe code"}
   - {"path": "antt/crates/antt-elab/src/tests/modules.rs", "change": "edited", "why": "Exercise the stack limit with and without incremental compilation and check the reason for refusal; Windows: links through `try_link`, names that Windows cannot hold left out, the built-in file only where the program has a build id (#16)"}
   - {"path": "antt/crates/antt-elab/src/tests/deep.rs", "change": "edited", "why": "Windows: the stack of the long-numeral test is twice as large, since a frame is bigger there"}
   - {"path": "antt/crates/antt-elab/src/interface.rs", "change": "edited", "why": "Windows: read at a place with `seek_read` (#16)"}
@@ -160,12 +160,13 @@ files:
   - {"path": "antt/docs/surface-syntax.md", "change": "edited", "why": "No longer says an `unfold … in` is never lifted around a recursive call's result (#31)"}
   - {"path": "rattle/compiler/cli/rattle/src/inputs.rt", "change": "edited", "why": "Hash only the value of `--env` that counts, the last (#122)"}
   - {"path": "rattle/logic/floats/antt-project.json", "change": "edited", "why": "Enable the `char` and `string` extensions its mounted libraries use (#131)"}
-  - {"path": "rattle/compiler/resolve/src/attributes.rt", "change": "edited", "why": "`#[inline]` takes one lone word at most, and only once (#121)"}
-  - {"path": "rattle/compiler/resolve/src/error.rt", "change": "edited", "why": "Messages name `\"win64\"` among the accepted ABIs, and the message for a safe block names it (#294); `static mut` is refused only with `#[thread_local]` (#227); The messages name `\"system\"` among the accepted ABIs (#886)"}
+  - {"path": "rattle/compiler/resolve/src/attributes.rt", "change": "edited", "why": "`#[inline]` takes one lone word at most, and only once (#121); `#[kernel]` is an attribute of functions"}
+  - {"path": "rattle/compiler/resolve/src/error.rt", "change": "edited", "why": "Messages name `\"win64\"` among the accepted ABIs, and the message for a safe block names it (#294); `static mut` is refused only with `#[thread_local]` (#227); The messages name `\"system\"` among the accepted ABIs (#886); the message for a misplaced `#[kernel]`"}
   - {"path": "rattle/compiler/resolve/src/error.rt", "change": "edited", "why": "`ForeignError::Variadic` (#879)"}
   - {"path": "rattle/compiler/resolve/src/headers.rt", "change": "edited", "why": "Export `function_abi` for pointer types (#294); A `static mut X: T` is a static of type `UnsafeCell<T>` (#227); Re-export `Convention` (#886)"}
-  - {"path": "rattle/compiler/resolve/src/headers/extern_function.rt", "change": "edited", "why": "Mark win64 imports and `extern \"win64\" fn` items in their signature (#294); `\"system\"` is `\"win64\"` for a Windows build and `\"C\"` for any other (#886)"}
+  - {"path": "rattle/compiler/resolve/src/headers/extern_function.rt", "change": "edited", "why": "Mark win64 imports and `extern \"win64\" fn` items in their signature (#294); `\"system\"` is `\"win64\"` for a Windows build and `\"C\"` for any other (#886); `#[kernel]` exports a function under its own name with the C ABI"}
   - {"path": "rattle/compiler/resolve/src/headers/extern_function.rt", "change": "edited", "why": "Mark the signature of a variadic import (#879)"}
+  - {"path": "rattle/compiler/resolve/src/headers/extern_function.rt", "change": "edited", "why": "Export a `#[kernel]` function for the host under `KERNEL_PREFIX` and its name, so that safe code can't replace a function of the C library (#297)"}
   - {"path": "rattle/compiler/resolve/src/headers/function.rt", "change": "edited", "why": "Destructure `Foreign::Function` with `..` for its new field (#294); Pass the build's target to `with_abi` (#886)"}
   - {"path": "rattle/compiler/resolve/src/headers/function.rt", "change": "edited", "why": "Refuse `...` anywhere but on an import, and skip it in the parameters (#879)"}
   - {"path": "rattle/compiler/resolve/src/headers/lang.rt", "change": "edited", "why": "`Win64Fn` is a struct lang item with one type parameter (#294)"}
@@ -323,6 +324,7 @@ files:
   - {"path": "rattle/compiler/backend/abi/ffi/adapters/src/plan.rt", "change": "edited", "why": "Slot assignment for the Microsoft x64 convention (by position, shadow space, copies, in-memory results) (#294)"}
   - {"path": "rattle/compiler/backend/abi/ffi/foreign/src/crossing.rt", "change": "edited", "why": "A crossing carries its ABI (`Abi::C` or `Abi::Win64`); the C encoding is unchanged byte for byte (#294); `in_platform_convention` turns the ABI of an import to `Abi::Win64`"}
   - {"path": "rattle/compiler/backend/abi/ffi/foreign/src/lib.rt", "change": "edited", "why": "Export `Abi` (#294); it lists `x86_64-windows` beside `x86_64-linux` (#291)"}
+  - {"path": "rattle/compiler/backend/abi/ffi/foreign/src/lib.rt", "change": "edited", "why": "Add `KERNEL_PREFIX`, which the host's symbol of a `#[kernel]` function has; `emit_ptx` takes it off (#297)"}
   - {"path": "rattle/compiler/backend/abi/ffi/foreign/src/c.rt", "change": "edited", "why": "A `Win64Fn` is a pointer that is never null, like `ExternFn` (#294)"}
   - {"path": "rattle/compiler/elaborate/src/closures/pointed.rt", "change": "edited", "why": "A call through a `Win64Fn` makes a pointed item that is marked win64 (#294)"}
   - {"path": "rattle/compiler/elaborate/src/emit/values.rt", "change": "edited", "why": "A call through a `Win64Fn` is a pointed call, like one through an `ExternFn` (#294)"}
@@ -339,19 +341,19 @@ files:
   - {"path": "rattle/bootstrap/steps.sh", "change": "edited", "why": "`write_shims`, so that the image's Rust source can be written without a full stage 2 (#291); `dependencies` adds the crates of a `windows.deps` file when `TARGET=x86_64-windows` is set (#291)"}
   - {"path": "rattle/library/std/specs/Allows.antt", "change": "edited", "why": "The system calls of the DNS settings' functions that may read an interface's index, which #148 left out, so that std's theorem holds again"}
   - {"path": "rattle/compiler/cli/rattle/src/build/crates.rt", "change": "edited", "why": "A crate says whether it is built for Windows (#294)"}
-  - {"path": "rattle/compiler/cli/rattle/src/build/jobs.rt", "change": "edited", "why": "A build's session is told the target (#294); `as` keeps the low bits of a number that doesn't fit, as in Rust, since a build proves nothing"}
+  - {"path": "rattle/compiler/cli/rattle/src/build/jobs.rt", "change": "edited", "why": "A build's session is told the target, and at O3 for Windows keeps each crate's roots (#294); `as` keeps the low bits of a number that doesn't fit, as in Rust, since a build proves nothing"}
   - {"path": "rattle/compiler/cli/rattle/src/config.rt", "change": "edited", "why": "`object -O3 --target x86_64-windows` makes its workers for Windows (#294)"}
-  - {"path": "rattle/compiler/cli/src/arguments.rt", "change": "edited", "why": "`--target`, and the steps that refuse `x86_64-windows` (#294), `build` too, in a program that does not run on Windows (`host::links_windows`), and with a dev or `-O3` build or `--incremental` in one that does, except `link`, which only `link_windows` does (#294); a Windows program spells each source root with `/` (#291); `object -O3` takes the target too (#294); `--lossy-casts CRATE`, which the steps that make or check a proof refuse; a `build` for Windows takes `--image` as `link` does (#291); `--weak-contracts`, which only a whole `theorem` takes (#1202)"}
+  - {"path": "rattle/compiler/cli/src/arguments.rt", "change": "edited", "why": "`--target`, and the steps that refuse `x86_64-windows` (#294), `build` too, in a program that does not run on Windows (`host::links_windows`), and with a dev build or `--incremental` in one that does, except `link`, which only `link_windows` does (#294); a Windows program spells each source root with `/` (#291); `object -O3` takes the target too (#294); `--lossy-casts CRATE`, which the steps that make or check a proof refuse; a `build` for Windows takes `--image` as `link` does (#291); `--weak-contracts`, which only a whole `theorem` takes (#1202); `wants_notes_of` answers for one crate of a `build` (#294)"}
   - {"path": "rattle/compiler/cli/proofs/Invariants.antt", "change": "edited", "why": "Takes the invariant of `Arguments::parse_on`, which `parse` now calls (#291)"}
   - {"path": "rattle/compiler/cli/proofs/Invariants/Arguments.antt", "change": "edited", "why": "The loop invariant is that of `Arguments::parse_on`, which `parse` now calls (#291)"}
-  - {"path": "rattle/compiler/cli/rattle/src/build.rt", "change": "edited", "why": "The note after a build for Windows says that nothing models Windows (#291)"}
+  - {"path": "rattle/compiler/cli/rattle/src/bodies.rt", "change": "edited", "why": "`optimized` compiles the crates of a `build -O3` for Windows to objects (#294)"}
+  - {"path": "rattle/compiler/cli/rattle/src/build.rt", "change": "edited", "why": "The note after a build for Windows says that nothing models Windows (#291); `build -O3` for Windows links objects (#294)"}
   - {"path": "rattle/compiler/cli/rattle/src/build/incremental.rt", "change": "edited", "why": "`note_unproved` takes the arguments (#291)"}
   - {"path": "rattle/compiler/cli/src/steps.rt", "change": "edited", "why": "A step's session is told the target (#294); `link_inputs` refuses the Windows target and names `link_windows` through `windows_link`, and `open_objects` is public for it; `link_error` words a Windows link's errors with `messages::windows_link_error`; `--lossy-casts` reaches the step's session"}
   - {"path": "rattle/compiler/cli/src/messages.rt", "change": "edited", "why": "`windows_link_error`: `link::Error::TooLarge` for a Windows executable names the loader's limit of 2 GiB, not the Linux one (#294)"}
   - {"path": "rattle/compiler/driver/src/modules.rt", "change": "edited", "why": "For Windows, `NAME.windows.rt` takes the place of `NAME.rt` (#294); a U+FEFF at the start of a source is dropped, as in rustc (#291); `set_lossy_casts`"}
   - {"path": "rattle/compiler/syntax/expand/src/conditions.rt", "change": "edited", "why": "`Configuration::has_lossy_casts`, for an unproved build's `as`"}
   - {"path": "rattle/compiler/driver/src/modules/included.rt", "change": "edited", "why": "`include_str!` keeps a U+FEFF at the start of its file, as in rustc (#291)"}
-  - {"path": "rattle/compiler/driver/src/session.rt", "change": "edited", "why": "The session holds the target (#294)"}
   - {"path": "rattle/compiler/driver/src/outputs.rt", "change": "edited", "why": "A crate's `#![targets]` is checked against the session's target, not always Linux (#294)"}
   - {"path": "rattle/compiler/driver/tests/src/lib.rt", "change": "edited", "why": "Run the tests of the twin rule (#294), of a source's byte order mark (#291), of the Windows spelling of source roots (#291) and of `build` refusing the Windows target and of `link` taking it (#294)"}
   - {"path": "rattle/tests/unproved/BUILD.bazel", "change": "edited", "why": "Run the test of `--target`, the test of the Windows part of `std` (which also checks the closed list of Windows imports against it), the test of the Windows twins of `std::path` and the test of the directory calls of the Windows part (#294); run the test of `as` in unproved builds"}
@@ -766,6 +768,8 @@ files:
   - {"path": "rattle/compiler/syntax/expand/src/built_in.rt", "change": "edited", "why": "Add `has_only_a_path`: what follows `builtin # NAME` may only be a path"}
   - {"path": "rattle/compiler/syntax/expand/src/rules.rt", "change": "edited", "why": "Refuse a rule whose `builtin #` is followed by more than a path, since those tokens count as the caller's own"}
   - {"path": "rattle/docs/THREAT_MODEL_DETAILS.md", "change": "edited", "why": "Take out the front-end bug about `builtin # NAME` in any crate's macro, now limited to a path after the name (test added)"}
+  - {"path": "rattle/docs/THREAT_MODEL.md", "change": "edited", "why": "What `emit_ptx` and a GPU add to what is trusted"}
+  - {"path": "rattle/tests/ffi/libc/src/main.rt", "change": "edited", "why": "A `#[kernel]` named like a C library function, which the calls must still reach (#297)"}
   - {"path": "antt/crates/antt-elab/src/scope/expr.rs", "change": "edited", "why": "Distinguish the package keyword from an escaped package block in qualified operator lookups (E302)"}
   - {"path": "antt/crates/antt-elab/src/scope/ops.rs", "change": "edited", "why": "Distinguish the package keyword from an escaped package block in qualified operator keys (E302)"}
   - {"path": "antt/crates/antt-elab/src/scope/paths.rs", "change": "edited", "why": "Distinguish the package keyword from an escaped package block in qualified operator path keys (E302)"}
@@ -794,6 +798,41 @@ files:
   - {"path": "antt/crates/antt-core/src/files.rs", "change": "edited", "why": "Read a GNU archive that starts with a symbol index (anthropics/rattle#1455)"}
   - {"path": "antt/crates/antt-core/tests/core/forged.rs", "change": "edited", "why": "Tests for a GNU archive's symbol index, leading or misplaced (anthropics/rattle#1455)"}
   - {"path": "antt/docs/core-checker.md", "change": "edited", "why": "Say that an archive's leading symbol index is not read (anthropics/rattle#1455)"}
+  - {"path": "rattle/compiler/proving/proof-terms/src/certificate/entry.rt", "change": "edited", "why": "The certificate says whether the program's environment is fixed (#1152)"}
+  - {"path": "rattle/compiler/proving/proof-terms/src/resources/io.rt", "change": "edited", "why": "The certificate says whether the program's environment is fixed (#1152)"}
+  - {"path": "rattle/compiler/proving/proof-terms/src/terms/text.rt", "change": "edited", "why": "The certificate says whether the program's environment is fixed (#1152)"}
+  - {"path": "rattle/compiler/proving/statements/README.md", "change": "edited", "why": "`known.environment_is_fixed`, the fact that `main` may not change the environment (#1152)"}
+  - {"path": "rattle/logic/statements/README.md", "change": "edited", "why": "Say that the ghost name of the inputs also says whether the environment may change (#1152)"}
+  - {"path": "rattle/library/std/README.md", "change": "edited", "why": "Say what `env::set_var` and `env::remove_var` need and what contracts then promise (#1152)"}
+  - {"path": "rattle/library/std/proofs/Invariants.antt", "change": "edited", "why": "`env::set_var` and `env::remove_var`, and readers that follow them (#1152)"}
+  - {"path": "rattle/library/std/proofs/Invariants/Env.antt", "change": "edited", "why": "`env::set_var` and `env::remove_var`, and readers that follow them (#1152)"}
+  - {"path": "rattle/library/std/proofs/Lib.antt", "change": "edited", "why": "`env::set_var` and `env::remove_var`, and readers that follow them (#1152)"}
+  - {"path": "rattle/library/std/proofs/System/Env.antt", "change": "edited", "why": "`env::set_var` and `env::remove_var`, and readers that follow them (#1152)"}
+  - {"path": "rattle/library/std/proofs/System/Env/Answers.antt", "change": "edited", "why": "`env::set_var` and `env::remove_var`, and readers that follow them (#1152)"}
+  - {"path": "rattle/library/std/proofs/System/Env/Block.antt", "change": "edited", "why": "`env::set_var` and `env::remove_var`, and readers that follow them (#1152)"}
+  - {"path": "rattle/library/std/proofs/System/Env/Strings.antt", "change": "edited", "why": "`env::set_var` and `env::remove_var`, and readers that follow them (#1152)"}
+  - {"path": "rattle/library/std/specs/System/Env.antt", "change": "edited", "why": "`env::set_var` and `env::remove_var`, and readers that follow them (#1152)"}
+  - {"path": "rattle/library/std/src/env.rt", "change": "edited", "why": "`env::set_var` and `env::remove_var`, and readers that follow them (#1152)"}
+  - {"path": "rattle/library/std/src/env/strings.rt", "change": "edited", "why": "`env::set_var` and `env::remove_var`, and readers that follow them (#1152)"}
+  - {"path": "rattle/library/std/tests/conversions/src/environment.rt", "change": "edited", "why": "The clauses hold if the program can't change its environment (#1152)"}
+  - {"path": "rattle/logic/checker/src/Terms.antt", "change": "edited", "why": "`known.environment_is_fixed`, the fact that `main` may not change the environment (#1152)"}
+  - {"path": "rattle/logic/descriptions/src/Io/Inputs.antt", "change": "edited", "why": "What a program started with also says whether it may change its environment (#1152)"}
+  - {"path": "rattle/logic/descriptions/src/Io/Started.antt", "change": "edited", "why": "What a program started with also says whether it may change its environment (#1152)"}
+  - {"path": "rattle/logic/descriptions/src/Linking/Main.antt", "change": "edited", "why": "What a program started with also says whether it may change its environment (#1152)"}
+  - {"path": "rattle/logic/descriptions/src/Proofs/IoModels.antt", "change": "edited", "why": "What a program started with also says whether it may change its environment (#1152)"}
+  - {"path": "rattle/logic/glue/src/Logic.antt", "change": "edited", "why": "What a program started with also says whether it may change its environment (#1152)"}
+  - {"path": "rattle/logic/linux/host/src/Loading.antt", "change": "edited", "why": "What a program started with also says whether it may change its environment (#1152)"}
+  - {"path": "rattle/logic/ownership/src/Atom.antt", "change": "edited", "why": "What a program started with also says whether it may change its environment (#1152)"}
+  - {"path": "rattle/logic/ownership/src/Model.antt", "change": "edited", "why": "What a program started with also says whether it may change its environment (#1152)"}
+  - {"path": "rattle/logic/statements/src/Io/Inputs.antt", "change": "edited", "why": "What a program started with also says whether it may change its environment (#1152)"}
+  - {"path": "rattle/logic/statements/src/Io/Started.antt", "change": "edited", "why": "What a program started with also says whether it may change its environment (#1152)"}
+  - {"path": "rattle/logic/statements/src/Linking/Closing.antt", "change": "edited", "why": "What a program started with also says whether it may change its environment (#1152)"}
+  - {"path": "rattle/logic/statements/src/Linking/Executable.antt", "change": "edited", "why": "What a program started with also says whether it may change its environment (#1152)"}
+  - {"path": "rattle/logic/statements/src/Linking/Launching.antt", "change": "edited", "why": "What a program started with also says whether it may change its environment (#1152)"}
+  - {"path": "rattle/logic/statements/src/Linking/Main.antt", "change": "edited", "why": "What a program started with also says whether it may change its environment (#1152)"}
+  - {"path": "rattle/logic/statements/src/Linking/Starting.antt", "change": "edited", "why": "What a program started with also says whether it may change its environment (#1152)"}
+  - {"path": "rattle/tests/library/process/BUILD.bazel", "change": "edited", "why": "Tests of `set_var` and `remove_var` (#1152)"}
+  - {"path": "rattle/tests/programs/inputs/variable/proofs/Lib.antt", "change": "edited", "why": "The proof uses that this program can't change its environment (#1152)"}
   - {"path": "rattle/docs/REFERENCE.md", "change": "edited", "why": "Volatile reads and writes are supported (#886); statics in `extern` blocks are supported (#886 statics); #228 unions are no longer missing; AsyncFn, AsyncFnMut and AsyncFnOnce, and their limits (#225); what `repr(C)` and `repr(packed)` accept (#229)"}
   - {"path": "rattle/docs/GUIDE.md", "change": "edited", "why": "AsyncFn bounds (#225); `repr(packed)` is no longer listed as missing (#229); #228 unions are no longer missing"}
   - {"path": "rattle/compiler/resolve/src/attributes.rt", "change": "edited", "why": "`packed` and `packed(N)` in a `repr` (#229)"}
@@ -992,6 +1031,7 @@ files:
   - {"path": "rattle/tests/defs.bzl", "change": "edited", "why": "`interpreter_test` expects `rattle interpret` to fail for a program that panics, and only then"}
   - {"path": "rattle/compiler/syntax/expand/tests/src/lib.rt", "change": "edited", "why": "The tests of a derived impl's header, `derived_headers` (#113)"}
   - {"path": "rattle/compiler/syntax/expand/tests/src/nesting.rt", "change": "edited", "why": "`expand` is shared with the tests of a derived impl's header (#113)"}
+  - {"path": "antt/crates/antt-native/tests/nat_fits_the_stack_margin.rs", "change": "edited", "why": "Count the stack from the measuring function's own frame, so that the test's own calibration holds on ARM64 Linux too (#21)"}
   - {"path": "rattle/library/core/proofs/Lib.antt", "change": "edited", "why": "Export the proofs of `as_ref_unchecked` and `as_mut_unchecked` (#881)"}
   - {"path": "rattle/library/core/proofs/Unsafe/Memory/References.antt", "change": "edited", "why": "The proofs of `as_ref_unchecked` and `as_mut_unchecked` (#881)"}
   - {"path": "rattle/library/core/specs/Unsafe/Layout.antt", "change": "edited", "why": "`repeated`: how many bytes `Layout::repeat` takes (#881)"}
@@ -1037,3 +1077,10 @@ files:
   - {"path": "rattle/library/std/README.md", "change": "edited", "why": "What `Backtrace::capture` gives when the environment asks for backtraces (#1494)"}
   - {"path": "rattle/library/std/src/backtrace.rt", "change": "edited", "why": "`Backtrace::capture` follows `RUST_BACKTRACE` and `RUST_LIB_BACKTRACE` (#1494)"}
   - {"path": "rattle/tests/library/errors/BUILD.bazel", "change": "edited", "why": "The tests `backtrace_variables_*`: what the two variables choose (#1494)"}
+  - {"path": "antt/crates/antt-elab/src/session/prelude.rs", "change": "edited", "why": "Propagate unreadable path and unparseable mount-parent errors instead of treating them as absent (E291)"}
+  - {"path": "antt/crates/antt-elab/src/session/tree.rs", "change": "edited", "why": "Propagate unreadable path errors and reject vanished outside links in module tree discovery (E291)"}
+  - {"path": "antt/README.md", "change": "edited", "why": "How to build the checker so that two builds of a commit can be compared (#233)"}
+  - {"path": "rattle/bootstrap.sh", "change": "edited", "why": "Name the package that `build_antt` builds (#233)"}
+  - {"path": "rattle/bootstrap/for-musl.sh", "change": "edited", "why": "Write Cargo's home as `/cargo` in executables, so that where it lies does not change them (#233)"}
+  - {"path": "rattle/bootstrap/steps.sh", "change": "edited", "why": "`build_antt` reaches the allocator through a link in `antt/target`, so that the checkout's folder does not change antt, and takes the package to build (#233)"}
+  - {"path": "rattle/bazel/antt.BUILD.bazel", "change": "edited", "why": "A cargo_build_script for antt-cli, whose build.rs copies the project note templates into OUT_DIR"}

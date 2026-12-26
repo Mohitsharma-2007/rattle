@@ -279,6 +279,10 @@ impl Connection {
     /// A server for the client that `arrival` tells of. Its packet still goes to
     /// `receive`. `start.original` is that packet's destination, or after a Retry packet
     /// what the token says (`Verdict::Retried`).
+    ///
+    /// The streams that this side opens can be sent before the client's `Finished` has come. So with a
+    /// `ServerConfig` whose `client_auth` asks for a certificate, whoever sends before `is_complete` sends to a
+    /// stranger, also under `ClientAuth::Required`. Who the client is cannot be read here yet.
     pub fn server(
         start: Start,
         arrival: Arrival,

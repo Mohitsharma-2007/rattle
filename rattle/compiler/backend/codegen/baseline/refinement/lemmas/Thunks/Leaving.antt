@@ -202,19 +202,28 @@ mod _ (at : Placement) (this : Activation at.image) (aim : Aim this) (tree : Com
 
     pub leaves_thunk : (from to : ℕ) (s : Core)
         → Ends s
-        → (Is (Lea Rsp (above Rbp 8)) ▹ Is (Mov Rbp (Mem (above Rbp 0))) ▹ Is Ret) at from to
+        → (Is (Lea Rsp (above Rbp 0))
+            ▹ Is (Mov Rbp (Mem (above Rsp 0)))
+            ▹ Is (Lea Rsp (above Rsp 8))
+            ▹ Is Ret)
+            at from to
         → At aim tree h (load 8 ((entry_core this).register Rsp) this.start.cpu.bytes) (
             set_register Rsp ((entry_core this).register Rsp + 8) (
-              set_register Rbp
-                ((entry_core this).register Rbp)
-                (set_register Rsp ((entry_core this).register Rsp) s)))
+              set_register Rsp ((entry_core this).register Rsp) (
+                set_register Rbp ((entry_core this).register Rbp)
+                  (set_register Rsp (frame_base this) s))))
         → At aim tree h from s
     leaves_thunk from to s ending code rest = assuming λ well_formed _.
         let limits = bounds this & ending.has_rbp & fits in
-        let top = effective (above Rbp 8) s in
-        let base = effective (above Rbp 0) s in
-        let is_top : top ≡ frame_base this + 8 = omega only limits in
-        let is_base : base ≡ frame_base this = omega only limits in
+        let low = effective (above Rbp 0) s in
+        let lowered = set_register Rsp low s in
+        let base = effective (above Rsp 0) lowered in
+        let restored = set_register Rbp (load 8 base s.bytes) lowered in
+        let top = effective (above Rsp 8) restored in
+        let is_low : low ≡ frame_base this = omega only limits in
+        let is_base : base ≡ frame_base this = omega only (limits, is_low) in
+        let is_top : top ≡ frame_base this + 8 = omega only (limits, is_low) in
+        let has_low = sym is_low in
         let has_rsp = sym (is_top ∙ (bounds this).1) in
         let has_rbp = sym (ending.has_words 0 base refl (omega only is_base)) in
         let is_back =
@@ -223,12 +232,14 @@ mod _ (at : Placement) (this : Activation at.image) (aim : Aim this) (tree : Com
           ∙ ap (λ a. load 8 a this.start.cpu.bytes) (bounds this).1 in
         go code.first tt tt refl (
           go code.rest.first tt (reads_own s ending well_formed base (omega only is_base)) refl (
-            go code.rest.rest
-              (subst⁻¹ IsUserAddress is_back this.is_entry.is_call.passes.can_return)
-              (reads_own s ending well_formed top (omega only is_top)) refl
-              (at_address (sym is_back) (
-                at_core
-                  (λ i.
-                    set_register Rsp (has_rsp i + 8)
-                      (set_register Rbp (has_rbp i) (set_register Rsp (has_rsp i) s)))
-                  rest))))
+            go code.rest.rest.first tt tt refl (
+              go code.rest.rest.rest
+                (subst⁻¹ IsUserAddress is_back this.is_entry.is_call.passes.can_return)
+                (reads_own s ending well_formed top (omega only is_top)) refl
+                (at_address (sym is_back) (
+                  at_core
+                    (λ i.
+                      set_register Rsp (has_rsp i + 8)
+                        (set_register Rsp (has_rsp i)
+                          (set_register Rbp (has_rbp i) (set_register Rsp (has_low i) s))))
+                    rest)))))

@@ -1,0 +1,28 @@
+1 + 1: an expression: 1 + 1
+_: an underscore
+_ = 1: an underscore that is assigned to
+(_ = 1): expressions
+const block: a const and more
+a const in a block: an expression: { const { 1 } }
+older 1 + 1: an expression: 1 + 1
+older _: an underscore
+older const block: a const and more
+list: expressions
+list with const: tokens
+list with _: tokens
+1: a pattern
+1 | 2: a pattern
+| 1: a pattern
+(1 | 2): a pattern
+Some(1 | 2): a pattern
+parameter 1 | 2: tokens
+written 1: an expression
+written _: a pattern
+written 1 | 2: an expression
+written _ | _: a pattern
+passed 1: an expression: 1
+passed _: an underscore
+passed const: a const and more
+exported _: tokens
+exported const: tokens
+small: [false, true, true, false]

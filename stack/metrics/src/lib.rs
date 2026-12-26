@@ -41,6 +41,7 @@ pub mod expose;
 pub mod health;
 pub mod instrument;
 pub mod registry;
+pub mod snapshot;
 
 pub use health::{Health, Report, Shutdown};
 pub use instrument::Instrument;

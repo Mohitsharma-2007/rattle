@@ -1,0 +1,13 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+#![targets("x86_64-linux", "x86_64-windows")]
+
+unsafe extern "C" {
+    safe fn host_only() -> u32;
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn calls_the_host(out: *mut u32) {
+    unsafe { *out = host_only() };
+}

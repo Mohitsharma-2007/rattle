@@ -252,6 +252,11 @@ fn collect_captures(
         Extends cx.old.types cx.new.types × All (HasCapture cx.new.types) found.new
     }
 {
+    // A variable with no `mut` can't be lent to be written behind, but its parts can. Loans drop nothing, so an
+    // older edition does the same with them.
+    let is_whole = is_whole
+        && (is_move || of.local.is_mutable || usage(cx, places, of.place) != Need::Write);
+
     // Each part waits with the length of the path to its parent.
     let (mut place, mut path, mut waiting) = (of.place, Vec::new(), Preorder::empty());
     loop {

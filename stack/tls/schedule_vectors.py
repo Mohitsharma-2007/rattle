@@ -2,7 +2,7 @@
 # Copyright 2026 Open Rattle contributors
 # SPDX-License-Identifier: Apache-2.0
 """Cuts the key schedule values of RFC 8448 (sections 3, 5, 6 and 7: secrets, hashes, finished keys, write keys and
-IVs) out of the text of the RFC and writes `src/rfc8448_vectors.rs`. The handshake messages of the same traces are in
+IVs; section 4: how a session is resumed) out of the text of the RFC and writes `src/rfc8448_vectors.rs`. The handshake messages of the same traces are in
 `src/rfc8448.rs`, made by `vectors.py`.
 
     schedule_vectors.py RFC8448.txt            # check: src/rfc8448_vectors.rs is what the text gives
@@ -35,6 +35,25 @@ KEYS = (
     ("server", "derive write traffic keys for handshake data", "server handshake"),
     ("server", "derive write traffic keys for application data", "server application"),
     ("client", "derive write traffic keys for application data", "client application"),
+)
+# Resumption: (name, section, role, title, field). The ticket is made at the end of section 3 and used in section 4.
+RESUMED = (
+    ("hash_to_client_finished", 3, "client", 'derive secret "tls13 res master"', "hash"),
+    ("resumption", 3, "client", 'derive secret "tls13 res master"', "expanded"),
+    ("nonce", 3, "server", 'generate resumption secret "tls13 resumption"', "hash"),
+    ("psk", 3, "server", 'generate resumption secret "tls13 resumption"', "expanded"),
+    ("early", 4, "client", 'extract secret "early"', "secret"),
+    ("binder_hash", 4, "client", "calculate PSK binder", "binder hash"),
+    ("binder_key", 4, "client", "calculate PSK binder", "PRK"),
+    ("binder_finished_key", 4, "client", "calculate PSK binder", "expanded"),
+    ("binder", 4, "client", "calculate PSK binder", "finished"),
+    ("derived_for_handshake", 4, "server", "derive secret for handshake", "expanded"),
+    ("ecdhe", 4, "server", 'extract secret "handshake"', "IKM"),
+    ("handshake", 4, "server", 'extract secret "handshake"', "secret"),
+    ("hash_to_server_hello", 4, "server", 'derive secret "tls13 c hs traffic"', "hash"),
+    ("client_handshake_traffic", 4, "server", 'derive secret "tls13 c hs traffic"', "expanded"),
+    ("server_handshake_traffic", 4, "server", 'derive secret "tls13 s hs traffic"', "expanded"),
+    ("main", 4, "server", 'extract secret "master"', "secret"),
 )
 
 
@@ -104,8 +123,8 @@ def generate(text):
         "// Copyright 2026 Open Rattle contributors",
         "// SPDX-License-Identifier: Apache-2.0",
         "",
-        "//! The values of the key schedule of RFC 8448 (the traces of TLS 1.3): sections 3, 5, 6 and 7. All lowercase",
-        "//! hex. The handshake messages of the same traces are in `rfc8448.rs`.",
+        "//! The values of the key schedule of RFC 8448 (the traces of TLS 1.3): sections 3, 5, 6 and 7, and of the",
+        "//! resumption in section 4. All lowercase hex. The handshake messages of the same traces are in `rfc8448.rs`.",
         "",
         "pub struct Trace {",
         "    pub name: &'static str,",
@@ -122,6 +141,11 @@ def generate(text):
     ]
     for n, name in TRACES:
         out += ["", *trace(n, name, blocks(section(text, n)))]
+    out += ["", "/// How the session of section 3 is resumed in section 4: from its ticket to the main secret.", "pub struct Resumed {"]
+    out += ["    pub %s: &'static str," % name for name, *_ in RESUMED]
+    out += ["}", "", "pub const TRACE_4: Resumed = Resumed {"]
+    out += ['    %s: "%s",' % (f, get(blocks(section(text, n)), role, title, key)) for f, n, role, title, key in RESUMED]
+    out += ["};"]
     return "\n".join(out) + "\n"
 
 

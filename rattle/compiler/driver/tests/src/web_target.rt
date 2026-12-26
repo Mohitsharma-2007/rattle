@@ -1,0 +1,78 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! `--target wasm32-unknown-unknown`: the steps that read source take it, and those that write machine code or a proof
+//! refuse it. These tests read the command line only.
+
+use cli::arguments::Arguments;
+use driver::Platform;
+
+/// Whether the command line is for WebAssembly, or the message that refuses it.
+fn is_web(step: &str, more: &[&str]) -> Result<bool, String> {
+    let mut all = vec![step, "--crate-name", "app", "--output", "o", "--target", "wasm32-unknown-unknown"];
+    all.extend_from_slice(more);
+    let all: Vec<String> = all.into_iter().map(String::from).collect();
+    match Arguments::parse(&all) {
+        Ok(arguments) => Ok(matches!(arguments.platform, Platform::Web)),
+        Err(message) => Err(message),
+    }
+}
+
+#[test]
+fn the_steps_that_read_source_take_it() {
+    for step in ["interface", "codegen-interface", "shims", "mir", "bodies", "expand", "test-list"] {
+        assert_eq!(is_web(step, &["main.rt"]), Ok(true), "{step}");
+    }
+}
+
+#[track_caller]
+fn is_refused(outcome: Result<bool, String>, reason: &str) {
+    match outcome {
+        Err(message) => assert!(message.contains(reason), "{message}"),
+        Ok(_) => panic!("it has to be refused: {reason}"),
+    }
+}
+
+/// `std`'s allocator and the backend count on a module that has one thread.
+#[test]
+fn a_target_with_threads_is_unknown() {
+    let is_refused = |more: &[&str], reason: String| {
+        let mut all = vec!["mir", "--crate-name", "app", "--output", "o"];
+        all.extend_from_slice(more);
+        all.push("main.rt");
+        let all: Vec<String> = all.into_iter().map(String::from).collect();
+        match Arguments::parse(&all) {
+            Err(message) => assert!(message.starts_with(&*reason), "{message}"),
+            Ok(_) => panic!("it has to be refused: {reason}"),
+        }
+    };
+    for target in ["wasm32-wasip1-threads", "wasm32-wasi-threads", "wasm64-unknown-unknown"] {
+        is_refused(&["--target", target], format!("error: unknown target `{target}`"));
+    }
+    for option in ["--target-feature", "--shared-memory"] {
+        let line = ["--target", "wasm32-unknown-unknown", option, "+atomics"];
+        is_refused(&line, format!("error: unknown option `{option}`"));
+    }
+}
+
+#[test]
+fn the_steps_that_write_x86_code_refuse_it() {
+    let reason = "writes x86-64 code, so it takes no `--target wasm32-unknown-unknown`";
+    is_refused(is_web("build", &["--unproved", "app=main.rt"]), reason);
+    for step in ["link", "archive"] {
+        is_refused(is_web(step, &["--unproved", "a.object"]), reason);
+    }
+    for level in ["--baseline", "-O3"] {
+        is_refused(is_web("object", &[level, "app.bodies"]), reason);
+    }
+}
+
+#[test]
+fn the_steps_that_prove_or_read_no_source_refuse_it() {
+    for step in ["contracts", "theorem"] {
+        is_refused(is_web(step, &["main.rt"]), "makes or checks a proof");
+    }
+    for step in ["export", "imports", "interpret"] {
+        is_refused(is_web(step, &["a"]), "reads no source");
+    }
+}

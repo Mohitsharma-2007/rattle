@@ -1,0 +1,33 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Which pairs `is_sorted_by` asks its function about, and when it stops.
+
+#[partial]
+#[unconfined]
+fn show(row: &[i32], mut rule: impl FnMut(i32, i32) -> bool + Unconditional + Drop) {
+    println!("{:?}", row);
+    let is_in_order = row.is_sorted_by(|left, right| {
+        let answer = rule(*left, *right);
+        println!("  {} {}: {}", left, right, answer);
+        answer
+    });
+    println!("  {}", is_in_order);
+}
+
+#[partial]
+#[unconfined]
+fn main() {
+    show(&[], |_, _| false);
+    show(&[5], |_, _| false);
+    show(&[1, 2, 2, 7], |left, right| left <= right);
+    show(&[4, 9, 3, 8], |left, right| left <= right);
+    show(&[9, 4, 1], |left, right| left > right);
+    // It changes its mind after two pairs.
+    let mut asked = 0_u32;
+    show(&[6, 6, 6, 6, 6], |_, _| {
+        asked = asked.saturating_add(1);
+        asked < 3
+    });
+    println!("asked {} times", asked);
+}

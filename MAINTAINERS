@@ -12,7 +12,9 @@ place to start. Rust's teams and Linux's subsystems both grew this way.
 
 Fields:
   M: Maintainer (GitHub handle). Reviews and merges changes to the area.
-  R: Designated reviewer. Asked to review, does not merge.
+  R: Designated reviewer. Asked to review; the line gives no merge right of
+     its own. Where there are two, the first leads and the second covers when
+     the first is away (another time zone).
   S: Status, one of:
        Maintained   Someone looks after it.
        Odd fixes    Someone will merge fixes, but nobody is working on it.
@@ -25,7 +27,11 @@ Fields:
 
 Lines in .github/CODEOWNERS with no owner are the open paths: a PR touching
 only those merges through the merge bot (.github/workflows/automerge.yml)
-once CI is green and the static gate finds nothing. For example, stack/ is
+once CI is green and the static gate finds nothing. A PR that touches an owned
+path merges the same way once a core maintainer has approved its newest commit;
+the owner's paths need the owner's approval as well, and proved Rattle code
+(.rt and .antt files of rattle/compiler/ and rattle/library/) is landed by a
+person after its proof run. For example, stack/ is
 maintained by @noler-projects but stays open except for its explicit owned subpaths.
 
 Which paths are trusted base is in .github/CODEOWNERS alone, not here:
@@ -46,7 +52,7 @@ whoever wrote it, and the owner lands it. Everything else, AGENTS.md,
 CLAUDE.md, skills, SECURITY.yaml, LICENSE, NOTICE, build files and
 toolchain pins included, is the core team's; outside the prose lines at the
 end of CODEOWNERS a change there still needs a Soundness section.
-Core maintainers: @THEMANnt @ethaenall @DavidNiessen @PrivacyOnion @liamlharris @KunjMaheshwari @simnJS @papaonlegs
+Core maintainers: @THEMANnt @ethaenall @DavidNiessen @PrivacyOnion @liamlharris @KunjMaheshwari @simnJS @papaonlegs @olekspa @ABOY-lm @Schnuffel356 @mitre88 @bayrameker @Zdgsd @Blucky-jpg @Mohitsharma-2007 @ShuoRaa @saromanov @ggerasimenkov @Sprayer115 @sizzlins @manelsen @JaytheEternal
 
 THE WHOLE TREE (fallback)
 M:	@noler-projects
@@ -78,6 +84,8 @@ L:	A-docs
 F:	/AGENTS.md
 F:	/CLAUDE.md
 F:	/SECURITY.yaml
+F:	/docs/templates/
+F:	/rattle/tests/unproved/std_windows/twins/
 F:	/LICENSE
 F:	/NOTICE
 
@@ -89,10 +97,43 @@ L:	A-ui
 F:	stack/
 F:	/stack/crypto/
 F:	/stack/tls/
+F:	/stack/foreign/
+F:	/stack/runtime/
+F:	/stack/gpu/src/
+F:	/stack/ui-web/src/
 F:	/stack/controls.py
+F:	/stack/test.sh
+F:	/stack/reach.sh
+F:	/stack/rattle.sh
+F:	/stack/rattle-std.sh
+
+STACK: MAIL, DATABASES AND HTTP
+M:	@noler-projects
+M:	@openrattleorg/core-maintainers
+R:	@papaonlegs
+R:	@saromanov
+S:	Maintained
+L:	A-ui
+F:	stack/mail/
+F:	stack/postgres/
+F:	stack/redis/
+F:	stack/http/
+
+STACK: UI
+M:	@noler-projects
+M:	@openrattleorg/core-maintainers
+R:	@ethaenall
+R:	@Schnuffel356
+S:	Maintained
+L:	A-ui
+F:	stack/ui/
+F:	stack/ui-web/
+F:	stack/ui-state/
+F:	stack/ui-desktop/
 
 CI AND GITHUB ACTIONS
 M:	@noler-projects
+R:	@ABOY-lm
 S:	Maintained
 L:	A-ci
 F:	/.github/
@@ -100,6 +141,8 @@ F:	/.github/
 ANTT KERNELS AND CORE
 M:	@noler-projects
 M:	@openrattleorg/core-maintainers
+R:	@manelsen
+R:	@mitre88
 S:	Odd fixes
 L:	A-antt
 F:	/antt/kernels/
@@ -112,6 +155,8 @@ F:	/antt/tools/
 ANTT ELABORATOR AND NATIVE EXTENSIONS
 M:	@noler-projects
 M:	@openrattleorg/core-maintainers
+R:	@manelsen
+R:	@mitre88
 S:	Odd fixes
 L:	A-antt
 F:	/antt/crates/antt-elab/
@@ -136,6 +181,8 @@ F:	antt/editors/
 RATTLE PROGRAM LOGIC AND LIBRARY CONTRACTS
 M:	@noler-projects
 M:	@openrattleorg/core-maintainers
+R:	@JaytheEternal
+R:	@ggerasimenkov
 S:	Odd fixes
 L:	A-rattle
 F:	/rattle/logic/
@@ -144,6 +191,8 @@ F:	/rattle/library/
 RATTLE COMPILER, BOOTSTRAP AND BUILD
 M:	@noler-projects
 M:	@openrattleorg/core-maintainers
+R:	@JaytheEternal
+R:	@ggerasimenkov
 S:	Odd fixes
 L:	A-rattle
 F:	/rattle/compiler/

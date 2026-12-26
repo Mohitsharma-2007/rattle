@@ -1,0 +1,138 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Finds a crate's kernels, and gets their MIR ready.
+
+use crate::builtins::SHARED;
+use crate::kernel;
+use crate::module::Module;
+use crate::names::Names;
+use base::ItemId;
+use foreign::{Abi, Crossing, Role, KERNEL_PREFIX};
+use limits::CompilationConfig;
+use mir::{Constant, Declaration};
+use mir_library::{Bodies, Declared, Library};
+use mir_optimizer::Budget;
+use pool::Pool;
+
+/// PTX 8.0 for Volta, which drivers compile for that and every later processor.
+const HEADER: &str = "\
+//
+// Written by rattle's emit_ptx. No theorem covers this code.
+//
+.version 8.0
+.target sm_70
+.address_size 64
+";
+
+/// Gives the text of a module with every kernel of the first crate, which is this one. Those after it are the crates
+/// below. Each has all of its bodies.
+pub fn compile(
+    crate_name: &str,
+    crates: Vec<Bodies>,
+    limits: CompilationConfig,
+    pool: &Pool,
+) -> Result<String, String> {
+    let Some(own) = crates.first() else {
+        return Err(String::from("there is no crate to compile"));
+    };
+    let kernels = kernels_of(own.declarations())?;
+    if kernels.is_empty() {
+        return Err(format!(
+            "the crate `{crate_name}` has no kernel, which is a `#[kernel] fn`"
+        ));
+    }
+    let mut crossings = Vec::new();
+    for bodies in &crates {
+        crossings.append(&mut crossings_of(bodies.declarations()));
+    }
+    let names = Names::new(&crates, &crossings);
+
+    // The GPU has no linker, so a kernel's module holds all that it calls, and the crates are optimized as one.
+    let roots = kernels.iter().map(|(_, id)| *id).collect();
+    let program = Bodies::program(crates, roots)
+        .map_err(|name| format!("two of the crates define `{}`", name.as_str()))?;
+    let program = [program];
+    let library = Library::new(&program, limits);
+    let budget = Budget { sees_all_calls: true, ..Budget::large() };
+    let rewrite = mir_optimizer::rewrite(
+        ItemId::root(crate_name),
+        &program[0],
+        library.lend(),
+        library.lend(),
+        budget,
+        pool,
+    );
+
+    let mut module = Module::new(names, library.declarations().items(), &program[0], &rewrite);
+    let mut texts = String::new();
+    for (symbol, id) in &kernels {
+        let refused = |reason: String| refused(symbol, &reason);
+        let Some(function) = module.find(*id) else {
+            return Err(refused(String::from("its MIR is missing")));
+        };
+        texts.push('\n');
+        texts.push_str(&kernel::kernel(symbol, &function.get(), &mut module).map_err(refused)?);
+    }
+    // Its size is that of the launch's `sharedMemBytes`.
+    let shared = if module.uses_shared_memory {
+        format!("\n.extern .shared .align 16 .b8 {SHARED}[];\n")
+    } else {
+        String::new()
+    };
+    Ok(format!("{HEADER}{shared}{}{texts}", module.text))
+}
+
+fn refused(symbol: &str, reason: &str) -> String {
+    format!("the kernel `{symbol}` can't be compiled to PTX: {reason}")
+}
+
+/// The symbol of each function that the crate exports.
+fn kernels_of(declarations: &[Declared]) -> Result<Vec<(String, ItemId)>, String> {
+    let mut kernels = Vec::new();
+    for crossing in crossings_of(declarations) {
+        let (Role::Entry, Some(symbol)) = (crossing.role(), crossing.symbol()) else {
+            continue;
+        };
+        // A `#[kernel]` has the prefix in the host's symbol only.
+        let symbol = symbol.as_str();
+        let symbol = symbol.strip_prefix(KERNEL_PREFIX).unwrap_or(symbol);
+        if crossing.abi() != Abi::C {
+            return Err(refused(symbol, "it is `extern \"win64\"`, and a kernel is `extern \"C\"`"));
+        }
+        if !is_identifier(symbol) {
+            return Err(refused(symbol, "PTX has no such name"));
+        }
+        if kernels.iter().any(|(other, _): &(String, ItemId)| other.as_str() == symbol) {
+            return Err(refused(symbol, "two kernels have this name"));
+        }
+        kernels.push((String::from(symbol), crossing.function()));
+    }
+    Ok(kernels)
+}
+
+fn crossings_of(declarations: &[Declared]) -> Vec<Crossing> {
+    let mut all = Vec::new();
+    for declared in declarations {
+        if let Declaration::Static(it) = declared.declaration.get()
+            && let Some(bytes) = bytes_of(&it.initial)
+            && Crossing::is_in(declared.id, bytes)
+            && let Some(crossing) = Crossing::from_bytes(bytes)
+        {
+            all.push(crossing);
+        }
+    }
+    all
+}
+
+fn bytes_of<'a>(constant: &Constant<'a>) -> Option<&'a [u8]> {
+    match constant {
+        Constant::Aggregate(_, _, fields) => fields.as_bytes(),
+        _ => None,
+    }
+}
+
+fn is_identifier(name: &str) -> bool {
+    name.starts_with(|c: char| c.is_ascii_alphabetic())
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '$'))
+}

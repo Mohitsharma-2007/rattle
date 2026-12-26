@@ -50,7 +50,7 @@ impl Exprs {
     fn each(&mut self) -> impl Iterator<Item = &mut Expr> {
         let picked = self.picks.iter_mut().filter_map(|p| match p {
             Pick::Expr(expr, _) => Some(expr),
-            Pick::All | Pick::Count => None,
+            Pick::All => None,
         });
         picked
             .chain(self.filter.iter_mut())
@@ -122,7 +122,7 @@ fn key(on: &Expr, columns: &[ColumnDef], offset: usize) -> Option<(usize, usize)
     let at = |name: &str| columns.iter().position(|c| c.name == name);
     let (a, b) = (at(a)?, at(b)?);
     let (old, new) = if a < b { (a, b) } else { (b, a) };
-    (old < offset && new >= offset && columns[old].ty == columns[new].ty).then_some((old, new - offset))
+    (old < offset && new >= offset && columns[old].ty == columns[new].ty).then(|| (old, new - offset))
 }
 
 /// A SELECT on one table, with or without an alias: the qualified names are

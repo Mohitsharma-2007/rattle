@@ -90,7 +90,7 @@ from std.List use List, [], ◌++◌, ◌∷◌
 from std.Option use none
 from std.Path use ap, refl, subst, sym, ◌≡◌
 
-abbrev a_rename : (old new : List ℕ) (received : List (List ℕ)) (answer : ℤ) → Exchange
+abbrev pub a_rename : (old new : List ℕ) (received : List (List ℕ)) (answer : ℤ) → Exchange
 a_rename old new received answer = record {
   request = record {
     name = "renameat2";
@@ -109,7 +109,7 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
   abbrev spelled_at : Pointer → Sent → Assertion
   spelled_at p it = bytes_at it.share p (length it.numbers) it.bytes
 
-  renaming_rule {κ} : {c : Claim} (why : Right {κ})
+  pub renaming_rule {κ} : {c : Claim} (why : Right {κ})
       → CanCall "renameat2" Signatures.renameat2
       → (F : Assertion) → F ⊢ rests_in_call c
       → (p q : Pointer) (old new : Sent)

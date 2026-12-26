@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Which stack/ crates a pull request's negative controls cover, on how many runners, and which browser tests run.
 
-stack/controls.py holds over 2600 controls, and every pull request touching
+stack/controls.py holds thousands of controls, and every pull request touching
 stack/ ran all of them however small the change (22 Dec 2026). A control plants a bug in one crate and
 needs that crate's tests to catch it, so a change can only break the controls
 of the crates it changes and of the crates built on them (test.sh's CRATES
@@ -14,8 +14,10 @@ depends on them, on one runner for every PER_PART of them (at least one).
 Nearly every such change also adds its own controls to controls.py. When that
 file or test.sh differs from BASE only in its rows, the crates of those rows
 join in (controls.py: that crate; test.sh: that crate and its dependents). Any
-other change to a shared file in stack/ runs everything, and so does every run
-on main. cargo-rattle/ and stack/README.md are read by no control.
+other change to a shared file in stack/ runs everything. A push to main is
+judged the same way, by what main changed since its last green run; after a red
+run, and in the whole run that main-whole.yml asks for once a day, every control
+runs (--all). cargo-rattle/ and stack/README.md are read by no control.
 
 The browser tests (stack_browser.py) follow the same rule: one runs when the
 change reaches its own crate or a crate that it builds. They are found by what
@@ -46,6 +48,8 @@ RUNS_ALL = {".github/workflows/antt.yml", ".github/scripts/stack_scope.py", ".gi
 NO_CONTROL = ("stack/cargo-rattle/", "stack/README.md")
 # What a test says when it opens Chrome: with stack/chrome.py, or with a finder of its own.
 OPENS_BROWSER = re.compile(r"^from chrome import|^import chrome\b|\bbrowser\(\)", re.M)
+# Folders with a browser test and no crate.
+NO_CRATE = {"playground"}
 CRATES_BLOCK = re.compile(r"^CRATES=\(\n(.*?)^\)", re.M | re.S)
 
 
@@ -140,7 +144,7 @@ def scope(files, graph, shared=None):
             (own if f == "stack/controls.py" else changed).update(shared[f])
             continue
         parts = f.split("/")
-        if len(parts) < 3 or parts[1] not in graph:
+        if len(parts) < 3 or parts[1] not in graph and parts[1] not in NO_CRATE:
             return None  # a shared file
         changed.add(parts[1])
     reach = set(changed)

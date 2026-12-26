@@ -57,7 +57,10 @@ pub fn snippet(index: usize, input: &str) -> String {
 /// `Outcome` comes back on `channel`. Work that still runs on that channel
 /// is stopped without an outcome, and so is all work when the app stops.
 pub fn start(channel: &str, work: Work, input: &str) -> Result<(), ScriptError> {
-    run(channel, &snippet(work as usize, input))
+    // Rattle casts no function pointer to an integer.
+    // SAFETY: `Work` is a plain function pointer, which has the size of a `usize`; `ui_work` turns it back.
+    let index = unsafe { std::mem::transmute::<Work, usize>(work) };
+    run(channel, &snippet(index, input))
 }
 
 /// Stops the work on `channel`, which answers `Cancelled`.

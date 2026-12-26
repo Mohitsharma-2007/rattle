@@ -1208,9 +1208,18 @@ for the source, even if several memos update. Builds without
 
 ## Timers
 
-Keep one `Timers` per app. The renderer passes elapsed time from a monotonic
-clock to `advance` between renders. Use `next_deadline` to decide when to
-wake up. A late interval ticks once and keeps its original schedule.
+Keep one `Timers` per app, in its state, and return it from `App::timers`. A
+web page (`ui-web`) and a macOS window (`ui-desktop`) then run the timers and
+draw the app again after each tick. Without `App::timers` no timer runs.
+[The stopwatch](../ui-web/examples/stopwatch.rs) is a whole app. `ui-live`,
+`ui-server` and `ui-terminal` don't run timers yet.
+
+A late interval ticks once and keeps its original schedule. Browsers slow the
+timers of a page that is out of sight, so don't measure time by counting ticks.
+
+A renderer calls `Runtime::set_now` before each event, `Runtime::tick` when a
+timer is due, and `Runtime::wait` after both to learn when that is. Outside an
+app, `Timers::advance` and `next_deadline` do the same:
 
 ```rust
 use std::cell::Cell;

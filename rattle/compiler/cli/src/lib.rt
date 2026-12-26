@@ -48,6 +48,7 @@ pub fn compile(arguments: &Arguments<'_>, pool: &Pool) -> Result<(), String> {
         },
         Step::Imports => steps::imports(arguments, pool),
         Step::Link => steps::link(arguments, pool),
+        Step::Archive => steps::archive(arguments, pool),
         _ => Err(String::from("error: the bootstrap compiler doesn't have this step")),
     }
 }

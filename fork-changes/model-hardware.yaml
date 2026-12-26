@@ -1,0 +1,3 @@
+# Rows of FORK-CHANGES.yaml, which says what they mean.
+files:
+  - {"path": "rattle/compiler/BUILD.bazel", "change": "edited", "why": "Test the list of every x86-64 instruction form that the backends emit, which x86-model/x86-compare runs on real processors (#1590)"}

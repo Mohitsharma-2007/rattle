@@ -1,0 +1,99 @@
+-- Copyright 2026 Open Rattle contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The answers to the generated goals.
+from RattleGenerated.Prelude use ThisTarget
+mod Answers ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use log2, max, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Numbers.Bits use LeadingZeros
+from Rattle.free_lists.crate.needs use
+    kind_of-overflow_sub-exponent-2-goal, kind_of-returns-clause-unnamed-2-goal,
+    kind_of-returns-goal, room-returns-goal, swap-replace-requires-goal, swap-returns-goal
+from Rattle.free_lists.crate.proofs.Numbers use kind_fits, room_bounded
+from Rattle.free_lists.specs use
+    AreNumbered, IsKind, exponent_of, exponents, kind_of, least, least_room, room
+from RattleGenerated.Prelude use usize_bits
+from RattleStatements.ThisTarget use usize_bits_cases
+from native.Bool use ltb
+from native.List use get_elem?
+from native.Nat use mod-eq_of_lt, one-mul
+from std.Bool use cond, false, true
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr
+from std.Option use none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+numbered_at : (first i : ℕ) (lists : List ℕ) (list : ℕ)
+    → AreNumbered first lists
+    → get_elem? lists i ≡ some list
+    → list ≡ first + i
+numbered_at _ _ [] _ _ e = absurd grind
+numbered_at first zero (_ ∷ _) list (is, _) e = grind
+numbered_at first (suc i) (_ ∷ lists) list (_, rest) e =
+    numbered_at (suc first) i lists list rest e ∙ omega
+
+
+pub swap-replace-requires {𝓁} : swap-replace-requires-goal {𝓁}
+swap-replace-requires known =
+    omega (numbered_at 0 _ _ _ known.requires.unnamed-3 known.element-lists.is, known.requires.unnamed-2)
+
+pub swap-returns {𝓁} : swap-returns-goal {𝓁}
+swap-returns known =
+    omega (known.replace.ensures.value,
+      numbered_at 0 _ _ _ known.requires.unnamed-3 known.element-lists.is, known.requires.unnamed-2)
+
+shifted : (n : ℕ) {space : ℕ} → n ≤ 2 ^ 62 → space ≡ 2 ^ 64 → 1 * n % space ≡ n
+shifted n small is = subst (λ space. 1 * n % space ≡ n) (sym is) (omega small)
+
+pub room-returns {𝓁} : room-returns-goal {𝓁}
+room-returns known =
+    let e = known.args.kind % exponents in
+    let is : room known.args.kind ≡ 2 ^ e = refl in
+    omega (shifted (2 ^ e) (room_bounded known.args.kind) known.wide_words.address_space, is)
+
+-- ---- Counting a size's bits
+
+word_bits : 2 ^ usize_bits ≡ 2 ^ 64 → usize_bits ≡ 64
+word_bits is = elim usize_bits_cases [
+  | inr h ↦ h
+  | inl h ↦ absurd (omega (is, ap (λ n. 2 ^ n) h))
+]
+
+exponent_is : (size align : ℕ) {top least_is zeros exponent : ℕ}
+    → usize_bits ≡ 64
+    → top ≡ max size align
+    → least_is ≡ max top least_room
+    → LeadingZeros usize_bits (least_is - 1) zeros
+    → exponent ≡ 64 - zeros
+    → exponent ≡ exponent_of size align
+exponent_is size align {top = top} {least_is = least_is} bits is_top is_least counted is =
+    let same : least_is ≡ least size align = is_least ∙ ap (λ n. max n least_room) is_top in
+    let above : 0 < least_is - 1 = omega is_least in
+    omega (counted.above_one above, bits, is, ap (λ n. log2 (n - 1)) same)
+
+pub kind_of-overflow_sub-exponent-2 {𝓁} : kind_of-overflow_sub-exponent-2-goal {𝓁}
+kind_of-overflow_sub-exponent-2 known =
+    let bits = word_bits (sym known.target-width ∙ known.wide_words.address_space) in
+    let above : 0 < known.max-least.result - 1 = omega known.max-least.ensures.value in
+    omega (known.leading_zeros.ensures.value.above_one above, bits)
+
+pub kind_of-returns {𝓁} : kind_of-returns-goal {𝓁}
+kind_of-returns known =
+    let e = exponent_of known.args.size known.args.align in
+    let is_exponent =
+      exponent_is known.args.size known.args.align (word_bits (sym known.target-width ∙ known.wide_words.address_space))
+        known.max.ensures.value known.max-least.ensures.value known.leading_zeros.ensures.value
+        known.exponent.is in
+    elim known.if-align-gt16.branch [
+      | inl it ↦
+          let above : ltb least_room known.args.align ≡ true = grind only it.if-align-gt16.is in
+          omega (it.value-is, is_exponent, ap (λ b. cond b (exponents + e) e) above)
+      | inr it ↦
+          let below : ltb least_room known.args.align ≡ false = grind only it.if-align-gt16.is in
+          omega (it.value-is, is_exponent, ap (λ b. cond b (exponents + e) e) below)
+    ]
+
+pub kind_of-returns-clause-unnamed-2 {𝓁} : kind_of-returns-clause-unnamed-2-goal {𝓁}
+kind_of-returns-clause-unnamed-2 known =
+    subst IsKind (sym (kind_of-returns known))
+      (kind_fits known.args.size known.args.align known.requires).is_kind

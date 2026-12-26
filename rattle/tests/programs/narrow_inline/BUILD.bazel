@@ -1,0 +1,14 @@
+# Copyright 2026 Anthropic PBC
+# SPDX-License-Identifier: Apache-2.0
+
+load("//tests:defs.bzl", "program_test")
+
+# For https://github.com/anthropics/rattle/issues/281. It isn't proved, since its casts drop bits on purpose.
+program_test(
+    name = "narrow_inline",
+    const_eval = True,
+    optimize_too = True,
+    output = "expected.out",
+    proved = False,
+    deps = ["//library/std"],
+)

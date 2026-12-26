@@ -1,0 +1,350 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! What a finished function doesn't need: jumps to where it goes anyway, locals between an instruction and the next
+//! one, and a local of its own for each value where one can hold several.
+
+use crate::code::{
+    Code, Kind, Step, Written, BLOCK, CONSTANT_32, CONSTANT_F64, DROP, ELSE, END, GET, JUMP, JUMP_IF, JUMP_TABLE, RETURN, SET, TEE,
+};
+use crate::live::Walk;
+use crate::nesting::{opens, Nesting, NONE};
+use support::bitset;
+
+/// With more locals than this, each value keeps its own. The table of which exclude each other would be too large.
+const MOST_SHARED: usize = 8192;
+
+#[partial]
+pub fn tidy(written: Written) -> Written {
+    let mut written = written.clone();
+    drop_jumps(&mut written.code);
+    let count = written.signature.parameters.len() + written.locals.len();
+    // A local that is no longer read may have been the only reader of another.
+    for _ in 0..3 {
+        pass_on_stack(&mut written.code, count);
+    }
+    share(&mut written);
+    written
+}
+
+/// Takes out the rows that aren't kept.
+fn retain(code: &mut Code, keeps: &[bool]) {
+    let mut steps: Vec<Step> = Vec::new();
+    for row in 0..code.steps.len() {
+        if keeps[row] {
+            steps.push(code.steps[row]);
+        }
+    }
+    code.steps = steps;
+}
+
+/// Takes out jumps to what follows anyway, and then the blocks that no jump leaves.
+#[partial]
+fn drop_jumps(code: &mut Code) {
+    let nesting = Nesting::new(code);
+    let count = code.steps.len();
+    let mut keeps: Vec<bool> = vec![true; count];
+    let mut is_used: Vec<bool> = vec![false; count];
+    for row in 0..count {
+        let step = code.steps[row];
+        match step.op {
+            JUMP | JUMP_IF => {
+                let block = nesting.target(row, step.index);
+                if step.op == JUMP && nesting.falls_to_end(code, row, block) {
+                    keeps[row] = false;
+                } else {
+                    is_used[block] = true;
+                }
+            }
+            JUMP_TABLE => {
+                for label in &code.tables[step.index as usize] {
+                    is_used[nesting.target(row, *label)] = true;
+                }
+            }
+            ELSE => keeps[row] = code.steps[row + 1].op != END,
+            _ => {}
+        }
+    }
+    // How many blocks that stay are around each row's own.
+    let mut depth: Vec<u32> = vec![0; count];
+    for row in 0..count {
+        let step = code.steps[row];
+        if step.op == BLOCK && !is_used[row] {
+            keeps[row] = false;
+            keeps[nesting.end[row] as usize] = false;
+        }
+        if opens(step.op) {
+            let around = nesting.within[row];
+            let outer = if around == NONE { 0 } else { depth[around as usize] };
+            depth[row] = outer + if keeps[row] { 1 } else { 0 };
+        }
+    }
+    for row in 0..count {
+        let step = code.steps[row];
+        let around = nesting.within[row];
+        if around == NONE || !keeps[row] {
+            continue;
+        }
+        let here = depth[around as usize];
+        if matches!(step.op, JUMP | JUMP_IF) {
+            code.steps[row].index = here - depth[nesting.target(row, step.index)];
+        } else if step.op == JUMP_TABLE {
+            let table = step.index as usize;
+            for at in 0..code.tables[table].len() {
+                let label = code.tables[table][at];
+                code.tables[table][at] = here - depth[nesting.target(row, label)];
+            }
+        }
+    }
+    if count > 0 && code.steps[count - 1].op == RETURN {
+        keeps[count - 1] = false;
+    }
+    retain(code, &keeps);
+}
+
+/// Leaves a value on the stack that the next instruction reads from the local it was put in.
+#[partial]
+fn pass_on_stack(code: &mut Code, locals: usize) {
+    let count = code.steps.len();
+    let mut walk = Walk::new(code, locals);
+    let mut keeps: Vec<bool> = vec![true; count];
+    // Whether the local that the row after this one reads is read again after it.
+    let mut is_read_again = false;
+    for back in 0..count {
+        let row = count - 1 - back;
+        let step = code.steps[row];
+        let is_read = matches!(step.op, GET | SET | TEE) && walk.is_read_later(step.index);
+        walk.pass(code, row);
+        match step.op {
+            GET => is_read_again = is_read,
+            TEE => keeps[row] = is_read,
+            SET => {
+                let next = if row + 1 < count { code.steps[row + 1] } else { step };
+                if next.op == GET && next.index == step.index && keeps[row + 1] {
+                    keeps[row + 1] = false;
+                    code.steps[row].op = TEE;
+                    keeps[row] = is_read_again;
+                } else if !is_read {
+                    code.steps[row] = Step { op: DROP as u16, index: 0, value: 0 };
+                }
+            }
+            _ => {}
+        }
+    }
+    retain(code, &keeps);
+    drop_unread(code);
+}
+
+/// Takes out values that are only made to be dropped.
+fn drop_unread(code: &mut Code) {
+    let mut steps: Vec<Step> = Vec::new();
+    for step in &code.steps {
+        let is_idle = match steps.last() {
+            Some(last) => {
+                step.op == DROP as u16 && (last.op == GET || (last.op >= CONSTANT_32 && last.op <= CONSTANT_F64))
+            }
+            None => false,
+        };
+        if is_idle {
+            steps.pop();
+        } else {
+            steps.push(*step);
+        }
+    }
+    code.steps = steps;
+}
+
+/// Which locals can't be one, and which are to be.
+#[derive(Drop)]
+struct Sharing {
+    kinds: Vec<Kind>,
+    parameters: usize,
+    /// For each local, those that hold another value while it holds one.
+    against: Vec<Vec<u64>>,
+    /// The local that each has become.
+    same: Vec<u32>,
+    uses: Vec<u32>,
+}
+
+impl Sharing {
+    #[partial]
+    fn new(written: &Written) -> Sharing {
+        let mut kinds = written.signature.parameters.clone();
+        let parameters = kinds.len();
+        for kind in &written.locals {
+            kinds.push(*kind);
+        }
+        let count = kinds.len();
+        let mut sharing = Sharing {
+            kinds,
+            parameters,
+            against: vec![vec![0; bitset::words_for(count)]; count],
+            same: Vec::new(),
+            uses: vec![0; count],
+        };
+        for local in 0..count {
+            sharing.same.push(local as u32);
+        }
+        let code = &written.code;
+        let mut walk = Walk::new(code, count);
+        for back in 0..code.steps.len() {
+            let row = code.steps.len() - 1 - back;
+            let step = code.steps[row];
+            if matches!(step.op, GET | SET | TEE) {
+                sharing.uses[step.index as usize] += 1;
+            }
+            if matches!(step.op, SET | TEE) {
+                // A copy may be in the same local as what it copies.
+                let source = if row > 0 && code.steps[row - 1].op == GET { code.steps[row - 1].index } else { step.index };
+                let was = bitset::has(&sharing.against[step.index as usize], source);
+                bitset::union(&mut sharing.against[step.index as usize], &walk.now);
+                if !was {
+                    bitset::remove(&mut sharing.against[step.index as usize], source);
+                }
+            }
+            walk.pass(code, row);
+        }
+        // Parameters hold their values from the start, and a local that is read before it is written holds 0.
+        for local in 0..parameters {
+            bitset::add(&mut walk.now, local as u32);
+        }
+        for local in 0..count {
+            if walk.is_read_later(local as u32) {
+                bitset::union(&mut sharing.against[local], &walk.now);
+            }
+        }
+        for local in 0..count {
+            for other in 0..count {
+                if bitset::has(&sharing.against[local], other as u32) {
+                    bitset::add(&mut sharing.against[other], local as u32);
+                }
+            }
+        }
+        for local in 0..count {
+            bitset::remove(&mut sharing.against[local], local as u32);
+        }
+        sharing
+    }
+
+    #[partial]
+    fn root(&self, local: u32) -> u32 {
+        let mut at = local;
+        while self.same[at as usize] != at {
+            at = self.same[at as usize];
+        }
+        at
+    }
+
+    /// Makes two locals one, if they never hold two values at a time.
+    #[partial]
+    fn join(&mut self, a: u32, b: u32) {
+        let (a, b) = (self.root(a), self.root(b));
+        // The lower one stays, so that a parameter does.
+        let (stays, goes) = (a.min(b), a.max(b));
+        if a == b
+            || (goes as usize) < self.parameters
+            || self.kinds[a as usize] != self.kinds[b as usize]
+            || bitset::has(&self.against[a as usize], b)
+        {
+            return;
+        }
+        let others = self.against[goes as usize].clone();
+        bitset::union(&mut self.against[stays as usize], &others);
+        for other in 0..self.kinds.len() {
+            if bitset::has(&others, other as u32) {
+                bitset::add(&mut self.against[other], stays);
+            }
+        }
+        self.uses[stays as usize] += self.uses[goes as usize];
+        self.same[goes as usize] = stays;
+    }
+}
+
+/// One local of the finished function.
+#[derive(Drop)]
+struct Place {
+    kind: Kind,
+    /// The locals that can't be here.
+    against: Vec<u64>,
+}
+
+/// Puts values into as few locals as they need, and a copy where its source is, if it can be.
+#[partial]
+fn share(written: &mut Written) {
+    let count = written.signature.parameters.len() + written.locals.len();
+    if count > MOST_SHARED {
+        return;
+    }
+    let mut sharing = Sharing::new(written);
+    for row in 1..written.code.steps.len() {
+        let (from, to) = (written.code.steps[row - 1], written.code.steps[row]);
+        if from.op == GET && matches!(to.op, SET | TEE) {
+            sharing.join(from.index, to.index);
+        }
+    }
+
+    // The most used first, so that few others keep it from a place.
+    let mut order: Vec<u32> = Vec::new();
+    let mut places: Vec<Place> = Vec::new();
+    let mut place_of: Vec<u32> = vec![NONE; count];
+    for local in 0..count {
+        if local < sharing.parameters {
+            place_of[local] = local as u32;
+            places.push(Place { kind: sharing.kinds[local], against: sharing.against[local].clone() });
+        } else if sharing.same[local] == local as u32 && sharing.uses[local] > 0 {
+            order.push(local as u32);
+        }
+    }
+    order.sort_by_key(|local| u32::MAX - sharing.uses[*local as usize]);
+    for local in &order {
+        let kind = sharing.kinds[*local as usize];
+        let found = places.iter().position(|it| it.kind == kind && !bitset::has(&it.against, *local));
+        let at = match found {
+            Some(at) => at,
+            None => {
+                places.push(Place { kind, against: vec![0; bitset::words_for(count)] });
+                places.len() - 1
+            }
+        };
+        bitset::union(&mut places[at].against, &sharing.against[*local as usize]);
+        place_of[*local as usize] = at as u32;
+    }
+
+    // The file lists locals of one type together.
+    let parameters = sharing.parameters;
+    let mut number: Vec<u32> = vec![0; places.len()];
+    let mut locals: Vec<Kind> = Vec::new();
+    for at in 0..parameters {
+        number[at] = at as u32;
+    }
+    for kind in [Kind::I32, Kind::I64, Kind::F32, Kind::F64] {
+        for at in parameters..places.len() {
+            if places[at].kind == kind {
+                number[at] = (parameters + locals.len()) as u32;
+                locals.push(kind);
+            }
+        }
+    }
+    written.locals = locals;
+
+    let mut steps: Vec<Step> = Vec::new();
+    for step in &written.code.steps {
+        let mut step = *step;
+        if matches!(step.op, GET | SET | TEE) {
+            step.index = number[place_of[sharing.root(step.index) as usize] as usize];
+            if step.op != GET
+                && let Some(last) = steps.last()
+                && last.op == GET
+                && last.index == step.index
+            {
+                // A copy to itself
+                if step.op == SET {
+                    steps.pop();
+                }
+                continue;
+            }
+        }
+        steps.push(step);
+    }
+    written.code.steps = steps;
+}

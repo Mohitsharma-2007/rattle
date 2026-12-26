@@ -46,13 +46,19 @@ fn has_a_path(list: &str) -> bool
 }
 
 fn by_reference(name: &str) -> Result<String, VarError>
-    ensures { specs.env.found result ≡ specs.env.first_value name.now (specs.env.environment this-call.ends) }
+    ensures {
+        specs.env.IsFixed this-call.ends
+        → specs.env.found result ≡ specs.env.first_value name.now (specs.env.environment this-call.ends)
+    }
 {
     var(name)
 }
 
 fn by_value(name: String) -> Option<OsString>
-    ensures { result ≡ specs.env.first_value name (specs.env.environment this-call.ends) }
+    ensures {
+        specs.env.IsFixed this-call.ends
+        → result ≡ specs.env.first_value name (specs.env.environment this-call.ends)
+    }
 {
     var_os(name)
 }

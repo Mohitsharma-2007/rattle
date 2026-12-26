@@ -101,7 +101,11 @@ fn build_listed<'a>(
             // This compiles the built crates too, so the size of the source doesn't tell its work.
             pool.grow(most_threads, started);
             pool.set_brief(false);
-            whole::write_executable(arguments, &build.bodies, &build.positions, pool)?;
+            if arguments.platform.is_windows() {
+                link_optimized(arguments, listed, build, pool)?;
+            } else {
+                whole::write_executable(arguments, &build.bodies, &build.positions, pool)?;
+            }
         }
     }
     note_unproved(arguments)
@@ -149,6 +153,28 @@ fn link(
     steps::link_inputs(arguments, objects, &positions, pool)
 }
 
+/// Compiles every crate at O3 and links the objects, since only that link can write a Windows program.
+#[never_panics]
+#[unconfined]
+fn link_optimized(
+    arguments: &Arguments<'_>,
+    listed: &[Crate<'_>],
+    mut build: Build,
+    pool: &Pool,
+) -> Result<(), String> {
+    let mut names = Vec::new();
+    for it in listed {
+        names.push(it.name);
+    }
+    let bodies = std::mem::replace(&mut build.bodies, Vec::new());
+    let objects = bodies::optimized(arguments, names, bodies, pool)?;
+    let mut inputs = Vec::new();
+    for object in objects {
+        inputs.push(stored::Input::Loaded(object));
+    }
+    steps::link_inputs(arguments, inputs, &build.positions, pool)
+}
+
 #[never_panics]
 fn count_definitions(object: &Object) -> usize {
     let mut count = 0usize;
@@ -172,7 +198,7 @@ fn joined(objects: &[Object]) -> Object {
 #[never_panics]
 #[unconfined]
 fn note_unproved(arguments: &Arguments<'_>) -> Result<(), String> {
-    if arguments.is_windows {
+    if arguments.platform.is_windows() {
         return disk::note("this build checks no proof, and nothing models Windows, so nothing about this program is proved");
     }
     disk::note("this build checks no proof, so no theorem covers it")

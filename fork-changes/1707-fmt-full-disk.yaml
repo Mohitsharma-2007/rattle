@@ -1,0 +1,5 @@
+# Copyright 2026 Open Rattle contributors
+# SPDX-License-Identifier: Apache-2.0
+
+files:
+  - {"path": "antt/crates/antt-cli/src/lib.rs", "change": "edited", "why": "`antt fmt` puts the old text back when it can't write a file with two names, or one whose owner it can't keep, to the end (#1707)"}

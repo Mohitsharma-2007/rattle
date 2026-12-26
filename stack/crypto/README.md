@@ -514,13 +514,13 @@ no key generation and no encryption.
   the `DigestInfo` without its NULL, is refused on purpose.
 - **PSS** with MGF1 over the same hash, the trailer `BC` and the salt length the caller names.
 - **SHA-1 and MD5 are not offered** (`Hash` has no variant for them; `sha1` is in the crate for one-time codes only).
-- **Tests.** `testdata/wycheproof/` holds a small part of Wycheproof (`rsa_signature_{2048_sha256,
+- **Tests.** `src/testdata/wycheproof/` holds a small part of Wycheproof (`rsa_signature_{2048_sha256,
   3072_sha384,4096_sha512}`, `rsa_pss_{2048_sha256_mgf1_32,2048_sha384_mgf1_48,4096_sha512_mgf1_64}`):
   every acceptable case and the first three cases of each result and set of flags, with the commit,
   the license (Apache-2.0) and what was changed in the header of each file. `wycheproof.py` makes
   them from the JSON, and with `--all OUT` writes every case of all RSA files for the ignored test
   `the_whole_wycheproof_files_pass` (2,330 PKCS#1 and 785 PSS cases, all pass).
-  `testdata/rsa_made.txt` (made by `make_rsa_vectors.py` with a fixed seed and Python's `hashlib`)
+  `src/testdata/rsa_made.txt` (made by `make_rsa_vectors.py` with a fixed seed and Python's `hashlib`)
   has keys that Wycheproof lacks: 2049, 2055 and 4093 bits, the exponents 3, 17 and 2^32 - 1, signatures
   under each hash with several salts, a Bleichenbacher forgery for the exponent 3, and PSS
   encodings with one bit too many. The private keys it used are thrown away.
@@ -551,10 +551,10 @@ that the code is not constant time and must not hold a secret. `p256` is the mod
   both scalars (Shamir's trick); every special case of the addition has a branch.
 - The key must be `04 || x || y` of a point on the curve. The signature must be strict DER, with
   `r` and `s` in `1..n`. `(r, s)` and `(r, n - s)` both verify (ECDSA is malleable).
-- **Tests.** `testdata/wycheproof/ecdsa_p384.txt`: the first three cases of each result and set of
+- **Tests.** `src/testdata/wycheproof/ecdsa_p384.txt`: the first three cases of each result and set of
   flags of `ecdsa_secp384r1_{sha256,sha384,sha512}` (commit and license in its header, 473 cases).
   With `wycheproof.py --all` all 1,518 cases of the three files were run (ignored test
-  `the_whole_wycheproof_p384_files_pass`) and pass. `testdata/p384_made.txt` (`make_p384_vectors.py`,
+  `the_whole_wycheproof_p384_files_pass`) and pass. `src/testdata/p384_made.txt` (`make_p384_vectors.py`,
   Python's own arithmetic) has four keys, signatures under three hashes and the `n - s` forms.
 
 ## ChaCha20-Poly1305 (RFC 8439)

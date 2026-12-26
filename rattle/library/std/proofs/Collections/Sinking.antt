@@ -87,9 +87,9 @@ collections-binary_heap-make_heap-returns-clause-order g known =
     from_the_root g.T-Ord.cmp (sym known.end-elements)
       (subst (IsHeapFrom g.T-Ord.cmp it.elements) done it.invariant.1)
 
-pub collections-binary_heap-impl-BinaryHeap-T-into_sorted_vec-returns :
-    needs.collections-binary_heap-impl-BinaryHeap-T-into_sorted_vec-returns-goal
-collections-binary_heap-impl-BinaryHeap-T-into_sorted_vec-returns g known =
+pub collections-binary_heap-impl-BinaryHeap-T-A-into_sorted_vec-returns :
+    needs.collections-binary_heap-impl-BinaryHeap-T-A-into_sorted_vec-returns-goal
+collections-binary_heap-impl-BinaryHeap-T-A-into_sorted_vec-returns g known =
     let heap =
       subst (IsHeap g.T-Ord.cmp) (sym known.as_mut_slice.ensures.before)
         known.invariant_of-self.order in

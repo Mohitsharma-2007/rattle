@@ -465,14 +465,14 @@ mod tests {
         // Wycheproof's `rsa_signature_{2048_sha256,3072_sha384,4096_sha512}` (the small file;
         // `the_whole_wycheproof_files_pass` runs all of them). One case has the NULL missing from
         // the DigestInfo, which the standard allows a verifier to accept: this one never does.
-        let n = run_wycheproof(include_str!("../testdata/wycheproof/rsa_pkcs1_v15.txt"), false, &["MissingNull"]);
+        let n = run_wycheproof(include_str!("testdata/wycheproof/rsa_pkcs1_v15.txt"), false, &["MissingNull"]);
         assert!(n >= 90, "{n} cases");
     }
 
     #[test]
     fn wycheproof_pss_vectors() {
         // `rsa_pss_{2048_sha256_mgf1_32,2048_sha384_mgf1_48,4096_sha512_mgf1_64}`.
-        let n = run_wycheproof(include_str!("../testdata/wycheproof/rsa_pss.txt"), true, &[]);
+        let n = run_wycheproof(include_str!("testdata/wycheproof/rsa_pss.txt"), true, &[]);
         assert!(n >= 35, "{n} cases");
     }
 
@@ -491,7 +491,7 @@ mod tests {
     fn made_keys_of_odd_sizes_and_small_exponents() {
         let mut key: Option<(PublicKey, usize)> = None;
         let (mut keys, mut checked, mut forged, mut damaged) = (0, 0, 0, 0);
-        for line in include_str!("../testdata/rsa_made.txt").lines().filter(|l| !l.starts_with('#')) {
+        for line in include_str!("testdata/rsa_made.txt").lines().filter(|l| !l.starts_with('#')) {
             let f: Vec<&str> = line.split(' ').collect();
             match f[0] {
                 "key" => {
@@ -560,7 +560,7 @@ mod tests {
 
     /// The first made key, with its PKCS#1 signature and its PSS signature with a salt as long as the hash.
     fn first_made(hash: &str) -> (PublicKey, Vec<u8>, Vec<u8>) {
-        let text = include_str!("../testdata/rsa_made.txt");
+        let text = include_str!("testdata/rsa_made.txt");
         let mut lines = text.lines().filter(|l| !l.starts_with('#'));
         let f: Vec<&str> = lines.next().unwrap().split(' ').collect();
         let key = PublicKey::from_components(&unhex(&even_length(f[2])), &unhex(&even_length(f[3]))).unwrap();

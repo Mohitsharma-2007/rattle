@@ -4,6 +4,7 @@
 //! The conditions of `cfg`. The target fixes all but `test`, `debug_assertions` and the features.
 
 use crate::Error;
+use crate::platform::Platform;
 use crate::token::{Tokens, starts_word};
 use base::{ItemId, Name};
 use syntax::Kind;
@@ -40,11 +41,12 @@ pub struct Configuration {
     pub edition: u16,
     /// What `env!` finds: each name, with its value.
     pub variables: Vec<(String, String)>,
+    pub platform: Platform,
     pub tests_below: Vec<TestBelow>,
 }
 
 impl Configuration {
-    const NEWEST_EDITION: u16 = 2024;
+    pub const NEWEST_EDITION: u16 = 2024;
 
     pub fn without_features(tests: Tests) -> Self {
         Configuration {
@@ -54,13 +56,17 @@ impl Configuration {
             has_lossy_casts: false,
             edition: Configuration::NEWEST_EDITION,
             variables: Vec::new(),
+            platform: Platform::Linux,
             tests_below: Vec::new(),
         }
     }
 
     /// The conditions that hold in a file that can have any, as `cfg` takes them, in order.
     pub fn settings(&self) -> Vec<String> {
-        let mut settings = vec![String::from("unix")];
+        let mut settings = Vec::new();
+        if let Some(family) = self.platform.family() {
+            settings.push(String::from(family));
+        }
         if self.has_debug_assertions {
             settings.push(String::from("debug_assertions"));
         }
@@ -70,8 +76,10 @@ impl Configuration {
         for feature in &self.features {
             settings.push(format!("feature=\"{feature}\""));
         }
-        for &(name, value) in TARGET_VALUES {
-            settings.push(format!("{name}=\"{value}\""));
+        for values in [TARGET_VALUES, self.platform.values()] {
+            for &(name, value) in values {
+                settings.push(format!("{name}=\"{value}\""));
+            }
         }
         settings.sort();
         settings.dedup();
@@ -167,7 +175,8 @@ impl Conditions<'_> {
         Ok(match name {
             "test" => self.configuration.tests == Tests::Kept,
             "debug_assertions" => self.has_debug_assertions(),
-            "true" | "unix" => true,
+            "true" => true,
+            "unix" | "windows" => self.configuration.platform.family() == Some(name),
             _ => false,
         })
     }
@@ -177,27 +186,25 @@ impl Conditions<'_> {
 const TARGET_VALUES: &[(&str, &str)] = &[
     ("panic", "abort"),
     ("target_abi", ""),
-    ("target_arch", "x86_64"),
     ("target_endian", "little"),
     ("target_env", ""),
-    ("target_family", "unix"),
     ("target_has_atomic", "16"),
     ("target_has_atomic", "32"),
     ("target_has_atomic", "64"),
     ("target_has_atomic", "8"),
     ("target_has_atomic", "ptr"),
-    ("target_os", "linux"),
     ("target_pointer_width", "64"),
-    ("target_vendor", "unknown"),
 ];
 
 fn has_value(configuration: &Configuration, name: &str, value: &str) -> bool {
     if name == "feature" {
         return configuration.has_feature(value);
     }
-    for &(known, held) in TARGET_VALUES {
-        if known == name && held == value {
-            return true;
+    for values in [TARGET_VALUES, configuration.platform.values()] {
+        for &(known, held) in values {
+            if known == name && held == value {
+                return true;
+            }
         }
     }
     false

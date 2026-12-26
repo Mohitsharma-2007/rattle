@@ -1,0 +1,223 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Writes a program as a WebAssembly module.
+//!
+//! **No proof covers this backend.** Neither this code nor the browser that runs the module is checked, so a
+//! program that is built with it is only as right as they are.
+//! [The threat model](../../../../docs/THREAT_MODEL.md) says what that means.
+//!
+//! `usize` and pointers have 64 bits, as the proofs and the library expect. The memory has addresses of 32 bits.
+//! An address that doesn't fit stops the program: it never becomes another address. This layout isn't that of
+//! WASI Preview 1, whose pointers have 32 bits.
+//!
+//! A page has no standard error. What a program writes there, as a panic does with its message, is the module's
+//! report: the last 4096 bytes or fewer, which the page reads through the exports `report` and `report_bytes`.
+//! What it writes to standard output is lost. An address that doesn't fit, an overflow of the stack and a panic
+//! that the runtime itself finds stop the program without a report.
+//!
+//! What a function has that this can't write is an error that names both. No module is written then.
+//!
+//! - `source`: what the program has.
+//! - `compile`: one function, through the passes of every target and `mid_wasm`.
+//! - `thunks`, `runtime`, `exports`: the functions that aren't in the program.
+//! - `tables`, `statics`: what is in memory.
+//! - `module`: the file.
+
+#![targets("x86_64-linux", "x86_64-windows")]
+#![total(derives)]
+
+mod compile;
+mod exports;
+mod module;
+mod runtime;
+mod source;
+mod statics;
+mod tables;
+mod thunks;
+
+use base::ItemId;
+use codegen::{Named, Unit};
+use compile::Compiler;
+use limits::CompilationConfig;
+use mid_wasm::code::{Code, Name, Signature, Written};
+use mir::PackedFunction;
+use module::{Function, Link, Module};
+use object::{Runtime, Symbol};
+use source::Source;
+use statics::Statics;
+use tables::Tables;
+
+/// What the module's section `rattle` holds.
+pub const MARKER: &str = "unproved: written by Rattle's WebAssembly backend, which no theorem covers";
+
+#[derive(Clone, Copy)]
+pub struct Program<'a> {
+    pub units: &'a [Unit],
+    /// The optimizer's copies of generic functions for one set of arguments, which a pointer may lead to.
+    pub copies: &'a [Named<PackedFunction>],
+    /// The functions that JavaScript can call, with their names there.
+    pub exports: &'a [(String, ItemId)],
+    pub limits: CompilationConfig,
+    /// Whether the module has the names of its functions, which a browser's debugger shows.
+    pub has_names: bool,
+}
+
+/// Writes the module of what its exports use. The error has a line for each thing that it can't write.
+#[partial]
+pub fn write_module(program: Program<'_>) -> Result<Vec<u8>, String> {
+    let source = Source::new(program.units, program.copies, program.limits);
+    let mut module = Module::new();
+    for (at, (name, id)) in program.exports.iter().enumerate() {
+        if !source.has(*id) {
+            return Err(format!("error: the function of the export `{name}` is missing"));
+        }
+        let row = module.function(Function::Export(at));
+        if !module.export(name.as_str(), row) {
+            return Err(format!("error: the module has two exports with the name `{name}`"));
+        }
+    }
+    let compiler = Compiler::new().ok_or_else(|| String::from("error: there is no room for the compiler's tables"))?;
+    let tables = Tables::new(&source);
+    let mut writer = Writer { source: &source, module, tables, statics: Statics::new(), compiler };
+
+    let mut errors: Vec<String> = Vec::new();
+    // Each may name more of the others.
+    loop {
+        if let Some(next) = writer.module.next_wanted() {
+            let name = writer.name(next, program.exports);
+            let (written, links) = writer.write(next, program.exports).unwrap_or_else(|what| {
+                let mut message = format!("error: the WebAssembly backend can't yet compile `{name}`: {what}");
+                for user in &writer.module.path() {
+                    message.push_str(&format!("\n  used by `{}`", writer.name(*user, program.exports)));
+                }
+                errors.push(message);
+                (Written { signature: Signature::of_words(0, 0), locals: Vec::new(), code: Code::new() }, Vec::new())
+            });
+            writer.module.place(written, links);
+            if program.has_names {
+                writer.module.names.push(name);
+            }
+            continue;
+        }
+        let Writer { module, tables, statics, .. } = &mut writer;
+        let Some(outcome) = tables
+            .write_next(&source, module)
+            .or_else(|| statics.write_next(&source, module, tables))
+        else {
+            break;
+        };
+        if let Err(what) = outcome {
+            errors.push(format!("error: the WebAssembly backend can't yet write the program's data: {what}"));
+        }
+    }
+    if !errors.is_empty() {
+        return Err(errors.join("\n"));
+    }
+    writer.module.finish()
+}
+
+#[derive(Drop)]
+struct Writer<'s, 'a> {
+    source: &'s Source<'a>,
+    module: Module,
+    tables: Tables<'s>,
+    statics: Statics,
+    compiler: Compiler,
+}
+
+impl Writer<'_, '_> {
+    /// How messages and the debugger call a function.
+    fn name(&self, it: Function, exports: &[(String, ItemId)]) -> String {
+        match it {
+            Function::Body(id) => self.source.name(id),
+            Function::Thunk(id) => format!("{} through a pointer", self.source.name(id)),
+            Function::Runtime(it, _, _) => runtime::name(it),
+            Function::Helper(it) => format!("helper {}", it.key()),
+            Function::Export(at) => exports[at].0.clone(),
+        }
+    }
+
+    /// Writes a function, and finds what its names stand for.
+    fn write(&mut self, it: Function, exports: &[(String, ItemId)]) -> Result<(Written, Vec<Link>), String> {
+        let written = match it {
+            Function::Body(id) => return self.write_body(id),
+            Function::Thunk(id) => thunks::write(self.source, id)?,
+            Function::Runtime(it, takes, gives) => runtime::write(it, takes, gives)?,
+            Function::Helper(it) => it.write(),
+            Function::Export(at) => exports::write(self.source, exports[at].1)?,
+        };
+        let links = self.links(&written.code, &[], &|_: &mut Self, name: Name| {
+            Err(format!("{}", if let Name::Pool = name { "a constant" } else { "a slot" }))
+        })?;
+        Ok((written, links))
+    }
+
+    fn write_body(&mut self, id: ItemId) -> Result<(Written, Vec<Link>), String> {
+        let source = self.source;
+        let Some(function) = source.function(id) else {
+            return Err(String::from("it isn't written in Rattle, or the program has no allocator"));
+        };
+        if function.generics.parameter_count > 0 {
+            return Err(String::from("a call that leaves its generic arguments open"));
+        }
+        let compiled = self.compiler.compile(source, id, &function)?;
+        let links = self.links(&compiled.written.code, &compiled.runtime, &|it: &mut Self, name: Name| {
+            if let Name::Pool = name {
+                return Ok(it.statics.pool(&mut it.module, compiled.pool.clone()));
+            }
+            let values = it.tables.slot_values(source, &mut it.module, &compiled.slots, &function.generics)?;
+            let mut bytes: Vec<u8> = Vec::new();
+            for value in &values {
+                bytes.extend_from_slice(&value.to_le_bytes());
+            }
+            let at = it.module.reserve(bytes.len() as u64, 8);
+            it.module.put(at, bytes);
+            Ok(at)
+        })?;
+        Ok((compiled.written, links))
+    }
+
+    /// What each name in a function's code stands for. `own` gives the address of its constants or its slots.
+    fn links(
+        &mut self,
+        code: &Code,
+        runtime: &[(Runtime, usize, usize)],
+        own: &impl Fn(&mut Self, Name) -> Result<u64, String>,
+    ) -> Result<Vec<Link>, String> {
+        let mut is_used: Vec<bool> = vec![false; code.names.len()];
+        for step in &code.steps {
+            if module::has_name(step) {
+                is_used[step.index as usize] = true;
+            }
+        }
+        let mut links: Vec<Link> = Vec::new();
+        for (at, name) in code.names.iter().enumerate() {
+            if !is_used[at] {
+                links.push(Link::Unused);
+                continue;
+            }
+            links.push(match *name {
+                Name::Helper(helper) => Link::Function(self.module.function(Function::Helper(helper))),
+                Name::StackEnd => Link::StackEnd,
+                Name::Report => Link::Report,
+                Name::Pool | Name::Item(Symbol::Shortcut(_)) => Link::Address(own(self, *name)?),
+                Name::Item(Symbol::Function(id)) => Link::Function(self.module.function(Function::Body(id))),
+                Name::Item(Symbol::Runtime(it)) => {
+                    let key = Symbol::Runtime(it).key();
+                    let Some(call) = runtime.iter().find(|call| Symbol::Runtime(call.0).key() == key) else {
+                        return Err(format!("the address of a part of the runtime ({it:?})"));
+                    };
+                    Link::Function(self.module.function(Function::Runtime(it, call.1, call.2)))
+                }
+                Name::Item(symbol) => {
+                    Link::Address(self.statics.address(self.source, &mut self.module, &mut self.tables, symbol)?)
+                }
+            });
+        }
+        if !module::is_linked(code, &links) {
+            return Err(String::from("the address of a function's code"));
+        }
+        Ok(links)
+    }
+}

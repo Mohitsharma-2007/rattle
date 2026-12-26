@@ -1693,6 +1693,15 @@ fn the_ide_front_end_classifies_resolves_and_reports() {
         let d = a.diagnostics();
         assert_eq!(d.len(), 1);
         assert_eq!(d[0].kind, "ExpectedFunction");
+        // An unused constructor still answers at the end of its name. The colon is out of range.
+        let text = "data Bit : Type 0 where\n  zero : Bit\n  one : Bit\n";
+        let bits = analyze(text);
+        let start = text.find("one").unwrap();
+        let site = antt_ide::Span::new(start, start + "one".len());
+        assert_eq!(bits.definition(site.start), [DefSite::ThisFile(site)]);
+        assert_eq!(bits.hover(site.end).unwrap().declared, "Bit.one : Bit");
+        assert!(bits.hover(site.end + 1).is_none());
+        assert!(bits.definition(site.end + 1).is_empty());
         // a file that does not even lex still yields the comment and a diagnostic, no panic
         let b = analyze("-- x\n§§§\n");
         assert_eq!(b.diagnostics().len(), 1);

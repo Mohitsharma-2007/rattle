@@ -3,8 +3,10 @@
 
 //! What joining reads of our linker's output, which is none of its code or data.
 
-use crate::elf::{Header, PAGE_BYTES, Section, Segment};
+use crate::elf::{self, Header, PAGE_BYTES, Section, Segment};
 use object::Rope;
+
+const PF_W: u64 = 2;
 
 #[derive(Drop)]
 pub struct Program {
@@ -42,6 +44,41 @@ impl Program {
             rest,
             rest_offset,
         })
+    }
+
+    /// The size of the whole pages that the program takes in memory. There is none if the file has
+    /// something at another offset than its address.
+    pub fn size(&self) -> Option<u64> {
+        let mut end = 0;
+        for segment in &self.segments {
+            if segment.kind == elf::PT_LOAD {
+                if segment.offset != segment.address || segment.file_size > segment.memory_size {
+                    return None;
+                }
+                end = end.max(segment.address.checked_add(segment.memory_size)?);
+            }
+        }
+        end.checked_next_multiple_of(PAGE_BYTES)
+    }
+
+    /// What is in those pages before the program starts. `file` is what this was read from.
+    pub fn loaded(&self, file: &Rope, size: usize) -> Option<Vec<u8>> {
+        let mut bytes = copy(file, 0, usize::try_from(self.rest_offset).ok()?);
+        bytes.resize(size, 0);
+        Some(bytes)
+    }
+
+    /// The address and size of the pages that the program writes to.
+    pub fn data(&self) -> Option<(u64, u64)> {
+        let mut all = self.segments.iter();
+        let segment = all.find(|it| it.kind == elf::PT_LOAD && it.flags & PF_W != 0)?;
+        if segment.address % PAGE_BYTES != 0 {
+            return None;
+        }
+        Some((
+            segment.address,
+            segment.memory_size.checked_next_multiple_of(PAGE_BYTES)?,
+        ))
     }
 
     /// The sections, with offsets into `rest`. The loaded ones are out of its range.

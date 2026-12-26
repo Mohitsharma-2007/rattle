@@ -73,6 +73,16 @@ pub fn address_to_windows(from: &[u8], to: &mut [u8]) -> Result<usize, u16> {
     Ok(from.len())
 }
 
+/// The IPv4 address whose interface the multicast of a socket bound to `address` (Windows' `sockaddr`) leaves by: its own.
+/// `None` for one bound to every address, to a group, or to an address of another family.
+pub fn multicast_interface(address: &[u8]) -> Option<[u8; 4]> {
+    if address.len() < 16 || u16::from_le_bytes([address[0], address[1]]) != AF_INET as u16 {
+        return None;
+    }
+    let own = [address[4], address[5], address[6], address[7]];
+    if own == [0, 0, 0, 0] || own[0] >= 224 { None } else { Some(own) }
+}
+
 /// Changes the family field of an address that Windows wrote, in place, to Linux's number. `length` is how many
 /// bytes of `address` are filled; fewer than 2 means nothing to change.
 pub fn address_to_linux(address: &mut [u8], length: usize) {
@@ -109,10 +119,11 @@ pub fn split_type(kind: u32) -> Result<(i32, bool, bool), u16> {
     Ok(((kind & 0xF) as i32, kind & SOCK_NONBLOCK != 0, kind & SOCK_CLOEXEC != 0))
 }
 
-/// `listen`'s backlog as the `int` that Winsock takes: above `i32::MAX` it is `i32::MAX` (`SOMAXCONN`), which the
-/// page of `listen` says is replaced by the provider's own limit.
+/// `listen`'s backlog as the `int` that Winsock takes. Above `i32::MAX` it is `SOMAXCONN_HINT(65535)`, which is -65535: the
+/// longest queue that the page of `listen` allows. `SOMAXCONN` itself lets the provider choose, and Windows Server chooses
+/// fewer than 300 connections.
 pub fn backlog_to_windows(backlog: u32) -> i32 {
-    if backlog > 0x7FFF_FFFF { 0x7FFF_FFFF } else { backlog as i32 }
+    if backlog > 0x7FFF_FFFF { -0xFFFF } else { backlog as i32 }
 }
 
 /// Linux's `poll` events as the events that `WSAPoll` accepts: `POLLIN` is `POLLRDNORM`, `POLLPRI` (urgent data, as

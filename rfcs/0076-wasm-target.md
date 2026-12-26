@@ -191,3 +191,4 @@ The A2 boundary holds: a wasm build's proof says the module does what its MIR sa
 
 - 2026-12-19: first draft.
 - 2026-12-20: which spec tests apply, WASI Preview 1 first, import memory access by contract, the two stacks separated (review notes on #76).
+- 2026-12-24: `usize` stays 64 bits wide in memory on wasm32, so the library and its proofs keep their layouts. The emitter then has three conditions (review on #20). An access checks its effective address and its range without overflow before it narrows the address to 32 bits, so an address that doesn't fit stops the program and never wraps. An exclusive end of exactly 2^32 is valid when the memory has its greatest size. And this layout is a temporary one of the emitter's own: it is not the ABI of WASI Preview 1, whose pointers and sizes have 32 bits, so each call of a WASI function converts them.

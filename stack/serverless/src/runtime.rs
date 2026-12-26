@@ -86,5 +86,5 @@ fn failure(bad: &BadEvent) -> String {
     json::encode(&Value::Object(vec![
         ("errorMessage".into(), Value::String(format!("{bad:?}"))),
         ("errorType".into(), Value::String("BadEvent".into())),
-    ]))
+    ].into()))
 }

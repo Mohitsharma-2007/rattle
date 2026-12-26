@@ -3,16 +3,18 @@
 
 //! How a `.rs` file is read. It can't hold a contract, so two rules that protect contracts are eased.
 
-use syntax::{Input, Token, TokenBuf, TokenKind};
+use crate::docs;
+use syntax::{Input, Origin, Token, TokenBuf, TokenKind};
 
 /// The same text, in which each `ensures`, `gen`, `ghost` and `requires` is a token that counts as a name.
-/// A name has one spelling, so `r#gen` becomes `gen` and two spaces. It is `None` if the text has none of
-/// them and no invisible character, and so is read as a `.rt` file's is.
+/// A name has one spelling, so `r#a` becomes `a` and two spaces, and so does `'r#a` become `'a`. It is `None` if
+/// the text has none of them and no invisible character, and so is read as a `.rt` file's is.
 pub fn rs_tokens(text: &str) -> Option<TokenBuf> {
     let may_change = has_around(text, "ens", 'u', "res")
         || has_around(text, "g", 'h', "ost")
         || has_around(text, "re", 'q', "uires")
         || has_gen(text)
+        || has_raw_word(text)
         || syntax::find_forbidden(text.as_bytes()).is_some();
     if !may_change {
         return None;
@@ -27,23 +29,18 @@ pub fn rs_tokens(text: &str) -> Option<TokenBuf> {
             break;
         }
 
-        // A word just before a quote or a `#` would be a prefix, and no name.
-        let end = start.saturating_add(len);
-        let spelling = text.get(start..end).unwrap_or("");
-        let is_raw = spelling == "r#gen";
-        let is_name = kind.is_name_in_rs(spelling)
-            && !matches!(byte_at(text.as_bytes(), end), b'"' | b'#' | b'\'');
-        if (is_raw || is_name)
-            && let Some(word) = Token::after(text, start.saturating_add(2 * is_raw as usize)).1
-        {
+        let mut end = start.saturating_add(len);
+        if let Some((token, len)) = eased(text, start, kind, len) {
             // No token looks past its stretch of source, so one that ended in `1.` would end in a float.
             let cut = position.saturating_sub((previous == TokenKind::Dot) as usize);
             append(text, copied, cut, &mut out);
             append(text, cut, start, &mut out);
-            out.push(&word.into_name());
-            if is_raw {
+            out.push(&token);
+            if len > token.spelling().len() {
+                // In place of the `r#`.
                 out.append(Input::source("  "));
             }
+            end = start.saturating_add(len);
             copied = end;
         }
         (position, previous) = (end, kind);
@@ -54,6 +51,54 @@ pub fn rs_tokens(text: &str) -> Option<TokenBuf> {
     }
     append(text, copied, text.len(), &mut out);
     Some(out)
+}
+
+/// The token that a `.rs` file has at `start` where a `.rt` file has another, and how much of the text it is.
+fn eased(text: &str, start: usize, kind: TokenKind, len: usize) -> Option<(Token, usize)> {
+    let end = start.saturating_add(len);
+    let spelling = text.get(start..end)?;
+    let next = byte_at(text.as_bytes(), end);
+
+    if let Some((bare, word)) = raw_word(text, start) {
+        if bare != TokenKind::Identifier && !bare.is_name_in_rs(word) {
+            return None;
+        }
+        return Some((
+            Token::after(text, start.saturating_add(2)).1?.into_name(),
+            word.len().saturating_add(2),
+        ));
+    }
+    if spelling == "'r"
+        && let Some((bare, word)) = raw_word(text, start.saturating_add(1))
+    {
+        // Any keyword that may be a raw name may be a raw lifetime, and is one token with its `r#`.
+        let raw_len = syntax::first_token(rest_of(text, start.saturating_add(1))).1;
+        if bare != TokenKind::Identifier && raw_len <= 2 {
+            return None;
+        }
+        let is_joint = Token::after(text, start.saturating_add(3)).1?.is_joint();
+        let lifetime = Token::first(&format!("'{word}"))?;
+        return Some((
+            lifetime.with(Origin::Source, is_joint),
+            word.len().saturating_add(3),
+        ));
+    }
+    // A word just before a quote or a `#` would be a prefix, and no name.
+    if !kind.is_name_in_rs(spelling) || matches!(next, b'"' | b'#' | b'\'') {
+        return None;
+    }
+    Some((Token::after(text, start).1?.into_name(), len))
+}
+
+/// The word after the `r#` that is at `start`, and the kind of token that it is alone.
+fn raw_word(text: &str, start: usize) -> Option<(TokenKind, &str)> {
+    let rest = rest_of(text, start);
+    if !rest.starts_with(b"r#") {
+        return None;
+    }
+    let end = start.saturating_add(syntax::word_end(rest, 2));
+    let word = text.get(start.saturating_add(2)..end)?;
+    Some((syntax::first_token(word.as_bytes()).0, word))
 }
 
 fn rest_of(text: &str, position: usize) -> &[u8] {
@@ -91,6 +136,18 @@ fn has_gen(text: &str) -> bool {
     false
 }
 
+/// Whether it has an `r#` just before a word, as no raw string has.
+fn has_raw_word(text: &str) -> bool {
+    let mut rest = text;
+    while let Some((before, after)) = rest.split_once('#') {
+        if before.ends_with("r") && syntax::is_word(byte_at(after.as_bytes(), 0)) {
+            return true;
+        }
+        rest = after;
+    }
+    false
+}
+
 /// What follows the line that `rest` starts in, if that has no code. It starts with `//`, and nothing
 /// in it could end a literal or a comment that those are in.
 fn past_comment<'a>(text: &str, rest: &'a str) -> Option<&'a str> {
@@ -121,7 +178,8 @@ pub fn find_forbidden_in_rs(text: &str) -> Option<usize> {
                 end.saturating_add(syntax::unit_len(rest_of(text, end))),
             );
         }
-        if start == position || !may_hold(rest_of(text, start), rest_of(text, position)) {
+        let unit = text.get(start..end).unwrap_or("");
+        if start == position || !may_hold(unit, rest_of(text, position)) {
             return Some(position);
         }
         position = position.saturating_add(1);
@@ -129,10 +187,10 @@ pub fn find_forbidden_in_rs(text: &str) -> Option<usize> {
 }
 
 /// One text starts with a comment or a quoted token, and the other with an invisible character in that.
-fn may_hold(unit: &[u8], character: &[u8]) -> bool {
+fn may_hold(unit: &str, character: &[u8]) -> bool {
     let (second, third) = (byte_at(character, 1), byte_at(character, 2));
     match byte_at(character, 0) {
-        b'\r' => byte_at(unit, 0) == b'/' && !matches!(byte_at(unit, 2), b'/' | b'*' | b'!'),
+        b'\r' => unit.starts_with("/") && docs::doc_prefix(unit).is_none(),
         // U+202A to U+202E and U+2066 to U+2069 reorder what follows them.
         0xe2 => second == 0x80 && third < 0xaa,
         _ => true,

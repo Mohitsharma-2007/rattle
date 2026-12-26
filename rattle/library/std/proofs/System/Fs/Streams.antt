@@ -32,7 +32,7 @@ from Rattle.std.crate.proofs.System.Io.Steps {𝓁} use
     the_mut_ptr, the_mut_ptr_use
 from Rattle.std.crate.proofs.System.Io.Transfers {𝓁} use a_write, is_answer, a_read, buffer_starts
 use Rattle.std.crate.src
-from Rattle.std.specs.System.Files use misused, next_stage, stage_of, standard
+from Rattle.std.specs.System.Files use misused, next_stage, stage_of, started
 from Rattle.std.specs.System.Fs.Clauses use
     Added, Ends, Following, Ghost, IsStart, IsWrite, MayDo, Model, next, progress, IsRead
 use Rattle.std.specs.System.Fs.Clauses
@@ -109,19 +109,19 @@ from std.List use List, [], ◌++◌, ◌∷◌
 from std.Option use none
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
-abbrev IsStandard : Model → Type 0
-IsStandard m = stage_of (calls_in (history_in m)) ≡ standard
+abbrev pub IsStarted : Model → Type 0
+IsStarted m = stage_of (calls_in (history_in m)) ≡ started
 
 mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ (ghost : Clauses.Ghost {𝓁}) {T : Name}
     (it : OwnsAs T (stream_definition ghost)) where
-  a_stream : (m : Model) (v : Value) → IsStandard m → token_in ghost m ⊢ own T m v
+  pub a_stream : (m : Model) (v : Value) → IsStarted m → token_in ghost m ⊢ own T m v
   a_stream m v is =
       token_defining ghost (origin_in m) (id_in m) (history_in m) ⨾ give is ⨾ it.closes m v
 
-  using_stream : ⦃builtins : HasBuiltins⦄ {κ : Lifetime} (τ : Token) (m : Model) (self : Value)
+  pub using_stream : ⦃builtins : HasBuiltins⦄ {κ : Lifetime} (τ : Token) (m : Model) (self : Value)
       → τ.lifetime ⊑ κ
       → own (Mut κ T) m self ∗ alive τ
-        ⇛ exists λ v. given (IsStandard (mut_now m)) (
+        ⇛ exists λ v. given (IsStarted (mut_now m)) (
             opened_mut κ T (mut_name m) self τ
             ∗ points (concrete_of T) whole (pointer_of self) v
             ∗ token_in ghost (mut_now m))
@@ -136,12 +136,12 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ (ghost : Clauses.Ghost {𝓁}) {T : 
     is ← obtain "token" (it.opens (mut_now m) v)
     finish [ "opened", "place", "token" ] (choosing _ v (give is))
 
-  stream_back :
+  pub stream_back :
       ⦃builtins : HasBuiltins⦄ (κ : Lifetime) (τ : Token) (γ : ℕ) (m : Model) (self v : Value)
       (call : Exchange)
-      → IsStandard m
+      → IsStarted m
       → IsListed call.request.name
-      → next_stage standard call ≡ standard
+      → next_stage started call ≡ started
       → opened_mut κ T γ self τ
           ∗ points (concrete_of T) whole (pointer_of self) v
           ∗ has_made ghost (id_in m) (history_in m) (origin_in m) call
@@ -166,7 +166,7 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ (ghost : Clauses.Ghost {𝓁}) {T : 
               subst (λ calls. HasMade (with_calls calls)) grown h.1))
           itself)
 
-  end_stream : (m : Model) (v : Value) → own T m v ⇛ observed λ π. HasEnded (decode_stream π m)
+  pub end_stream : (m : Model) (v : Value) → own T m v ⇛ observed λ π. HasEnded (decode_stream π m)
   end_stream m v = by do
     begin [ "self" ]
     _ ← obtain "self" (it.opens m v)
@@ -198,7 +198,7 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
                 (λ it kept. ((z.1).0).1 it (record { lower = kept }))
                 λ run may.
                   may_add (Clauses.allowed ghost) (session run) a_start
-                    (λ wrong. let clash : standard ≡ misused = wrong in cc only clash)
+                    (λ wrong. let clash : started ≡ misused = wrong in cc only clash)
                     λ now is_now kept so_far. may a_start now refl is_now so_far kept.0 kept.1)
           have [ "token" ] [ "token", "made" ]
               (as_made ghost (suc (length old)) nil may_close a_start refl)
@@ -261,7 +261,7 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
           update [ "self", "spare" ] [ "self" ]
               (using_stream ghost stream_type τ (left_of a.models) self self_lasts)
           handle ← obtain "self" itself
-          is_standard ← obtain "self" itself
+          is_started ← obtain "self" itself
           have [ "self" ] [ "lent", "self", "token" ] itself
           let file : ℕ = 1
           typed ← typing 1 refl
@@ -307,8 +307,8 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
               writing_rule ghost (id_in old) (history_in old) (origin_in old) can (on_thread t)
                 (may_rest B t suits (z.1).1) file xs.0 p (numbers_of m) ⦃allowed = may_make_call B.wanted permitted "write" _ refl⦄ xs.1 not_empty xs.2
                 (record {
-                  stage = standard;
-                  is_at = is_standard;
+                  stage = started;
+                  is_at = is_started;
                   goes_on = refl;
                   is_fine = refl;
                   stays = λ _ _. refl;
@@ -319,7 +319,7 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
           let call = a_write file (numbers_of m) r.0 answer
           update [ "opened", "bytes" ] [ "alive" ] (resuming _)
           update [ "lent", "self", "token" ] [ "made", "spare" ] (
-              stream_back ghost stream_type (a.ghost.0 0) τ γ old self handle call is_standard refl
+              stream_back ghost stream_type (a.ghost.0 0) τ γ old self handle call is_started refl
                 refl)
           receiving refl refl (int_typed _ answer r.1.is_word)
           _ ←
@@ -414,7 +414,7 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
                 (λ it kept. ((z.1).0).1 it (record { lower = kept }))
                 λ run may.
                   may_add (Clauses.allowed ghost) (session run) a_start
-                    (λ wrong. let clash : standard ≡ misused = wrong in cc only clash)
+                    (λ wrong. let clash : started ≡ misused = wrong in cc only clash)
                     λ now is_now kept so_far. may a_start now refl is_now so_far kept.0 kept.1)
           have [ "token" ] [ "token", "made" ]
               (as_made ghost (suc (length old)) nil may_close a_start refl)
@@ -477,7 +477,7 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
           update [ "self", "spare" ] [ "self" ]
               (using_stream ghost stream_type τ (left_of a.models) self self_lasts)
           handle ← obtain "self" itself
-          is_standard ← obtain "self" itself
+          is_started ← obtain "self" itself
           have [ "self" ] [ "lent", "self", "token" ] itself
           let file : ℕ = 0
           typed ← typing 1 refl
@@ -530,8 +530,8 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
               reading_rule ghost (id_in old) (history_in old) (origin_in old) can (on_thread t)
                 (may_rest B t suits (z.1).1) file p size ⦃allowed = may_make_call B.wanted permitted "read" _ refl⦄ xs.0 not_empty
                 (record {
-                  stage = standard;
-                  is_at = is_standard;
+                  stage = started;
+                  is_at = is_started;
                   goes_on = refl;
                   is_fine = refl;
                   stays = λ _ _. refl;
@@ -543,7 +543,7 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
           update [ "opened", "bytes" ] [ "ends", "alive" ]
               (buffer_back κ τ (mut_name m) xs.0 r.0 xs.3 xs.2 r.1)
           update [ "lent", "self", "token" ] [ "made", "spare" ] (
-              stream_back ghost stream_type (a.ghost.0 0) τ γ old self handle call is_standard refl
+              stream_back ghost stream_type (a.ghost.0 0) τ γ old self handle call is_started refl
                 refl)
           receiving refl refl (int_typed _ answer r.1.is_word)
           _ ←

@@ -7,5 +7,6 @@
 
 [[ " $* " != *" --emit="* || " $* " == *" --target"* ]] || set -- "$@" --target x86_64-unknown-linux-musl
 
-# antt words its linker option for a C compiler.
-exec "${@/#link-arg=-Wl,/link-arg=}" -Clinker=rust-lld
+# antt words its linker option for a C compiler. Cargo's home is /cargo in what rustc writes, such as
+# the paths of crates in panic messages, so that where it lies does not change an executable.
+exec "${@/#link-arg=-Wl,/link-arg=}" -Clinker=rust-lld --remap-path-prefix="${CARGO_HOME:-$HOME/.cargo}=/cargo"

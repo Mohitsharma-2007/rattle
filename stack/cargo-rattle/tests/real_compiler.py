@@ -15,50 +15,23 @@ module that has none: the point is that they ran.
 
 import importlib
 import os
-import shutil
+import re
 import subprocess
 import sys
 import unittest
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-LIBRARY = HERE.parents[2] / "rattle" / "library"
-# The crates of the standard library, each after the ones that it uses, as their BUILD.bazel files say.
-USES = {
-    "core": [],
-    "os": ["core"],
-    "access": ["core", "os"],
-    "global": ["core"],
-    "alloc": ["core", "global"],
-    "heap": ["core", "os", "access", "alloc"],
-    "std": ["core", "os", "access", "heap", "global", "alloc"],
-}
-MODULES = ["test_doc_tests", "test_bench", "test_fuzz", "test_build", "test_package_targets", "test_workspace_build"]
+ROOT = HERE.parents[2]
 CLASSES = ("WithTheRealCompiler", "RealCompiler")
+# Every test module here that has one of these classes.
+MODULES = sorted(path.stem for path in HERE.glob("test_*.py")
+                 if re.search(r"^class (%s)\(" % "|".join(CLASSES), path.read_text(encoding="utf-8"), re.MULTILINE))
 
 
 def build_package(compiler, folder):
-    """A compiler package in `folder`: `rattle`, and `std/` with the five files of each crate."""
-    std = folder / "std"
-    std.mkdir(parents=True)
-    rattle = folder / "rattle"
-    shutil.copy(compiler, rattle)
-
-    def step(name, crate, output, *words):
-        subprocess.run([rattle, name, "--library-crates", "core,os,access,heap,global,alloc,std",
-                        "--crate-name", crate, "--output", std / (crate + output), *words], check=True)
-
-    exports = []
-    for crate, uses in USES.items():
-        root = LIBRARY / crate / "src" / "lib.rt"
-        below = []
-        for name in uses:
-            below += ["--interface", std / (name + ".rti"), "--codegen-interface", std / (name + ".rtc")]
-        step("interface", crate, ".rti", "--codegen-output", std / (crate + ".rtc"), *below, root)
-        step("bodies", crate, ".rtb", *below, root)
-        step("export", crate, ".rtg", std / (crate + ".rtb"))
-        step("object", crate, ".rts", std / (crate + ".rtb"), *exports)
-        exports.append(std / (crate + ".rtg"))
+    """A compiler package in `folder`. stack/rattle-std.sh says what is in one."""
+    subprocess.run(["bash", ROOT / "stack/rattle-std.sh", compiler, ROOT / "rattle", folder], check=True)
 
 
 def load(names):

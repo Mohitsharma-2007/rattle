@@ -1,12 +1,11 @@
-# Weekly, releases claims nobody has touched for 30 days: finds open issues
-# labelled `claimed` whose last update is over 30 days old, removes the assignee
-# and the label, and leaves a friendly comment. CONTRIBUTING.yaml says a claim
-# with no activity for 30 days is released each Monday; this enforces it.
+# Daily, frees the claims on issues that have gone quiet: a friendly reminder
+# after two days, a release after three (.github/scripts/stale_claims.py has the
+# rules). CONTRIBUTING.yaml tells contributors so. It runs main's code only.
 name: release-stale-claims
 
 on:
   schedule:
-    - cron: "23 7 * * 1"   # Mondays, 07:23 UTC
+    - cron: "23 7 * * *"
   workflow_dispatch:
 
 permissions:
@@ -18,28 +17,16 @@ concurrency:
 
 jobs:
   release:
+    if: github.repository == 'openrattleorg/rattle'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - name: Release claims older than 30 days
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+      - name: Release claims after three quiet days
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          REPO: ${{ github.repository }}
-        run: |
-          set -euo pipefail
-          cutoff=$(date -u -d "30 days ago" +%Y-%m-%dT%H:%M:%SZ)
-          # Open issues labelled `claimed`, newest first.
-          gh api "repos/$REPO/issues?labels=claimed&state=open&per_page=100" \
-            --jq '.[] | select(.pull_request == null) | [.number, .updated_at] | @tsv' \
-          | while IFS=$'\t' read -r number updated_at; do
-              if [[ "$updated_at" < "$cutoff" ]]; then
-                echo "Releasing #$number (last update $updated_at)"
-                # Remove every assignee and the label, then explain.
-                for who in $(gh issue view "$number" --repo "$REPO" --json assignees --jq '.assignees[].login'); do
-                  gh issue edit "$number" --repo "$REPO" --remove-assignee "$who" >/dev/null
-                done
-                gh issue edit "$number" --repo "$REPO" --remove-label claimed >/dev/null 2>&1 || true
-                gh issue comment "$number" --repo "$REPO" \
-                  --body "Released after 30 days of quiet — the claim lapsed. Comment \`/claim\` to pick it up again." >/dev/null
-              fi
-            done
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: python3 -B .github/scripts/stale_claims.py

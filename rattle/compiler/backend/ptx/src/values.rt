@@ -1,0 +1,542 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! What a statement computes. The meaning of each operation is that of `compiler/interpreter`, and of
+//! `logic/semantics`, bit for bit, except for which NaN comes out where MIR lets it be any.
+
+use crate::kernel::{Value, Writer};
+use crate::registers::{Class, Register};
+use mir::{BinaryOp, Format, IntTy, Intrinsic, Mode, Operand, Rounding, Rvalue, UnaryOp};
+
+/// The number that every integer of this type is below, as bits.
+fn mask(width: u32) -> u32 {
+    if width >= 32 { u32::MAX } else { (1 << width) - 1 }
+}
+
+fn unsupported(what: &str) -> Result<(), String> {
+    Err(format!("it uses {what}, which a kernel can't do yet"))
+}
+
+impl<'a, 'm, 'c> Writer<'a, 'm, 'c> {
+    /// Writes an operation whose result goes to a register. The operands may be in that register too, so a longer
+    /// sequence writes it last.
+    pub fn assign(&mut self, to: Register, class: Class, value: Rvalue<'a>) -> Result<(), String> {
+        match value {
+            Rvalue::Operand(a) | Rvalue::ChooseBits(_, a) => {
+                let a = self.value(a)?;
+                self.copy(to, class, &a.text);
+                Ok(())
+            }
+            Rvalue::Unary(op, _, a) => {
+                let a = self.value(a)?;
+                match a.class {
+                    Class::Int(ty) => self.int_unary(to, op, ty, &a.text),
+                    Class::Float(format) => self.float_unary(to, op, format, &a.text),
+                    Class::Bool if op == UnaryOp::Not => {
+                        self.instruction(&format!("not.pred {to}, {}", a.text));
+                        Ok(())
+                    }
+                    _ => Err(String::from("its MIR has an operator of the wrong type")),
+                }
+            }
+            Rvalue::Binary(op, _, a, b) => self.binary(to, op, a, b),
+            Rvalue::MulAdd(_, _, a, b, c) => {
+                let (a, b, c) = (self.value(a)?, self.value(b)?, self.value(c)?);
+                self.instruction(&format!("fma.rn.{} {to}, {}, {}, {}", class.number_type(), a.text, b.text, c.text));
+                Ok(())
+            }
+            // MIR's `Cast` says that the number fits, and `TruncatingCast` that it may not. They give the same here: a
+            // register has to hold a number of its type, and `rattle build --unproved` keeps the low bits too.
+            Rvalue::Cast(_, _, a) | Rvalue::TruncatingCast(_, _, a) | Rvalue::RoundingCast(_, _, _, a) => {
+                let a = self.value(a)?;
+                self.convert(to, class, &a)
+            }
+            Rvalue::SaturatingCast(_, _, a) => self.saturating_cast(to, class, a),
+            Rvalue::BitCast(_, _, a) => {
+                let a = self.value(a)?;
+                self.transmute(to, class, &a)
+            }
+            Rvalue::Load(place) => self.load_place(to, class, place),
+            Rvalue::AddressOf(place) => {
+                let (address, _, _) = self.address(place)?;
+                self.copy(to, class, &address);
+                Ok(())
+            }
+            Rvalue::Intrinsic(op, operands) => {
+                let operands: Vec<Operand> = operands.collect();
+                self.intrinsic(to, class, &op, &operands)
+            }
+            Rvalue::Extract(whole, variant, field) => self.extract(class, &format!("{to}"), whole, variant, field),
+            Rvalue::Construct(..) | Rvalue::VariantOf(_) | Rvalue::VariantAt(_) => {
+                unsupported("an enum that no pass split into numbers")
+            }
+            Rvalue::StaticPointer(_) | Rvalue::ThreadLocalPointer(_) => unsupported("a static"),
+            Rvalue::FunctionPointer(_) | Rvalue::CFunctionPointer(_) | Rvalue::TablePointer(_) => {
+                unsupported("a function pointer or a `dyn`")
+            }
+            Rvalue::SizeOf(ty) => {
+                let size = self.layout_of(ty)?.size();
+                self.copy(to, class, &format!("{size}"));
+                Ok(())
+            }
+            Rvalue::AlignOf(ty) => {
+                let align = self.layout_of(ty)?.align();
+                self.copy(to, class, &format!("{align}"));
+                Ok(())
+            }
+            Rvalue::SizeFrom(_) | Rvalue::AlignFrom(_) | Rvalue::ConstValue(_) | Rvalue::IsSame(..) => {
+                unsupported("a fact about a generic type")
+            }
+        }
+    }
+
+    fn copy(&mut self, to: Register, class: Class, from: &str) {
+        self.instruction(&format!("mov.{} {to}, {from}", class.number_type()));
+    }
+
+    /// Keeps the low bits of a word, as a number of this type.
+    fn fit(&mut self, to: Register, ty: IntTy, from: &str) {
+        let class = Class::Int(ty);
+        if ty.width() < 32 {
+            self.instruction(&format!("cvt.{}.{} {to}, {from}", class.number_type(), class.memory_type()));
+        } else {
+            self.copy(to, class, from);
+        }
+    }
+
+    /// An instruction with this result, whose bits may lie outside a narrow type.
+    fn fitted(&mut self, to: Register, ty: IntTy, name: &str, operands: &str) {
+        if ty.width() < 32 {
+            let wide = self.fresh(Class::Int(ty));
+            self.instruction(&format!("{name} {wide}, {operands}"));
+            self.fit(to, ty, &format!("{wide}"));
+        } else {
+            self.instruction(&format!("{name} {to}, {operands}"));
+        }
+    }
+
+    /// The bits of a number, with zeros above them.
+    fn zero_extended(&mut self, ty: IntTy, a: &str) -> String {
+        if ty.width() >= 32 || !ty.is_signed() {
+            return String::from(a);
+        }
+        let bits = self.fresh(Class::Int(ty));
+        self.instruction(&format!("and.b32 {bits}, {a}, {}", mask(ty.width())));
+        format!("{bits}")
+    }
+
+    fn int_unary(&mut self, to: Register, op: UnaryOp, ty: IntTy, a: &str) -> Result<(), String> {
+        let class = Class::Int(ty);
+        let (bits_type, width) = (class.bits_type(), ty.width());
+        match op {
+            // `-MIN` is undefined.
+            UnaryOp::Neg => self.instruction(&format!("neg.s{} {to}, {a}", width.max(32))),
+            UnaryOp::Not => self.fitted(to, ty, &format!("not.{bits_type}"), a),
+            UnaryOp::Abs(Mode::Strict | Mode::Wrapping) => {
+                let (is_negative, negated) = (self.fresh(Class::Bool), self.fresh(class));
+                let number_type = class.number_type();
+                self.instruction(&format!("setp.lt.{number_type} {is_negative}, {a}, 0"));
+                self.fitted(negated, ty, &format!("neg.{number_type}"), a);
+                self.instruction(&format!("selp.{number_type} {to}, {negated}, {a}, {is_negative}"));
+            }
+            UnaryOp::LeadingZeros | UnaryOp::TrailingZeros | UnaryOp::CountOnes => {
+                self.count_bits(to, op, ty, a);
+            }
+            UnaryOp::ReverseBits if width >= 32 => self.instruction(&format!("brev.{bits_type} {to}, {a}")),
+            UnaryOp::ReverseBits => {
+                let (reversed, low) = (self.fresh(class), self.fresh(class));
+                self.instruction(&format!("brev.b32 {reversed}, {a}"));
+                self.instruction(&format!("shr.u32 {low}, {reversed}, {}", 32 - width));
+                self.fit(to, ty, &format!("{low}"));
+            }
+            _ => return unsupported("an operation on the bytes of an integer"),
+        }
+        Ok(())
+    }
+
+    /// PTX counts the bits of 32 or 64, and always into a word.
+    fn count_bits(&mut self, to: Register, op: UnaryOp, ty: IntTy, a: &str) {
+        let (class, width) = (Class::Int(ty), ty.width());
+        let bits_type = class.bits_type();
+        let word = Class::Int(IntTy::U32);
+        let mut bits = self.zero_extended(ty, a);
+        let count = self.fresh(word);
+        match op {
+            UnaryOp::CountOnes => self.instruction(&format!("popc.{bits_type} {count}, {bits}")),
+            UnaryOp::LeadingZeros => {
+                self.instruction(&format!("clz.{bits_type} {count}, {bits}"));
+                if width < 32 {
+                    self.instruction(&format!("sub.u32 {count}, {count}, {}", 32 - width));
+                }
+            }
+            _ => {
+                // A bit just past the end stops the count at the width.
+                if width < 32 {
+                    let marked = self.fresh(word);
+                    self.instruction(&format!("or.b32 {marked}, {bits}, {}", 1u32 << width));
+                    bits = format!("{marked}");
+                }
+                let reversed = self.fresh(class);
+                self.instruction(&format!("brev.{bits_type} {reversed}, {bits}"));
+                self.instruction(&format!("clz.{bits_type} {count}, {reversed}"));
+            }
+        }
+        if class.is_long() {
+            self.instruction(&format!("cvt.u64.u32 {to}, {count}"));
+        } else {
+            self.copy(to, word, &format!("{count}"));
+        }
+    }
+
+    fn float_unary(&mut self, to: Register, op: UnaryOp, format: Format, a: &str) -> Result<(), String> {
+        let class = Class::Float(format);
+        let ty = class.number_type();
+        match op {
+            UnaryOp::Neg => self.instruction(&format!("neg.{ty} {to}, {a}")),
+            UnaryOp::Abs(_) => self.instruction(&format!("abs.{ty} {to}, {a}")),
+            UnaryOp::Sqrt(_) => self.instruction(&format!("sqrt.rn.{ty} {to}, {a}")),
+            UnaryOp::IsNan => self.instruction(&format!("setp.nan.{ty} {to}, {a}, {a}")),
+            UnaryOp::Canonical => self.without_nan(to, class, a, crate::constant(class, match format {
+                Format::Binary32 => 0x7FC0_0000,
+                Format::Binary64 => 0x7FF8_0000_0000_0000,
+            })),
+            UnaryOp::ToWhole(_, way) => {
+                let way = match way {
+                    Rounding::TowardZero => "rzi",
+                    Rounding::TowardNegative => "rmi",
+                    Rounding::TowardPositive => "rpi",
+                    Rounding::TiesEven => "rni",
+                    Rounding::TiesAway => return unsupported("`round`"),
+                };
+                self.instruction(&format!("cvt.{way}.{ty}.{ty} {to}, {a}"));
+            }
+            _ => return Err(String::from("its MIR has an operator of the wrong type")),
+        }
+        Ok(())
+    }
+
+    /// The number, or this one in place of a NaN.
+    fn without_nan(&mut self, to: Register, class: Class, a: &str, instead: String) {
+        let (is_nan, ty) = (self.fresh(Class::Bool), class.number_type());
+        self.instruction(&format!("setp.nan.{ty} {is_nan}, {a}, {a}"));
+        self.instruction(&format!("selp.{ty} {to}, {instead}, {a}, {is_nan}"));
+    }
+
+    fn binary(&mut self, to: Register, op: BinaryOp, left: Operand, right: Operand) -> Result<(), String> {
+        let a = self.value(left)?;
+        if let Class::Int(ty) = a.class
+            && let BinaryOp::Shl(mode) | BinaryOp::Shr(mode) = op
+        {
+            let amount = self.amount(right, ty, matches!(mode, Mode::Wrapping))?;
+            self.shift(to, op, ty, &a.text, &amount);
+            return Ok(());
+        }
+        if let Class::Int(ty) = a.class
+            && let BinaryOp::RotateLeft | BinaryOp::RotateRight = op
+        {
+            let amount = self.amount(right, ty, true)?;
+            self.rotate(to, matches!(op, BinaryOp::RotateLeft), ty, &a.text, &amount);
+            return Ok(());
+        }
+
+        let b = self.value(right)?;
+        if a.class != b.class {
+            return Err(String::from("its MIR has an operator of two types"));
+        }
+        match a.class {
+            Class::Bool => self.bool_binary(to, op, &a.text, &b.text),
+            Class::Float(_) => self.float_binary(to, op, a.class, &a.text, &b.text),
+            Class::Int(ty) => self.int_binary(to, op, ty, &a.text, &b.text),
+            Class::Pointer => self.comparison(to, op, a.class, &a.text, &b.text),
+        }
+    }
+
+    fn bool_binary(&mut self, to: Register, op: BinaryOp, a: &str, b: &str) -> Result<(), String> {
+        // The first may be negated, and so may the result.
+        let (name, negates_first, negates) = match op {
+            BinaryOp::BitAnd => ("and", false, false),
+            BinaryOp::BitNand => ("and", false, true),
+            BinaryOp::BitOr => ("or", false, false),
+            BinaryOp::BitXor | BinaryOp::Ne => ("xor", false, false),
+            BinaryOp::Eq => ("xor", false, true),
+            BinaryOp::Lt => ("and", true, false),
+            BinaryOp::Le => ("or", true, false),
+            BinaryOp::Gt => ("or", true, true),
+            BinaryOp::Ge => ("and", true, true),
+            _ => return unsupported("an operation on two bools"),
+        };
+        let mut first = String::from(a);
+        if negates_first {
+            let negated = self.fresh(Class::Bool);
+            self.instruction(&format!("not.pred {negated}, {a}"));
+            first = format!("{negated}");
+        }
+        self.instruction(&format!("{name}.pred {to}, {first}, {b}"));
+        if negates {
+            self.instruction(&format!("not.pred {to}, {to}"));
+        }
+        Ok(())
+    }
+
+    fn comparison(&mut self, to: Register, op: BinaryOp, class: Class, a: &str, b: &str) -> Result<(), String> {
+        let ty = class.number_type();
+        let name = match op {
+            BinaryOp::Eq => "eq",
+            // A NaN differs from everything.
+            BinaryOp::Ne if matches!(class, Class::Float(_)) => "neu",
+            BinaryOp::Ne => "ne",
+            BinaryOp::Lt => "lt",
+            BinaryOp::Le => "le",
+            BinaryOp::Gt => "gt",
+            BinaryOp::Ge => "ge",
+            BinaryOp::ThreeWay if !matches!(class, Class::Float(_)) => {
+                let (less, greater) = (self.fresh(Class::Bool), self.fresh(Class::Bool));
+                let above = self.fresh(Class::Int(IntTy::I8));
+                self.instruction(&format!("setp.lt.{ty} {less}, {a}, {b}"));
+                self.instruction(&format!("setp.gt.{ty} {greater}, {a}, {b}"));
+                self.instruction(&format!("selp.s32 {above}, 1, 0, {greater}"));
+                self.instruction(&format!("selp.s32 {to}, -1, {above}, {less}"));
+                return Ok(());
+            }
+            _ => return unsupported("an operation on two pointers, or on the bits of an integer"),
+        };
+        self.instruction(&format!("setp.{name}.{ty} {to}, {a}, {b}"));
+        Ok(())
+    }
+
+    fn int_binary(&mut self, to: Register, op: BinaryOp, ty: IntTy, a: &str, b: &str) -> Result<(), String> {
+        let class = Class::Int(ty);
+        let (number_type, bits_type) = (class.number_type(), class.bits_type());
+        let operands = format!("{a}, {b}");
+        let arithmetic = match op {
+            BinaryOp::Add(mode) => Some(("add", mode)),
+            BinaryOp::Sub(mode) => Some(("sub", mode)),
+            BinaryOp::Mul(mode) => Some(("mul.lo", mode)),
+            _ => None,
+        };
+        if let Some((name, mode)) = arithmetic {
+            match mode {
+                // A result that is out of range is undefined, so it fits.
+                Mode::Strict => self.instruction(&format!("{name}.{number_type} {to}, {operands}")),
+                Mode::Wrapping => self.fitted(to, ty, &format!("{name}.{number_type}"), &operands),
+                _ => return unsupported("saturating arithmetic"),
+            }
+            return Ok(());
+        }
+
+        match op {
+            // Neither can `MIN / -1` happen in these, nor can a zero divide.
+            BinaryOp::Div(Mode::Strict) => self.instruction(&format!("div.{number_type} {to}, {operands}")),
+            BinaryOp::Rem(Mode::Strict) => self.instruction(&format!("rem.{number_type} {to}, {operands}")),
+            BinaryOp::Div(Mode::Wrapping) if !ty.is_signed() => {
+                self.instruction(&format!("div.{number_type} {to}, {operands}"));
+            }
+            BinaryOp::Rem(Mode::Wrapping) if !ty.is_signed() => {
+                self.instruction(&format!("rem.{number_type} {to}, {operands}"));
+            }
+            BinaryOp::Div(_) | BinaryOp::Rem(_) => return unsupported("division that wraps"),
+            BinaryOp::Min(_) => self.instruction(&format!("min.{number_type} {to}, {operands}")),
+            BinaryOp::Max(_) => self.instruction(&format!("max.{number_type} {to}, {operands}")),
+            BinaryOp::BitAnd => self.instruction(&format!("and.{bits_type} {to}, {operands}")),
+            BinaryOp::BitOr => self.instruction(&format!("or.{bits_type} {to}, {operands}")),
+            BinaryOp::BitXor => self.instruction(&format!("xor.{bits_type} {to}, {operands}")),
+            BinaryOp::BitNand => {
+                let both = self.fresh(class);
+                self.instruction(&format!("and.{bits_type} {both}, {operands}"));
+                self.fitted(to, ty, &format!("not.{bits_type}"), &format!("{both}"));
+            }
+            _ => return self.comparison(to, op, class, a, b),
+        }
+        Ok(())
+    }
+
+    /// How far to shift, which is a word. It is below the width, or is taken modulo the width.
+    fn amount(&mut self, amount: Operand, ty: IntTy, wraps: bool) -> Result<String, String> {
+        if let Operand::Constant(_, bits) = amount {
+            return Ok(format!("{}", bits as u32 & (ty.width() - 1)));
+        }
+        let amount = self.value(amount)?;
+        let word = Class::Int(IntTy::U32);
+        let mut text = amount.text;
+        if amount.class.is_long() {
+            let low = self.fresh(word);
+            self.instruction(&format!("cvt.u32.u64 {low}, {text}"));
+            text = format!("{low}");
+        }
+        if wraps {
+            let reduced = self.fresh(word);
+            self.instruction(&format!("and.b32 {reduced}, {text}, {}", ty.width() - 1));
+            text = format!("{reduced}");
+        }
+        Ok(text)
+    }
+
+    fn shift(&mut self, to: Register, op: BinaryOp, ty: IntTy, a: &str, amount: &str) {
+        let class = Class::Int(ty);
+        if let BinaryOp::Shl(_) = op {
+            self.fitted(to, ty, &format!("shl.{}", class.bits_type()), &format!("{a}, {amount}"));
+        } else {
+            self.instruction(&format!("shr.{} {to}, {a}, {amount}", class.number_type()));
+        }
+    }
+
+    /// PTX's shifts give 0 when they go past the end, so an amount of 0 needs no test.
+    fn rotate(&mut self, to: Register, goes_left: bool, ty: IntTy, a: &str, amount: &str) {
+        let (class, word) = (Class::Int(ty), Class::Int(IntTy::U32));
+        let bits = self.zero_extended(ty, a);
+        let (rest, up, down) = (self.fresh(word), self.fresh(class), self.fresh(class));
+        self.instruction(&format!("sub.u32 {rest}, {}, {amount}", ty.width()));
+        let rest = format!("{rest}");
+        let (left, right) = if goes_left { (amount, rest.as_str()) } else { (rest.as_str(), amount) };
+        let size = class.size().max(4) * 8;
+        self.instruction(&format!("shl.b{size} {up}, {bits}, {left}"));
+        self.instruction(&format!("shr.u{size} {down}, {bits}, {right}"));
+        self.fitted(to, ty, &format!("or.b{size}"), &format!("{up}, {down}"));
+    }
+
+    fn float_binary(&mut self, to: Register, op: BinaryOp, class: Class, a: &str, b: &str) -> Result<(), String> {
+        let ty = class.number_type();
+        let name = match op {
+            BinaryOp::Add(_) => "add.rn",
+            BinaryOp::Sub(_) => "sub.rn",
+            BinaryOp::Mul(_) => "mul.rn",
+            BinaryOp::Div(_) => "div.rn",
+            BinaryOp::Min(_) => return Ok(self.extreme(to, class, "lt", a, b)),
+            BinaryOp::Max(_) => return Ok(self.extreme(to, class, "gt", a, b)),
+            // PTX takes the sign from its first operand.
+            BinaryOp::CopySign => {
+                self.instruction(&format!("copysign.{ty} {to}, {b}, {a}"));
+                return Ok(());
+            }
+            BinaryOp::Rem(_) => return unsupported("the remainder of two floats"),
+            BinaryOp::Minimum(_) | BinaryOp::Maximum(_) => return unsupported("`minimum` or `maximum`"),
+            _ => return self.comparison(to, op, class, a, b),
+        };
+        self.instruction(&format!("{name}.{ty} {to}, {a}, {b}"));
+        Ok(())
+    }
+
+    /// The second where it is further out, or where the first is a NaN. PTX's own `min` and `max` order the zeros,
+    /// where MIR's give the first of two.
+    fn extreme(&mut self, to: Register, class: Class, further: &str, a: &str, b: &str) {
+        let (is_nan, takes_second) = (self.fresh(Class::Bool), self.fresh(Class::Bool));
+        let ty = class.number_type();
+        self.instruction(&format!("setp.nan.{ty} {is_nan}, {a}, {a}"));
+        self.instruction(&format!("setp.{further}.or.{ty} {takes_second}, {b}, {a}, {is_nan}"));
+        self.instruction(&format!("selp.{ty} {to}, {b}, {a}, {takes_second}"));
+    }
+
+    /// To the same number, or the nearest one. An integer that doesn't fit keeps its low bits, and a float loses its
+    /// fraction.
+    fn convert(&mut self, to: Register, class: Class, a: &Value) -> Result<(), String> {
+        let (from_type, to_type, a_text) = (a.class.number_type(), class.number_type(), a.text.as_str());
+        match (a.class, class) {
+            (Class::Bool, Class::Int(_)) => {
+                self.instruction(&format!("selp.{to_type} {to}, 1, 0, {a_text}"));
+            }
+            (Class::Int(_), Class::Int(ty)) => match (a.class.is_long(), class.is_long()) {
+                (false, false) => self.fit(to, ty, a_text),
+                (true, true) => self.copy(to, class, a_text),
+                // The number's own sign fills the upper half, whatever the new type is.
+                (false, true) => {
+                    let sign = if from_type == "s32" { "s64" } else { "u64" };
+                    self.instruction(&format!("cvt.{sign}.{from_type} {to}, {a_text}"));
+                }
+                (true, false) if ty.width() < 32 => self.fitted(to, ty, "cvt.u32.u64", a_text),
+                (true, false) => self.instruction(&format!("cvt.u32.u64 {to}, {a_text}")),
+            },
+            (Class::Int(_), Class::Float(_)) => {
+                self.instruction(&format!("cvt.rn.{to_type}.{from_type} {to}, {a_text}"));
+            }
+            (Class::Float(_), Class::Int(_)) => {
+                self.instruction(&format!("cvt.rzi.{to_type}.{from_type} {to}, {a_text}"));
+            }
+            (Class::Float(Format::Binary64), Class::Float(Format::Binary32)) => {
+                self.instruction(&format!("cvt.rn.f32.f64 {to}, {a_text}"));
+            }
+            (Class::Float(Format::Binary32), Class::Float(Format::Binary64)) => {
+                self.instruction(&format!("cvt.f64.f32 {to}, {a_text}"));
+            }
+            (Class::Float(_), Class::Float(_)) => self.copy(to, class, a_text),
+            _ => return Err(String::from("its MIR has a cast of the wrong type")),
+        }
+        Ok(())
+    }
+
+    /// PTX's own conversion stops at the ends of 32 and 64 bits. Of a NaN it makes 0 or the least number, by the types.
+    fn saturating_cast(&mut self, to: Register, class: Class, a: Operand) -> Result<(), String> {
+        let a = self.value(a)?;
+        let (Class::Float(format), Class::Int(ty)) = (a.class, class) else {
+            return unsupported("a saturating cast between integers");
+        };
+        let (from_type, to_type) = (a.class.number_type(), class.number_type());
+        let number = self.fresh(a.class);
+        self.without_nan(number, a.class, &a.text, crate::constant(Class::Float(format), 0));
+        self.instruction(&format!("cvt.rzi.{to_type}.{from_type} {to}, {number}"));
+        if ty.width() < 32 {
+            let most = mask(ty.width() - ty.is_signed() as u32);
+            self.instruction(&format!("min.{to_type} {to}, {to}, {most}"));
+            if ty.is_signed() {
+                self.instruction(&format!("max.s32 {to}, {to}, -{}", most + 1));
+            }
+        }
+        Ok(())
+    }
+
+    fn intrinsic(
+        &mut self,
+        to: Register,
+        class: Class,
+        op: &Intrinsic<'_>,
+        operands: &[Operand],
+    ) -> Result<(), String> {
+        let mut values = Vec::new();
+        for operand in operands {
+            values.push(self.value(*operand)?);
+        }
+        match (op, values.as_slice()) {
+            // A pointer is its address.
+            (
+                Intrinsic::Addr
+                | Intrinsic::ExposeProvenance
+                | Intrinsic::WithExposedProvenance
+                | Intrinsic::BlackBox(_),
+                [a],
+            ) => self.copy(to, class, &a.text),
+            (Intrinsic::WithAddr, [_, address]) => self.copy(to, class, &address.text),
+            (Intrinsic::Offset, [pointer, bytes]) => {
+                self.instruction(&format!("add.u64 {to}, {}, {}", pointer.text, bytes.text));
+            }
+            (Intrinsic::Distance, [end, start]) => {
+                self.instruction(&format!("sub.s64 {to}, {}, {}", end.text, start.text));
+            }
+            (Intrinsic::Select(_), [test, a, b]) => self.select(to, class, &test.text, &a.text, &b.text),
+            (Intrinsic::Transmute(..), [a]) => return self.transmute(to, class, a),
+            _ => return unsupported("an intrinsic for the CPU, such as an atomic"),
+        }
+        Ok(())
+    }
+
+    fn select(&mut self, to: Register, class: Class, test: &str, a: &str, b: &str) {
+        let Class::Bool = class else {
+            self.instruction(&format!("selp.{} {to}, {a}, {b}, {test}", class.number_type()));
+            return;
+        };
+        let (first, isnt, second) = (self.fresh(class), self.fresh(class), self.fresh(class));
+        self.instruction(&format!("and.pred {first}, {test}, {a}"));
+        self.instruction(&format!("not.pred {isnt}, {test}"));
+        self.instruction(&format!("and.pred {second}, {isnt}, {b}"));
+        self.instruction(&format!("or.pred {to}, {first}, {second}"));
+    }
+
+    fn transmute(&mut self, to: Register, class: Class, a: &Value) -> Result<(), String> {
+        if class.size() != a.class.size() || class == Class::Bool || a.class == Class::Bool {
+            return unsupported("a transmute to or from what isn't a number of the same size");
+        }
+        match class {
+            Class::Int(ty) if ty.width() < 32 => self.fit(to, ty, &a.text),
+            _ => self.instruction(&format!("mov.{} {to}, {}", class.bits_type(), a.text)),
+        }
+        Ok(())
+    }
+}

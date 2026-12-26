@@ -8,10 +8,11 @@ from RattleDescriptions.Io.Known use Run
 from RattleDescriptions.Io.Launched use inputs_name, started_in
 from RattleDescriptions.Io.Models use strings_in, strings_model
 from RattleLinuxInputs.Inputs use Inputs
-from RattleOwnership.Model use Model, left_of, nil, pair, right_of
+from RattleOwnership.Model use Model, end_of, left_of, mark_end, nil, pair, right_of
 from native.Bool use eqb
-from std.Bool use cond
+from std.Bool use Bool, cond
 from std.List use List
+from std.Path use ◌≡◌
 
 -- What a program's claim reads `main`'s clauses at.
 abbrev pub only_started : Model → Run
@@ -19,6 +20,18 @@ only_started started name = cond (eqb name inputs_name) started nil
 
 abbrev pub started_with : Inputs → Model
 started_with inputs = pair (strings_model inputs.arguments) (strings_model inputs.environment)
+
+-- An unconfined program starts with a mark, as only such a program may change its environment. The mark ends the
+-- environment's model, where neither name below sees it.
+abbrev pub started_by : (is_confined : Bool) → Model → Model
+started_by is_confined started = cond is_confined started (mark_end started)
+
+-- What a promise about the environment needs. `main` may assume it unless its program is unconfined.
+abbrev pub EnvironmentIsFixed : Run → Type 0
+EnvironmentIsFixed run = end_of (started_in run) ≡ 0
+
+abbrev pub EnvironmentMayChange : Run → Type 0
+EnvironmentMayChange run = end_of (started_in run) ≡ 1
 
 abbrev pub arguments_in : Run → List (List ℕ)
 arguments_in run = strings_in (left_of (started_in run))

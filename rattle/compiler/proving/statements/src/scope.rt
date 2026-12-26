@@ -503,7 +503,7 @@ impl<'a> Scope<'a> {
         Ok(if_stated(self.bound_of(value))?.map(|(of, _)| of))
     }
 
-    pub(crate) fn witness_of(
+    pub fn witness_of(
         &mut self,
         it: TraitImplRef<'a>,
         arguments: Arguments<'a>,
@@ -519,7 +519,7 @@ impl<'a> Scope<'a> {
         )
     }
 
-    pub(crate) fn type_of(&mut self, it: DataRef<'a>, arguments: Arguments<'a>) -> Value<'a> {
+    pub fn type_of(&mut self, it: DataRef<'a>, arguments: Arguments<'a>) -> Value<'a> {
         self.add_node(Form::Other(HeadRef::Named(it)), arguments, &[])
     }
 

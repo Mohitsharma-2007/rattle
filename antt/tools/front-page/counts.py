@@ -15,6 +15,7 @@ import pathlib
 import re
 import sys
 import tomllib
+from functools import cache
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 TOKEN = re.compile(
@@ -22,7 +23,9 @@ TOKEN = re.compile(
     re.S,
 )
 TEST = re.compile(
-    r"#\[cfg\((test|antt_second_reading)\)\]|#\[cfg\(any\(test,\s*antt_\w+\)\)\]|#\[cfg\(all\(test[^\]]*\)\]"
+    r"#\[cfg\((test|antt_second_reading)\)\]"
+    r"|#\[cfg\(any\((?:test,\s*antt_\w+|antt_\w+,\s*test)\)\)\]"
+    r"|#\[cfg\(all\(test\b[^\]]*\)\]"
 )
 ITEM = re.compile(
     r'(pub(\s*\([^)]*\))?\s+)?((unsafe|const|async|extern(\s*"S*")?|default)\s+)*'
@@ -75,6 +78,9 @@ def item_end(text: str, at: int, is_item: bool) -> int:
             depth -= 1
             if depth == 0 and c == "}":
                 rest = re.compile(r"[ \t]*([,;\n])").match(text, j + 1)
+                # A braced use, const or macro_rules item ends in a ';' that is part of the item.
+                if rest and rest[1] == ";":
+                    return rest.end()
                 if is_item or (rest and rest[1] == "\n"):
                     return j + 1
                 if rest:
@@ -107,6 +113,7 @@ def without_tests(text: str) -> tuple[str, list[str]]:
     return "".join(out) + text[at:], modules
 
 
+@cache
 def crates() -> dict[str, pathlib.Path]:
     """The folder of each crate that is counted, by the crate's name."""
     folders = ("crates/*", "kernels/*", "kernels/*/*")
@@ -122,6 +129,7 @@ def crates() -> dict[str, pathlib.Path]:
     }
 
 
+@cache
 def code_lines(crate: str) -> dict[str, int]:
     src = crates()[crate] / "src"
     lines, gated = {}, []

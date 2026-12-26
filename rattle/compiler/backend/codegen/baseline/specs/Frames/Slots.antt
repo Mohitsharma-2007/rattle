@@ -45,8 +45,9 @@ LoadIfScalar plan term to = WithLabel λ label.
 -- `OpenAnyFrame`, with the size as an argument.
 abbrev pub OpenFrameOf : (size : ℕ) → Fragment
 OpenFrameOf size =
-    StoreWord (below Register.Rsp 8) Register.Rbp
-    ▹ Is (Instruction.Lea Register.Rbp (below Register.Rsp 8))
+    Is (Instruction.Lea Register.Rsp (below Register.Rsp 8))
+    ▹ StoreWord (above Register.Rsp 0) Register.Rbp
+    ▹ Is (Instruction.Lea Register.Rbp (above Register.Rsp 0))
     ▹ Is (Instruction.Lea Register.Rax (below Register.Rbp size))
     ▹ LowerStack Register.Rax
 

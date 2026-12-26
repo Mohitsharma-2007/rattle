@@ -70,6 +70,11 @@ pub fn library_runtime(standalone: &[Object], config: RuntimeConfig, reserve: i3
     convert(standalone, start_library(config), None, reserve)
 }
 
+/// The same for an archive, whose `_start` also takes the address of the room for its tables.
+pub fn archive_runtime(standalone: &[Object], config: RuntimeConfig, reserve: i32) -> Vec<Object> {
+    convert(standalone, start_archive(config), None, reserve)
+}
+
 fn convert(
     standalone: &[Object],
     entry_code: Code,
@@ -174,6 +179,18 @@ fn start_library(config: RuntimeConfig) -> Code {
     let mut asm = Assembler::new();
     open_frame(&mut asm);
     runtime::set_up_library(&mut asm, config);
+    enter::create_key(&mut asm);
+    return_from_frame(&mut asm, 0);
+    asm.finish_short()
+}
+
+fn start_archive(config: RuntimeConfig) -> Code {
+    let mut asm = Assembler::new();
+    open_frame(&mut asm);
+    asm.emit(Store(Width::Bits64, at(Rsp, 0), Rdi));
+    runtime::set_up_library(&mut asm, config);
+    asm.emit(Mov(Rdi, Mem(at(Rsp, 0))));
+    runtime::place_tables(&mut asm);
     enter::create_key(&mut asm);
     return_from_frame(&mut asm, 0);
     asm.finish_short()

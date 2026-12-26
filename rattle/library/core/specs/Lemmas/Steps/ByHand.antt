@@ -32,9 +32,9 @@ from RattleOwnership.Setting {𝓁} use
     Setting, the_base, the_declarations, the_lifetimes, the_machine, the_notes
 from RattleOwnership.Stored.Setting {𝓁} use Declared
 from RattleOwnership.Values use
-    HasType, a_usize, first_value, number_of as size_in, other_values, pointer_of, raw_pointer_type
+    HasType, a_usize, bool_type, first_value, number_of as size_in, other_values, pointer_of, raw_pointer_type
 from RattleSep.Statements.Control {𝓁} use Activation, Position, executing
-from RattleSep.Statements.Scalars use typed_raw, typed_usize, usize_type
+from RattleSep.Statements.Scalars use bool_of, typed_bool, typed_raw, typed_usize, usize_type
 from RattleSep.Statements.Steps {𝓁} use rewriting, typing
 from RattleSep.Statements.Symbolic use Assigned, local_value
 from RattleSpecs.Contract {𝓁} use the_logic
@@ -53,7 +53,8 @@ from RattleStatements.Proofs.Floors {𝓁} use may_call_at, same_floor
 from RattleTriples.Fold use MayCall
 from RattleTypes.Builtin.Owned {𝓁} use scalar_in, scalar_out
 from RattleTypes.Observing use observed_always, observed_possible
-from std.Bool use cond, true
+from native.Bool use eqb
+from std.Bool use Bool, cond, false, true
 from std.List use List, [], map, ◌∷◌
 from std.Logic use Lift
 from std.Option use Option, some
@@ -218,6 +219,16 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
       let agrees : size_in v ≡ number_of (scalar_model v) =
         ap (λ u. number_of (scalar_model u)) (sym is_size) in
       (is_size ∙ ap (λ n. a_usize n) agrees, omega)
+
+  pub bool_by_model : {v : Value}
+      → HasType bool_type v
+      → eqb (number_of (scalar_model v)) 1 ≡ bool_of v
+  bool_by_model {v} typed =
+      ap (λ u. eqb (number_of (scalar_model u)) 1) (typed_bool typed) ∙ by_number (bool_of v)
+    where
+      by_number : (b : Bool) → eqb (cond b 1 0) 1 ≡ b
+      by_number true = refl
+      by_number false = refl
 
   -- A `usize` result, of which the starred clause is a fact.
   pub starred_size : (G : Basics) (Seen : Model × Value → Assertion) (P : ℕ → Type 0) (v : Value)

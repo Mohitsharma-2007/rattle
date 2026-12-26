@@ -1,0 +1,94 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//= returns 0
+
+#![dialect(Rust)]
+
+use core::mem::discriminant;
+
+enum Shape {
+    Dot,
+    Line(u8),
+    Named { x: u16, y: bool },
+}
+
+enum Either<T> {
+    Left(T),
+    Right(T),
+    Neither,
+}
+
+#[derive(Clone, Copy)]
+enum Gaps {
+    Low = -5,
+    Middle = 40,
+    High = 1000,
+}
+
+#[derive(Clone, Copy)]
+enum Run {
+    Below = -1,
+    Level,
+    Above,
+}
+
+#[derive(Clone, Copy)]
+#[repr(i8)]
+enum Coded {
+    Held = -3,
+    Blank = 7,
+}
+
+enum Only {
+    One(u64),
+}
+
+fn same<T>(a: &Either<T>, b: &Either<T>) -> bool {
+    discriminant(a) == discriminant(b)
+}
+
+fn main() -> u8 {
+    let line = Shape::Line(1);
+    let other = Shape::Line(2);
+    let named = Shape::Named { x: 1, y: true };
+    let dot = Shape::Dot;
+    let checks = [
+        discriminant(&Shape::Line(1)) == discriminant(&Shape::Line(2)),
+        discriminant(&line) == discriminant(&other),
+        discriminant(&line) != discriminant(&named),
+        discriminant(&dot) != discriminant(&line),
+        discriminant(&Shape::Named { x: 1, y: false }) == discriminant(&named),
+        discriminant(&dot).to_bits() == 0u64,
+        discriminant(&line).to_bits() == 1u64,
+        discriminant(&named).to_bits() == 2u64,
+        same(&Either::Left(1u8), &Either::Left(2)),
+        !same(&Either::Left(1u8), &Either::Right(1)),
+        !same(&Either::Neither, &Either::Right(1u8)),
+        discriminant(&None::<u8>) != discriminant(&Some(0u8)),
+        discriminant(&Some(1u8)) == discriminant(&Some(2u8)),
+        discriminant(&Gaps::Low) != discriminant(&Gaps::Middle),
+        discriminant(&Gaps::Middle) != discriminant(&Gaps::High),
+        discriminant(&Gaps::Low) != discriminant(&Gaps::High),
+        discriminant(&Gaps::Low).to_bits() == !4u64,
+        discriminant(&Gaps::Middle).to_bits() == 40u64,
+        discriminant(&Gaps::High).to_bits() == 1000u64,
+        discriminant(&Run::Below) != discriminant(&Run::Level),
+        discriminant(&Run::Level) != discriminant(&Run::Above),
+        discriminant(&Run::Below).to_bits() == !0u64,
+        discriminant(&Run::Level).to_bits() == 0u64,
+        discriminant(&Run::Above).to_bits() == 1u64,
+        discriminant(&Coded::Held) != discriminant(&Coded::Blank),
+        discriminant(&Coded::Held).to_bits() == !2u64,
+        discriminant(&Coded::Blank).to_bits() == 7u64,
+        discriminant(&Only::One(1)) == discriminant(&Only::One(2)),
+    ];
+    let mut i = 0;
+    while i < checks.len() {
+        if !checks[i] {
+            return i as u8 + 1;
+        }
+        i += 1;
+    }
+    0
+}

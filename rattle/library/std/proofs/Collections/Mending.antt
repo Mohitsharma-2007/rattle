@@ -171,9 +171,9 @@ either_first [] b = subst (Perm b) (sym (append-nil b)) Perm.rfl
 either_first (x ∷ rest) b =
     Perm.trans (Perm.cons x (either_first rest b)) (Perm.symm (perm_middle b rest))
 
-pub collections-binary_heap-methods-impl-BinaryHeap-T-append-returns-clause-contents :
-    needs.collections-binary_heap-methods-impl-BinaryHeap-T-append-returns-clause-contents-goal
-collections-binary_heap-methods-impl-BinaryHeap-T-append-returns-clause-contents _ known =
+pub collections-binary_heap-methods-impl-BinaryHeap-T-A-append-returns-clause-contents :
+    needs.collections-binary_heap-methods-impl-BinaryHeap-T-A-append-returns-clause-contents-goal
+collections-binary_heap-methods-impl-BinaryHeap-T-A-append-returns-clause-contents _ known =
     let added = known.append_to.ensures.contents in
     let swapped = Perm.trans added (either_first known.fields_of-self.elements known.fields_of-other.elements) in
     grind

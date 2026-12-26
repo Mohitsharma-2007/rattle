@@ -71,7 +71,7 @@ jobs:
             gh pr comment "$pr" --body "$body"
           done
       # The alarm for the page's live numbers. tools/site-stats writes
-      # stats.json in openrattleorg/stats every few minutes.
+      # stats.json in openrattleorg/stats about every six minutes.
       # When the file has not been written for 12 hours the job has stopped,
       # and an issue says so here; it is closed again when the file is new.
       # A file that cannot be fetched right now proves nothing: no issue.
@@ -97,7 +97,7 @@ jobs:
             --jq ".[] | select(.pull_request | not) | select(.user.login == \"github-actions[bot]\" and .title == \"$title\") | .number" | head -n 1)
           if [ "$hours" -ge "$STALE_HOURS" ]; then
             if [ -z "$open" ]; then
-              gh issue create --title "$title" --body "\`stats.json\` in [openrattleorg/stats](https://github.com/openrattleorg/stats/commits/main) was last written: ${written:-at no readable date}. It should be written every few minutes.
+              gh issue create --title "$title" --body "\`stats.json\` in [openrattleorg/stats](https://github.com/openrattleorg/stats/commits/main) was last written: ${written:-at no readable date}. It should be written about every six minutes.
           Until it is, the page keeps its stars, commits ahead and merged pull requests current by reading them itself, but the contributor count and the fork table stay as they were.
           What to check: the [stats workflow's runs](https://github.com/openrattleorg/stats/actions), and start one by hand (Run workflow) if none is waiting: each run starts the next. [tools/site-stats/README.md](https://github.com/openrattleorg/rattle/blob/main/tools/site-stats/README.md) explains it.
           This issue closes itself when the file is written again."

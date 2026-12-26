@@ -1,0 +1,14 @@
+# How to run, monitor and recover the project in production.
+# Enforced by: check_project_yaml.py (shape); each runbook names the alert
+# that starts it
+schema: operations-v1
+document: OPERATIONS
+purpose: "How to run, monitor and recover the project in production."
+enforced_by: "check_project_yaml.py (shape); each runbook names the alert that starts it"
+row_shapes:
+  runbooks: [id, when, steps]
+runbooks: []
+# runbooks row:
+# - id: kebab-case id
+#   when: the alert or symptom
+#   steps: what to do

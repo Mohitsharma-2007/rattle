@@ -258,4 +258,4 @@ pub from Rattle.std.crate.invariants.Vec {𝓁} use
     slice-copies-impl-ToAsciiCase-for-a-u8-to_ascii_uppercase, slice-impl-Concat-for-a-Vec-T-concat,
     slice-impl-Concat-for-a-b-T-concat, slice-impl-Concat-for-a-T-N-concat, slice-copies-joined_len
 pub from Rattle.std.crate.invariants.Env {𝓁} use
-    env-after_name, env-strings-first_variable, env-try_args, env-var_bytes
+    env-after_name, env-strings-first_variable, env-try_args, env-value_at_start

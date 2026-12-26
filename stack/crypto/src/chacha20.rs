@@ -331,6 +331,8 @@ mod proved {
         out
     }
 
+    // Rattle's `include_str!` reads no file outside `src/`, so only rustc runs this (stack/rattle.sh).
+    #[cfg(panic = "unwind")]
     #[test]
     fn text_is_that_of_chacha20_rt() {
         let here = include_str!("chacha20.rs");

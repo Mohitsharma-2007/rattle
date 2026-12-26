@@ -2,7 +2,7 @@
 //! code, and a socket run over any blocking stream. See issue #274 (part of #69).
 //!
 //! Owns: the opening handshake of both sides (`handshake`), reading frames from
-//! bytes and putting messages together (`decode`), writing frames
+//! bytes and putting messages together or giving them in pieces (`decode`), writing frames
 //! (`encode`, a client's masked), the closing handshake as a state machine (`connection`) and
 //! what a close frame may hold (`close`). Every module but `hub` is pure:
 //! no socket, no clock, no thread. `http` is used only for the request it
@@ -14,8 +14,8 @@
 //!
 //! `permessage-deflate` (RFC 7692) is available on purpose (`deflate`): the
 //! extension is off unless the caller asks for it, and when it is on,
-//! messages are compressed with `compress` and the size limit applies after
-//! decompression.
+//! messages are compressed with `compress` and the size limit counts
+//! decompressed bytes.
 //!
 //! Not here: other extensions (no extension but `permessage-deflate` is
 //! negotiated, and a reserved bit other than RSV1 is an error), randomness

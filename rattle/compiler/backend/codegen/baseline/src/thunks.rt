@@ -232,11 +232,19 @@ fn open_frame(asm: &mut Assembler, function: &Function<'_>)
 {
     let bottom = frame_word(10 + 4 * count_parameters(function));
 
+    // Nothing may lie below `rsp`: on Windows an interrupt overwrites what does.
+    asm.emit(Lea(
+        Rsp,
+        Address {
+            base: Rsp,
+            offset: -8,
+        },
+    ));
     asm.emit(Store(
         Bits64,
         Address {
             base: Rsp,
-            offset: -8,
+            offset: 0,
         },
         Rbp,
     ));
@@ -244,7 +252,7 @@ fn open_frame(asm: &mut Assembler, function: &Function<'_>)
         Rbp,
         Address {
             base: Rsp,
-            offset: -8,
+            offset: 0,
         },
     ));
     asm.emit(Lea(Rsp, bottom));
@@ -364,15 +372,22 @@ fn leave(asm: &mut Assembler, function: &Function<'_>, way: Returning)
         Rsp,
         Address {
             base: Rbp,
-            offset: 8,
+            offset: 0,
         },
     ));
     asm.emit(Mov(
         Rbp,
         Mem(Address {
-            base: Rbp,
+            base: Rsp,
             offset: 0,
         }),
+    ));
+    asm.emit(Lea(
+        Rsp,
+        Address {
+            base: Rsp,
+            offset: 8,
+        },
     ));
     asm.emit(Ret);
 }

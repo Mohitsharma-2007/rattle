@@ -1,0 +1,15 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Functions that can't be kernels.
+
+#[kernel]
+async fn later() {}
+
+trait Handler {
+    #[kernel]
+    fn handle() {}
+}
+
+#[kernel]
+fn main() {}

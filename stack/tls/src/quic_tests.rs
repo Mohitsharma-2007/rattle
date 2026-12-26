@@ -9,6 +9,8 @@ mod tests {
     use crate::builder::Hello;
     use crate::client::harness::{self as client_harness, Pinned};
     use crate::client::{ClientConfig, StartError};
+    use crate::client_auth::ClientAuth;
+    use crate::client_auth::harness::Known;
     use crate::client_hello::ClientHello;
     use crate::connection::ServerConfig;
     use crate::connection::harness::{self as server_harness, Scripted};
@@ -16,6 +18,7 @@ mod tests {
     use crate::extension::{Extension, types};
     use crate::handshake::{self, types as ht};
     use crate::quic::{Level, Output, QuicHandshake, Refusal};
+    use crate::schedule::TrafficSecret;
     use crate::server;
     use crate::testing::Rng;
 
@@ -389,6 +392,58 @@ mod tests {
         assert_eq!(alert(s.receive(Level::Application, &request)), A::UnexpectedMessage);
         let (mut c, _) = after_server_hello();
         assert_eq!(alert(c.receive(Level::Handshake, &request)), A::UnexpectedMessage);
+    }
+
+    /// A server that asks its client for a certificate and has sent its flight, the messages so far, and the client's
+    /// handshake secret. Nothing is encrypted here, so the client is what the test sends.
+    fn asked(client_auth: ClientAuth) -> (QuicHandshake, Vec<Vec<u8>>, TrafficSecret) {
+        let mut config = server_harness::config();
+        config.client_auth = client_auth;
+        let mut server = server_with(config);
+        let hello = hello().message();
+        server.receive(Level::Initial, &hello).unwrap();
+        let outputs = drain(&mut server);
+        let secret = outputs.iter().find_map(|o| if let Out::Read(Level::Handshake, s) = o { Some(*s) } else { None });
+        let mut said = vec![hello];
+        said.extend(messages(&outputs, Level::Initial));
+        said.extend(messages(&outputs, Level::Handshake));
+        assert_eq!(said.iter().map(|m| m[0]).collect::<Vec<_>>(), [1, 2, 8, 13, 11, 15, 20]);
+        (server, said, TrafficSecret::from_bytes(secret.unwrap()))
+    }
+
+    #[test]
+    fn a_server_that_asks_for_a_certificate_knows_the_client_when_the_handshake_is_complete() {
+        let key = crypto::p256::SigningKey::from_bytes(&[21; 32]).unwrap();
+        let leaf = vec![0x30, 1, 7];
+        let known = || Box::new(Known { leaf: leaf.clone(), key: key.verifying_key() });
+        let none = handshake::write_message(ht::CERTIFICATE, &[0, 0, 0, 0]).unwrap();
+        let entry = server::CertificateEntryOut { cert_data: &leaf, extensions: &[] };
+        let certificate = server::write_certificate(&[], &[entry]).unwrap();
+
+        // A certificate, its proof and the Finished: the client is known, and not before the last of them.
+        let (mut s, mut said, secret) = asked(ClientAuth::Required(known()));
+        let hash = |said: &[Vec<u8>]| crypto::sha256(&said.concat());
+        said.push(certificate);
+        let signature = key.sign(&server::certificate_verify_input(false, &hash(&said))).to_der();
+        said.push(server::write_certificate_verify(0x0403, &signature).unwrap());
+        let finished = server::write_finished(&secret.finished_key().verify_data(&hash(&said))).unwrap();
+        s.receive(Level::Handshake, &said[7..].concat()).unwrap();
+        assert!(!s.is_complete() && s.client_certificate().is_none());
+        s.receive(Level::Handshake, &finished).unwrap();
+        assert!(s.is_complete());
+        assert_eq!(s.client_certificate(), Some(&leaf[..]));
+
+        // No certificate: let in, or refused.
+        let (mut s, mut said, secret) = asked(ClientAuth::Optional(known()));
+        said.push(none.clone());
+        let finished = server::write_finished(&secret.finished_key().verify_data(&hash(&said))).unwrap();
+        s.receive(Level::Handshake, &[&none[..], &finished].concat()).unwrap();
+        assert!(s.is_complete() && s.client_certificate().is_none());
+        let (mut s, _, _) = asked(ClientAuth::Required(known()));
+        assert_eq!(alert(s.receive(Level::Handshake, &none)), A::CertificateRequired);
+        assert!(!s.is_complete());
+        // The client's side has nobody to name.
+        assert!(connected().0.client_certificate().is_none());
     }
 
     /// A NewSessionTicket with the given ticket and extension list.

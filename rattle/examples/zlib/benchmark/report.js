@@ -51,6 +51,14 @@ function summarize(inputs) {
     input.speeds = input.times.map(times => input.size / 2 ** 20 / (median(times) / 1e9));
     input.speed = median(input.speeds);
   }
+  // The range is over repeats, so every input must have the same repeats: a missing one
+  // (a partial run, a lost batch) otherwise prints NaN, or drops a repeat in silence.
+  for (const input of list) {
+    ok(
+      input.speeds.length == list[0].speeds.length && [...input.speeds].every(Number.isFinite),
+      `${input.file} has ${input.speeds.length} repeats, not ${list[0].speeds.length}`,
+    );
+  }
   const repeats = list[0].speeds.map((_, repeat) => geometricMean(list.map(it => it.speeds[repeat])));
   const speed = geometricMean(list.map(it => it.speed));
   return {

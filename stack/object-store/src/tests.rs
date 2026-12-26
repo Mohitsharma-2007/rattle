@@ -467,6 +467,49 @@ fn put_sends_the_body_and_gets_a_success() {
 }
 
 #[test]
+fn headers_of_an_object_are_sent_and_signed() {
+    let (address, thread) = fake_server(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n".to_vec());
+    let store = Store::plain_http(test_config(format!("127.0.0.1:{}", address.port())));
+    let headers = [Header::new("Content-Type", "text/css"), Header { name: "X-Amz-Meta-Note".to_string(), value: " a b ".to_string() }];
+    store.put_with("my-key", b"some data", &headers, &example_date()).unwrap();
+    let request = String::from_utf8(thread.join().unwrap()).unwrap();
+    assert!(request.contains("\r\ncontent-type: text/css\r\n"), "{request}");
+    assert!(request.contains("\r\nx-amz-meta-note: a b\r\n"), "{request}");
+    let names = "SignedHeaders=content-type;host;x-amz-content-sha256;x-amz-date;x-amz-meta-note,";
+    assert!(request.contains(names), "{request}");
+    let signed = sigv4::sign(
+        &example_credentials(),
+        "PUT",
+        "/my-bucket/my-key",
+        "",
+        &[Header::new("content-type", "text/css"), Header::new("x-amz-meta-note", "a b")],
+        b"some data",
+        &example_date(),
+        "us-east-1",
+        "s3",
+        &address.to_string(),
+    );
+    assert!(request.contains(&signed.authorization), "{request}");
+}
+
+#[test]
+fn headers_that_could_change_the_request_are_refused() {
+    // Nothing listens there: a header that is let through ends in another error.
+    let store = Store::plain_http(test_config("127.0.0.1:1".to_string()));
+    let refused = |headers: &[Header]| match store.put_with("my-key", b"", headers, &example_date()) {
+        Err(Error::BadHeader(why)) => why,
+        other => panic!("{headers:?}: {other:?}"),
+    };
+    for name in ["Authorization", "x-amz-date", "X-Amz-Content-SHA256", "Host", "content-length", "two words", ""] {
+        assert_eq!(refused(&[Header { name: name.to_string(), value: "v".to_string() }]), "a name that is not one to set", "{name}");
+    }
+    assert_eq!(refused(&[Header::new("a", "1"), Header { name: "A".to_string(), value: "2".to_string() }]), "a name that is there twice");
+    for value in ["a\r\nb: c", "a\tb", "caf\u{e9}", "a  b", "\u{7f}"] {
+        assert_eq!(refused(&[Header::new("a", value)]), "a value that is not plain ASCII with single spaces", "{value:?}");
+    }
+}
+
+#[test]
 fn head_returns_the_headers() {
     let script = b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nETag: \"abc123\"\r\n\r\n".to_vec();
     let (address, thread) = fake_server(script);

@@ -6685,6 +6685,32 @@ fn the_alias_of_a_module_leads_to_the_module() {
     assert_eq!(own, alias);
 }
 
+/// A tuple literal's or a nested action's parentheses belong to its node: hovering either one answers
+/// with the term, and highlights it with them.
+#[test]
+fn tuple_parentheses_hover_as_the_tuple() {
+    let src = "\
+data A : Type 0 where
+  a : A
+data B : Type 0 where
+  b : B
+
+p : (A × B) × B
+p = ((a, b), b)
+";
+    let a = analyze(src);
+    assert!(a.diagnostics().is_empty(), "{:?}", a.diagnostics());
+    for (term, ty) in [("(a, b)", "A × B"), ("((a, b), b)", "(A × B) × B")] {
+        let pair = span(src, "p = ((a, b), b)", term);
+        for at in [pair.start, pair.end - 1] {
+            let h = a.hover(at).expect("tuple hover");
+            assert_eq!(h.declared, ty, "{term} at {at}");
+            assert_eq!(h.span, pair);
+        }
+    }
+    assert_eq!(a.hover(off(src, "(a, b)", "b")).unwrap().declared, "b : B");
+}
+
 #[test]
 fn a_nested_action_has_the_type_of_what_it_gave() {
     let src = "data N : Type 0 where\n  z : N\n  s : N → N\ndata Opt : Type 0 where\n  none : Opt\n  some : N → Opt\n\
@@ -6696,6 +6722,12 @@ fn a_nested_action_has_the_type_of_what_it_gave() {
     assert_eq!(chosen("s (← m)", "(← m)"), "N");
     assert_eq!(chosen("(← some x)", "(← some x)"), "N");
     assert_eq!(chosen("(← some x)", "some x"), "Opt");
+    let action = span(src, "s (← m)", "(← m)");
+    for at in [action.start, action.end - 1] {
+        let h = a.hover(at).expect("nested action hover");
+        assert_eq!(h.declared, "N");
+        assert_eq!(h.span, action);
+    }
 }
 
 /// A chosen stretch of the text answers with the type of the term that stands in it ([`Analysis::type_of`]).

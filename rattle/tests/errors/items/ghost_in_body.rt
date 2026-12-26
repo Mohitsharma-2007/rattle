@@ -1,0 +1,8 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! A `ghost` item in a body is parsed before it is refused.
+
+fn main() {
+    ghost x: { ℕ } = { 1 };
+}

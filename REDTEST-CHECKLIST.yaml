@@ -121,9 +121,9 @@ checks:
     status: Not tested
   - id: antt-release-macos
     labels:
-      en: "release build on macOS arm64 checks the standard library, twice (cold and cached)"
+      en: "release build on Linux x86-64 and macOS arm64 checks the standard library, twice (cold and cached)"
     production_refs: [antt-crate-antt, antt-crate-antt-cli, rattle-library]
-    automatic_entry: "CI job: release build (macOS arm64)"
+    automatic_entry: "python3 .github/scripts/antt_std_check.py (CI jobs: release build (Linux x86-64), release build (macOS arm64))"
     implementation: {product: implemented, test: implemented}
     execution: {state: not_run, evidence: null, blocked_reason: null}
     environment: {minimum: host}
@@ -134,7 +134,7 @@ checks:
     labels:
       en: "the first-proof tutorial shows what antt really prints"
     production_refs: [antt-crate-antt-cli]
-    automatic_entry: "python3 .github/scripts/first_proof.py (CI job: release build (macOS arm64))"
+    automatic_entry: "python3 .github/scripts/first_proof.py (CI jobs: release build (Linux x86-64), release build (macOS arm64))"
     implementation: {product: implemented, test: implemented}
     execution: {state: not_run, evidence: null, blocked_reason: null}
     environment: {minimum: host}

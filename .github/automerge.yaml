@@ -3,8 +3,11 @@
 #
 # The bot merges an outside PR as soon as every path it touches has no owner
 # in .github/CODEOWNERS, every check on its head passed, and the static gate
-# (.github/scripts/automerge_gate.py) finds nothing it must hold. Anything
-# else waits for a maintainer, who lands it with tools/maintainer/land-pr.sh.
+# (.github/scripts/automerge_gate.py) finds nothing it must hold. Where the
+# gate asks for a person (an owned path, size, a build file), a core
+# maintainer's approval of the exact head is that person, and the bot merges.
+# Anything else waits for a maintainer, who lands it with
+# tools/maintainer/land-pr.sh.
 #
 # Off switches: set `enabled: false` here, unset the repository variable
 # AUTOMERGE, put the label `hold` on a PR, or request changes on it.
@@ -22,10 +25,12 @@ fixup_author_ids: [261244723]
 # Size limits. Past any of them the PR waits for a maintainer. They are wide on
 # purpose (owner, 22 Dec 2026: "be very generous with auto merge limit"): size
 # alone says nothing about safety, and every other rule of the gate still holds.
-max_files: 500
-max_changed_lines: 50000
+# Past max_files or max_commits the gate reads no file at all, so an approval
+# can't free such a PR and a maintainer lands it.
+max_files: 2000
+max_changed_lines: 200000
 max_commits: 500
-max_file_bytes: 2097152
+max_file_bytes: 5242880
 
 # How long a head must have existed before it merges. 0: merge at once.
 min_age_minutes: 0
@@ -33,9 +38,9 @@ min_age_minutes: 0
 # Caps over the last 24 hours. Past one, the bot waits and a maintainer can land.
 author_merges_per_day: 100
 repo_merges_per_day: 500
-merges_per_run: 25
+merges_per_run: 100
 
 # First-time contributors: how many CI runs the bot approves (GitHub asks a
 # maintainer to approve a first contributor's runs).
-first_time_ci_per_author_per_day: 10
-first_time_ci_per_day: 100
+first_time_ci_per_author_per_day: 30
+first_time_ci_per_day: 300

@@ -247,6 +247,122 @@ fn a_zone_file_that_is_wrong_anywhere_is_refused() {
 }
 
 #[test]
+fn a_rule_whose_daylight_time_spans_new_year_uses_the_right_year() {
+    // Daylight time ends on 2022-12-31T23:00Z: the first Sunday of January
+    // 2023 at 00:00 local daylight (+01:00), not January 2022.
+    let ends_at_new_year = Zone::posix("STD0DST,M3.2.0,M1.1.0/0").unwrap();
+    let local = |zone: &Zone, t| {
+        let local = zone.at(t);
+        (local.offset.seconds(), local.dst, local.abbreviation)
+    };
+    assert_eq!(local(&ends_at_new_year, 167_252_7599), (3600, true, "DST".into()));
+    assert_eq!(local(&ends_at_new_year, 167_252_7600), (0, false, "STD".into()));
+    assert_eq!(local(&ends_at_new_year, 167_252_9400), (0, false, "STD".into()));
+    // The other way round: daylight time begins on 2023-01-01T00:00Z.
+    let starts_at_new_year = Zone::posix("STD0DST,M1.1.0/0,M3.2.0").unwrap();
+    assert_eq!(local(&starts_at_new_year, 167_253_1199), (0, false, "STD".into()));
+    assert_eq!(local(&starts_at_new_year, 167_253_1200), (3600, true, "DST".into()));
+    assert_eq!(local(&starts_at_new_year, 167_858_2799), (3600, true, "DST".into()));
+    assert_eq!(local(&starts_at_new_year, 167_858_2800), (0, false, "STD".into()));
+
+    // Write out the changes of 1990 to 2038 in a zone file, and compare each
+    // rule with it at every transition (one second either side) and between.
+    let day = |year, month, week| Date::nth_weekday(year, month, week, Weekday::Sunday).unwrap().days() * 86_400;
+    let mut ends = Vec::new();
+    let mut starts = Vec::new();
+    for year in 1988..=2039 {
+        ends.push((day(year, 1, 1) - 3600, 0));   // M1.1.0/0 in +01:00
+        ends.push((day(year, 3, 2) + 7200, 1));   // M3.2.0/2 in +00:00
+        starts.push((day(year, 1, 1), 1));        // M1.1.0/0 in +00:00
+        starts.push((day(year, 3, 2) + 3600, 0)); // M3.2.0/2 in +01:00
+    }
+    // Before the first January end, daylight time was already in force
+    // from the March start of the previous year.
+    ends.push((day(1987, 3, 2) + 7200, 1));
+    ends.sort_by_key(|&(t, _)| t);
+    starts.sort_by_key(|&(t, _)| t);
+    let types = [(0, 0, 0), (3600, 1, 4)];
+    let explicit_ends = Zone::tzif(&tzif(&ends, &types, b"STD\0DST\0", 0, "")).unwrap();
+    let explicit_starts = Zone::tzif(&tzif(&starts, &types, b"STD\0DST\0", 0, "")).unwrap();
+    for (rule, explicit, changes) in [
+        (&ends_at_new_year, &explicit_ends, &ends),
+        (&starts_at_new_year, &explicit_starts, &starts),
+    ] {
+        for &(t, _) in changes {
+            for t in [t - 1, t] {
+                assert_eq!(rule.offset(t), explicit.offset(t), "{t}");
+                assert_eq!(rule.at(t), explicit.at(t), "{t}");
+            }
+        }
+        for year in 1990..=2038 {
+            for month in 1..=12 {
+                let t = Date::new(year, month, 15).unwrap().days() * 86_400;
+                assert_eq!(rule.offset(t), explicit.offset(t), "{year}-{month}");
+            }
+        }
+    }
+}
+
+#[test]
+fn rules_whose_daylight_overlaps_or_repeats_a_change_stay_in_daylight_all_year() {
+    let local = |zone: &Zone, t| {
+        let local = zone.at(t);
+        (local.offset.seconds(), local.dst, local.abbreviation)
+    };
+    // Rule::parse accepts a rule whose daylight time runs past the next start,
+    // and one whose start and end are the same instant. Pairing each start with
+    // its own end keeps both in daylight time all year.
+    for (text, daylight) in [
+        ("STD0DST,M1.1.0/-3,M12.5.0/167", (3600, true, "DST".into())),
+        ("EST5EDT,M1.1.0/0,M1.1.0/1", (-14_400, true, "EDT".into())),
+    ] {
+        let zone = Zone::posix(text).unwrap();
+        let from = Date::new(1990, 1, 1).unwrap().days() * 86_400;
+        let to = Date::new(2039, 1, 1).unwrap().days() * 86_400;
+        for t in (from..to).step_by(3600) {
+            assert_eq!(local(&zone, t), daylight, "{text} at {t}");
+        }
+    }
+}
+
+#[test]
+fn new_rejects_out_of_range_time_without_overflow() {
+    let day = Date::new(2024, 2, 29).unwrap();
+    assert_eq!(DateTime::new(day, 24, 0, 0, 0, Offset::UTC), None);
+    for (hour, minute, second, nanos) in [
+        (u32::MAX, 0, 0, 0),
+        (0, u32::MAX, 0, 0),
+        (0, 0, u32::MAX, 0),
+        (0, 0, 0, u32::MAX),
+        (24, u32::MAX, u32::MAX, u32::MAX),
+        (u32::MAX, u32::MAX, u32::MAX, u32::MAX),
+    ] {
+        assert_eq!(DateTime::new(day, hour, minute, second, nanos, Offset::UTC), None, "{hour} {minute} {second} {nanos}");
+    }
+    assert_eq!(DateTime::new(day, 23, 59, 59, 999_999_999, Offset::UTC).unwrap().rfc3339(), "2024-02-29T23:59:59.999999999Z");
+}
+
+#[test]
+fn extreme_instants_in_a_zone_return_none_without_panicking() {
+    // Both east and west rules, and a fixed zone either way, at the ends of i64.
+    let cet = Zone::posix("CET-1CEST,M3.5.0,M10.5.0/3").unwrap();
+    let est = Zone::posix("EST5EDT,M3.2.0,M11.1.0").unwrap();
+    let east_zone = Zone::fixed("EAST", east(39_600));
+    let west_zone = Zone::fixed("WEST", east(-43_200));
+    let york = Zone::tzif(&york()).unwrap();
+    for zone in [&cet, &est, &east_zone, &west_zone, &york] {
+        for t in [i64::MIN, i64::MAX] {
+            assert_eq!(DateTime::in_zone(t, 0, zone), None, "{t}");
+            assert_eq!(DateTime::in_zone(t, 999_999_999, zone), None, "{t}");
+            // Zone::at and Zone::offset are public too: neither may panic.
+            assert_eq!(zone.offset(t), zone.at(t).offset, "{t}");
+        }
+    }
+    assert_eq!(DateTime::from_unix(i64::MIN, 0, Offset::UTC), None);
+    assert_eq!(DateTime::from_unix(i64::MAX, 0, Offset::UTC), None);
+}
+
+#[test]
 fn an_offset_with_seconds_is_written_in_whole_minutes_and_utc_keeps_the_instant() {
     // The seconds of the offset (+01:01:01) are dropped, with no change to the local time.
     let time = DateTime::from_unix(784_111_777, 0, east(3661)).unwrap();

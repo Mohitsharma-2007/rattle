@@ -1,0 +1,153 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Statics, thread locals and constant pools: their addresses and their bytes.
+
+use crate::module::{Function, Module, LOWEST};
+use crate::source::Source;
+use crate::tables::Tables;
+use base::ItemId;
+use mir::{Declaration, Generics};
+use object::{Contents, Symbol};
+use simplify::pool;
+use std::collections::HashMap;
+
+/// A static that has an address, and whose bytes aren't written yet.
+#[derive(Drop)]
+struct Waiting {
+    id: ItemId,
+    at: u64,
+    contents: Contents,
+    /// What the static asks the program's tables for.
+    slots: Vec<u64>,
+}
+
+#[derive(Drop)]
+pub struct Statics {
+    known: HashMap<u128, u64>,
+    queue: Vec<Waiting>,
+    /// Pools with the same constants share an address.
+    pools: HashMap<Vec<u64>, u64>,
+}
+
+impl Statics {
+    pub fn new() -> Statics {
+        Statics { known: HashMap::new(), queue: Vec::new(), pools: HashMap::new() }
+    }
+
+    /// The address that a function counts its constants from. The first one is `pool::FIRST` bytes further.
+    pub fn pool(&mut self, module: &mut Module, constants: Vec<u64>) -> u64 {
+        if let Some(&at) = self.pools.get(&constants) {
+            return at;
+        }
+        let mut bytes: Vec<u8> = Vec::new();
+        for it in &constants {
+            bytes.extend_from_slice(&it.to_le_bytes());
+        }
+        let first = module.reserve(bytes.len() as u64, 16);
+        module.put(first, bytes);
+        let at = first - pool::FIRST;
+        self.pools.insert(constants, at);
+        at
+    }
+
+    /// The address of something that has one.
+    pub fn address(
+        &mut self,
+        source: &Source<'_>,
+        module: &mut Module,
+        tables: &mut Tables<'_>,
+        symbol: Symbol,
+    ) -> Result<u64, String> {
+        match symbol {
+            Symbol::Static(id) | Symbol::ThreadLocal(id) => {
+                if let Some(&at) = self.known.get(&symbol.key()) {
+                    return Ok(at);
+                }
+                let at = self.add(source, module, tables, id)?;
+                self.known.insert(symbol.key(), at);
+                Ok(at)
+            }
+            Symbol::Descriptors(id) => Ok(module.descriptor(id)),
+            // It is only passed to the runtime, which has nothing to build from it.
+            Symbol::Recipe(_) => Ok(LOWEST),
+            _ => Err(String::from("the address of a part of the runtime")),
+        }
+    }
+
+    fn add(
+        &mut self,
+        source: &Source<'_>,
+        module: &mut Module,
+        tables: &mut Tables<'_>,
+        id: ItemId,
+    ) -> Result<u64, String> {
+        if id == ItemId::input_bounds() {
+            // No argument and no variable of the environment reaches the program yet.
+            return Ok(module.reserve(48, 8));
+        }
+        let missing = || String::from("a static that can't be found, or whose type can't");
+        match tables.types.declaration(id) {
+            Some(Declaration::Static(item)) => {
+                let generics = Generics { parameter_count: 0, terms: item.terms.clone() };
+                let layouts = source.layouts(&generics).ok_or_else(missing)?;
+                let (contents, slots) = x64_backend::compile_static(&item, &layouts)
+                    .map_err(|why| format!("the static `{}` ({why:?})", source.name(id)))?;
+                let at = module.reserve(contents.size() as u64, contents.align());
+                let slots = tables.slot_values(source, module, &slots, &generics)?;
+                self.queue.push(Waiting { id, at, contents, slots });
+                Ok(at)
+            }
+            // There is one thread, so a thread local is a static that starts as zeros.
+            Some(Declaration::ThreadLocal(item)) => {
+                let generics = Generics { parameter_count: 0, terms: item.terms.clone() };
+                let layouts = source.layouts(&generics).ok_or_else(missing)?;
+                let layout = layouts.layout(layouts.shape(item.ty).ok_or_else(missing)?);
+                Ok(module.reserve(layout.size(), layout.align()))
+            }
+            _ => Err(missing()),
+        }
+    }
+
+    /// Writes the bytes of a static, if one still has none.
+    pub fn write_next(
+        &mut self,
+        source: &Source<'_>,
+        module: &mut Module,
+        tables: &mut Tables<'_>,
+    ) -> Option<Result<(), String>> {
+        let it = self.queue.pop()?;
+        Some(self.write(source, module, tables, it))
+    }
+
+    fn write(
+        &mut self,
+        source: &Source<'_>,
+        module: &mut Module,
+        tables: &mut Tables<'_>,
+        it: Waiting,
+    ) -> Result<(), String> {
+        let mut bytes = match &it.contents {
+            Contents::Constant(data) | Contents::Variable(data) => data.bytes().to_vec(),
+            // The rest starts as zeros, as memory does.
+            _ => return Ok(()),
+        };
+        for pointer in it.contents.pointers() {
+            let value = match pointer.target() {
+                // The number of the slot whose value belongs here.
+                Symbol::Shortcut(id) if id == it.id => it.slots[(pointer.addend() / 8) as usize],
+                Symbol::Thunk(id) => {
+                    let thunk = module.function(Function::Thunk(id));
+                    module.index_of(thunk)
+                }
+                symbol => self
+                    .address(source, module, tables, symbol)?
+                    .wrapping_add(pointer.addend()),
+            };
+            let at = pointer.offset() as usize;
+            bytes[at..at + 8].copy_from_slice(&value.to_le_bytes());
+        }
+        module.put(it.at, bytes);
+        Ok(())
+    }
+}

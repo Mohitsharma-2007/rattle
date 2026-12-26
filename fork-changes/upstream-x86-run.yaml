@@ -1,0 +1,8 @@
+# Copyright 2026 Open Rattle contributors
+# SPDX-License-Identifier: Apache-2.0
+
+files:
+  - {"path": "x86-model/x86-run/confine.c", "change": "edited", "why": "x86-run confine: a guest could forge the internal AIMED siginfo code (anthropics/rattle#301)"}
+  - {"path": "x86-model/x86-run/X86Run/Run/Host/Outside.lean", "change": "edited", "why": "x86-run: prefer checked-parameter EINVAL over forced EFAULT on non-required faulted outputs (anthropics/rattle#353)"}
+  - {"path": "x86-model/x86-run/host.c", "change": "edited", "why": "x86-run: handle pidfd_open failure in fork_child and close /dev/null FD in host_yield (anthropics/rattle#363)"}
+  - {"path": "x86-model/x86-examples/common.sh", "change": "edited", "why": "x86-examples: fail the unpack when ar fails (anthropics/rattle#124)"}

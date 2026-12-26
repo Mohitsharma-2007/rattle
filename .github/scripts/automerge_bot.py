@@ -14,15 +14,16 @@ to only report), GITHUB_STEP_SUMMARY (optional).
 import datetime as dt
 import json
 import os
-import shutil
 import subprocess
 import sys
-import tempfile
 import time
 from pathlib import Path
 
 import automerge_gate as G
 import pr_box
+import review_hold
+import tree_checks
+import trusted_base
 
 ROOT = G.ROOT
 REPO = os.environ.get("GH_REPO", "")
@@ -75,8 +76,8 @@ def now():
     return dt.datetime.now(dt.timezone.utc)
 
 
-def since(hours):
-    return (now() - dt.timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
+def since(hours, moment=None):
+    return ((moment or now()) - dt.timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def parse_time(s):
@@ -126,23 +127,23 @@ def pr_facts(raw):
             break
         time.sleep(3)
         full = gh(f"repos/{REPO}/pulls/{number}")
-    reviews = gh_pages(f"repos/{REPO}/pulls/{number}/reviews?per_page=100")
-    latest = {}
-    for r in reviews:
-        if r.get("user") and r["state"] in ("APPROVED", "CHANGES_REQUESTED", "DISMISSED"):
-            latest[r["user"]["id"]] = r["state"]
+    roles = (ROOT / "MAINTAINERS").read_text(encoding="utf-8")
+    held, notes = review_hold.on_pull_request(REPO, number, full["head"]["sha"], roles)
+    for line in notes + [why for _, _, why in held]:
+        log(f"  #{number}: {line}")
     commits = gh_pages(f"repos/{REPO}/pulls/{number}/commits?per_page=100")
     head = full["head"]
     user = full["user"]
     created = parse_time(full["created_at"])
     pushed = [parse_time(c["commit"]["committer"]["date"]) for c in commits[-1:]
               if c.get("commit", {}).get("committer", {}).get("date")]
+    approver = approved_by(number, head["sha"], user, commits, full.get("commits"), roles)
     age_from = max([created] + [min(p, now()) for p in pushed])
     return {
         "number": number, "state": full["state"], "draft": full.get("draft", False),
         "base_ref": full["base"]["ref"], "mergeable": full.get("mergeable"),
         "labels": [x["name"] for x in full.get("labels", [])],
-        "changes_requested": "CHANGES_REQUESTED" in latest.values(),
+        "changes_requested": bool(held),
         "author_id": user["id"], "author_login": user["login"], "author_type": user["type"],
         "commit_author_ids": [(c.get("author") or {}).get("id") for c in commits],
         "commits": full.get("commits", len(commits)),
@@ -150,7 +151,22 @@ def pr_facts(raw):
         "same_repo": (head.get("repo") or {}).get("full_name") == REPO,
         "age_minutes": (now() - age_from).total_seconds() / 60,
         "open_threads": open_threads(number),
+        "approved_by_core": approver,
+        "approved_by_owner": approver is not None and trusted_base.approved(
+            gh_pages(f"repos/{REPO}/commits/{head['sha']}/statuses?per_page=100")),
     }
+
+
+def approved_by(number, head, author, commits, count, roles):
+    """The core maintainer whose approval of this very head lets the bot merge it, or None.
+
+    None too when GitHub did not list every commit: then nobody knows who is on the author's side.
+    """
+    if count != len(commits):
+        return None
+    side = {review_hold.login(author)} | {review_hold.login(c.get(part)) for c in commits for part in ("author", "committer")}
+    return G.core_approval(gh_pages(f"repos/{REPO}/pulls/{number}/reviews?per_page=100"),
+                           review_hold.core_maintainers(roles) | {review_hold.OWNER}, side, head)
 
 
 THREADS = """query($owner: String!, $name: String!, $number: Int!, $after: String) {
@@ -177,8 +193,8 @@ def open_threads(number):
 
 def head_checks(sha):
     runs = gh_pages(f"repos/{REPO}/commits/{sha}/check-runs?per_page=100")
-    return [{"name": r["name"], "status": r["status"], "conclusion": r.get("conclusion"),
-             "app": (r.get("app") or {}).get("slug")} for r in runs]
+    return G.without_replaced([{"name": r["name"], "status": r["status"], "conclusion": r.get("conclusion"),
+                                "started": r.get("started_at"), "app": (r.get("app") or {}).get("slug")} for r in runs])
 
 
 def main_red():
@@ -190,17 +206,44 @@ def main_red():
                       lambda run_id: (gh(f"repos/{REPO}/actions/runs/{run_id}/jobs?per_page=100") or {}).get("jobs", []))
 
 
+class SearchIncomplete(Exception):
+    """GitHub's search timed out and its answer is partial: its counts are not final."""
+
+
 def merges_today():
-    """(per-author counts, total) of the bot's merges in the last 24 hours."""
-    found = gh(f"search/issues?q=repo:{REPO}+is:pr+is:merged+merged:>={since(24)}&per_page=100")
+    """(per-author counts, total) of the bot's merges in the last 24 hours.
+
+    One clock reading for the whole search: reading the pages and their
+    comments takes time, and every page must ask for the same interval, or a
+    merge near its edge would count on one page and not on the next. The
+    interval is closed at that reading as well: a merge made while the pages
+    are read would otherwise join the answer and push an item onto a later
+    page, where it would be counted twice. The order is fixed too, so only the
+    page number changes from one request to the next. The bot's own merges
+    later in this run are added to the counts by hand (merge()).
+    """
+    start = now()
+    cutoff = since(24, start)
+    until = start.strftime("%Y-%m-%dT%H:%M:%SZ")
     per, total = {}, 0
-    for item in (found or {}).get("items", []):
-        # Only the bot's own marker counts: anyone can paste the text, and
-        # pasted copies would use up the caps and stall the bot.
-        if any(MERGED_MARK in (c.get("body") or "") for c in bot_comments(item["number"])):
-            total += 1
-            per[item["user"]["id"]] = per.get(item["user"]["id"], 0) + 1
-    return per, total
+    page = 1
+    while True:
+        found = gh(f"search/issues?q=repo:{REPO}+is:pr+is:merged+merged:{cutoff}..{until}"
+                   f"&sort=created&order=asc&per_page=100&page={page}") or {}
+        if found.get("incomplete_results"):
+            # A timed-out search drops results, so the counts would be too low
+            # and the caps would let too many merges through.
+            raise SearchIncomplete(f"page {page} of the search answer is incomplete")
+        items = found.get("items", [])
+        for item in items:
+            # Only the bot's own marker counts: anyone can paste the text, and
+            # pasted copies would use up the caps and stall the bot.
+            if any(MERGED_MARK in (c.get("body") or "") for c in bot_comments(item["number"])):
+                total += 1
+                per[item["user"]["id"]] = per.get(item["user"]["id"], 0) + 1
+        if len(items) < 100:
+            return per, total
+        page += 1
 
 
 def bot_comments(number):
@@ -266,10 +309,12 @@ def note_conflict(number, facts):
 
 
 def hold_text(reasons):
+    approval = ("\n\nFor core maintainers: your approval of this commit is enough. The bot then merges it once every "
+                "check has passed." if set(reasons) <= G.BY_APPROVAL else "")
     return ("Thanks! This PR can't merge automatically yet, for this reason:\n\n"
             + G.explain(reasons)
             + "\n\nNothing is wrong with sending it. A maintainer will look at it and land it, "
-              "usually within a day, and you keep the credit. You don't need to do anything.")
+              "usually within a day, and you keep the credit. You don't need to do anything." + approval)
 
 
 # ---------- approve-ci ----------
@@ -471,38 +516,16 @@ def try_reconcile():
 
 # ---------- merge ----------
 
-# The quick checks of the whole tree. Two changes can each pass alone and break one of these
-# together, such as a new link to a file that main has moved since.
-TREE_CHECKS = (("md_links.py",), ("windows_paths.py",), ("naming.py", "--check"), ("support_matrix.py", "--check"),
-               ("free_ports.py",), ("flaky_tests.py",), ("mistakes.py",))
-
-
 def broken_by_merge(head):
-    """The first tree check that fails on what merging `head` into today's main makes, or None.
+    """Whether merging `head` into today's main breaks a quick check of the whole tree.
 
-    Main's own copies of the checks run, on the merged tree as data: nothing in the pull request runs.
+    Two changes can each pass alone and break one together, such as a new link to a file that main
+    has moved since. Main's own copies of the checks run: nothing in the pull request does.
     """
-    with tempfile.TemporaryDirectory(prefix="merged-tree-") as tmp:
-        index, folder = Path(tmp, "index"), Path(tmp, "tree")
-        env = {**os.environ, "GIT_INDEX_FILE": str(index)}
-        tree = G.merge_result("origin/main", head, ROOT)
-        subprocess.run(["git", "read-tree", tree], cwd=ROOT, env=env, check=True, capture_output=True)
-        subprocess.run(["git", "checkout-index", "--all", f"--prefix={folder}/"], cwd=ROOT, env=env, check=True,
-                       capture_output=True)
-        # The checks list the tracked files, so the folder is a repository with that index.
-        subprocess.run(["git", "init", "--quiet", str(folder)], check=True, capture_output=True)
-        shutil.copy2(index, folder / ".git" / "index")
-        scripts = folder / ".github" / "scripts"
-        shutil.rmtree(scripts, ignore_errors=True)
-        shutil.copytree(ROOT / ".github" / "scripts", scripts, ignore=shutil.ignore_patterns("__pycache__"))
-        clean = {k: v for k, v in os.environ.items() if not k.endswith("TOKEN")}
-        for name, *args in TREE_CHECKS:
-            done = subprocess.run([sys.executable, "-B", str(scripts / name), *args], cwd=folder, env=clean,
-                                  capture_output=True, text=True)
-            if done.returncode != 0:
-                log(f"  merged tree: {name} fails: {(done.stdout + done.stderr).strip()[:500]}")
-                return name
-    return None
+    passed, said = tree_checks.on_merge("origin/main", head, ROOT)
+    if not passed:
+        log(f"  merged tree: {said[-1500:]}")
+    return not passed
 
 
 def dispatch_main_gates(paths):
@@ -527,7 +550,11 @@ def merge():
     ctx = base_context()
     policy = ctx["policy"]
     ctx["main_red"] = main_red()
-    per_author, total = merges_today()
+    try:
+        per_author, total = merges_today()
+    except SearchIncomplete as e:
+        log(f"merge: holding off this run, no merges: GitHub's search answer is incomplete ({e})")
+        return 0
     stale, fresh = checklist_stale()
     ctx["regenerated"] = fresh
     merged = 0
@@ -535,6 +562,12 @@ def merge():
     rows = []
     for raw in sorted(open_prs(), key=lambda p: p["number"]):
         number = raw["number"]
+        # Checked before anything is read: past the cap the rest wait for the
+        # next run without spending the shared GitHub API budget on facts or
+        # conflict notes.
+        if merged >= policy["merges_per_run"]:
+            rows.append((number, "wait", ["next run"]))
+            continue
         try:
             facts = pr_facts(raw)
         except subprocess.CalledProcessError as e:
@@ -545,9 +578,6 @@ def merge():
         conflicting = not reconcile_case and note_conflict(number, facts)
         # A stale REDTEST-CHECKLIST.yaml on main holds nothing: it is one
         # generated file, and the next land-pr or checklist PR refreshes it.
-        if merged >= policy["merges_per_run"]:
-            rows.append((number, "wait", ["next run"]))
-            continue
         if reconcile_case:
             facts["based_on_main"] = git("merge-base", "--is-ancestor", "origin/main",
                                          fetch_head(number), check=False).returncode == 0
@@ -592,8 +622,7 @@ def merge():
         ctx["regenerated"] = fresh
         if stale:
             refused = not try_reconcile()
-        else:
-            dispatch_main_gates([f["path"] for f in files or []])
+        dispatch_main_gates([f["path"] for f in files or []])
     log("| PR | verdict | reasons |\n|---|---|---|")
     for number, verdict, reasons in rows:
         log(f"| #{number} | {verdict} | {', '.join(reasons)} |")

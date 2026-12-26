@@ -1,0 +1,9 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+#![targets("x86_64-linux", "x86_64-windows")]
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wide(a: *const u64, out: *mut u64) {
+    unsafe { *out = ((*a as u128 * *a as u128) >> 64) as u64 };
+}

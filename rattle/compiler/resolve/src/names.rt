@@ -652,7 +652,10 @@ impl Names {
     #[inline(always)]
     fn outer_module(&self, module: ItemId, name: &str) -> Option<ItemId> {
         match name {
-            _ if name == ALL_CRATES => Some(ItemId::root(ALL_CRATES)),
+            _ if name == ALL_CRATES && !self.starts_at_root(module) => {
+                Some(ItemId::root(ALL_CRATES))
+            }
+            _ if name == ALL_CRATES => Some(self.root),
             "crate" => Some(self.root),
             "self" => Some(module),
             "super" => self.named_parent(module),

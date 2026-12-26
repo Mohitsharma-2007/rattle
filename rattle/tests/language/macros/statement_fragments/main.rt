@@ -50,5 +50,6 @@ fn main() {
     println!("{} {}", passed_on!(let _y = 1), side_by_side!(fn _f() {}, loop { break }));
     println!("{}", hidden!(let _x = 2));
     println!("{} {}", one_or_more!(let a), one_or_more!({} + 1));
+    println!("{}", one_or_more!(let ..=1 = 2));
     println!("{}", spelled!(let a = 1));
 }

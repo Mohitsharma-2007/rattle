@@ -11,3 +11,8 @@ abbrev pub writing-impl-Terms-a-instantiate : goal.writing-impl-Terms-a-instanti
 writing-impl-Terms-a-instantiate = record {
   loop-slot = λ now. loops.Counted now.slot-iterator-initial now.slot-iterator λ slot-index. Unit;
 }
+
+abbrev pub writing-impl-Terms-a-instantiate_slot : goal.writing-impl-Terms-a-instantiate_slot-given {0}
+writing-impl-Terms-a-instantiate_slot = record {
+  loop-slot = λ now. loops.Counted now.slot-iterator-initial now.slot-iterator λ slot-index. Unit;
+}

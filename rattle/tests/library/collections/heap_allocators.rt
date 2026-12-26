@@ -1,0 +1,55 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! A `BinaryHeap` keeps its elements in blocks of its own allocator's, and gives them back to it.
+
+use std::alloc::{AllocError, Allocator, Global};
+use std::cell::Cell;
+use std::collections::BinaryHeap;
+
+/// How many bytes are on loan.
+struct Counted<'a>(&'a Cell<usize>, &'static str);
+
+unsafe impl Allocator for Counted<'_> {
+    fn allocate(&self, size: usize, align: usize) -> Result<*mut u8, AllocError> {
+        self.0.set(self.0.get() + size);
+        Global.allocate(size, align)
+    }
+
+    unsafe fn deallocate(&self, block: *mut u8, size: usize, align: usize) {
+        self.0.set(self.0.get() - size);
+        unsafe { Global.deallocate(block, size, align) }
+    }
+}
+
+impl Drop for Counted<'_> {
+    fn drop(&mut self) {
+        println!("{} ends with {} bytes on loan", self.1, self.0.get());
+    }
+}
+
+fn main() {
+    let (first, second) = (Cell::new(0), Cell::new(0));
+    let mut heap = BinaryHeap::with_capacity_in(4, Counted(&first, "first"));
+    println!("{} {}", heap.allocator().1, first.get());
+    heap.extend([3u32, 9, 1]);
+    heap.extend(&[7, 5]);
+
+    let mut other = BinaryHeap::new_in(Counted(&second, "second"));
+    println!("{}", second.get());
+    for number in 10..18 {
+        other.push(number);
+    }
+
+    // The longer one keeps its block, so the two change places, allocators and all.
+    heap.append(&mut other);
+    println!("{} {} {}", heap.allocator().1, heap.len(), other.is_empty());
+    drop(other);
+
+    println!("{:?} {:?}", heap.pop(), heap.peek());
+    heap.shrink_to_fit();
+    println!("{}", second.get());
+
+    let heap = BinaryHeap::from(heap.into_vec());
+    println!("{:?}", heap.into_sorted_vec());
+}

@@ -9,8 +9,8 @@
 //! The renderer drives time. It calls `advance` with the time since any
 //! fixed start (an `Instant` natively, `performance.now()` in a browser),
 //! and sets its own wake-up for `next_deadline`. Time stands still between
-//! calls and a new timer counts from the last one, so advance just before
-//! rendering too, the first render included.
+//! calls and a new timer counts from the last one, so call `set_now` just
+//! before rendering too, the first render included.
 //!
 //! No timer runs early or during a render. One `advance` runs each due
 //! timer once, earliest deadline first: an interval that missed several
@@ -123,9 +123,17 @@ impl Timers {
         Timer { inner: Rc::downgrade(&self.inner), id }
     }
 
-    /// The time last passed to `advance`.
+    /// The time last passed to `advance` or `set_now`.
     pub fn now(&self) -> Duration {
         self.inner.borrow().now
+    }
+
+    /// Moves time to `now` and runs nothing: what is due waits for the next
+    /// `advance`. A renderer calls this before it handles an event, so that
+    /// a timer the event starts counts from the event.
+    pub fn set_now(&self, now: Duration) {
+        let mut inner = self.inner.borrow_mut();
+        inner.now = inner.now.max(now);
     }
 
     /// Moves time to `now`, runs what is due and returns how many bodies
@@ -135,9 +143,9 @@ impl Timers {
     /// does not run, and one it starts waits for a later call, even with
     /// no delay. Call this from the renderer, not from a body.
     pub fn advance(&self, now: Duration) -> usize {
+        self.set_now(now);
         let mut due: Vec<(Duration, u64)> = {
-            let mut inner = self.inner.borrow_mut();
-            inner.now = inner.now.max(now);
+            let inner = self.inner.borrow();
             let now = inner.now;
             let deadlines = inner.entries.iter().filter_map(|(&id, entry)| Some((entry.deadline?, id)));
             deadlines.filter(|&(deadline, _)| deadline <= now).collect()

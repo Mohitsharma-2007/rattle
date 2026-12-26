@@ -1,0 +1,193 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! The arrays and structs that no pass split into numbers, such as an array that is indexed by a number that only the
+//! launch knows. Each local of such a type has a place of its own in the thread's memory, `values`, and is copied from
+//! there as a run of words. Enums aren't done.
+
+use crate::kernel::{Writer, MOST_STORAGE};
+use crate::registers::Class;
+use layout::{Kind, ShapeId};
+use mir::{IntTy, Intrinsic, Local, Operand, Place, Rvalue, Ty};
+
+impl<'a, 'm, 'c> Writer<'a, 'm, 'c> {
+    /// The layout of a type that is an array or a struct.
+    fn aggregate_shape(&self, ty: Ty) -> Option<ShapeId> {
+        if !matches!(ty, Ty::Term(_)) || self.class(ty).is_ok() {
+            return None;
+        }
+        let shape = self.layouts.shape(ty)?;
+        match self.layouts.kind(shape) {
+            Kind::Array(_) => Some(shape),
+            Kind::Instance if self.layouts.find_shape(shape)?.variant_count() == 1 => Some(shape),
+            _ => None,
+        }
+    }
+
+    pub fn aggregate_of(&self, local: Local) -> Result<Option<ShapeId>, String> {
+        Ok(self.aggregate_shape(self.type_of(local)?))
+    }
+
+    pub fn aggregate_operand(&self, operand: Operand) -> Result<Option<(Local, ShapeId)>, String> {
+        let Operand::Copy(local) = operand else {
+            return Ok(None);
+        };
+        Ok(self.aggregate_of(local)?.map(|shape| (local, shape)))
+    }
+
+    /// The address of the local's own place, which it gets when it is first named.
+    fn slot(&mut self, local: Local, shape: ShapeId) -> Result<String, String> {
+        let offset = match self.slots.get(&local) {
+            Some(offset) => *offset,
+            None => {
+                let layout = self.layouts.layout(shape);
+                let align = layout.align().max(1);
+                let offset = self.slots_size.checked_next_multiple_of(align);
+                let end = offset.and_then(|offset| offset.checked_add(layout.size()));
+                let (Some(offset), Some(end)) = (offset, end) else {
+                    return Err(String::from("its variables take too much memory"));
+                };
+                if end > MOST_STORAGE {
+                    return Err(format!("its variables take {end} bytes of memory, and a thread has {MOST_STORAGE}"));
+                }
+                self.slots_size = end;
+                self.slots_align = self.slots_align.max(align);
+                self.slots.insert(local, offset);
+                offset
+            }
+        };
+        let all = self.fresh(Class::Pointer);
+        self.instruction(&format!("mov.u64 {all}, values"));
+        self.instruction(&format!("cvta.local.u64 {all}, {all}"));
+        Ok(self.sum(&format!("{all}"), &format!("{offset}")))
+    }
+
+    /// Copies an array or a struct of this shape from one address to another.
+    fn copy_memory(&mut self, to: &str, from: &str, shape: ShapeId) {
+        let layout = self.layouts.layout(shape);
+        let word = match layout.align() {
+            0 | 1 => IntTy::U8,
+            2 => IntTy::U16,
+            4 => IntTy::U32,
+            _ => IntTy::U64,
+        };
+        let class = Class::Int(word);
+        let step = class.size();
+        let mut at = 0;
+        while at < layout.size() {
+            let part = self.fresh(class);
+            let ty = class.memory_type();
+            self.instruction(&format!("ld.{ty} {part}, [{from}+{at}]"));
+            self.instruction(&format!("st.{ty} [{to}+{at}], {part}"));
+            at += step;
+        }
+    }
+
+    /// Writes an operand of this shape at an address.
+    fn put(&mut self, address: &str, shape: ShapeId, operand: Operand) -> Result<(), String> {
+        if let Some((local, shape)) = self.aggregate_operand(operand)? {
+            let from = self.slot(local, shape)?;
+            self.copy_memory(address, &from, shape);
+            return Ok(());
+        }
+        if !self.is_something(operand)? {
+            return Ok(());
+        }
+        let Kind::Scalar(ty) = self.layouts.kind(shape) else {
+            return Err(String::from("it has an array or a struct that is part of another in a way it can't copy"));
+        };
+        let class = self.some_class(ty)?;
+        let value = self.value(operand)?;
+        let value = self.passed(value);
+        self.instruction(&format!("st.{} [{address}], {value}", class.memory_type()));
+        Ok(())
+    }
+
+    /// Where a field of a struct of this shape is, and what is there.
+    fn field_of(&mut self, address: &str, shape: ShapeId, field: u64) -> Result<(String, ShapeId), String> {
+        let unknown = || String::from("it has a type of unknown size");
+        let of_struct = self.layouts.find_shape(shape).ok_or_else(unknown)?;
+        let offset = of_struct.offset(0, field).ok_or_else(unknown)?;
+        let shape = self.layouts.field(shape, 0, field).ok_or_else(unknown)?;
+        Ok((self.sum(address, &format!("{offset}")), shape))
+    }
+
+    /// Writes what a local of this shape is assigned.
+    pub fn assign_aggregate(&mut self, local: Local, shape: ShapeId, value: Rvalue<'a>) -> Result<(), String> {
+        let unknown = || String::from("it has a type of unknown size");
+        let to = self.slot(local, shape)?;
+        match value {
+            Rvalue::Operand(operand) => self.put(&to, shape, operand),
+            Rvalue::Construct(_, _, operands) => {
+                for (index, operand) in operands.enumerate() {
+                    let (at, part) = match self.layouts.kind(shape) {
+                        Kind::Array(_) => {
+                            let element = self.layouts.element(shape).ok_or_else(unknown)?;
+                            let offset = index as u64 * self.layouts.layout(element).size();
+                            (self.sum(&to, &format!("{offset}")), element)
+                        }
+                        _ => self.field_of(&to, shape, index as u64)?,
+                    };
+                    self.put(&at, part, operand)?;
+                }
+                Ok(())
+            }
+            // `[value; length]`.
+            Rvalue::Intrinsic(Intrinsic::Repeat(_), operands) => {
+                let Kind::Array(length) = self.layouts.kind(shape) else {
+                    return Err(String::from("its MIR repeats what isn't an array"));
+                };
+                let element = self.layouts.element(shape).ok_or_else(unknown)?;
+                let size = self.layouts.layout(element).size();
+                let Some(operand) = operands.into_iter().next() else {
+                    return Err(String::from("its MIR repeats nothing"));
+                };
+                for index in 0..length {
+                    let at = self.sum(&to, &format!("{}", index * size));
+                    self.put(&at, element, operand)?;
+                }
+                Ok(())
+            }
+            Rvalue::Load(place) => {
+                let (from, _, may_be_unaligned) = self.address(place)?;
+                if may_be_unaligned {
+                    return Err(String::from("it reads or writes through a pointer that may be unaligned"));
+                }
+                self.copy_memory(&to, &from, shape);
+                Ok(())
+            }
+            Rvalue::Extract(Operand::Copy(whole), 0, field) => {
+                let Some(of_whole) = self.aggregate_of(whole)? else {
+                    return Err(String::from("it takes a field of what no pass split into numbers"));
+                };
+                let from = self.slot(whole, of_whole)?;
+                let (from, part) = self.field_of(&from, of_whole, field as u64)?;
+                self.copy_memory(&to, &from, part);
+                Ok(())
+            }
+            _ => Err(String::from("it computes an array or a struct in a way that a kernel can't yet")),
+        }
+    }
+
+    /// Reads a field of a struct that is in memory.
+    pub fn extract(&mut self, class: Class, to: &str, whole: Operand, variant: u32, field: u32) -> Result<(), String> {
+        let (Some((local, shape)), 0) = (self.aggregate_operand(whole)?, variant) else {
+            return Err(String::from("it has an enum that no pass split into numbers"));
+        };
+        let from = self.slot(local, shape)?;
+        let (from, _) = self.field_of(&from, shape, field as u64)?;
+        self.load("", class, to, &from);
+        Ok(())
+    }
+
+    /// Writes a whole array or struct through a pointer.
+    pub fn store_aggregate(&mut self, place: Place<'_>, local: Local, shape: ShapeId) -> Result<(), String> {
+        let (to, _, may_be_unaligned) = self.address(place)?;
+        if may_be_unaligned {
+            return Err(String::from("it reads or writes through a pointer that may be unaligned"));
+        }
+        let from = self.slot(local, shape)?;
+        self.copy_memory(&to, &from, shape);
+        Ok(())
+    }
+}

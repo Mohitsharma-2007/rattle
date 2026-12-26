@@ -10,7 +10,7 @@ mod order;
 use crate::collect::{Collector, FileId, bind};
 use crate::error::{Outcome, at};
 use crate::names::{
-    Binding, Bindings, IMPORTABLE, Names, Namespace, Opened, Position, Target, dollar_crate,
+    ALL_CRATES, Binding, Bindings, IMPORTABLE, Names, Namespace, Opened, Position, Target, dollar_crate,
     key_to_find,
 };
 use crate::resolver::Resolver;
@@ -38,6 +38,8 @@ pub(crate) struct Import<'s> {
     pub(crate) name: Option<Ident<'s>>,
     /// If not, it is only in the types' namespace.
     may_be_value: bool,
+    /// Whether the crate's root has the first name of the path, as before the edition 2018.
+    is_from_root: bool,
     ghost has_name: { 0 < length path },
 }
 
@@ -48,6 +50,22 @@ impl<'s> Import<'s> {
 
     fn first_name(&self) -> &'s str {
         self.path.first().unwrap().as_str()
+    }
+
+    /// Whether the crate's root has the name at this index of the path. Only `::` may come before it.
+    fn starts_at(&self, index: usize) -> bool {
+        self.is_from_root && index == usize::from(self.first_name() == ALL_CRATES)
+    }
+
+    /// The first name that is one of a module's, and that module.
+    fn start(&self, root: ItemId) -> (ItemId, &'s str) {
+        match self.path.as_slice() {
+            [first, second, ..] if self.is_from_root && first.as_str() == ALL_CRATES => {
+                (root, second.as_str())
+            }
+            _ if self.is_from_root => (root, self.first_name()),
+            _ => (self.module, self.first_name()),
+        }
     }
 
     pub(crate) fn last_name(&self) -> &'s str {
@@ -173,6 +191,7 @@ impl<'a, 's> Collector<'a, 's> {
             module,
             visibility,
             name: alias.or(path.last().copied()),
+            is_from_root: is_from_root(self.edition, &path),
             path,
             may_be_value,
         });
@@ -193,6 +212,7 @@ impl<'a, 's> Collector<'a, 's> {
             file: self.file,
             module,
             visibility,
+            is_from_root: is_from_root(self.edition, &path),
             path,
             name: None,
             may_be_value: false,
@@ -673,9 +693,23 @@ fn awaited_names(imports: &[Progress<'_, '_>]) -> Vec<(ItemId, Name)> {
     awaited
 }
 
+/// Whether an import with this path starts at the crate's root, though it doesn't say so. The year is of the
+/// edition of its file: a block's module isn't among the names yet.
+fn is_from_root(edition: u16, path: &[Ident<'_>]) -> bool {
+    let Some(first) = path.first() else {
+        return false;
+    };
+    edition < 2018
+        && !matches!(first.as_str(), "crate" | "self" | "super")
+        && dollar_crate(first.origin(), Namespace::Types).is_none()
+}
+
 /// Whether another import may yet hide the first name of this one's path.
 fn starts_with_awaited(names: &Names, import: &Import<'_>, awaited: &Awaited) -> bool {
-    let first = import.first_name();
+    let (start, first) = import.start(names.root());
+    if import.is_from_root {
+        return !(start == import.module && binds(import, first)) && awaited.has(start, first);
+    }
 
     let mut scope = import.module;
     while let Some(outer) = names.around_block(scope) {

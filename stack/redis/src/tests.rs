@@ -6,6 +6,9 @@
 //! Each guard is tested in one place only, so that a planted bug in it
 //! (`stack/controls.py`) fails exactly one test.
 
+mod secure;
+mod subscribe;
+
 use crate::error::Error;
 use crate::resp::{command, Limits, Parser, Value};
 use crate::{Config, Connection, Options};
@@ -249,6 +252,32 @@ fn the_depth_limit_is_enforced() {
 }
 
 #[test]
+fn the_depth_limit_counts_an_aggregate_before_it_opens() {
+    // The limit is how many aggregates may be open at once: at the limit a
+    // scalar still parses, but no aggregate header does, not even one that
+    // holds nothing.
+    let no_aggregate = Limits { max_depth: 0, ..Limits::default() };
+    let result = parse_all(b":1\r\n", no_aggregate);
+    assert!(result.is_ok(), "{result:?}");
+    for bytes in [b"*0\r\n".to_vec(), b"%0\r\n".to_vec(), b"~0\r\n".to_vec(), b">0\r\n".to_vec(), b"|0\r\n:1\r\n".to_vec()] {
+        let result = parse_all(&bytes, no_aggregate);
+        assert!(matches!(result, Err(Error::TooLarge(_))), "{bytes:?}: {result:?}");
+    }
+
+    // One aggregate may be open: an empty array is fine, an aggregate
+    // inside it is refused whatever it holds.
+    let one = Limits { max_depth: 1, ..Limits::default() };
+    let result = parse_all(b"*0\r\n", one);
+    assert!(result.is_ok(), "{result:?}");
+    let result = parse_all(b"*1\r\n:1\r\n", one);
+    assert!(result.is_ok(), "{result:?}");
+    let result = parse_all(b"*1\r\n*0\r\n", one);
+    assert!(matches!(result, Err(Error::TooLarge(_))), "{result:?}");
+    let result = parse_all(b"*1\r\n%0\r\n", one);
+    assert!(matches!(result, Err(Error::TooLarge(_))), "{result:?}");
+}
+
+#[test]
 fn the_element_count_limit_is_enforced() {
     let limits = Limits { max_elements: 2, ..Limits::default() };
     let too_many = array(&[integer(1), integer(2), integer(3)]);
@@ -461,16 +490,36 @@ fn an_empty_command_is_an_empty_array() {
 
 // ---- the fake server ----
 
+/// What a `Peer` talks through: a socket, or TLS over one (`secure`).
+trait Channel: Read + Write {
+    fn set_timeout(&mut self, timeout: Duration);
+    /// Ends the server's side as one that is gone does: nothing is said first.
+    fn cut(&mut self);
+}
+
+impl Channel for TcpStream {
+    fn set_timeout(&mut self, timeout: Duration) {
+        self.set_read_timeout(Some(timeout)).unwrap();
+    }
+    fn cut(&mut self) {
+        self.shutdown(Shutdown::Write).unwrap();
+    }
+}
+
 /// The server side of one connection, run by a script on its own thread.
 /// The parser stays alive between commands: several commands can arrive in
 /// one write (pipelining), and the bytes past the first command must survive
 /// until the next `read_command`.
 struct Peer {
-    stream: TcpStream,
+    stream: Box<dyn Channel>,
     parser: Parser,
 }
 
 impl Peer {
+    fn new(stream: impl Channel + 'static) -> Peer {
+        Peer { stream: Box::new(stream), parser: Parser::new(Limits::default()) }
+    }
+
     /// Reads one command (an array of bulk strings) and gives its arguments.
     fn read_command(&mut self) -> Vec<Vec<u8>> {
         let mut chunk = [0u8; 4096];
@@ -499,7 +548,7 @@ impl Peer {
         if self.parser.has_pending() {
             return false;
         }
-        self.stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        self.stream.set_timeout(Duration::from_secs(5));
         let mut one = [0u8; 1];
         matches!(self.stream.read(&mut one), Ok(0))
     }
@@ -512,13 +561,18 @@ struct Fake {
 
 impl Fake {
     fn start(script: impl FnOnce(&mut Peer) + Send + 'static) -> Fake {
+        Fake::raw(|stream| script(&mut Peer::new(stream)))
+    }
+
+    /// A server whose script gets the socket itself.
+    fn raw(script: impl FnOnce(TcpStream) + Send + 'static) -> Fake {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         let thread = std::thread::spawn(move || {
             let (stream, _) = listener.accept().unwrap();
             stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
             let _ = stream.set_nodelay(true);
-            script(&mut Peer { stream, parser: Parser::new(Limits::default()) });
+            script(stream);
         });
         Fake { port, thread }
     }
@@ -1020,7 +1074,7 @@ fn a_server_that_closes_the_connection_gives_an_io_error() {
     let fake = Fake::start(|p| {
         let _ = p.read_command();
         // Close without replying.
-        let _ = p.stream.shutdown(Shutdown::Both);
+        p.stream.cut();
     });
     let mut conn = connect(&fake);
     let result = conn.get("key");
@@ -1049,6 +1103,24 @@ fn a_password_is_sent_before_hello() {
     let conn = Connection::connect(&config, &options()).unwrap();
     drop(conn);
     fake.finish();
+}
+
+#[test]
+fn a_refused_sign_in_keeps_the_code_and_not_the_servers_words() {
+    for (reply, kept) in [
+        ("ERR unknown command 'AUTH', with args beginning with: 'pencil' ", "ERR the server refused AUTH"),
+        ("WRONGPASS invalid username-password pair", "WRONGPASS the server refused AUTH"),
+        ("pencil is not a password", "ERR the server refused AUTH"),
+    ] {
+        let fake = Fake::start(move |p| {
+            assert_eq!(p.read_command(), vec![b"AUTH".to_vec(), b"pencil".to_vec()]);
+            p.send(&err(reply));
+        });
+        let error = Connection::connect(&fake.config().password("pencil"), &options()).err().expect("the server refused");
+        assert_eq!(error, Error::Server(kept.to_string()));
+        assert!(!format!("{error} {error:?}").contains("pencil"), "{error:?}");
+        fake.finish();
+    }
 }
 
 #[test]

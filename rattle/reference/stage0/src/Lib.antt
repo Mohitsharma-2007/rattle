@@ -11,7 +11,8 @@ from RattleMini.Source use Source
 from RattleReference.Encoding.BuiltIn use
     Definition, built_ins_at, of_code, of_impl, of_static, of_thread_local, of_type
 from RattleReference.Macros.Expansion use derive_input, static_input
-from RattleReference.Names.Crates use Crate, add_headers, main_of, resolve_all, root_of
+from RattleReference.Names.Crates use
+    Crate, add_headers, main_of, resolve_given, resolve_round, root_of
 from RattleReference.Names.Declarations use
     Files, Pending, Written, declare_file, derive_macros, parse_items
 from RattleReference.Names.Externs use defined_by
@@ -81,6 +82,12 @@ pub record Part : Type 0 where
   pub added : List Item
   pub modules : List (Id × List NameBinding)  -- those of the parts before, as they are now
   pub pending : List Pending
+
+-- What the imports brought in one round of a crate whose rounds each take a process.
+pub record Round : Type 0 where
+  pub failures : List Failure
+  pub more : Bool  -- whether a round follows it
+  pub brought : List (List NameBinding)
 
 pub record Named : Type 0 where
   pub failures : List Failure
@@ -178,20 +185,40 @@ header_if_any items it = elim (it.is_rust && not (is_function it)) [
         (with_header items it))
 ]
 
-abbrev with_imports : Items → Crate → Files → List Part → Result Items
-with_imports earlier crate files parts = do
+abbrev brought_in : List Round → List (List (List NameBinding))
+brought_in = map λ (it : Round). it.brought
+
+-- The rounds are those that earlier processes resolved, if any did.
+abbrev with_imports : Items → Crate → Files → List Part → List Round → Result Items
+with_imports earlier crate files parts rounds = do
   (_, pending, declared) ← restored earlier crate parts >>= read_until files (length files) (2 ^ 32)
-  resolve_all files (suc earlier.effort.max_macro_depth) (pending, declared)
+  resolve_given files (brought_in rounds) (suc earlier.effort.max_macro_depth) (pending, declared)
 
 -- This is `add_crate`, except that a module's file is read after the whole of its parent's.
 abbrev pub name_crate : Items → Crate → Files → List Part → Named
 name_crate earlier crate files parts =
-    saved earlier
-      (with_imports earlier crate files parts >>= add_headers header_if_any earlier earlier.count)
+    saved earlier (
+      with_imports earlier crate files parts [] >>= add_headers header_if_any earlier earlier.count)
 
--- The same in two steps, for a large crate.
-abbrev pub import_crate : Items → Crate → Files → List Part → Named
-import_crate earlier crate files parts = saved earlier (with_imports earlier crate files parts)
+-- Resolving all of a large crate's imports in one process may take too much memory. This resolves
+-- those of one round, after the rounds that are given. It expands those rounds' macros again, but
+-- looks nothing up for their imports.
+abbrev pub import_round : Items → Crate → Files → List Part → List Round → Round
+import_round earlier crate files parts rounds =
+    let read : Result (List (List NameBinding) × Bool) = (do
+      (_, pending, declared) ←
+          restored earlier crate parts >>= read_until files (length files) (2 ^ 32)
+      resolve_round files (brought_in rounds) (suc earlier.effort.max_macro_depth)
+          (pending, declared)) in
+    elim (read tt) [
+      | accepted it ↦ record { failures = []; more = it.0.1; brought = it.0.0 }
+      | refused why ↦ record { failures = [ why ]; more = false; brought = [] }
+    ]
+
+-- The same as `name_crate` in several steps, for a large crate. This one comes after the rounds.
+abbrev pub import_crate : Items → Crate → Files → List Part → List Round → Named
+import_crate earlier crate files parts rounds =
+    saved earlier (with_imports earlier crate files parts rounds)
 
 abbrev pub finish_crate : Items → (imported : Named) → Named
 finish_crate earlier it = saved earlier (

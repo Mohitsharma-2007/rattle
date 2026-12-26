@@ -29,7 +29,7 @@ use crate::passes::frames::check_frames;
 use crate::passes::markers::{export_markers, refute_assumed};
 use crate::results::{self, build, build_headers, build_items};
 use crate::scope::reals::reveal;
-use crate::{Key, Session};
+use crate::{Key, Platform, Session};
 use base::{ItemId, Span};
 use codegen::Unit;
 use object::{Declaration, Object};
@@ -40,12 +40,13 @@ use std::sync::Arc;
 
 pub type Errors = Vec<Diagnostic>;
 
-/// The target that the session builds for: Linux unless `--target x86_64-windows` was given.
-fn target_of(session: &Session) -> BuildTarget {
-    if session.is_windows {
-        BuildTarget::X64Windows
-    } else {
-        BuildTarget::X64Linux
+/// The target that the crate has to claim. No crate can claim to work in a WebAssembly module, as `#![targets(..)]`
+/// has no name for one. So it counts as Linux there, and what writes the module refuses each system call that the
+/// module would reach.
+fn claimed_target(platform: Platform) -> BuildTarget {
+    match platform {
+        Platform::Linux | Platform::Web => BuildTarget::X64Linux,
+        Platform::Windows => BuildTarget::X64Windows,
     }
 }
 
@@ -415,7 +416,7 @@ fn build_neighbors(
 fn lay_out(session: &mut Session, foreign: &[ItemId], pool: &Pool) -> Result<(), Errors>
     ensures { session.new.engine.inputs ≡ session.old.engine.inputs }
 {
-    let target = target_of(session);
+    let target = claimed_target(session.configuration.platform);
     if !session.passes.scope.definitions.targets().contains(&target) {
         let root = ItemId::root(session.name.as_str());
         return Err(vec![Diagnostic::new(

@@ -67,7 +67,6 @@ class Run(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("occurs 0 times", said)
 
-    @unittest.skipUnless((STACK / "ui-web").is_dir(), "ci_controls.py copies no crates")
     def test_the_real_planted_bug_fits_the_real_example(self):
         test, file, old, new, reason = B.PLANTED
         self.assertEqual((STACK / file).read_text(encoding="utf-8").count(old), 1)

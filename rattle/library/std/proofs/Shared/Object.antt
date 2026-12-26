@@ -30,7 +30,7 @@ from Rattle.std.crate.proofs.Shared.ObjectLaws {𝓁} use
     ObserverDyn, OwnerDyn, as_observers, as_owners, concretes, look_wide, wide_of
 from Rattle.std.crate.proofs.Shared.ObjectLayout {𝓁} use block_bounds, is_block, value_layout
 from Rattle.std.crate.proofs.Shared.ObjectLending {𝓁} use plain
-from Rattle.std.crate.proofs.Shared.WeakLaws {𝓁} use observer_out
+from Rattle.std.crate.proofs.Shared.WeakLaws {𝓁} use observer_out, of_any_value
 use Rattle.std.crate.src
 from Rattle.std.specs.Owners.Arc {𝓁} use value_in
 from Rattle.std.specs.Owners.Lives use of_owners
@@ -213,6 +213,8 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
               observer_out (used contracts.sync-arc-counts-Observer-ownership refl) T m
                 (first_value g.0.values))
           let p = z.0
+          have [ "block" ] [ "block" ]
+              (of_any_value (used contracts.sync-arc-counts-Observer-ownership refl) T m p)
           let defined = K.has_types types.sync-arc-ArcInner-head.id _ refl
           let it = is_block c p defined refl (declared_variants defined (to_args [ c ]) refl) z.1
           rewriting 0 refl (sym z.2)

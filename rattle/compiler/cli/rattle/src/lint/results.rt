@@ -1,0 +1,121 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Finds a call whose result must be used and isn't.
+//! It only knows the crate's own functions, and a method only if `self` or `Self` is before it.
+
+use super::Finding;
+use super::crate_items::{CrateItems, result_name};
+use super::levels::Lint;
+use super::page::Entry;
+use super::span_of;
+use super::tokens::{Tokens, bare, is_name};
+use syntax::{Item, ItemKind};
+
+#[never_panics]
+pub fn add_unused_results<'a>(
+    entry: Entry<'a>,
+    tokens: &Tokens<'a>,
+    items: &CrateItems<'a>,
+    findings: &mut Vec<Finding>,
+) {
+    for index in 0..tokens.len() {
+        if !matches!(tokens.before(index, 1), ";" | "{" | "}") || tokens.is_in_macro(index) {
+            continue;
+        }
+
+        let (mut path, mut end) = (vec![tokens.text(index)], index);
+        let is_method = path == ["self"] && tokens.text(index.saturating_add(1)) == ".";
+        while is_name(tokens.text(end)) {
+            let after = end.saturating_add(1);
+            if tokens.text(after) != "::" && !(is_method && end == index) {
+                break;
+            }
+            end = after.saturating_add(1);
+            path.push(tokens.text(end));
+        }
+        let open = end.saturating_add(1);
+        if !is_name(tokens.text(end)) || tokens.text(open) != "(" || tokens.after_group(open) != ";" {
+            continue;
+        }
+
+        let called = match (path.as_slice(), entry.owner) {
+            (&[first @ ("self" | "Self"), name], Some(owner)) if is_method || first == "Self" => {
+                // An inner impl has another `Self`.
+                if (0..tokens.len()).any(|at| tokens.text(at) == "impl") {
+                    continue;
+                }
+                items.methods_of(owner, bare(name))
+            }
+            (&[name], _) if is_hidden(tokens, name) => continue,
+            (path, _) => items.functions_at(entry.module, path),
+        };
+        if let Some(why) = why_used(called, items)
+            && let Some(token) = tokens.get(end)
+        {
+            let name = bare(token.text);
+            findings.push(Finding {
+                lint: Lint::UnusedMustUse,
+                span: span_of(token.start, token.text),
+                message: match why {
+                    Why::Result => format!("unused `Result` of `{name}`, which may be an error"),
+                    Why::Attribute => format!("unused result of `{name}`, which is `#[must_use]`"),
+                },
+            });
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Why {
+    Result,
+    Attribute,
+}
+
+/// Every function that the call may mean must agree.
+#[never_panics]
+fn why_used(called: &[Item<'_>], items: &CrateItems<'_>) -> Option<Why> {
+    let mut found = None;
+    for item in called {
+        let why = why_one(*item, items)?;
+        if found.is_some_and(|it| it != why) {
+            return None;
+        }
+        found = Some(why);
+    }
+    found
+}
+
+#[never_panics]
+fn why_one(item: Item<'_>, items: &CrateItems<'_>) -> Option<Why> {
+    let attributes = item.attributes();
+    for index in 0..attributes.len() {
+        if attributes.get(index).is_some_and(|it| it.name().as_str() == "must_use") {
+            return Some(Why::Attribute);
+        }
+    }
+    let ItemKind::Function(function) = item.kind() else {
+        return None;
+    };
+    // The crate may have a `Result` of its own.
+    let is_own = items.named("Result").iter().any(|it| !matches!(it.kind(), ItemKind::TypeAlias { .. }));
+    if result_name(function) == Some("Result") && !is_own && !item.is_async() {
+        Some(Why::Result)
+    } else {
+        None
+    }
+}
+
+/// Whether the body may have something else with that name, such as a variable or an inner function.
+#[never_panics]
+pub fn is_hidden(tokens: &Tokens<'_>, name: &str) -> bool {
+    // The function's own name comes first.
+    let own = (0..tokens.len()).find(|&at| tokens.before(at, 1) == "fn");
+    (0..tokens.len()).any(
+        |at| {
+            tokens.text(at) == name
+                && tokens.before(at, 1) != "."
+                && (tokens.text(at.saturating_add(1)) != "(" || (tokens.before(at, 1) == "fn" && Some(at) != own))
+        },
+    )
+}

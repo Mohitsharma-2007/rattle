@@ -88,12 +88,19 @@ fn collect(mut stream: crate::Stream) -> Streamed {
     (pieces, failed, stream.stop().cloned(), stream.usage())
 }
 
+const EVENT_HEAD: &str = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n";
+
+/// One event as a chunk of a stream.
+fn chunk(event: &str) -> String {
+    let event = format!("data: {event}\n\n");
+    format!("{:x}\r\n{event}\r\n", event.len())
+}
+
 /// A stream of these events, in one chunk each, that ends as it should.
 fn events(events: &[&str]) -> String {
-    let mut script = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n".to_string();
+    let mut script = EVENT_HEAD.to_string();
     for event in events {
-        let event = format!("data: {event}\n\n");
-        script += &format!("{:x}\r\n{event}\r\n", event.len());
+        script += &chunk(event);
     }
     script + "0\r\n\r\n"
 }
@@ -200,6 +207,23 @@ fn what_is_not_an_answer_is_malformed() {
 }
 
 #[test]
+fn a_message_or_delta_that_is_not_an_object_is_malformed() {
+    for value in ["\"hello\"", "5", "[]"] {
+        let body = format!(r#"{{"choices":[{{"message":{value},"finish_reason":"stop"}}]}}"#);
+        assert!(matches!(whole(&sized("200 OK", "", &body)), Err(Error::Malformed(_))), "{value}");
+        let event = format!(r#"{{"choices":[{{"delta":{value},"finish_reason":"stop"}}]}}"#);
+        assert!(matches!(streamed(&events(&[&event]), usize::MAX), (_, Some(Error::Malformed(_)), None, None)), "{value}");
+    }
+    // An object without content stays an empty answer: tool calls look like that.
+    for object in ["{}", r#"{"content":null}"#] {
+        let body = format!(r#"{{"choices":[{{"message":{object},"finish_reason":"stop"}}]}}"#);
+        assert_eq!(whole(&sized("200 OK", "", &body)), Ok(crate::Answer { text: String::new(), stop: Stop::End, usage: None }), "{object}");
+        let event = format!(r#"{{"choices":[{{"delta":{object},"finish_reason":"stop"}}]}}"#);
+        assert_eq!(streamed(&events(&[&event]), usize::MAX), (vec![], None, Some(Stop::End), None), "{object}");
+    }
+}
+
+#[test]
 fn a_size_limit_holds_whole_and_streamed() {
     let small = |script: &str| client(sends(script, usize::MAX).0).with_options(Options { max_body: 700, ..Options::default() });
     assert_eq!(small(WHOLE).chat(&question()), Err(Error::TooLarge("the body")));
@@ -258,6 +282,37 @@ fn a_time_limit_holds_for_a_silent_service_and_for_one_that_trickles() {
     trickling.join().unwrap();
     // (far more than the limits, for a busy machine, and far less than the peers go on)
     assert!(start.elapsed() < Duration::from_secs(8), "{:?}", start.elapsed());
+}
+
+#[test]
+fn a_longest_stream_limit_holds_when_one_read_waits_past_it() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+
+    let first = r#"{"choices":[{"index":0,"delta":{"content":"a"},"finish_reason":null}]}"#;
+    let last = r#"{"choices":[{"index":0,"delta":{"content":"b"},"finish_reason":"stop"}]}"#;
+    let sent_last = Arc::new(AtomicBool::new(false));
+    let sent = sent_last.clone();
+    let (address, server) = peer(move |stream| {
+        stream.write_all(EVENT_HEAD.as_bytes()).unwrap();
+        stream.write_all(chunk(first).as_bytes()).unwrap();
+        // Wait for the client to hang up; if it stays, the last piece comes
+        // after 1.5 s and the read waited past the stream's limit.
+        stream.set_read_timeout(Some(Duration::from_millis(1500))).unwrap();
+        let mut byte = [0u8; 1];
+        if !matches!(stream.read(&mut byte), Ok(0)) {
+            sent.store(true, Ordering::SeqCst);
+            let _ = stream.write_all(chunk(last).as_bytes());
+            let _ = stream.write_all(b"0\r\n\r\n");
+        }
+    });
+    let start = Instant::now();
+    let stream = client(address).with_longest_stream(Duration::from_millis(300)).stream(&question()).unwrap();
+    assert_eq!(collect(stream), (vec!["a".to_string()], Some(Error::Timeout), None, None));
+    assert!(!sent_last.load(Ordering::SeqCst), "the client waited for the late piece");
+    // 3 s is the floor for a wall-clock bound on a busy machine.
+    assert!(start.elapsed() < Duration::from_secs(3), "{:?}", start.elapsed());
+    server.join().unwrap();
 }
 
 #[test]

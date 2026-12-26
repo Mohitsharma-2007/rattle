@@ -1,0 +1,36 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! What a caller can prove from the contracts of `array::repeat` and `array::from_mut`.
+
+use std::array;
+
+#[total]
+pub fn three_sevens() -> [u32; 3]
+    ensures { result ≡ [ 7, 7, 7 ] }
+{
+    array::repeat(7)
+}
+
+#[total]
+pub fn none_at_all() -> [u32; 0]
+    ensures { result ≡ [] }
+{
+    array::repeat(7)
+}
+
+/// Whatever a clone of a `T` is, the last element is the value that was given.
+#[total]
+pub fn given_back<T: Clone + Drop>(value: T) -> T
+    ensures { result ≡ value }
+{
+    let [_, last] = array::repeat::<T, 2>(value);
+    last
+}
+
+#[total]
+pub fn set_to_five(item: &mut u32)
+    ensures { item.new ≡ 5 }
+{
+    array::from_mut(item)[0] = 5;
+}

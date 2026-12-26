@@ -13,6 +13,12 @@ owner in .github/CODEOWNERS (the trusted base, .github/, tools/, the site and
 the root files) is held here, and GitHub's own branch protection refuses the
 bot's merge of an owned path even if this file were wrong.
 
+A core maintainer's approval of the exact head answers the reasons that ask a
+person to look (BY_APPROVAL), so an approved PR merges by itself once its
+checks pass. It answers nothing that a machine found: a red or missing check,
+an objection, an open conversation, hidden characters or a missing proof run
+hold the PR whoever approved it.
+
 collect() reads a PR's files from git as data (never from the API's file
 list, which truncates) and never runs anything from the PR.
 
@@ -26,7 +32,12 @@ import sys
 import unicodedata
 from pathlib import Path
 
+import review_hold
+import trusted_base
+from red_runs import ADVISORY, PASSING, had_a_machine
+
 ROOT = Path(__file__).resolve().parents[2]
+OWNER_ALONE = "@" + review_hold.OWNER
 
 # Plain words for each reason, as the bot's comment says them.
 REASONS = {
@@ -47,6 +58,8 @@ REASONS = {
     "opaque": "it adds a very long line of code or a long encoded blob",
     "path": "a file name is unusual (non-ASCII, a leading dash, a .git part, or a case clash)",
     "link": "it links to a web host the tree does not already link to",
+    "list": "it removes or rewrites an entry of a shared list (MISTAKES.yaml, NAMING.yaml), which may be what guards a rule",
+    "unproved": "it changes proved Rattle code, and the bot can't see a proof run of this commit: a maintainer lands it after that run",
     "axiom": "it adds an axiom, an unproved escape or a `sorry`",
     "unsafe": "it adds or removes a line of Rust with `unsafe` in it, a symbol's name, or a file taken in as code",
     "ci": "its checks have not all finished and passed yet",
@@ -62,14 +75,13 @@ REASONS = {
 # Reasons that clear up on their own: the bot does not comment about them.
 TRANSIENT = {"off", "main-red", "ci", "too-new", "rate", "state", "moved"}
 
+# What an approval answers: each of these asks a person to look, and one has.
+# The rest are facts that no approval changes, so a reason added above holds
+# everyone until it is listed here on purpose.
+BY_APPROVAL = {"owned", "mode", "build-file", "size", "binary", "opaque", "path", "link", "list", "axiom", "unsafe",
+               "identity", "rate"}
+
 REQUIRED_CHECKS = ("ci-ok", "trusted-base")
-PASSING = {"success", "skipped", "neutral"}
-# Checks that report but do not gate, exactly as ci-ok treats them: the
-# Windows lanes are known red until #16, and the landing gate joins ci-ok
-# once it has passed three times in a row (#5). Move a name out of here when
-# it joins ci-ok.
-ADVISORY = {"release build (Windows x86-64)", "release build (Windows arm64)",
-            "devloop --landing (Linux x86-64)"}
 
 BUILD_NAMES = {
     "Cargo.toml", "Cargo.lock", "build.rs", "BUILD", "BUILD.bazel", ".bazelrc", ".bazelversion",
@@ -86,15 +98,22 @@ RECONCILE_BRANCH = "bot/redtest-checklist"
 RECONCILE_FILE = "REDTEST-CHECKLIST.yaml"
 # Regenerated after every merge, so a contributor's copy never stays.
 GENERATED = {RECONCILE_FILE}
+# Lists that anyone may add to. An entry that goes away may have been the guard
+# of a rule, so `list` holds a removed or changed line.
+SHARED_LISTS = {"MISTAKES.yaml", "NAMING.yaml"}
 
 LINK = re.compile(r"https?://([A-Za-z0-9.-]+)")
+# Names that RFC 2606 and RFC 6761 keep for examples and tests: nobody can own one.
+EXAMPLE_HOST = re.compile(r"(?:.+\.)?(?:example\.(?:com|net|org)|example|test|invalid|localhost)|127\.0\.0\.1")
 OPAQUE = re.compile(r"[A-Za-z0-9+/=_-]{120,}")
+# A folder or file name of a long path: words, perhaps with a number at the end. An encoded blob has digits all through it.
+PATH_PART = re.compile(r"[A-Za-z_-]{0,40}\d{0,4}")
 AXIOM = re.compile(r"^\s*(pub\s+)?axiom\b|\"axioms\"|--unproved|\bsorry\b")
 # A crate that forbids unsafe code still takes the unsafe code that a macro of
 # another crate expands to, so a person reads every such line of Rust, also in
 # a comment, and also a removed one (a crate that no longer forbids it). A file
 # taken in by `include!` or `#[path]` is Rust whatever its name says.
-UNSAFE = re.compile(r"\bunsafe(_code)?\b|\b(no_mangle|export_name|link_section)\b|\binclude\s*!|\bpath\s*=")
+UNSAFE = re.compile(r"\bunsafe(_code)?\b|\b(no_mangle|export_name|link_section)\b|\binclude\s*!|\bpath\s*=(?!=)")
 MAX_LINE = 500
 
 
@@ -130,12 +149,12 @@ def load_policy(text):
 
 
 def owner_rules(text):
-    """CODEOWNERS as (pattern, has_owner) pairs, in file order."""
+    """CODEOWNERS as (pattern, owners) pairs, in file order."""
     rules = []
     for raw in text.splitlines():
         parts = raw.split("#", 1)[0].split()
         if parts:
-            rules.append((parts[0], len(parts) > 1))
+            rules.append((parts[0], tuple(parts[1:])))
     return rules
 
 
@@ -154,13 +173,23 @@ def _matches(path, pat):
     return False  # a form trusted_base.py refuses; never matches, so never clears an owner
 
 
-def owned(path, rules):
+def owners(path, rules):
     """GitHub's rule: the last matching line decides; a line with no owner clears it."""
-    has = True  # fail closed: a path no line matches is treated as owned
-    for pat, owner in rules:
+    found = (OWNER_ALONE,)  # fail closed: a path no line matches is treated as the owner's
+    for pat, names in rules:
         if _matches(path, pat):
-            has = owner
-    return has
+            found = names
+    return found
+
+
+def owned(path, rules):
+    return bool(owners(path, rules))
+
+
+def owner_alone(path, rules):
+    """True when only the owner may let a change of path through: owned, but not by the core team."""
+    names = owners(path, rules)
+    return bool(names) and trusted_base.CORE_TEAM not in names
 
 
 # ---------- reading a PR from git ----------
@@ -224,7 +253,7 @@ def verdict(jobs):
         if j.get("conclusion") in ("failure", "timed_out"):
             return "red"
         if j.get("conclusion") == "cancelled":
-            if j.get("runner_name") or j.get("steps"):
+            if had_a_machine(j):
                 return "red"
             no_machine = True
     # ci-ok failed and no job explains it: red, never a guess of green.
@@ -399,6 +428,20 @@ def changed_line_count(f):
     return len(added_lines(f)) + len(removed_lines(f))
 
 
+def _is_proved(path):
+    """Rattle code of the compiler and the library, or a proof about it: `cargo rattle prove` reads it."""
+    return path.startswith(("rattle/compiler/", "rattle/library/")) and path.endswith((".rt", ".antt"))
+
+
+def _is_opaque(line):
+    """A long run of letters and digits that is neither a ruled line nor a path."""
+    for m in OPAQUE.finditer(line):
+        run = m.group()
+        if len(set(run)) > 1 and not all(PATH_PART.fullmatch(part) for part in run.split("/")):
+            return True
+    return False
+
+
 def _is_build_file(path):
     parts = path.split("/")
     name = parts[-1]
@@ -427,12 +470,17 @@ def _bad_path(path, tree_lower):
     return False
 
 
+# Marks that draw nothing, so they can carry hidden data: the variation selectors (text, emoji, supplement and
+# Mongolian) and the combining grapheme joiner. crate_index._BAD_TEXT refuses the same characters.
+_HIDDEN_MARKS = re.compile("[\u034f\u180b-\u180f\ufe00-\ufe0f\U000e0100-\U000e01ef]")
+
+
 def _invisible(line):
     for c in line:
         if c == "\t":
             continue
         cat = unicodedata.category(c)
-        if cat in ("Cf", "Co", "Cs", "Cc") or c in "\u2028\u2029":
+        if cat in ("Cf", "Co", "Cs", "Cc") or c in "\u2028\u2029" or _HIDDEN_MARKS.match(c):
             return True
     return False
 
@@ -500,18 +548,22 @@ def file_reasons(f, ctx):
         out.add("mode")  # a gitlink or something git did not give as a blob
         return out
     is_md = path.endswith(".md")
+    prose = is_md or path in SHARED_LISTS  # a lesson is one long line of words
     for line in added_lines(f):
         if _invisible(line):
             out.add("invisible")
         if not is_md and _foreign_letter(line):
             out.add("non-ascii")
-        if path not in GENERATED and ((not is_md and len(line) > MAX_LINE) or OPAQUE.search(line)):
+        if path not in GENERATED and ((not prose and len(line) > MAX_LINE) or _is_opaque(line)):
             out.add("opaque")
         for m in LINK.finditer(line):
-            if m.group(1).lower().rstrip(".") not in ctx["known_hosts"]:
+            host = m.group(1).lower().rstrip(".")
+            if host not in ctx["known_hosts"] and not EXAMPLE_HOST.fullmatch(host):
                 out.add("link")
         if not is_md and AXIOM.search(line):
             out.add("axiom")
+    if path in SHARED_LISTS and removed_lines(f):
+        out.add("list")
     if path.endswith(".rs") and any(UNSAFE.search(line) for line in added_lines(f) + removed_lines(f)):
         out.add("unsafe")
     return out
@@ -539,7 +591,7 @@ LANDING = "devloop --landing (Linux x86-64)"
 def untested(files, checks):
     """True when a change to antt code lacks a passed landing gate.
 
-    ci-ok only builds antt on macOS; the tests run in the landing gate, which
+    ci-ok only builds antt and checks std; the tests run in the landing gate, which
     is advisory (#5). So the bot merges antt code only after that gate passed.
     """
     code = any(f["path"].startswith("antt/") and not f["path"].startswith("antt/docs/")
@@ -551,6 +603,49 @@ def untested(files, checks):
 def is_reconcile(pr):
     return (pr.get("head_ref") == RECONCILE_BRANCH and pr.get("same_repo")
             and pr.get("author_login") == "github-actions[bot]")
+
+
+def answered(pr, files, ctx):
+    """The reasons that a core maintainer's approval of this head answers. Pure.
+
+    A path that is the owner's alone stays held until the owner approved the commit too (trusted_base.approved()):
+    the bot asks GitHub for that itself, so a check run with the right name can't stand in for it.
+    """
+    if not pr.get("approved_by_core"):
+        return set()
+    if any(owner_alone(f["path"], ctx["owners"]) for f in files) and not pr.get("approved_by_owner"):
+        return BY_APPROVAL - {"owned"}
+    return BY_APPROVAL
+
+
+def core_approval(reviews, core, author_side, head):
+    """Who of the core maintainers approved this very commit and holds to it, or None. Pure.
+
+    reviews: as GitHub lists them, oldest first. core: lower-cased logins. author_side: the lower-cased logins of
+    the PR's author and of everyone with a commit in it, who can't approve their own work.
+    """
+    newest = {}
+    for r in reviews:
+        if r.get("state") in ("APPROVED", "CHANGES_REQUESTED", "DISMISSED"):
+            newest[review_hold.login(r.get("user"))] = r
+    for who, r in sorted(newest.items()):
+        if who in core - author_side and r["state"] == "APPROVED" and r.get("commit_id") == head:
+            return who
+    return None
+
+
+def without_replaced(checks):
+    """The checks, less each cancelled one that a newer run of the same name and app replaced. Pure.
+
+    A run that was cancelled says nothing about the code, and the pump starts it again as another run. Only a
+    cancelled one is dropped: a failure holds until its own run passes, so no second run of that name can hide it.
+    """
+    newest = {}
+    for c in checks:
+        key = (c.get("name"), c.get("app"))
+        newest[key] = max(newest.get(key, ""), c.get("started") or "")
+    return [c for c in checks if c.get("conclusion") != "cancelled"
+            or (c.get("started") or "") >= newest[(c.get("name"), c.get("app"))]]
 
 
 def judge(pr, files, checks, ctx):
@@ -605,6 +700,8 @@ def judge(pr, files, checks, ctx):
         reasons.add("size")
     if untested(files, checks):
         reasons.add("untested")
+    if any(_is_proved(f["path"]) for f in files):
+        reasons.add("unproved")
     if not files:
         reasons.add("state")
     if pr.get("age_minutes", 0) < policy["min_age_minutes"]:
@@ -612,6 +709,7 @@ def judge(pr, files, checks, ctx):
     if ctx.get("author_merges_today", 0) >= policy["author_merges_per_day"] \
             or ctx.get("repo_merges_today", 0) >= policy["repo_merges_per_day"]:
         reasons.add("rate")
+    reasons -= answered(pr, files, ctx)
     return ("hold", sorted(reasons)) if reasons else ("auto", [])
 
 
@@ -632,9 +730,7 @@ def ci_reasons(pr, files, ctx):
         return reasons | {"size"}
     for f in files:
         r = file_reasons(f, ctx)
-        if f["path"].startswith(".github/"):
-            reasons.add("owned")
-        reasons |= r & {"mode", "binary", "invisible", "opaque", "path", "size"}
+        reasons |= r & {"owned", "mode", "binary", "invisible", "opaque", "path", "size"}
     if ctx.get("author_ci_today", 0) >= policy["first_time_ci_per_author_per_day"] \
             or ctx.get("repo_ci_today", 0) >= policy["first_time_ci_per_day"]:
         reasons.add("rate")

@@ -12,14 +12,12 @@
 //! secret field names (`DEFAULT_HIDDEN`), which hides whatever value is put
 //! under such a name.
 
+use json::wire::EXACT;
 use json::Value;
 use std::fmt;
 
 /// What is written where a value is hidden.
 pub const HIDDEN: &str = "[hidden]";
-/// The largest whole number every JSON reader has exactly (2^53). Beyond it a
-/// number is written as text, so no reader rounds it.
-const EXACT: u64 = 1 << 53;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Val {
@@ -44,6 +42,7 @@ pub fn field(key: &str, val: impl Into<Val>) -> Field {
 
 impl Val {
     pub(crate) fn to_json(&self) -> Value {
+        // Beyond EXACT a number is written as text, so no reader rounds it.
         match self {
             Val::Str(s) => Value::String(s.clone()),
             Val::Int(n) if n.unsigned_abs() <= EXACT => Value::Number(*n as f64),

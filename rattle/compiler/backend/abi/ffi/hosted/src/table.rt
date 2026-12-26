@@ -6,12 +6,15 @@
 //! It is one section. First comes `main`, or a library's constructor. Then each import and export has
 //! a byte that says which it is, its name, a zero and a jump. The system's linker fills in the imports'
 //! jumps, and the join fills in the others.
+//!
+//! In an archive, the same section goes on with the program itself, so nothing has to be joined.
 
 use crate::boundary::{Boundary, LIBC};
-use crate::elf::{self, Header, Section, Symbol};
-use assembler::Instruction::{Alu, JumpIndirect, Lea};
-use assembler::Register::{Rax, Rbx, Rsi};
-use assembler::{Address, AluOp, Assembler, RelativeOp, Source};
+use crate::elf::{self, Header, PAGE_BYTES, Section, Symbol};
+use crate::routines::at;
+use assembler::Instruction::{Alu, CallIndirect, JumpIndirect, Lea, Mov, Ud2, ZeroExtend};
+use assembler::Register::{Rax, Rbx, Rcx, Rdi, Rdx, Rsi, Rsp};
+use assembler::{Address, AluOp, Assembler, Condition, RelativeOp, Source, Width};
 use base::Name;
 use std::collections::BTreeSet;
 
@@ -45,6 +48,8 @@ const R_X86_64_64: u64 = 1;
 
 const R_X86_64_GOTPCREL: u64 = 9;
 
+const R_X86_64_PC64: u64 = 24;
+
 const RELOCATION_BYTES: u64 = 24;
 
 /// A distance counts from its own end, so its addend is -4.
@@ -59,11 +64,38 @@ const STRINGS: u64 = 5;
 
 const CONSTRUCTORS: u64 = 6;
 
-/// The one local symbol, which stands for the table.
+/// Only an archive has this one, with the room for the tables that generic code builds.
+const ROOM: u64 = 8;
+
+/// The local symbol that stands for the table.
 const TABLE_SYMBOL: u64 = 1;
+
+/// The local symbol that stands for that room.
+const ROOM_SYMBOL: u64 = 2;
+
+/// An archive's first code ends in these words. Each is a distance from the word itself, but for the
+/// size, which is in bytes.
+pub const DATA_WORD: u64 = 0;
+
+pub const DATA_SIZE_WORD: u64 = 8;
+
+pub const MPROTECT_WORD: u64 = 16;
+
+const ROOM_WORD: u64 = 24;
+
+pub const ENTRY_WORD: u64 = 32;
+
+const WORDS_BYTES: usize = 40;
+
+const PROT_READ_WRITE: i32 = 3;
 
 /// Returns an ELF object with the import table of this program.
 pub fn imports(boundary: &Boundary) -> Vec<u8> {
+    with_entries(boundary, None).finish(0)
+}
+
+/// An archive says how much `room` its tables get.
+pub fn with_entries(boundary: &Boundary, room: Option<u64>) -> Writer {
     let (mut names, mut exported) = (BTreeSet::new(), BTreeSet::new());
     for function in LIBC {
         names.insert(function);
@@ -77,7 +109,7 @@ pub fn imports(boundary: &Boundary) -> Vec<u8> {
     }
 
     // An import of an exported name goes through the export's jump.
-    let mut writer = Writer::new(boundary.is_library());
+    let mut writer = Writer::new(boundary.is_library(), room);
     for name in names.iter() {
         if exported.contains(name) {
             writer.export(name);
@@ -85,7 +117,7 @@ pub fn imports(boundary: &Boundary) -> Vec<u8> {
             writer.import(name);
         }
     }
-    writer.finish()
+    writer
 }
 
 /// What the table begins with, which ends in a jump to `_start`. A program's `main` first puts in
@@ -106,6 +138,52 @@ pub fn first_code(is_library: bool) -> Vec<u8> {
     let mut bytes = asm.finish_short().bytes().to_vec();
     bytes.append(&mut jump_into_program());
     bytes
+}
+
+/// What an archive's table begins with. The system's linker makes the whole section code, which can't
+/// be written to, so this first gives the program's data its own protection. Then it jumps to
+/// `_start`, with the address of the tables' room as its argument.
+pub fn archive_code() -> Vec<u8> {
+    let mut asm = Assembler::new();
+    let words = asm.new_label();
+    let to_words = words.label();
+    let writable = asm.new_label();
+
+    asm.emit(Alu(AluOp::Sub, Rsp, Source::Imm(8)));
+    asm.jump(RelativeOp::LoadAddress(Rdi), to_words);
+    asm.emit(Mov(Rsi, Source::Mem(at(Rdi, DATA_SIZE_WORD as i32))));
+    asm.emit(Mov(Rax, Source::Mem(at(Rdi, MPROTECT_WORD as i32))));
+    asm.emit(Alu(AluOp::Add, Rax, Source::Reg(Rdi)));
+    asm.emit(Alu(AluOp::Add, Rax, Source::Imm(MPROTECT_WORD as i32)));
+    asm.emit(Alu(AluOp::Add, Rdi, Source::Mem(at(Rdi, DATA_WORD as i32))));
+    asm.emit(Mov(Rdx, Source::Imm(PROT_READ_WRITE)));
+    asm.emit(CallIndirect(Rax));
+
+    asm.emit(ZeroExtend(Rax, Width::Bits32));
+    asm.emit(Alu(AluOp::Cmp, Rax, Source::Imm(0)));
+    asm.jump(RelativeOp::JumpIf(Condition::Equal), writable.label());
+    asm.emit(Ud2);
+
+    asm.bind(writable);
+    asm.jump(RelativeOp::LoadAddress(Rcx), to_words);
+    asm.emit(Mov(Rdi, Source::Mem(at(Rcx, ROOM_WORD as i32))));
+    asm.emit(Alu(AluOp::Add, Rdi, Source::Reg(Rcx)));
+    asm.emit(Alu(AluOp::Add, Rdi, Source::Imm(ROOM_WORD as i32)));
+    asm.emit(Mov(Rax, Source::Mem(at(Rcx, ENTRY_WORD as i32))));
+    asm.emit(Alu(AluOp::Add, Rax, Source::Reg(Rcx)));
+    asm.emit(Alu(AluOp::Add, Rax, Source::Imm(ENTRY_WORD as i32)));
+    asm.emit(Alu(AluOp::Add, Rsp, Source::Imm(8)));
+    asm.emit(JumpIndirect(Rax));
+    asm.bind(words);
+
+    let mut bytes = asm.finish_short().bytes().to_vec();
+    bytes.extend_from_slice(&[0; WORDS_BYTES]);
+    bytes
+}
+
+/// Where the words of [`archive_code`] start.
+pub fn archive_words() -> u64 {
+    archive_code().len().saturating_sub(WORDS_BYTES) as u64
 }
 
 /// Its last word is for the distance from that word to the target.
@@ -139,9 +217,10 @@ pub struct Entry {
     pub(crate) end: u64,
 }
 
-pub fn read_entries(table: &[u8], is_library: bool) -> Option<Vec<Entry>> {
+/// The first of them starts at `first`, after the table's own code.
+pub fn read_entries(table: &[u8], first: u64) -> Option<Vec<Entry>> {
     let mut entries = Vec::new();
-    let mut start = first_code(is_library).len() as u64;
+    let mut start = first;
     for _count in 0..table.len() {
         if start >= table.len() as u64 {
             break;
@@ -173,24 +252,37 @@ fn entry_at(table: &[u8], offset: u64) -> Option<Entry> {
 }
 
 #[derive(Drop)]
-struct Writer {
+pub struct Writer {
     is_library: bool,
-    table: Vec<u8>,
+    room: Option<u64>,
+    pub(crate) table: Vec<u8>,
     relocations: Vec<u8>,
     symbols: Vec<u8>,
     strings: Vec<u8>,
 }
 
 impl Writer {
-    fn new(is_library: bool) -> Writer {
+    fn new(is_library: bool, room: Option<u64>) -> Writer {
         let mut writer = Writer {
             is_library,
-            table: first_code(is_library),
+            room,
+            table: if room.is_some() {
+                archive_code()
+            } else {
+                first_code(is_library)
+            },
             relocations: Vec::new(),
             symbols: vec![0; elf::SYMBOL_BYTES as usize],
             strings: vec![0],
         };
         writer.symbol("", STT_SECTION, TABLE, 0);
+        if room.is_some() {
+            writer.symbol("", STT_SECTION, ROOM, 0);
+            let word = archive_words().saturating_add(ROOM_WORD);
+            elf::push(&mut writer.relocations, 8, &[word]);
+            elf::push(&mut writer.relocations, 4, &[R_X86_64_PC64, ROOM_SYMBOL]);
+            elf::push(&mut writer.relocations, 8, &[0]);
+        }
         if !is_library {
             writer.symbol("main", elf::STB_GLOBAL | STT_FUNC, TABLE, 0);
         }
@@ -262,15 +354,36 @@ impl Writer {
         ]
     }
 
-    fn finish(mut self) -> Vec<u8> {
+    /// The room for an archive's tables, which takes no space in the file.
+    fn room(&mut self) -> Vec<Section> {
+        let Some(size) = self.room else {
+            return Vec::new();
+        };
+        vec![Section {
+            flags: SHF_WRITE_ALLOC,
+            size,
+            align: PAGE_BYTES,
+            ..self.section(".bss.rattle", elf::SHT_NOBITS)
+        }]
+    }
+
+    /// The table's address will be a multiple of `align`, if that isn't 0.
+    pub fn finish(mut self, align: u64) -> Vec<u8> {
         let mut file = vec![0; elf::HEADER_BYTES as usize];
         let mut constructor = Vec::new();
         if self.is_library {
             constructor = self.constructor(&mut file);
         }
+        let mut room = self.room();
+        let last_local = if room.is_empty() {
+            TABLE_SYMBOL
+        } else {
+            ROOM_SYMBOL
+        };
 
         let table = Section {
             flags: SHF_ALLOC_EXECINSTR,
+            align,
             ..self.section(SECTION_NAME, elf::SHT_PROGBITS)
         };
         let relocations = Section {
@@ -281,7 +394,7 @@ impl Writer {
         };
         let symbols = Section {
             link: STRINGS,
-            info: TABLE_SYMBOL + 1,
+            info: last_local + 1,
             entry_size: elf::SYMBOL_BYTES,
             ..self.section(".symtab", elf::SHT_SYMTAB)
         };
@@ -298,6 +411,7 @@ impl Writer {
             strings.with_contents(&mut file, &self.strings),
         ];
         sections.append(&mut constructor);
+        sections.append(&mut room);
 
         let header = Header {
             kind: elf::ET_REL,

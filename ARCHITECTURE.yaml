@@ -16,7 +16,7 @@ enforcement:
   upstream-changes-are-listed:
   - gate:.github/scripts/fork_changes.py
   - test:.github/scripts/test_fork_changes.py::test_missing_row
-  - workflow:.github/workflows/antt.yml::FORK-CHANGES.yaml lists every upstream file we change
+  - workflow:.github/workflows/antt.yml::The quick checks of the whole tree (tree_checks.py)
 body:
   stack-crates-are-std-only: Each crate under stack/ builds with rustc alone, uses only std, keeps its tests in tests.rs and treats warnings as errors.
   every-stack-test-has-a-control: Every stack test is proved able to fail by a planted bug in stack/controls.py that makes exactly that test fail.

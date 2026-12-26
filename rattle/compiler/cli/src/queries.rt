@@ -3,9 +3,9 @@
 
 //! What `rattle --print` and `rattle --explain` tell about the compiler itself. They run no step.
 
-use crate::arguments::{TARGETS, parse_feature, parse_name};
+use crate::arguments::{TARGETS, parse_feature, parse_name, parse_target};
 use crate::explanations::EXPLANATIONS;
-use driver::{Configuration, Tests};
+use driver::{Configuration, Platform, Tests};
 
 /// The answer, if that is what the command line asks for. A later word may be an option's value.
 #[unconfined]
@@ -73,12 +73,15 @@ fn compiler_path() -> Result<String, String> {
     let path = std::env::current_exe().map_err(|error| {
         format!("error: can't find the compiler's own path: {error}")
     })?;
-    Ok(format!("{}\n", path.display()))
+    let text = path.into_os_string().into_string();
+    let mut text = text.map_err(|_| String::from("error: the compiler's own path isn't UTF-8"))?;
+    text.push('\n');
+    Ok(text)
 }
 
 /// A line for each condition that holds in the crate's `.rs` files.
 fn conditions(options: &[String]) -> Result<String, String> {
-    let (mut krate, mut tests) = ("", Tests::Erased);
+    let (mut krate, mut tests, mut platform) = ("", Tests::Erased, Platform::Linux);
     let (mut features, mut without_debug_assertions) = (Vec::new(), Vec::new());
     let mut words = options.iter();
     while let Some(word) = words.next() {
@@ -86,7 +89,7 @@ fn conditions(options: &[String]) -> Result<String, String> {
             tests = Tests::Kept;
             continue;
         }
-        if !matches!(word.as_str(), "--crate-name" | "--feature" | "--no-debug-assertions") {
+        if !matches!(word.as_str(), "--crate-name" | "--feature" | "--no-debug-assertions" | "--target") {
             return Err(format!("error: `--print cfg` doesn't take `{word}`"));
         }
         let Some(value) = words.next() else {
@@ -95,6 +98,7 @@ fn conditions(options: &[String]) -> Result<String, String> {
         match word.as_str() {
             "--crate-name" => krate = parse_name(value.as_str())?,
             "--feature" => features.push(parse_feature(value.as_str())?),
+            "--target" => platform = parse_target(value.as_str())?,
             _ => without_debug_assertions.push(parse_name(value.as_str())?),
         }
     }
@@ -108,6 +112,7 @@ fn conditions(options: &[String]) -> Result<String, String> {
             configuration.features.push(String::from(name));
         }
     }
+    configuration.platform = platform;
     configuration.has_debug_assertions = !without_debug_assertions.contains(&krate);
 
     let mut text = String::new();

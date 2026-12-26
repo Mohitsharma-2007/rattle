@@ -85,7 +85,7 @@ impl Bytes for bool {
         w.push(u8::from(*self))
     }
     fn take(r: &mut &[u8]) -> Option<bool> {
-        Some(u8::take(r)? != 0)
+        u8::take(r).filter(|n| *n < 2).map(|n| n == 1)
     }
 }
 

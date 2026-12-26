@@ -1,0 +1,14 @@
+# Every check a change must pass before it merges, with its command.
+# Enforced by: check_project_yaml.py (shape); CI runs each command listed here
+schema: development-checks-v1
+document: DEVELOPMENT-CHECKS
+purpose: "Every check a change must pass before it merges, with its command."
+enforced_by: "check_project_yaml.py (shape); CI runs each command listed here"
+row_shapes:
+  checks: [id, command, when, proves]
+checks: []
+# checks row:
+# - id: kebab-case id
+#   command: the command
+#   when: pre-commit, pre-push or CI
+#   proves: what a pass means

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Copyright 2026 Open Rattle contributors
 # SPDX-License-Identifier: Apache-2.0
-"""Makes testdata/rsa_made.txt: RSA keys that Wycheproof does not have (a modulus that is not a
+"""Makes src/testdata/rsa_made.txt: RSA keys that Wycheproof does not have (a modulus that is not a
 multiple of 8 bits long, and the exponents 3, 17 and 2^32 - 1), each with PKCS#1 v1.5 and PSS
 signatures of a short message under all three hashes.
 
@@ -154,7 +154,7 @@ def main():
                 damaged = pss(n, d, h, hl, MESSAGE, rng, damage)
                 if damaged:
                     lines.append("pss_%s %s %d %s %s" % (damage, h, hl, MESSAGE.hex(), damaged.hex()))
-    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "testdata", "rsa_made.txt")
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "src", "testdata", "rsa_made.txt")
     with open(path, "w", newline="\n") as f:
         f.write("\n".join(lines) + "\n")
 

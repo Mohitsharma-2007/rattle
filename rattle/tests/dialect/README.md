@@ -11,7 +11,7 @@ A file whose name ends in `.rs` is in the dialect with no attribute. `mod name;`
 - **It covers that file alone.** A `.rt` submodule of it is plain Rattle, unless that has the attribute.
 - **You can't write a contract, ghost code or `#![dialect(..)]` in it,** and nor can a macro. Marks such as `#[total]` count as contracts. To add one, rename the file to `.rt` and give it the attribute. Its crate's marks and its traits' clauses still apply.
 - **As a root, it makes its crate unconfined.** Below a confined root it can't print, since it can't say `#[unconfined]`.
-- **`ghost`, `requires`, `ensures` and `gen` are ordinary names there.** A `.rt` file can't spell such a name. `r#gen` is read as `gen`, even by `stringify!` and by a macro's rules, where another rule can then match. So it isn't a `.rt` file's `r#gen`, and a `{gen}` in that file's macro doesn't find its `r#gen` when the call is here. The rest of Rattle's syntax is still accepted.
+- **`ghost`, `requires`, `ensures` and `gen` are ordinary names there.** A `.rt` file writes them with `r#`, which is another name: here `r#gen` is read as `gen`, even by `stringify!` and by a macro's rules, where another rule can then match. So it isn't a `.rt` file's `r#gen`, and a `{gen}` in that file's macro doesn't find its `r#gen` when the call is here. The same goes for the other three and for any name that is no keyword: `r#a` is `a`, and the lifetime `'r#a` is `'a`. The rest of Rattle's syntax is still accepted.
 - **Its comments and literals may hold invisible characters,** apart from those that override the text's direction. Only a comment that isn't a doc comment may hold a lone carriage return.
 - **It may start with a byte order mark or a `#!` line,** which are ignored.
 - **As a root, it makes `core` and `alloc` both name `std`,** if the crate depends on that. The build decides this, so `#![no_std]` changes nothing.
@@ -37,14 +37,17 @@ A `.rs` file gets the rules of 2024, unless `--edition` or a rule's `crate_editi
 | 2024 | The temporaries of a block's last expression are dropped after the block's variables, and an `if let`'s after its `else`. | `late_temporaries` |
 | | `into_iter()` on a boxed slice gives references. | `edition_2021` |
 | | The prelude has no `Future` and no `IntoFuture`, so their methods need an import. | `edition_2021` |
-| | A type that only a jump or a panic gives is `()`, and not `!`. | `edition_2021` |
-| | A macro's `$e:expr` matches neither `_` nor `const { .. }`. In a file of 2024, `$e:expr_2021` is the same. | `edition_2021`, `expr_2021` |
-| 2021 | A closure or an `async` block captures all of each variable that it mentions, so the fields that it doesn't use are dropped with it. | `edition_2018` |
+| | A type that only a jump or a panic gives is `()`, and not `!`, also if it is a variable's whose later use doesn't say more. | `edition_2021`, `older_never` |
+| | A macro's `$e:expr` matches neither `_` nor `const { .. }`. In a file of 2024, `$e:expr_2021` is the same. | `edition_2021`, `expr_2021`, `older_fragments` |
+| 2021 | A closure or an `async` block captures all of each variable that it mentions, so the fields that it doesn't use are dropped with it. | `edition_2018`, `older_captures` |
 | | `into_iter()` on an array gives references. | `edition_2018` |
 | | The prelude has no `FromIterator`, `TryFrom` or `TryInto`. | `edition_2018` |
-| | A macro's `$p:pat` stops at a `|`. | `edition_2018` |
+| | A macro's `$p:pat` stops at a `|`. | `edition_2018`, `older_fragments` |
+| | `panic!`, `assert!`, `debug_assert!` and `unreachable!` take one argument after any condition as the message itself and not as a template, so `panic!("{}")` prints `{}` and `panic!(7)` gives the hook a number. | `older_panics` |
+| | `c"a"` is a name and a string in the rules of a macro and in the arguments of a call, and still a C string anywhere else. | `older_c_strings` |
+| 2018 | The path of a `use` starts at the crate's root, as `::name` does anywhere, and `pub(in a::b)` names a module from there. The root counts the crates that yours was given among its names, also without an `extern crate`. | `older_paths` |
 
-Nothing else changes with it, not even the paths of 2015, and some of the rest differs silently. `panic!` always takes a format string, so `panic!("{x}")` shows the variable, and `c"a"` is one token. A macro's rules follow the file that has them, also if another crate calls it, but what a macro writes follows the file of the call.
+Nothing else changes with it, and some of the rest differs silently. Of 2015, `use *` for the whole root is refused, and so is syntax that only 2015 has, such as `async` as a name. A macro's rules follow the file that has them, also if another crate calls it, but what a macro writes, its paths too, follows the file of the call.
 
 ## Settings
 
@@ -200,7 +203,7 @@ Besides [what both dialects lack](../../docs/REFERENCE.md#what-is-missing), it r
 - **Two uses of an impl that is derived over `for<'a> fn(T::Of<'a>)`.** A header can't need an associated type through it, as `<S<Y> as ToOwned>::Owned` and `Peekable<Cloned<Iter<'_, S<Y>>>>` do. And `(&s).clone()` is refused if `T::Of<'a>` is `Clone` only at `'static`.
 - **A `Drop` bound on an impl.** Here it would hold of every type.
 - **Another crate's trait for `Pin<Box<Yours>>`.** An impl of `DerefMut` or `Clone` could then undo the pinning.
-- **`r#` before a word that isn't a keyword,** or before `ghost`, `requires` or `ensures`, and in a label or a lifetime. A clause can't name what has `r#` in its name.
+- **`r#` in a `.rt` file before a word that is no keyword,** or in a label or a lifetime there. A clause can't name what has `r#` in its name.
 - **Some `match`es that need a constant's arm to be complete.** The check sees a number, a `char`, a `bool`, and a constant that is written as a variant with no fields and isn't a trait's. That variant may be inside structs of one field, if each type derives `PartialEq`, none is `#[non_exhaustive]`, and only such constants test that place.
 - **Some constants as patterns:** one of an enum or a struct in a `const fn`, and a `None` whose `Option` is of a function pointer or a type with a written `PartialEq`. Write the value out.
 - **A comparison of two types, if only later code shows one of them.** That operand gets the other's type, unless it is on the left of `==` or `!=` and the other is a list, text or a path. If a coercion, or a cast to `*const _` or `*mut _`, then makes it fit, it is accepted, and [can run another impl](#gotchas-in-lookup).

@@ -1,0 +1,15 @@
+# Every hosted service the project uses, what for, and who can change it.
+# Enforced by: check_project_yaml.py (shape); a deploy step that refuses a
+# target not listed here
+schema: cloud-v1
+document: CLOUD
+purpose: "Every hosted service the project uses, what for, and who can change it."
+enforced_by: "check_project_yaml.py (shape); a deploy step that refuses a target not listed here"
+row_shapes:
+  services: [id, kind, used_for, owner]
+services: []
+# services row:
+# - id: kebab-case id
+#   kind: hosting, DNS, storage...
+#   used_for: what runs there
+#   owner: who can change it

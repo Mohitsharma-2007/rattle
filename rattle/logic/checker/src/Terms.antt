@@ -256,6 +256,7 @@ pub from RattleDescriptions.Calls use AreAlive, CallsEnd, ThisCall
 pub from RattleDescriptions.Generics.ByLifetimes {𝓁} use in_order
 pub from RattleDescriptions.Generics.Picked {𝓁} use in_mir, stand_ins
 pub from RattleDescriptions.Heads use contravariant, covariant, unvarying
+pub from RattleDescriptions.Io.Started use EnvironmentIsFixed
 pub from RattleDescriptions.Locking use Acquires, Debt, EndsWithin, paying
 pub from RattleDescriptions.Mode {𝓁} use DoesNoMore, any_effects, panics_only_if
 pub from RattleDescriptions.Pointers {𝓁} use at_hidden

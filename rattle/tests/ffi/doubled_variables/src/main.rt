@@ -1,0 +1,52 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! `set_var` and `remove_var` in an environment that has a variable twice.
+
+#![dialect(Rust)]
+
+use std::env;
+
+fn are_listed(expected: &[(&str, &str)]) -> bool {
+    let found: Vec<(String, String)> = env::vars().collect();
+    found.len() == expected.len() && found.iter().zip(expected).all(|(it, other)| it.0 == other.0 && it.1 == other.1)
+}
+
+fn is(name: &str, value: Option<&str>) -> bool {
+    env::var(name).ok().as_deref() == value
+}
+
+fn main() -> u8 {
+    if !are_listed(&[("TWICE", "first"), ("OTHER", "1"), ("TWICE", "second"), ("A", "B=c")]) {
+        return 1;
+    }
+    if !is("TWICE", Some("first")) || !is("A=B", Some("c")) {
+        return 2;
+    }
+
+    // The first entry gets the value.
+    unsafe { env::set_var("TWICE", "new") };
+    if !are_listed(&[("TWICE", "new"), ("OTHER", "1"), ("TWICE", "second"), ("A", "B=c")]) {
+        return 3;
+    }
+    // A change of another variable leaves what a name with a `=` finds.
+    if !is("TWICE", Some("new")) || !is("A=B", Some("c")) || !is("nameless", None) {
+        return 4;
+    }
+
+    // Every entry goes.
+    unsafe { env::remove_var("TWICE") };
+    if !are_listed(&[("OTHER", "1"), ("A", "B=c")]) || !is("TWICE", None) {
+        return 5;
+    }
+
+    unsafe { env::set_var("A", "B=d") };
+    if !is("A", Some("B=d")) || !is("A=B", Some("d")) {
+        return 6;
+    }
+    unsafe { env::set_var("A", "e") };
+    if !is("A", Some("e")) || !is("A=B", None) {
+        return 7;
+    }
+    0
+}

@@ -10,8 +10,10 @@ from RattleDescriptions.Callable use Callable, callable
 from RattleDescriptions.Calls use alive_floor, as_a_value
 from RattleDescriptions.Function use FunctionContract, no_lower_than
 from RattleDescriptions.Io use AtReturn, AtTheEnd, callable_with_io
+from RattleDescriptions.Io.Known use Run
 from RattleDescriptions.Io.Launched use started_in
 from RattleDescriptions.Io.Sessions use HoldsAfter, Step
+from RattleDescriptions.Io.Started use EnvironmentIsFixed
 from RattleDescriptions.Mode use Effects, any_effects, in_both, panics_only_if
 from RattleDescriptions.Program use
     MainClauses, MainContract, MainMarks, about_io, unconfined, without_io
@@ -46,11 +48,14 @@ allowed_to_main wanted = also_within wanted.limit (effects_of_main wanted.may_pa
 
 -- `main` starts with no lock held, so its proof may name any limit.
 abbrev pub ensuring {κ (𝓁 ≥ κ)} :
-    MainMarks → (lock_limit : ℕ) (ensures : Model → (status : ℕ) → Type κ) → Callable {𝓁}
-ensuring wanted limit ensures =
+    MainMarks
+    → (lock_limit : ℕ) (Starts : Run → Type 0) (ensures : Model → (status : ℕ) → Type κ)
+    → Callable {𝓁}
+ensuring wanted limit Starts ensures =
     callable as_a_value 0 (λ _. []) (λ _. []) (λ _. unsigned_source u8) (Unit {𝓁})
       λ _ _. record {
-        requires = λ this. Lift {0, 𝓁} (limit ≤ this.lock_limit × (this.alive ≡ everything));
+        requires = λ this.
+            Lift {0, 𝓁} (limit ≤ this.lock_limit × (this.alive ≡ everything) × Starts this.ends);
         ensures = λ this status. Lift {κ, 𝓁} (ensures (started_in this.ends) status);
         total_if = λ _. OnlyIf wanted.is_total;
         allows = λ _. allowed_to_main wanted;
@@ -65,8 +70,11 @@ doing_io wanted limit started always ensures =
     callable_with_io (λ now. Lift {κ, 𝓁} (always started now)) as_a_value 0 (λ _. []) (λ _. [])
       (λ _. unsigned_source u8) (Unit {𝓁})
       λ _ _ old. record {
-        requires =
-            λ this. Lift {0, 𝓁} (limit ≤ this.lock_limit × ([] ≡ old) × (this.alive ≡ everything));
+        requires = λ this. Lift {0, 𝓁} (
+            limit ≤ this.lock_limit
+            × ([] ≡ old)
+            × (this.alive ≡ everything)
+            × EnvironmentIsFixed this.ends);
         always = λ this now. Lift {κ, 𝓁} (always (started_in this.ends) now);
         ensures = λ this new status. Lift {μ, 𝓁} (ensures this new status);
         total_if = λ _. OnlyIf wanted.is_total;
@@ -74,11 +82,11 @@ doing_io wanted limit started always ensures =
       }
 
 -- Its clauses read the inputs from their ghost name, as any function's do. `started` fixes only what the whole
--- program allows.
+-- program allows. Only an unconfined `main` can't assume that its environment stays as it is.
 abbrev pub main_callable {κ μ (𝓁 ≥ κ ⊔ μ)} :
     MainMarks → (lock_limit : ℕ) (started : Model) → MainClauses {κ, μ} → Callable {𝓁}
-main_callable wanted limit _ unconfined = ensuring wanted limit λ _ _. Unit {κ ⊔ μ}
-main_callable wanted limit _ (without_io ensures) = ensuring wanted limit ensures
+main_callable wanted limit _ unconfined = ensuring wanted limit (λ _. Unit {0}) λ _ _. Unit {κ ⊔ μ}
+main_callable wanted limit _ (without_io ensures) = ensuring wanted limit EnvironmentIsFixed ensures
 main_callable wanted limit started (about_io always ensures) =
     doing_io wanted limit started (λ it. HoldsAfter (always it))
       λ this new status.

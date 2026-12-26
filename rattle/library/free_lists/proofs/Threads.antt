@@ -1,0 +1,23 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- What each `Send` or `Sync` type owns and lends names no thread.
+from RattleGenerated.Prelude use ThisTarget
+mod Threads {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.free_lists.crate.goals {𝓁} as goals
+from Rattle.free_lists.specs use backing
+from Rattle.core.specs.Unsafe.Allocator.Receipt use book
+from Rattle.core.specs.Unsafe.Allocator.Static use backing_of
+from Rattle.core.specs.Lemmas.Threads.Threadless {𝓁} use in_core
+from RattleLanguage.Value use Value, ptr
+from RattleOwnership.Marking {𝓁} use Threadless
+from RattleOwnership.Model use Model
+from RattleTypes.Rules.Threadless {𝓁} use by_shape
+
+pub Blocks-threads-by_hand : goals.Blocks-threads
+unfolding book
+Blocks-threads-by_hand D K a =
+    let instance declarations = D in
+    let owned : (m : Model) (v : Value) → Threadless K (backing_of backing m v) =
+      λ _. elim [ ptr _ ↦ hlevel by_shape | _ ↦ hlevel by_shape ] in
+    (hlevel (by_shape, owned), hlevel (by_shape, in_core), hlevel (by_shape, owned))

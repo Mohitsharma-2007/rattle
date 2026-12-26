@@ -482,9 +482,13 @@ static long impersonate(unsigned wanted) {
 static long aim(int process, int thread, int number, const void *given) {
   siginfo_t info = {.si_code = AIMED, .si_pid = getpid(), .si_uid = getuid()};
   if (process <= 0 || thread <= 0) return -EINVAL;
+  if (number == SIGSTOP) return -EPERM;
+  // AIMED is this file's own encoding (confine.h): a guest that supplies it would forge a
+  // thread-aimed SI_TKILL at the receiving guest, so only the encoding made here may carry it.
+  if (given && ((const siginfo_t *)given)->si_code == AIMED) return -EPERM;
   if (given) memcpy(&info, given, 48);
   info.si_errno = thread;
-  return answer(SYS_rt_sigqueueinfo, (long[6]){process, number, (long)&info});
+  return stranger(process) ?: perform(SYS_rt_sigqueueinfo, (long[6]){process, number, (long)&info});
 }
 
 // A thread that is named is taken to be the caller. Groups and users may only be asked about.
@@ -673,13 +677,14 @@ long answer(long number, const long *a) {
   // Linux hangs up a process group that is orphaned while a member is stopped.
   case SYS_kill: return (int)a[1] == SIGSTOP ? -EPERM : signal_guests(a[0], a[1]);
   case SYS_rt_sigqueueinfo:
-    return (int)a[1] == SIGSTOP ? -EPERM : stranger(a[0]) ?: perform(number, a);
+    if ((int)a[1] == SIGSTOP || (a[2] && ((const siginfo_t *)a[2])->si_code == AIMED)) return -EPERM;
+    return stranger(a[0]) ?: perform(number, a);
   case SYS_pidfd_send_signal:
     if ((int)a[1] == SIGSTOP || a[2]) return -EPERM;
     return version >= SCOPES ? perform(number, a) : apart(signal_by_descriptor, a);
   case SYS_tkill: return aim(a[0], a[0], a[1], NULL);
   case SYS_tgkill: return aim(a[0], a[1], a[2], NULL);
-  case SYS_rt_tgsigqueueinfo: return aim(a[0], a[1], a[2], (void *)a[3]);
+  case SYS_rt_tgsigqueueinfo: return a[3] ? aim(a[0], a[1], a[2], (void *)a[3]) : -EFAULT;
   case SYS_getrlimit: return limits(0, a[0], NULL, (void *)a[1]) ?: a[1] ? 0 : -EFAULT;
   case SYS_setrlimit: return a[1] ? limits(0, a[0], (void *)a[1], NULL) : -EFAULT;
   case SYS_prlimit64: return limits(a[0], a[1], (void *)a[2], (void *)a[3]);

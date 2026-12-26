@@ -361,6 +361,50 @@ fn a_macros_variable_is_refused_in_a_pattern() {
 }
 
 #[test]
+fn a_macros_variable_is_refused_where_a_value_is_taken_apart() {
+    let checked = |text: &str| {
+        let mut module = Module::default();
+        module.use_module(path("Prim.Native.Nat"));
+        module.define("it", natural(), let_number("$n", 1, snippet(text)), false, 0);
+        check(module, "")
+    };
+    let in_do = |statement: &str| {
+        format!(
+            "let ◌>>=◌ : ℕ × ℕ → (ℕ × ℕ → ℕ) → ℕ = λ pair next. next pair in do
+  {statement}
+  $n"
+        )
+    };
+
+    // A use of the variable is no pattern, and a binder that is only its name shadows it openly.
+    for text in [
+        "let (a , b) : ℕ × ℕ = ($n , 3) in a",
+        "let f : Id ℕ $n $n × ℕ → ℕ = λ ((a , b) : Id ℕ $n $n × ℕ). b in $n",
+        "let $n : ℕ = 2 in $n",
+        "let f : ℕ → ℕ = λ $n. $n in f 2",
+    ] {
+        checked(text).unwrap();
+    }
+    checked(&in_do("(a , b) ← ($n , 3)")).unwrap();
+
+    for text in [
+        "let ($n , a) : ℕ × ℕ = (2 , 3) in $n",
+        "let ((a , $n) , b) : (ℕ × ℕ) × ℕ = ((2 , 3) , 4) in $n",
+        "let record { x = $n } : record { x : ℕ } = record { x = 2 } in $n",
+        "let f : ℕ × ℕ → ℕ = λ ($n , a). $n in f (2 , 3)",
+        "let f : ℕ × ℕ → ℕ = λ (($n , a) : ℕ × ℕ). $n in f (2 , 3)",
+        "let f : record { x : ℕ } → ℕ = λ record { x = $n }. $n in f (record { x = 2 })",
+        "let f : record { x : ℕ } → ℕ = λ (record { x = $n } : record { x : ℕ }). $n in 2",
+        &in_do("($n , a) ← (2 , 3)"),
+        &in_do("let ($n , a) : ℕ × ℕ = (2 , 3)"),
+    ] {
+        let error = checked(text).expect_err(text);
+        assert!(error.message().contains("match anything"), "{text}: {error:?}");
+        assert_eq!(error.location_id(), SNIPPET, "{text}: {error:?}");
+    }
+}
+
+#[test]
 fn a_snippets_lines_line_up_with_its_column() {
     for column in [0, 8] {
         // The second statement is below the first, in the author's file.

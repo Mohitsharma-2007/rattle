@@ -80,6 +80,11 @@ impl<'a> Reader<'a> {
         Ok(((b[0] as usize) << 16) | ((b[1] as usize) << 8) | b[2] as usize)
     }
 
+    pub fn u32(&mut self) -> Result<u32> {
+        let b = self.take(4)?;
+        Ok(u32::from_be_bytes([b[0], b[1], b[2], b[3]]))
+    }
+
     /// A vector with a one-byte length.
     pub fn vec8(&mut self) -> Result<&'a [u8]> {
         let n = self.u8()? as usize;
@@ -201,6 +206,10 @@ impl Writer {
         Ok(())
     }
 
+    pub fn u32(&mut self, value: u32) {
+        self.buf.extend_from_slice(&value.to_be_bytes());
+    }
+
     pub fn bytes(&mut self, bytes: &[u8]) {
         self.buf.extend_from_slice(bytes);
     }
@@ -249,6 +258,11 @@ mod tests {
         w.u16(0x0203);
         w.u24(0x040506).unwrap();
         assert_eq!(w.finish(), [1, 2, 3, 4, 5, 6]);
+        assert_eq!(Reader::new(&[1, 2, 3, 4, 5]).u32().unwrap(), 0x01020304);
+        assert!(Reader::new(&[1, 2, 3]).u32().is_err());
+        let mut w = Writer::new();
+        w.u32(0x01020304);
+        assert_eq!(w.finish(), [1, 2, 3, 4]);
     }
 
     #[test]

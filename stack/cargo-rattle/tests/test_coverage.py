@@ -160,6 +160,49 @@ class Places(unittest.TestCase):
         self.assertIn('open("C:\\\\a \\"b\\"\\\\ran.txt")', cargo_rattle.marks_module(1, 0, 'C:\\a "b"\\ran.txt'))
 
 
+class Counts(unittest.TestCase):
+    def ends(self, text):
+        """The text with a "@" where the guard goes that writes the last counts."""
+        for start in reversed(cargo_rattle._Marks(text).mains):
+            text = text[:start] + "@" + text[start:]
+        return text
+
+    def test_the_guard_is_the_first_thing_in_the_programs_own_main(self):
+        for text in ("fn main() {@ a(); }", "pub fn main() -> u8 always io { ⊤ }\n{@\n    b()\n}",
+                     "fn main() { #![allow(c)]@ d(); }", "#[cfg(e)]\nfn main() {@ f(); }\n#[cfg(g)]\nfn main() {@ h(); }",
+                     "impl A { fn main() { b(); } }\nmod c { fn main() { d(); } }\nfn e() { fn main() { f(); } }",
+                     "#[cfg(test)]\nfn main() { a(); }\nfn mains() { b(); }"):
+            self.assertEqual(self.ends(text.replace("@", "")), text)
+        text = "fn main() { a(); }"
+        self.assertEqual(cargo_rattle.marked_text(text, [], 0, cargo_rattle._Marks(text).mains),
+                         "fn main() { let _rattle_coverage_end = crate::rattle_coverage_marks::End; a(); }")
+
+    def result(self, record, lines):
+        with tempfile.TemporaryDirectory() as tmp:
+            made = cargo_rattle.Coverage.__new__(cargo_rattle.Coverage)
+            made.record, made.lines = write(Path(tmp) / "ran.txt", record), lines
+            return made.result(), made.cut_short
+
+    def test_the_lines_of_the_record_add_up(self):
+        record = "start\n0\n0\n1+40\nstart\n1\n0+3\nend\nend\n9\nx\n+4\n2+\n-1\n"
+        self.assertEqual(self.result(record, [("a", 5), ("a", 7), ("b", 1)]), ({"a": {5: 5, 7: 41}, "b": {1: 0}}, False))
+
+    def test_a_line_has_the_count_of_the_statement_that_ran_most_and_0_if_one_did_not_run(self):
+        self.assertEqual(self.result("0\n1+8\n2\n", [("a", 1), ("a", 1), ("a", 1)])[0], {"a": {1: 8}})
+        for record in ("0\n1\n", "0\n2\n", "1\n2\n"):
+            self.assertEqual(self.result(record, [("a", 1), ("a", 1), ("a", 1)])[0], {"a": {1: 0}})
+
+    def test_counts_are_cut_short_when_a_process_did_not_write_its_end_and_they_are_high(self):
+        for record, short in (("start\n0+33\n", True), ("start\n0+32\n", False), ("start\n0+33\nend\n", False),
+                              ("start\nstart\nend\n0+33\n", True), ("", False)):
+            self.assertEqual(self.result(record, [("a", 1)])[1], short, record)
+
+    def test_the_source_with_its_counts(self):
+        text = cargo_rattle.counts_text({"a.rt": {2: 1200, 3: 0}}, {"a.rt": "fn f() {\n    g();\n    h();\n}\n", "b.rt": "x"})
+        self.assertEqual(text, "a.rt\n                1  fn f() {\n      1200      2      g();\n"
+                               "         0      3      h();\n                4  }\n")
+
+
 class Report(unittest.TestCase):
     RESULT = {"src/a.rt": {3: True, 4: False, 7: False, 9: True, 11: False}, "src/b.rt": {1: True}}
 
@@ -177,6 +220,8 @@ class Report(unittest.TestCase):
     def test_lcov(self):
         text = cargo_rattle.lcov_text({"src/b.rt": {1: True, 2: False}}, Path("p"))
         self.assertEqual(text, "TN:\nSF:%s\nDA:1,1\nDA:2,0\nLF:2\nLH:1\nend_of_record\n" % (Path("p") / "src/b.rt"))
+        text = cargo_rattle.lcov_text({"b.rt": {1: 70, 2: 0, 3: 2}}, Path("p"))
+        self.assertIn("DA:1,70\nDA:2,0\nDA:3,2\nLF:3\nLH:2\n", text)
 
 
 class Command(Base):
@@ -228,6 +273,40 @@ class Command(Base):
         self.assertIn("SF:%s\nDA:4,1\nDA:5,0\nDA:6,1\n" % (folder / "src/main.rt"), lcov)
 
     @unittest.skipUnless(POSIX, "the stand-in's program is a shell script")
+    def test_a_module_with_a_raw_name_is_counted_as_without_it(self):
+        reports = []
+        for mark in ("", "r#"):  # the compiler refuses `mod loop;`: only the reports are compared here
+            folder = self.project("app" + mark.strip("#"))
+            write(folder / "src/main.rt", "mod @math;\nmod @loop;\nmod @inline { mod @in; }\nfn main() {\n    a();\n}\n"
+                  .replace("@", mark))
+            write(folder / "src/math.rt", "mod @deep;\npub fn b() {\n    c();\n}\n".replace("@", mark))
+            for name in ("math/deep", "loop/mod", "inline/in"):
+                write(folder / "src" / (name + ".rt"), "pub fn d() {\n    e();\n}\n")
+            self.fake.program_text = "printf '0\\n' >> '%s'" % (folder / "target/coverage/ran.txt")
+            code, out, err = self.coverage(folder)
+            self.assertEqual(code, 0, err)
+            reports.append(out)
+        self.assertEqual(reports[0], reports[1])
+        self.assertEqual([line.split() for line in reports[1].splitlines()[1:]], [
+            ["src/inline/in.rt", "1", "1", "0.0%", "2"], ["src/loop/mod.rt", "1", "1", "0.0%", "2"],
+            ["src/main.rt", "1", "0", "100.0%"], ["src/math.rt", "1", "1", "0.0%", "3"],
+            ["src/math/deep.rt", "1", "1", "0.0%", "2"], ["Total", "5", "4", "20.0%"]])
+
+    @unittest.skipUnless(POSIX, "the stand-in's program is a shell script")
+    def test_counts_come_before_the_table_and_the_note_only_with_them(self):
+        folder = self.app()
+        self.fake.program_text = "printf 'start\\n0+40\\n1\\n' >> '%s'" % (folder / "target/coverage/ran.txt")
+        code, out, err = self.coverage(folder, "--counts")
+        self.assertEqual(code, 0, err)
+        self.assertIn("src/main.rt\n                1  mod b;\n", out)
+        self.assertIn("\n        40      4      b::c();\n         0      5      if x { y(); }\n", out)
+        self.assertLess(out.index("b::c();"), out.index("File  "))
+        self.assertIn("note: a process did not end by returning from `main`", err)
+        _, out, err = self.coverage(folder)
+        self.assertNotIn("b::c();", out)
+        self.assertNotIn("did not end by returning", err)
+
+    @unittest.skipUnless(POSIX, "the stand-in's program is a shell script")
     def test_a_second_run_builds_nothing_and_forgets_the_first(self):
         folder = self.app(ran=(0,))
         self.coverage(folder)
@@ -255,6 +334,9 @@ class Command(Base):
         text = (folder / "target/coverage/marked/app_b/src/lib.rt").read_text()
         self.assertIn("ran(0); g(); crate::rattle_coverage_marks::ran(1); h();", text)
         self.assertIn("mark + 2)", text)
+        self.assertNotIn("::app_a::rattle", (folder / "target/coverage/marked/app_a/src/lib.rt").read_text())
+        self.assertIn("        ::app_a::rattle_coverage_marks::end();\n", text)
+        self.assertIn("::app_b::rattle_coverage_marks::end();", (folder / "target/coverage/marked/app/src/main.rt").read_text())
 
     @unittest.skipUnless(POSIX, "the stand-in's program is a shell script")
     def test_another_package_is_built_as_it_is(self):
@@ -311,6 +393,14 @@ class Command(Base):
         root, = [part for part in command if part.startswith("tiny=")]
         self.assertIn("target/packages/tiny-", root)
         self.assertNotIn("rattle_coverage_marks", (folder / root[5:].split(",")[0]).read_text())
+
+    @unittest.skipUnless(POSIX, "the stand-in's program is a shell script")
+    def test_a_module_that_a_program_leaves_out_is_not_counted(self):
+        folder = self.app()
+        write(folder / "src/main.rt", "#[cfg(test)]\nmod unused;\n" + self.MAIN)
+        _, out, err = self.coverage(folder)
+        self.assertIn("src/b.rt", out, err)
+        self.assertNotIn("src/unused.rt", out)
 
     @unittest.skipUnless(POSIX, "the stand-in's program is a shell script")
     def test_what_is_not_counted_is_said(self):
@@ -423,7 +513,7 @@ class Tests(Base):
         made = folder / "target/coverage/tests"
         plain, with_io = ((made / name).read_text(encoding="utf-8") for name in ("app.run_tests.rt", "app.run_io_tests.rt"))
         self.assertIn("builtin # with_tests }", plain)
-        self.assertIn("fn main() -> u8\n{", plain)
+        self.assertIn("fn main() -> u8\n{\n    let _end = ::app::rattle_coverage_marks::End;\n    the_tests!", plain)
         self.assertIn("builtin # with_io_tests }", with_io)
         self.assertIn("fn main() -> u8 always io { ⊤ }\n{", with_io)
 
@@ -433,6 +523,38 @@ class Tests(Base):
         self.fake.calls.clear()
         code, out, _ = self.coverage(folder)
         self.assertEqual((code, self.fake.steps()), (0, ["test-list"]), out)
+
+    def test_another_text_of_the_runner_is_built_again_and_other_threads_are_not(self):
+        folder = self.app()
+        self.coverage(folder, "-j", "2")
+        for build in self.fake.commands("build"):
+            self.assertEqual(build[build.index("--threads") + 1], "2")
+        self.fake.calls.clear()
+        self.coverage(folder, "-j", "3")
+        self.assertEqual(self.fake.steps(), ["test-list"])
+        with mock.patch.object(cargo_rattle, "_TEST_PROGRAM", cargo_rattle._TEST_PROGRAM + "// newer\n"):
+            self.coverage(folder)
+        self.assertEqual(self.fake.steps(), ["test-list"] * 2 + ["interface", "bodies", "object", "build"] * 2)
+
+    def test_a_dependency_that_goes_builds_the_tests_again(self):
+        folder = self.two_crates()
+        write(folder / "src/main.rt", "fn main() {\n    a();\n}\n")
+        self.lists = {"app": "a1 app::tests::one\n"}
+        self.runs = {"plain": self.case(a1="exit 50")}
+        for user, again in (("app", []), ("app_b", ["app_b"])):
+            self.fake.calls.clear()
+            self.assertEqual(self.coverage(folder, "--bin", "app")[0], 0)
+            self.fake.calls.clear()
+            self.assertEqual(self.coverage(folder, "--bin", "app")[0], 0)
+            self.assertEqual(self.fake.steps(), ["test-list"])
+            manifest = json.loads((folder / "Rattle.json").read_text(encoding="utf-8"))
+            manifest["crates"][user]["deps"].remove("app_a")
+            write(folder / "Rattle.json", json.dumps(manifest))
+            self.fake.calls.clear()
+            self.assertEqual(self.coverage(folder, "--bin", "app")[0], 0)
+            built = [c[c.index("--crate-name") + 1] for c in self.fake.commands("bodies")]
+            self.assertEqual(built, again + ["app", "rattle_coverage_tests"])
+            self.assertEqual(len(self.fake.commands("build")), 1)
 
     def test_words_choose_tests_and_the_second_program_is_built_only_when_needed(self):
         folder = self.app()
@@ -511,12 +633,12 @@ class HowATestEnds(unittest.TestCase):
         self.assertIsNone(how(-4, "", ""))
         self.assertIn("does not have \"boom\"", how(-4, "boom\nthread 'x' panicked at boom.rt:1:2:\nno\n"))
         self.assertIn("printed no message", how(-4, "boom\n"))
-        self.assertIn("without a panic", how(-5, "panicked: boom"))
+        self.assertIn("without a panic", how(-11, "panicked: boom"))
         self.assertIn("did not panic", how(50, ""))
         self.assertIsNone(cargo_rattle.test_failure("panics", -4, ""))
         self.assertEqual(cargo_rattle.test_failure("", -4, ""), "panicked")
-        self.assertEqual(cargo_rattle.test_failure("", -5, "panicked: no\n"), "panicked")
-        self.assertIn("ended early (signal: 5", cargo_rattle.test_failure("", -5, ""))
+        self.assertEqual(cargo_rattle.test_failure("", -11, "panicked: no\n"), "panicked")
+        self.assertIn("ended early (signal: 11", cargo_rattle.test_failure("", -11, ""))
         self.assertIsNone(cargo_rattle.test_failure("", 50, ""))
 
 
@@ -678,6 +800,54 @@ fn main() {
             main, = [line for line in said["coverage"].splitlines() if line.startswith("src/")]
             self.assertEqual(main.split(None, 4)[4], "15, 21, 30, 37")
 
+
+    BUSY = """\
+fn spin(n: u32) -> u32 {
+    let mut sum = 0;
+    for i in 0..n {
+        sum += i % 7;
+    }
+    sum
+}
+
+struct Last;
+impl Drop for Last {
+    fn drop(&mut self) {
+        println!("{}", spin(37));
+    }
+}
+
+fn main() {
+    let _last = Last;
+    let worker = std::thread::spawn(|| spin(700));
+    println!("{}", spin(1000) + worker.join());
+    middle::touch();
+    if std::env::args().nth(1).is_some() {
+        std::process::exit(0);
+    }
+}
+"""
+
+    def test_how_often_each_line_ran(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp).resolve() / "app"
+            write(folder / "Rattle.json", json.dumps({"name": "top", "version": "0.1.0", "crates": {
+                "top": {"path": ".", "deps": ["std", "middle"]},
+                "middle": {"path": "middle", "deps": ["std", "low"]}, "low": {"path": "low", "deps": ["std"]}}}))
+            write(folder / "src/main.rt", self.BUSY)
+            write(folder / "middle/src/lib.rt", "pub use low::touch;\n")  # no statement of its own
+            write(folder / "low/src/lib.rt", "pub fn touch() {\n    for i in 0..101 {\n        one(i);\n    }\n}\n"
+                                             "fn one(_: u32) {\n    let _ = 0;\n}\n")
+            # with an exit the thread's and the loop's hits are in steps: 1700 of 64, and 101 of 4
+            for argv, short, spun, touched in (([], False, 1737, 101), (["--", "exit"], True, 1664, 100)):
+                done = subprocess.run([sys.executable, str(SCRIPT), "coverage", "--counts", "--lcov", "lcov", *argv],
+                                      cwd=folder, capture_output=True, text=True, encoding="utf-8")
+                self.assertEqual(done.returncode, 0, done.stderr)
+                self.assertEqual("a count above 32 can be" in done.stderr, short, done.stderr)
+                self.assertIn("%10d      4          sum += i %% 7;\n" % spun, done.stdout)
+                self.assertIn("%10d      2      let mut sum = 0;\n" % (2 if short else 3), done.stdout)
+                lcov = (folder / "lcov").read_text()
+                self.assertIn("DA:2,1\nDA:3,%d\nDA:7,%d\nLF:3\nLH:3\n" % (touched, touched), lcov)
 
     LOW = """\
 #[derive(Drop)]

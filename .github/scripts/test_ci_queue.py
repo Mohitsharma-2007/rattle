@@ -379,6 +379,26 @@ class Sweep(unittest.TestCase):
         Q.sweep(REPO, False, **fake)
         self.assertEqual(calls, [["1", "force-cancel"], ["2", "force-cancel"]])
 
+    def test_default_setup_turned_on_again_fails_the_sweep_and_old_runs_are_said(self):
+        new = dict(a_run(1, "dynamic", "main", minutes=5), path="dynamic/github-code-scanning/codeql")
+        old = dict(a_run(3, "dynamic", "main", minutes=60 * 25), path="dynamic/github-code-scanning/codeql")
+        for dry_run in (True, False):
+            self.assertEqual(Q.sweep(REPO, dry_run, **self.fake([new])[1]), 1)
+        said = []
+        fake = self.fake([old])[1]
+        with mock.patch.object(Q, "log", said.append):
+            self.assertEqual(Q.sweep(REPO, False, **fake), 0)
+        self.assertIn("1 old run(s)", "\n".join(said))
+
+    def test_a_run_of_any_workflow_left_queued_for_a_day_fails_the_sweep(self):
+        lost = dict(a_run(5, "schedule", "main", minutes=-60 * 24), status="queued")
+        waiting = dict(a_run(6, "schedule", "main", minutes=-60 * 80), status="queued")
+        said = []
+        fake = self.fake([lost, waiting])[1]
+        with mock.patch.object(Q, "log", said.append):
+            self.assertEqual(Q.sweep(REPO, True, **{**fake, "now": NOW + dt.timedelta(days=4)}), 1)
+        self.assertIn("1 run(s) queued for over", "\n".join(said))
+
     def test_caches_of_closed_pull_requests_are_deleted(self):
         caches = [{"id": 1, "ref": "refs/pull/7/merge"}, {"id": 2, "ref": "refs/pull/8/merge"},
                   {"id": 3, "ref": "refs/heads/main"}, {"id": 4, "ref": "refs/pull/9/head"}]
@@ -541,11 +561,11 @@ class WhatAPushToMainStarts(unittest.TestCase):
         self.git("commit", "-qm", "c")
         return self.git("rev-parse", "HEAD")
 
-    def outputs(self, event="push", ref="main", passed=None, base="", head=""):
+    def outputs(self, event="push", ref="main", passed=None, base="", head="", whole=""):
         out = self.dir / "out"
         out.write_text("")
         env = {k: v for k, v in os.environ.items() if k != "STUB_BASE"}
-        env.update(EVENT=event, REF=ref, BASE=base, HEAD=head, GITHUB_OUTPUT=str(out))
+        env.update(EVENT=event, REF=ref, BASE=base, HEAD=head, WHOLE=whole, GITHUB_OUTPUT=str(out))
         if passed:
             env["STUB_BASE"] = passed
         subprocess.run(["bash", "-e", "run.sh"], cwd=self.dir, env=env, check=True, capture_output=True)
@@ -608,12 +628,27 @@ class WhatAPushToMainStarts(unittest.TestCase):
         self.move("antt/a.rs", "docs/a.rs")
         self.assertEqual(self.outputs(passed=base), {"antt": "true", "stack": "false"})
 
-    def test_main_runs_every_control(self):
-        self.commit({"stack/c/y.rs": "2"})
+    def test_a_push_to_main_runs_only_its_scope(self):
+        # Every control on every push took three machine-hours a merge, to test again what the pull request had tested.
+        self.commit({"stack/a/x.rs": "2"})
         self.assertEqual(self.outputs(passed=self.first), {"antt": "false", "stack": "true"})
-        self.assertEqual(self.scope(), ("", "true", "[1,2,3,4]"))
+        self.assertEqual(self.scope(), ("a b", "true", "[1]"))
+        # What main changed since its last green run counts, not the newest push alone.
+        self.commit({"stack/c/y.rs": "2"})
+        self.outputs(passed=self.first)
+        self.assertEqual(self.scope(), ("a b c", "true", "[1,2,3,4]"))
+        self.outputs("workflow_dispatch", passed=self.first)
+        self.assertEqual(self.scope(), ("a b c", "true", "[1,2,3,4]"))
         self.outputs()  # no commit passed: everything()
         self.assertEqual(self.scope(), ("", "true", "[1,2,3,4]"))
+
+    def test_a_run_asked_to_be_whole_runs_everything(self):
+        self.commit({"docs/d.md": "2"})
+        for event, ref in (("workflow_dispatch", "main"), ("workflow_dispatch", "topic")):
+            self.assertEqual(self.outputs(event, ref, passed=self.first, whole="true"), {"antt": "true", "stack": "true"})
+            self.assertEqual(self.scope(), ("", "true", "[1,2,3,4]"))
+        # GitHub writes `false` for the input that was not set.
+        self.assertEqual(self.outputs("workflow_dispatch", passed=self.first, whole="false"), {"antt": "false", "stack": "false"})
 
     def test_a_push_of_only_pages_and_docs_starts_no_heavy_job(self):
         self.commit({"docs/d.md": "2", "site/index.html": "2", "rfcs/r.md": "2", "README.md": "2"})
@@ -728,7 +763,20 @@ class Workflows(unittest.TestCase):
         # (a skipped required check reads as passed).
         self.assertIn("    if: always()\n", ci_ok)
         needs = re.search(r"^    needs: \[(.+)\]$", ci_ok, re.M)[1].split(", ")
-        self.assertLessEqual({"changes", "macos", "stack", "repo"}, set(needs))
+        self.assertLessEqual({"changes", "antt", "stack", "repo"}, set(needs))
+
+    def test_no_merge_waits_for_a_mac(self):
+        for name in ("antt.yml", "trusted-base.yml"):
+            for job, text in jobs(self.texts[name]).items():
+                self.assertNotRegex(text, r"(?i)runs-on:.*macos", f"{name}: {job}")
+        # The Mac build still runs, by the clock and for a release that calls it.
+        self.assertLessEqual({"schedule", "workflow_call"}, set(self.on["macos-build.yml"]))
+        mac = jobs(self.texts["macos-build.yml"])["macos"]
+        self.assertIn("    runs-on: macos-latest\n", mac)
+        linux = jobs(self.texts["antt.yml"])["antt"]
+        steps = re.compile(r"(?m)^        run: (.+)$")
+        self.assertEqual(steps.findall(mac), steps.findall(linux))
+        self.assertGreaterEqual(len(steps.findall(mac)), 4)
 
     def test_the_repo_checks_job_runs_these_tests(self):
         repo = jobs(self.texts["antt.yml"])["repo"]

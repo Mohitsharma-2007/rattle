@@ -1,0 +1,68 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! The functions that kernels call. Each is written once, before the first that calls it.
+
+use crate::kernel;
+use crate::names::Names;
+use crate::registers::Class;
+use base::ItemId;
+use layout::ItemMap;
+use mir::PackedFunction;
+use mir_library::Bodies;
+use rewrite::Rewrite;
+use std::collections::HashMap;
+
+#[derive(Drop)]
+pub struct Module<'c> {
+    pub names: Names,
+    /// The types that the program declares.
+    pub items: &'c ItemMap,
+    functions: HashMap<ItemId, &'c PackedFunction>,
+    /// The result of each function, or `None` while it is being written.
+    written: HashMap<ItemId, Option<Option<Class>>>,
+    pub text: String,
+    /// Whether the module has to declare the shared memory.
+    pub uses_shared_memory: bool,
+}
+
+impl<'c> Module<'c> {
+    /// Of the whole program, and what the optimizer made of it, which has a function only if it changed that.
+    pub fn new(names: Names, items: &'c ItemMap, program: &'c Bodies, rewrite: &'c Rewrite) -> Self {
+        let mut functions = HashMap::new();
+        for function in program.functions() {
+            if let Some(source) = &function.source {
+                functions.insert(function.id, &source.function);
+            }
+        }
+        for changed in rewrite.changed() {
+            functions.insert(changed.id(), changed.item());
+        }
+        Module { names, items, functions, written: HashMap::new(), text: String::new(), uses_shared_memory: false }
+    }
+
+    pub fn find(&self, id: ItemId) -> Option<&'c PackedFunction> {
+        self.functions.get(&id).copied()
+    }
+
+    /// The function's symbol and result, once it is written.
+    pub fn call(&mut self, id: ItemId) -> Result<(String, Option<Class>), String> {
+        let (symbol, name) = (format!("f_{:016x}", id.to_bits()), String::from(self.names.of(id)));
+        match self.written.get(&id) {
+            Some(Some(result)) => return Ok((symbol, *result)),
+            // The driver has to know how much stack each thread needs.
+            Some(None) => return Err(format!("`{name}` calls itself, maybe through others")),
+            None => {}
+        }
+        let Some(function) = self.find(id) else {
+            return Err(format!("it calls `{name}`, which has no body for a GPU"));
+        };
+
+        self.written.insert(id, None);
+        let called = kernel::function(&symbol, &function.get(), self)
+            .map_err(|reason| format!("in `{name}`, which it calls: {reason}"))?;
+        self.written.insert(id, Some(called.result));
+        self.text.push_str(&format!("\n// {}\n{}", name.escape_default(), called.text));
+        Ok((symbol, called.result))
+    }
+}

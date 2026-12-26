@@ -1,0 +1,60 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Computes on the CPU what a kernel does: `cpu KERNEL PAIRS RESULTS`, with the paths of two files.
+
+#![targets("x86_64-linux", "x86_64-windows")]
+
+use operations::RESULTS;
+use std::process::ExitCode;
+
+#[unconfined]
+fn main() -> ExitCode {
+    let words: Vec<String> = std::env::args().collect();
+    let [_, kernel, pairs, results] = words.as_slice() else {
+        return ExitCode::from(2);
+    };
+    let Ok(bytes) = std::fs::read(pairs) else {
+        return ExitCode::from(3);
+    };
+
+    let mut numbers = Vec::new();
+    for chunk in bytes.chunks_exact(8) {
+        let mut number = 0u64;
+        for byte in chunk.iter().rev() {
+            number = number << 8 | *byte as u64;
+        }
+        numbers.push(number);
+    }
+
+    let mut text = Vec::with_capacity(numbers.len() / 2 * RESULTS * 8);
+    for pair in numbers.chunks_exact(2) {
+        let mut out = [0u64; RESULTS];
+        let (a, b, to) = (pair[0], pair[1], out.as_mut_ptr());
+        unsafe {
+            match kernel.as_str() {
+                "of_u8" => operations::of_u8(a, b, to),
+                "of_i8" => operations::of_i8(a, b, to),
+                "of_u16" => operations::of_u16(a, b, to),
+                "of_i16" => operations::of_i16(a, b, to),
+                "of_u32" => operations::of_u32(a, b, to),
+                "of_i32" => operations::of_i32(a, b, to),
+                "of_u64" => operations::of_u64(a, b, to),
+                "of_i64" => operations::of_i64(a, b, to),
+                "of_f32" => operations::of_f32(a, b, to),
+                "of_f64" => operations::of_f64(a, b, to),
+                "of_control" => operations::of_control(a, b, to),
+                "of_calls" => operations::of_calls(a, b, to),
+                "of_arrays" => operations::of_arrays(a, b, to),
+                _ => return ExitCode::from(4),
+            }
+        }
+        for number in out {
+            text.extend_from_slice(&number.to_le_bytes());
+        }
+    }
+    match std::fs::write(results, &text) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(_) => ExitCode::from(5),
+    }
+}

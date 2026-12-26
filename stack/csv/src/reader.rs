@@ -1,6 +1,6 @@
 //! Reading CSV records from bytes in any split.
 //!
-//! Owns: `Reader`, `Record`, `Limits`, `Error` and `ErrorKind`.
+//! Owns: `Reader`, `Record`, `Limits`, `Error`, `ErrorKind` and `ColumnError`.
 //! Never absorbs: writing, which is `writer.rs`.
 //!
 //! The reader is a state machine fed bytes. It returns a record as soon as
@@ -65,6 +65,18 @@ pub enum ErrorKind {
     TooManyRecords,
     /// A field is not valid UTF-8.
     NotUtf8,
+}
+
+/// Why a name gave no column. The input is fine as CSV, so the reader goes on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ColumnError {
+    /// There are no names: the first record has not ended (an empty input
+    /// has none), or the reader was built without `with_header`.
+    NoHeader,
+    /// No column has this name.
+    Missing(String),
+    /// More than one column has this name, so it does not say which is meant.
+    Repeated(String),
 }
 
 /// Where the reader is in the current field.
@@ -141,7 +153,7 @@ impl Reader {
     }
 
     /// The next record read is the header row: it is kept for lookup by
-    /// name (`get`) and is not returned by `feed` or `finish`.
+    /// name (`column`) and is not returned by `feed` or `finish`.
     pub fn with_header(mut self) -> Reader {
         self.want_header = true;
         self
@@ -152,12 +164,19 @@ impl Reader {
         self.header.as_deref()
     }
 
-    /// The field of `record` under the column `name` of the header row,
-    /// or `None` if the header has not been read or has no such column.
-    pub fn get<'a>(&self, record: &'a Record, name: &str) -> Option<&'a str> {
-        let header = self.header.as_ref()?;
-        let index = header.iter().position(|h| h == name)?;
-        record.get(index).map(String::as_str)
+    /// The place of the column the header row calls `name`, compared
+    /// exactly. Ask once and use it for every record: `record.get(place)` is
+    /// `None` for a record too short to have the field. A place holds only
+    /// for the header it came from: ask again for another file, or after a
+    /// second `with_header`.
+    pub fn column(&self, name: &str) -> Result<usize, ColumnError> {
+        let header = self.header.as_ref().ok_or(ColumnError::NoHeader)?;
+        let mut places = header.iter().enumerate().filter(|(_, h)| *h == name).map(|(place, _)| place);
+        let place = places.next().ok_or_else(|| ColumnError::Missing(name.to_string()))?;
+        match places.next() {
+            None => Ok(place),
+            Some(_) => Err(ColumnError::Repeated(name.to_string())),
+        }
     }
 
     /// The current physical line, 1-based.

@@ -1,0 +1,17 @@
+# What personal data the project touches, where it goes, and how long it
+# stays.
+# Enforced by: check_project_yaml.py (shape); a test that the server logs no
+# note text
+schema: privacy-v1
+document: PRIVACY
+purpose: "What personal data the project touches, where it goes, and how long it stays."
+enforced_by: "check_project_yaml.py (shape); a test that the server logs no note text"
+row_shapes:
+  data: [id, what, stored, kept_for, shared_with]
+data: []
+# data row:
+# - id: kebab-case id
+#   what: the data
+#   stored: where
+#   kept_for: how long
+#   shared_with: who else sees it

@@ -1,0 +1,19 @@
+# Copyright 2026 Open Rattle contributors
+# SPDX-License-Identifier: Apache-2.0
+
+files:
+  - {"path": "rattle/compiler/antt-facade/src/parsed.rs", "change": "edited", "why": "fix(antt): ignore grouping parentheses when counting pattern binders (anthropics/rattle#23)"}
+  - {"path": "rattle/compiler/antt-facade/tests/parsed.rs", "change": "edited", "why": "fix(antt): ignore grouping parentheses when counting pattern binders (anthropics/rattle#23)"}
+  - {"path": "rattle/compiler/antt-facade/src/outline.rs", "change": "edited", "why": "fix(antt-facade): keep a pub block's private functions out of public_functions (anthropics/rattle#191)"}
+  - {"path": "rattle/compiler/antt-facade/tests/check.rs", "change": "edited", "why": "fix(antt-facade): keep a pub block's private functions out of public_functions (anthropics/rattle#191)"}
+  - {"path": "rattle/compiler/antt-facade/src/product.rs", "change": "edited", "why": "antt-facade: count binders on through a λ that is a whole body (anthropics/rattle#209)"}
+  - {"path": "rattle/compiler/antt-facade/tests/check.rs", "change": "edited", "why": "antt-facade: count binders on through a λ that is a whole body (anthropics/rattle#209)"}
+  - {"path": "rattle/compiler/antt/src/product.rt", "change": "edited", "why": "antt-facade: count binders on through a λ that is a whole body (anthropics/rattle#209)"}
+  - {"path": "rattle/compiler/antt-facade/src/positions.rs", "change": "edited", "why": "fix(antt-facade): stop argument lookup at any operator (anthropics/rattle#82)"}
+  - {"path": "rattle/compiler/antt-facade/tests/check.rs", "change": "edited", "why": "fix(antt-facade): stop argument lookup at any operator (anthropics/rattle#82)"}
+  - {"path": "rattle/compiler/antt-facade/src/positions.rs", "change": "edited", "why": "fix(antt-facade): keep postfix projections with arguments (anthropics/rattle#396)"}
+  - {"path": "rattle/compiler/antt-facade/tests/check.rs", "change": "edited", "why": "fix(antt-facade): keep postfix projections with arguments (anthropics/rattle#396)"}
+  - {"path": "rattle/compiler/antt-facade/src/positions.rs", "change": "edited", "why": "fix(antt-facade): skip synthetic wrapper in argument lookup (anthropics/rattle#393)"}
+  - {"path": "rattle/compiler/antt-facade/tests/check.rs", "change": "edited", "why": "fix(antt-facade): skip synthetic wrapper in argument lookup (anthropics/rattle#393)"}
+  - {"path": "rattle/compiler/antt-facade/src/positions.rs", "change": "edited", "why": "antt-facade: refuse a macro's $name where a tuple or record is taken apart (anthropics/rattle#1666)"}
+  - {"path": "rattle/compiler/antt-facade/tests/terms.rs", "change": "edited", "why": "antt-facade: refuse a macro's $name where a tuple or record is taken apart (anthropics/rattle#1666)"}

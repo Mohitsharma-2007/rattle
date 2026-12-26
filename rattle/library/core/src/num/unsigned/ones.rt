@@ -23,12 +23,16 @@ macro_rules! ones {
             }
 
             #[inline]
-            pub const fn isolate_lowest_one(self) -> $T {
+            pub const fn isolate_lowest_one(self) -> $T
+                ensures { specs.bits.IsLowestOneAlone result self }
+            {
                 self & self.wrapping_neg()
             }
 
             #[inline]
-            pub const fn isolate_highest_one(self) -> $T {
+            pub const fn isolate_highest_one(self) -> $T
+                ensures { specs.bits.IsHighestOneAlone result self }
+            {
                 // Modulo the width, this amount is the highest one's place.
                 self & $T::wrapping_shl(1, !self.leading_zeros())
             }

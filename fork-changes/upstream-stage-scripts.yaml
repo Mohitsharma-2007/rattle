@@ -1,0 +1,14 @@
+# Copyright 2026 Open Rattle contributors
+# SPDX-License-Identifier: Apache-2.0
+
+files:
+  - {"path": "rattle/bootstrap.sh", "change": "edited", "why": "Validate bootstrap arguments before touching build outputs (anthropics/rattle#1511)"}
+  - {"path": "rattle/bootstrap.sh", "change": "edited", "why": "bootstrap: keep the old build/rattle until the new one is installed (anthropics/rattle#123)"}
+  - {"path": "rattle/reference/stage0/check-library.sh", "change": "edited", "why": "reference: check alloc's intrinsics too (anthropics/rattle#1428)"}
+  - {"path": "rattle/compiler/cli/rattle/src/build/round.rt", "change": "edited", "why": "perf(build): skip dependency walks for prebuilt crates (anthropics/rattle#61)"}
+  - {"path": "rattle/compiler/cli/rattle/src/build/specialized.rt", "change": "edited", "why": "perf(build): skip dependency walks for prebuilt crates (anthropics/rattle#61)"}
+  - {"path": "rattle/tests/unproved/sessions.sh", "change": "edited", "why": "perf(build): skip dependency walks for prebuilt crates (anthropics/rattle#61)"}
+  - {"path": "rattle/compiler/cli/rattle/src/build/incremental.rt", "change": "edited", "why": "perf(watch): check prebuilt crate files once per poll (anthropics/rattle#52)"}
+  - {"path": "rattle/compiler/cli/rattle/src/build/kept.rt", "change": "edited", "why": "perf(watch): check prebuilt crate files once per poll (anthropics/rattle#52)"}
+  - {"path": "rattle/compiler/cli/rattle/src/build/round.rt", "change": "edited", "why": "perf(watch): check prebuilt crate files once per poll (anthropics/rattle#52)"}
+  - {"path": "rattle/tests/unproved/incremental.sh", "change": "edited", "why": "perf(watch): check prebuilt crate files once per poll (anthropics/rattle#52)"}

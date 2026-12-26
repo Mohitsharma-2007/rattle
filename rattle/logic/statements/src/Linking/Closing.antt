@@ -26,7 +26,7 @@ from RattleDescriptions.Crate {𝓁} use
     AnyStatic, Contents, CrateIsProved, Delivers, Every, HoldFrom, InProgram, TypeRule, items_at
 from RattleDescriptions.Function {𝓁} use FunctionContract, Offer
 from RattleDescriptions.Linking.Main use
-    allowed_to_main, also_within, effects_of_main, main_function
+    allowed_to_main, also_within, effects_of_main, main_function, main_is_confined
 pub from RattleDescriptions.Linking.Starts {𝓁} use first_values, value_if_described
 from RattleDescriptions.Linking.Starts {𝓁} use claimed_zeros, decoded_zeros
 from RattleDescriptions.Mode {𝓁} use Effects, rank_cost
@@ -69,7 +69,8 @@ pub from RattleStatements.Linking.Distinct {𝓁} use are_distinct, scanned
 from RattleStatements.Linking.Distinct {𝓁} use each_found
 from RattleStatements.Linking.Executable {κ, μ, 𝓁} use
     detaches_or_retires, shares_are_free, RunsCorrectly, beside, executable_of, keeps_main_claim,
-    protocol_of, wanted_of_main, is_the_link, fold_of_main, main_does_only, frees_reports, and_marks
+    only_unconfined, protocol_of, wanted_of_main, is_the_link, fold_of_main, main_does_only,
+    frees_reports, and_marks
 from RattleStatements.Linking.Finding {𝓁} use each_equal, every_by, every_in, every_joined, rules_of
 from RattleStatements.Linking.Holdings {𝓁} use all_readable, each_listed
 pub from RattleStatements.Linking.Launching {𝓁} use
@@ -96,8 +97,9 @@ from RattleStatements.Proofs.Pointers {𝓁} use above_alive_floor
 from RattleStatements.Use {𝓁} use calls_function
 from RattleTriples.Fold use Fold
 from RattleTriples.Measure use Measure, no_calls
-from RattleTriples.Memory {𝓁} use ReportsAreFree, SharesAreFree
-from RattleTriples.Outside use FreesReports
+from RattleTriples.Memory {𝓁} use Granted, ReportsAreFree, SharesAreFree
+from RattleTriples.Outside use FreesReports, exited
+from RattleTriples.Permissions use usual_permissions
 from std.Bool use Bool, cond, false, not, true, ◌||◌
 from std.List use List, [], map, ◌++◌, ◌∷◌
 from std.Logic use inl
@@ -438,6 +440,10 @@ mod _ (host : Host) {trees : ℕ → Trees} (known : KnownHostWith host trees) (
                   λ may.
                     frees_reports main.wanted.may_panic launch.started main.clauses (panics may) in
               let has_inputs = (inside.sees.1).0 in
+              let if_granted : Granted usual_permissions → main_is_confined main.clauses ≡ false =
+                λ granted. only_unconfined main.wanted.may_panic main.clauses (
+                  subst (λ (g : Guarantee {𝓁}). g.Final (exited 0) []) (sym inside.claims)
+                    (granted.exits refl 0 [])) in
               let it =
                 delivered basics refl same_host zeroed shares reports inside.sees.0 has_inputs
                   inside.sees_foreign
@@ -492,7 +498,8 @@ mod _ (host : Host) {trees : ℕ → Trees} (known : KnownHostWith host trees) (
                 statics = λ placement.
                     entailed (mono itself (first _))
                     ▸ all_start (program_for e) placement inside.declarations known.loading
-                        has_inputs inputs is_given c.statics
+                        has_inputs (main_is_confined main.clauses) if_granted inputs is_given
+                        c.statics
                         (subst (HasFirstValues c.statics)
                           (same_program host known.valid c main all.specs launch measure) values
                           placement)
@@ -552,7 +559,7 @@ mod _ (host : Host) {trees : ℕ → Trees} (known : KnownHostWith host trees) (
             may_roam launch.started main.clauses main.wanted.may_panic (is_granted e inside) in
           let it =
             runs_main inside.builtins host known.valid e.crates e.globals main.id main.wanted launch
-              measure limit may covered main.clauses
+              measure limit may covered (known.loading.is_unmarked inputs) main.clauses
               (declared_at (wanted_of_main main.wanted may) (
                 called G f (record { lower = launch.started }) floor offer roams
                   (record { satisfied = by_fact (above_alive_floor everything floor refl) },

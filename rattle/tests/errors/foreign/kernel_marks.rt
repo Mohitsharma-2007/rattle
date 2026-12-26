@@ -1,0 +1,10 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! `#[kernel]` on what isn't a function, and with arguments.
+
+#[kernel]
+struct Point(i32, i32);
+
+#[kernel(f32)]
+fn with_an_argument() {}

@@ -102,6 +102,7 @@ mod OperatorCube
 mod Partial
 mod PartialTypeOverFacesImplicitLevel
 mod PathConstructorEta
+mod PathGroupoidLaws
 mod PathLibrary
 mod PathVocabulary
 mod SameMetavariableBehindADefinition

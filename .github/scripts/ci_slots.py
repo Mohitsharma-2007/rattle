@@ -16,10 +16,13 @@ holds every number and lists every workflow with the way it takes machines.
   pump     run from main by ci-sweep.yml. It starts the waiting runs again in
            a fair order (people who are not maintainers first, then whoever
            has the fewest runs going, then the longest wait), starts the long
-           landing gate only for a pull request whose ci-ok passed, starts a
+           landing gate only for a pull request whose ci-ok passed, starts
+           trusted-base again when the runs of the other workflows have ended
+           and it has to say something else now (red_runs.py), starts a
            run on main when its newest commit has no verdict, and cancels a
            pusher's runs beyond their share when a pull request took the
-           admit step out of its own copy of the workflow.
+           admit step out of its own copy of the workflow (one that holds a
+           machine only when a contributor waits for one).
   watch    the alarm: keeps one issue open while nothing has merged for
            stall_hours though pull requests have been green that long.
   report   who and what used the machines in the last day, as one issue, and
@@ -38,12 +41,16 @@ from __future__ import annotations
 
 import collections
 import datetime as dt
+import functools
 import json
 import os
 import re
 import subprocess
 import sys
 from pathlib import Path
+
+import red_runs
+from red_runs import REQUIRED, had_a_machine
 
 HERE = Path(__file__).resolve()
 BUDGET = HERE.parents[1] / "ci-budget.yaml"
@@ -68,7 +75,6 @@ STALL_TITLE = "Merging has stalled"
 REPORT_TITLE = "CI usage report"
 BROKEN_TITLE = "A workflow fails every time it runs"
 CLOSE_TITLE = "A required job runs close to its time limit"
-REQUIRED = (TESTS, "trusted-base.yml")  # the workflows whose checks a merge waits for
 
 
 # ---------- the budget ----------
@@ -158,8 +164,7 @@ def admit_main(env=os.environ, api=None) -> int:
         ok, why = admit(int(env["GITHUB_RUN_ID"]), env.get("GITHUB_ACTOR", "?"), core,
                         runs["workflow_runs"], limits)
         if not ok:
-            def jobs_of(run_id):
-                return api(f"repos/{env['GH_REPO']}/actions/runs/{run_id}/jobs?per_page=100")["jobs"]
+            jobs_of = jobs_reader(api, env["GH_REPO"])
             ok, why = admit(int(env["GITHUB_RUN_ID"]), env.get("GITHUB_ACTOR", "?"), core,
                             in_the_way(runs["workflow_runs"], jobs_of), limits)
     except Exception as e:  # noqa: BLE001  a slot check that cannot read never blocks a run
@@ -176,8 +181,8 @@ def admit_main(env=os.environ, api=None) -> int:
 
 # ---------- pump: start the waiting runs in a fair order ----------
 
-def over_share(runs: list[dict], now: dt.datetime, limits: dict) -> list[int]:
-    """Runs to cancel: a pusher's own-started runs beyond their share.
+def over_share(runs: list[dict], now: dt.datetime, limits: dict) -> list[dict]:
+    """A pusher's own-started runs beyond their share; to_cancel says which of them end.
 
     The admit step keeps every pusher within author_runs, so this only finds
     runs of a pull request that changed its own copy of the workflow (or of a
@@ -192,8 +197,23 @@ def over_share(runs: list[dict], now: dt.datetime, limits: dict) -> list[int]:
             continue
         seen[pusher(run)] += 1
         if seen[pusher(run)] > limits["author_runs"] and now - when(run["created_at"]) > grace:
-            out.append(run["id"])
+            out.append(run)
     return out
+
+
+def holds_a_machine(jobs: list[dict]) -> bool:
+    return any(j.get("status") == "in_progress" for j in jobs)
+
+
+def to_cancel(over: list[dict], jobs_of, contributor_waits) -> list[int]:
+    """Of the runs beyond a share, those to cancel now.
+
+    A run that holds a machine goes on while no contributor waits for one:
+    cancelling it helps nobody and throws away what it has done. One whose
+    jobs all wait still ends. contributor_waits(who): whether a person who is
+    not a maintainer, other than `who`, waits for a machine.
+    """
+    return [r["id"] for r in over if not holds_a_machine(jobs_of(r["id"])) or contributor_waits(pusher(r))]
 
 
 def why_stopped(jobs: list[dict]) -> str:
@@ -211,25 +231,36 @@ def why_stopped(jobs: list[dict]) -> str:
             failed = True
         elif job.get("conclusion") == "cancelled":
             # Cancelled after it got a machine: its own time limit ended it.
-            if job.get("runner_name") or job.get("steps"):
+            if had_a_machine(job):
                 failed = True
             else:
                 cancelled = True
     return "no-machine" if cancelled and not failed else "real"
 
 
-def only_waits_for_a_mac(jobs: list[dict]) -> bool:
-    """All that is left of the run is a job in GitHub's line for a Mac: it uses
-    none of our Linux machines, however long GitHub has no Mac."""
-    left = [j for j in jobs if j.get("status") != "completed" and j.get("name") != "ci-ok"]
-    return bool(left) and all(j.get("status") == "queued" and any(x.startswith("macos") for x in j.get("labels") or [])
+def jobs_reader(api, repo: str):
+    """The function that reads the jobs of a run's newest attempt, each run once.
+    A read that fails gives no jobs, so that run counts like any other."""
+    @functools.cache
+    def jobs_of(run_id):
+        return (api(f"repos/{repo}/actions/runs/{run_id}/jobs?per_page=100", check=False) or {}).get("jobs", [])
+    return jobs_of
+
+
+def takes_no_slot(jobs: list[dict]) -> bool:
+    """All that is left of the run is Mac jobs, waiting or running, and `ci-ok`.
+    Macs are not among our `slots`, and ci-ok, which starts after every other
+    job, holds a machine for seconds. A job's labels say what it runs on."""
+    left = [j for j in jobs if j.get("status") != "completed"]
+    return bool(left) and all(j.get("name") == "ci-ok" or any(x.startswith("macos") for x in j.get("labels") or [])
                               for j in left)
 
 
 def in_the_way(runs: list[dict], jobs_of) -> list[dict]:
-    """The runs without those that only wait for a Mac, which take no slot."""
+    """The runs that count against pr_runs, contributor_runs and author_runs:
+    admit, the pump and the sweep's cancelling all count these."""
     return [r for r in runs if not (is_active(r) and r.get("event") == "pull_request"
-                                    and only_waits_for_a_mac(jobs_of(r["id"])))]
+                                    and takes_no_slot(jobs_of(r["id"])))]
 
 
 def box_open(repo: str, number: int) -> bool:
@@ -290,6 +321,14 @@ def waiting(prs: list[dict], runs: list[dict], limits: dict) -> list[dict]:
     return out
 
 
+def turned(cands: list[dict], now: dt.datetime, reads: int) -> list[dict]:
+    """The line, begun `reads` further on at every ten minutes, when more wait than can be read."""
+    if len(cands) <= reads:
+        return cands
+    turn = int(now.timestamp() // 600) * reads % len(cands)
+    return cands[turn:] + cands[:turn]
+
+
 def fair(cands: list[dict], runs: list[dict], core_shas: set, limits: dict, confirm, reads: int,
          start=lambda c: True) -> list[dict]:
     """The waiting runs started now, in order.
@@ -311,6 +350,9 @@ def fair(cands: list[dict], runs: list[dict], core_shas: set, limits: dict, conf
     core_going = sum(1 for r in going if r.get("head_sha") in core_shas)
     free = limits["pr_runs"] - len(going)
     left = list(cands)
+    # Whose jobs may be read is the start of the line, not whoever has waited longest: a dozen failed runs would
+    # otherwise take every read at every sweep.
+    readable = {c["run"]["id"] for c in [c for c in cands if c["run"].get("conclusion") != "cancelled"][:reads]}
     out = []
     while free > 0 and left and len(out) < limits["max_starts"]:
         ok = [c for c in left
@@ -321,9 +363,8 @@ def fair(cands: list[dict], runs: list[dict], core_shas: set, limits: dict, conf
                                       count[c["who"]], c["since"], c["run"]["id"]))
         left.remove(pick)
         if pick["run"].get("conclusion") != "cancelled":
-            if reads <= 0:
+            if pick["run"]["id"] not in readable:
                 continue
-            reads -= 1
             if not confirm(pick["run"]):
                 continue
         if not start(pick):
@@ -359,6 +400,28 @@ def lanes(prs: list[dict], tests: list[dict], long_runs: list[dict], tests_wait:
                       "since": run.get("updated_at") or run["created_at"]})
     cands.sort(key=lambda c: (c["core"], c["since"], c["run"]["id"]))
     return cands[:max(0, free)]
+
+
+def ask_again(prs: list[dict], gates: list[dict], others: list[dict], holds, limits: dict) -> list[dict]:
+    """The runs of trusted-base to start again: another run at the pull request's head ended after it began, and what
+    red_runs.py says now does not go with its verdict.
+
+    gates: the runs of trusted-base; others: runs that ended; holds(sha): the exit code of red_runs.py. A red one may
+    have another reason too, and then its new run says so. Nothing is asked again before one more run has ended.
+    """
+    ended: dict[str, str] = {}
+    for run in others:
+        if red_runs.file_of(run) not in REQUIRED and run.get("conclusion") != "skipped":
+            ended[run["head_sha"]] = max(ended.get(run["head_sha"], ""), run["updated_at"])
+    at, out = newest_at_head(gates), []
+    for pr in prs:
+        run = at.get(pr["head"]["sha"])
+        if run is None or parked(pr) or run.get("conclusion") not in ("success", "failure") \
+                or run.get("run_attempt", 1) >= limits["max_waits"] or ended.get(run["head_sha"], "") <= run["run_started_at"]:
+            continue
+        if holds(run["head_sha"]) == (1 if run["conclusion"] == "success" else 0):
+            out.append(run)
+    return out
 
 
 def main_needs_run(main_runs: list[dict], tip: str, repo: str, jobs_of,
@@ -397,8 +460,13 @@ def pump(repo: str, dry_run: bool, now: dt.datetime | None = None, api=None) -> 
     tests = []
     for page in (1, 2, 3):
         tests += api(f"repos/{repo}/actions/workflows/{TESTS}/runs?event=pull_request&per_page=100&page={page}")["workflow_runs"]
-    long_runs = (api(f"repos/{repo}/actions/workflows/{LANE}/runs?event=pull_request&per_page=100", check=False)
-                 or {}).get("workflow_runs", [])
+    long_runs = []
+    for page in (1, 2, 3):
+        got = (api(f"repos/{repo}/actions/workflows/{LANE}/runs?event=pull_request&per_page=100&page={page}", check=False)
+               or {}).get("workflow_runs", [])
+        long_runs += got
+        if len(got) < 100:
+            break
     prs = []
     for page in (1, 2, 3):
         got = api(f"repos/{repo}/pulls?state=open&per_page=100&page={page}")
@@ -410,17 +478,9 @@ def pump(repo: str, dry_run: bool, now: dt.datetime | None = None, api=None) -> 
         if not dry_run:
             api(path, "-X", "POST", *fields, check=False)
 
-    for run_id in over_share(tests, now, limits):
-        log(f"pump: cancelling run {run_id}: its pusher is over their share of {limits['author_runs']}")
-        post(f"repos/{repo}/actions/runs/{run_id}/cancel")
-
-    def jobs_of(run_id):
-        return (api(f"repos/{repo}/actions/runs/{run_id}/jobs?per_page=100", check=False) or {}).get("jobs", [])
-
+    jobs_of = jobs_reader(api, repo)
     cands = waiting(prs, tests, limits)
-    if len(cands) > limits["max_job_reads"]:
-        turn = int(now.timestamp() // 600) % len(cands)
-        cands = cands[turn:] + cands[:turn]
+    cands = turned(cands, now, limits["max_job_reads"])
     core_shas = {p["head"]["sha"] for p in prs if p.get("author_association") in CORE}
 
     def start(c):
@@ -443,12 +503,43 @@ def pump(repo: str, dry_run: bool, now: dt.datetime | None = None, api=None) -> 
         why = why_stopped(jobs_of(run["id"]))
         return box_open(repo, number_of[run["id"]]) if why == "box" else why != "real"
 
-    starts = fair(cands, in_the_way(tests, jobs_of), core_shas, limits, may_start, limits["max_job_reads"], start)
-    log(f"pump: {sum(map(is_active, tests))} test run(s) going, {len(cands)} ended without a verdict or failed, "
-        f"started {len(starts)}")
+    going = in_the_way(tests, jobs_of)
+
+    @functools.cache
+    def contributor_waits(who):
+        if any(r.get("event") == "pull_request" and is_active(r) and r.get("status") != "in_progress"
+               and r.get("head_sha") not in core_shas and pusher(r) != who for r in going):
+            return True
+        line = [c for c in cands if not c["core"] and c["who"] != who]
+        return any(c["run"].get("conclusion") == "cancelled" or may_start(c["run"])
+                   for c in line[:limits["max_job_reads"]])
+
+    over = over_share(going, now, limits)
+    cancelled = to_cancel(over, jobs_of, contributor_waits)
+    for run in over:
+        name = f"run {run['id']}: its pusher is over their share of {limits['author_runs']}"
+        if run["id"] not in cancelled:
+            log(f"pump: leaving {name}, but it holds a machine and no contributor waits for one")
+            continue
+        log(f"pump: cancelling {name}")
+        post(f"repos/{repo}/actions/runs/{run['id']}/cancel")
+
+    starts = fair(cands, going, core_shas, limits, may_start, limits["max_job_reads"], start)
+    log(f"pump: {sum(map(is_active, tests))} test run(s) going, {sum(map(is_active, going))} of them in a slot, "
+        f"{len(cands)} ended without a verdict or failed, started {len(starts)}")
     for c in lanes(prs, tests, long_runs, len(cands) > len(starts), limits):
         log(f"pump: starting the long job of #{c['pr']} ({c['who']}), run {c['run']['id']}")
         post(f"repos/{repo}/actions/runs/{c['run']['id']}/rerun")
+
+    def listed(query, pages=(1, 2, 3)):
+        return [run for page in pages for run in (api(f"repos/{repo}/actions/{query}&per_page=100&page={page}", check=False)
+                                                  or {}).get("workflow_runs", [])]
+
+    gates = listed("workflows/trusted-base.yml/runs?status=completed")
+    others = listed("runs?event=pull_request&status=completed") + listed("runs?event=workflow_dispatch&status=completed", (1,))
+    for run in ask_again(prs, gates, others, lambda sha: red_runs.main([repo, sha], lambda path: [api(path)]), limits):
+        log(f"pump: starting trusted-base again at {run['head_sha'][:9]}, run {run['id']}: the other runs there have ended")
+        post(f"repos/{repo}/actions/runs/{run['id']}/rerun")
     main_runs = (api(f"repos/{repo}/actions/workflows/{TESTS}/runs?branch=main&per_page=30", check=False)
                  or {}).get("workflow_runs", [])
     tip = ((api(f"repos/{repo}/git/ref/heads/main", check=False) or {}).get("object") or {}).get("sha")
@@ -535,7 +626,7 @@ def minutes(job: dict) -> tuple[float, float]:
     start = when(job["started_at"])
     made = when(job["created_at"]) if job.get("created_at") else start
     end = when(job["completed_at"]) if job.get("completed_at") else start
-    if not (job.get("runner_name") or job.get("steps")):
+    if not had_a_machine(job):
         # It never got a machine: all of it was waiting.
         return 0.0, max(0.0, (end - made).total_seconds() / 60)
     return max(0.0, (end - start).total_seconds() / 60), max(0.0, (start - made).total_seconds() / 60)
@@ -580,13 +671,17 @@ def usage(rows: list[tuple[dict, list[dict]]], limits: dict, total_runs: int) ->
 def broken(runs: list[dict], limits: dict) -> list[tuple[str, str, int]]:
     """Workflows that failed every time they ran, by the event that started them.
 
-    A pull request's run fails when the change is wrong, so those say nothing
-    about the workflow. A run on a schedule, an issue, a push or by hand has
-    only the workflow itself to blame: failing each time, with not one run
-    that passed, means it is broken and nobody is looking."""
+    A pull request's run fails when the change is wrong, and so does a run of
+    any other branch, pushed or started by hand: a trial is there to fail until
+    the change is right. Those say nothing about the workflow. A run of main,
+    on a schedule, an issue, a push or by hand, has only the workflow or main
+    itself to blame: failing each time, with not one run that passed, means it
+    is broken and nobody is looking."""
     counts: dict[tuple[str, str], collections.Counter] = {}
     for run in runs:
         if run.get("event") in ("pull_request", "pull_request_target", "dynamic"):
+            continue
+        if run.get("head_branch") != "main":
             continue
         key = (str(run.get("path") or run.get("name")), str(run.get("event")))
         counts.setdefault(key, collections.Counter())[run.get("conclusion")] += 1
@@ -597,19 +692,19 @@ def broken(runs: list[dict], limits: dict) -> list[tuple[str, str, int]]:
 def broken_text(found: list[tuple[str, str, int]]) -> str | None:
     if not found:
         return None
-    return ("In the last 24 hours each of these failed every time it ran, and not once passed:\n\n"
+    return ("In the last 24 hours each of these failed every time it ran on main, and not once passed:\n\n"
             + "\n".join(f"- `{path}` on `{event}`: {n} failed runs" for path, event, n in found)
             + "\n\nOpen one failed run of each, fix the cause, and this issue closes itself with the next report.")
 
 
 def always_failing(repo: str, since: str, limits: dict, api) -> list[tuple[str, str, int]]:
-    """broken(), fed with the failed runs since then and, for each workflow
+    """broken(), fed with main's failed runs since then and, for each workflow
     they name, one run that passed if there is one. The day's first thousand
     runs are nearly all pull requests' on a busy day, so the failed ones are
     asked for by themselves."""
     failed = []
     for page in range(1, 4):
-        got = (api(f"repos/{repo}/actions/runs?status=failure&created=%3E%3D{since}&per_page=100&page={page}",
+        got = (api(f"repos/{repo}/actions/runs?status=failure&branch=main&created=%3E%3D{since}&per_page=100&page={page}",
                    check=False) or {}).get("workflow_runs", [])
         failed += got
         if len(got) < 100:
@@ -618,8 +713,24 @@ def always_failing(repo: str, since: str, limits: dict, api) -> list[tuple[str, 
     for path, event, _ in broken(failed, limits):
         name = path.rsplit("/", 1)[-1]
         passed += (api(f"repos/{repo}/actions/workflows/{name}/runs?status=success&event={event}"
-                       f"&created=%3E%3D{since}&per_page=1", check=False) or {}).get("workflow_runs", [])
+                       f"&branch=main&created=%3E%3D{since}&per_page=1", check=False) or {}).get("workflow_runs", [])
     return broken(failed + passed, limits)
+
+
+def job_limits(text: str) -> list[tuple[str, str, int]]:
+    """(the name as written, a pattern for the names GitHub shows, the time limit) of each job that has one."""
+    out = []
+    for job, block in job_blocks(text).items():
+        shown, limit = job_key(block, "name") or job, job_minutes(block)
+        if limit is not None:
+            out.append((shown, ".*".join(map(re.escape, re.split(r"\$\{\{.*?\}\}", shown))), limit))
+    return out
+
+
+def ended_by_limit(text: str, jobs: list[dict]) -> bool:
+    """Whether one of a run's jobs used all of its time limit. text: the run's workflow file."""
+    return any(re.fullmatch(pattern, job.get("name") or "") and minutes(job)[0] >= limit
+               for _, pattern, limit in job_limits(text) for job in jobs)
 
 
 def near_limit(rows: list[tuple[dict, list[dict]]], texts: dict[str, str], limits: dict) -> list[tuple[str, str, float, int]]:
@@ -629,14 +740,12 @@ def near_limit(rows: list[tuple[dict, list[dict]]], texts: dict[str, str], limit
     a required check goes red with nothing wrong. rows: (run, its jobs);
     texts: workflow file -> its text. A failed run may have stopped early, so
     only runs that passed count, and those the limit itself ended."""
-    rules = [(name, job_key(block, "name") or job, job_minutes(block))
-             for name, text in texts.items() for job, block in job_blocks(text).items()]
+    rules = [(name, *rule) for name, text in texts.items() for rule in job_limits(text)]
     slowest: dict[tuple[str, str, int], float] = {}
     for run, jobs in rows:
-        for name, shown, limit in rules:
-            if limit is None or str(run.get("path", "")).rsplit("/", 1)[-1] != name:
+        for name, shown, pattern, limit in rules:
+            if str(run.get("path", "")).rsplit("/", 1)[-1] != name:
                 continue
-            pattern = ".*".join(map(re.escape, re.split(r"\$\{\{.*?\}\}", shown)))
             took = [minutes(j)[0] for j in jobs if re.fullmatch(pattern, j.get("name") or "")
                     and (j.get("conclusion") == "success" or minutes(j)[0] >= limit)]
             slowest[name, shown, limit] = max([slowest.get((name, shown, limit), 0.0), *took])

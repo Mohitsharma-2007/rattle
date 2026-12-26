@@ -273,7 +273,7 @@ fn the_parser_takes_nothing_the_grammar_refuses() {
     assert!(rows > 50, "heads.txt was not read");
 }
 
-/// `parse` reads a head with `head::read`, which is proved against the grammar. `parse_by_lines` is the reader that
+/// `parse` reads a head with `read_head::read`, which is proved against the grammar. `parse_by_lines` is the reader that
 /// `parse` replaced. They have to give the same answer for every input, the refusal included: so each head of
 /// `heads.txt`, and every head that differs from one of them by one byte (changed, left out or added), is read both ways.
 #[test]

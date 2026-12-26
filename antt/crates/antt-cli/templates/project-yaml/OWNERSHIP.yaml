@@ -1,0 +1,13 @@
+# Who owns each area of the code, for review and for questions.
+# Enforced by: check_project_yaml.py (shape); the code owners file is
+# generated from this list
+schema: ownership-v1
+document: OWNERSHIP
+purpose: "Who owns each area of the code, for review and for questions."
+enforced_by: "check_project_yaml.py (shape); the code owners file is generated from this list"
+row_shapes:
+  areas: [path, owners]
+areas: []
+# areas row:
+# - path: the folder or glob
+#   owners: people or teams

@@ -1,0 +1,18 @@
+/* Copyright 2026 Open Rattle contributors
+   SPDX-License-Identifier: Apache-2.0 */
+:root { --ink: #1b1b1b; --paper: #fffdf8; --dark: #1b1b1b; --on-dark: #f5f1e8; --accent: #b03a0b; --line: #8a8371; }
+* { box-sizing: border-box; }
+body { margin: 0; font: 18px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--ink); background: var(--paper); }
+main { max-width: 1200px; margin: 0 auto; padding: 24px; }
+h1, h2, h3 { line-height: 1.2; }
+.sides { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap: 32px; }
+.sides > * { min-width: 0; }
+button { font: inherit; padding: 6px 14px; margin: 0 6px 8px 0; color: var(--ink); background: #fff; border: 2px solid var(--line); cursor: pointer; }
+button[aria-pressed="true"] { color: #fff; background: var(--accent); border-color: var(--accent); }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+label { display: block; }
+textarea, pre { width: 100%; margin: 0; padding: 14px; font: 15px/1.5 ui-monospace, Menlo, Consolas, monospace; color: var(--on-dark); background: var(--dark); border: 0; }
+textarea { height: 460px; resize: vertical; }
+pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+input { width: 100%; font: inherit; }
+#notice:not(:empty) { padding: 10px 14px; border-left: 6px solid var(--accent); background: #f5f1e8; }

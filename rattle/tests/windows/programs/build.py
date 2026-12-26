@@ -6,8 +6,7 @@
 and writes OUT/manifest.json for run.ps1 and ../std/compare.py.
 
 COMPILER is a `rattle`, LINKER the program `link_windows`, RATTLE the folder `rattle/` of the repository. The crates that a program
-names are built first, once each, into OUT/crates (`std` for Windows, the others as they are: the way ../build_check.sh does it for the
-standard library). A program that does not build or link, or that has no Windows meaning, still has its line in the manifest, with
+names are built first, once each, into OUT/crates (for Windows, unless it is with --linux). A program that does not build or link, or that has no Windows meaning, still has its line in the manifest, with
 `skip` or `build_failed`, so that compare.py can say why it has no result.
 
 With --linux, the same programs are built for Linux with `rattle link` (LINKER is not used), run here as `program_test` runs them, and
@@ -76,6 +75,10 @@ def run(words, log):
     return done.returncode == 0
 
 
+# Each crate is compiled for the system that it runs on, since `cfg` and a `.windows.rt` file follow the target.
+target = [] if a.linux else ["--target", "x86_64-windows"]
+
+
 def libraries(order):
     return ",".join(STD + [crates[l]["name"] for l in order if l.startswith("//library/") and crates[l]["name"] not in STD])
 
@@ -83,7 +86,6 @@ def libraries(order):
 def build_crate(label, log):
     info = crates[label]
     below = closure(info["deps"])
-    target = ["--target", "x86_64-windows"] if (label == "//library/std" and not a.linux) else []
     base = [compiler]
     root = os.path.join(rattle, info["root"])
     names = libraries([label] + below)
@@ -105,8 +107,8 @@ def build_program(p):
     obj = os.path.join(out, "exe", p["key"] + ".object")
     names = libraries(below)
     root = os.path.join(rattle, p["root"])
-    if not run([compiler, "object", "--library-crates", names, "--crate-name", p["name"], "--output", obj, "--baseline"] + p["flags"]
-               + options(below) + [root], log):
+    if not run([compiler, "object", "--library-crates", names, "--crate-name", p["name"], "--output", obj, "--baseline"] + target
+               + p["flags"] + options(below) + [root], log):
         return "build_failed", "\n".join(log)
     objects = [obj] + [crate_dir(l) + ".object" for l in below]
     extra = ["--table-space", str(p["table_space"])] if p["table_space"] else []

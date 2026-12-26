@@ -89,7 +89,7 @@ impl Logger {
             let value = if hidden { Val::Hidden.to_json() } else { field.val.to_json() };
             put(&mut entries, &field.key, value);
         }
-        self.shared.sink.write_line(&harden(&json::encode(&Value::Object(entries))));
+        self.shared.sink.write_line(&harden(&json::encode(&Value::Object(entries.into()))));
     }
 }
 

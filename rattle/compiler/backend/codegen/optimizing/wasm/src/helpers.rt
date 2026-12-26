@@ -1,0 +1,566 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Functions of the backend itself. The instructions of Mid that WebAssembly has no short code for call them, and only
+//! those that are called are written.
+
+use crate::code::{
+    STACK_TOP,
+    Code, Kind, Name, Signature, Written, ADD, AND, COPY, DIV_U, EQ, EQZ, EXTEND_S, EXTEND_U, FLOAT_ADD, FLOAT_COPYSIGN,
+    FLOAT_LT, FLOAT_TRUNC, GET_GLOBAL, GE_U, IF, LOOP, LT_U, MUL, NE, OR, REM_U, ROTL, SELECT, SET_GLOBAL, SHL, SHR_S,
+    SHR_U, SUB, TRUNC_SAT, WRAP, XOR,
+};
+use crate::facts::{float_kind, width_bits};
+use crate::lanes;
+use crate::tests::opcode;
+use machine::{Float, Size, Width};
+use mid::{Cond, VectorOp};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Helper {
+    /// Makes an address one of 32 bits, or stops the program if it doesn't fit.
+    Narrow,
+    /// The same for a signed number.
+    NarrowSigned,
+    /// Reserves a frame of this many bytes, or stops the program if the stack has no room.
+    Enter,
+    MulHigh,
+    MulHighSigned,
+    SwapBytes,
+    Deposit,
+    Extract,
+    Reciprocal(Size),
+    /// The carry of a sum of two numbers and one bit, and the borrow of a difference.
+    Carry,
+    Borrow,
+    /// A number of 128 bits, its high word first, divided by one of 64.
+    Quotient,
+    Rest,
+    /// The nearest whole number, away from 0 if there are two.
+    Round(Float),
+    /// A signed integer, or the least one if the float has none.
+    ToInteger(Float, Size),
+    AtomicAdd(Width),
+    AtomicSwap(Width),
+    AtomicCompareSwap(Width),
+    /// Each lane of a word shifted by a number, which may be the width or more.
+    ShiftLanes(VectorOp, Width),
+    /// The first word if it compares like this to the second, and else the second.
+    Choose(Cond),
+    /// Copies this many words, all read before any is written.
+    CopyWords(u32),
+    /// Copies as many bytes as its last argument says, which isn't 0.
+    CopyBytes,
+    /// Copies any number of bytes, all read before any is written.
+    Move,
+}
+
+const W: Kind = Kind::I64;
+
+/// The type in which an atomic step takes a number.
+fn word_kind(w: Width) -> Kind {
+    if let Width::W64 = w { Kind::I64 } else { Kind::I32 }
+}
+
+impl Helper {
+    /// A number that no other helper has.
+    pub fn key(self) -> u32 {
+        let float = |f: Float| if let Float::F32 = f { 0u32 } else { 1u32 };
+        let size = |s: Size| if let Size::S32 = s { 0u32 } else { 1u32 };
+        match self {
+            Helper::Narrow => 0,
+            Helper::Enter => 1,
+            Helper::MulHigh => 2,
+            Helper::MulHighSigned => 3,
+            Helper::SwapBytes => 4,
+            Helper::Deposit => 5,
+            Helper::Extract => 6,
+            Helper::Carry => 7,
+            Helper::Borrow => 8,
+            Helper::Quotient => 9,
+            Helper::Rest => 10,
+            Helper::CopyBytes => 11,
+            Helper::Reciprocal(s) => 12 + size(s),
+            Helper::NarrowSigned => 20,
+            Helper::Move => 21,
+            Helper::Round(f) => 14 + float(f),
+            Helper::ToInteger(f, s) => 16 + 2 * float(f) + size(s),
+            Helper::ShiftLanes(op, w) => {
+                let shift: u32 = match op {
+                    VectorOp::Shl => 0,
+                    VectorOp::Sar => 1,
+                    _ => 2,
+                };
+                1000 + 3 * width_bits(w) + shift
+            }
+            Helper::Choose(cond) => 1200 + opcode(cond) as u32,
+            Helper::AtomicAdd(w) => 100 + width_bits(w),
+            Helper::AtomicSwap(w) => 200 + width_bits(w),
+            Helper::AtomicCompareSwap(w) => 300 + width_bits(w),
+            Helper::CopyWords(count) => 2000 + count,
+        }
+    }
+
+    pub fn signature(self) -> Signature {
+        match self {
+            Helper::Narrow | Helper::NarrowSigned => Signature::new(&[W], &[Kind::I32]),
+            Helper::Enter => Signature::new(&[Kind::I32], &[Kind::I32]),
+            Helper::MulHigh
+            | Helper::MulHighSigned
+            | Helper::Deposit
+            | Helper::Extract
+            | Helper::ShiftLanes(..)
+            | Helper::Choose(_) => Signature::new(&[W, W], &[W]),
+            Helper::SwapBytes => Signature::new(&[W], &[W]),
+            Helper::Reciprocal(Size::S32) => Signature::new(&[Kind::I32], &[Kind::I32]),
+            Helper::Reciprocal(Size::S64) => Signature::new(&[W], &[W]),
+            Helper::Carry | Helper::Borrow => Signature::new(&[W, W, W], &[Kind::I32]),
+            Helper::Quotient | Helper::Rest => Signature::new(&[W, W, W], &[W]),
+            Helper::Round(f) => Signature::new(&[float_kind(f)], &[float_kind(f)]),
+            Helper::ToInteger(f, Size::S32) => Signature::new(&[float_kind(f)], &[Kind::I32]),
+            Helper::ToInteger(f, Size::S64) => Signature::new(&[float_kind(f)], &[W]),
+            Helper::AtomicAdd(w) | Helper::AtomicSwap(w) => Signature::new(&[W, word_kind(w)], &[word_kind(w)]),
+            Helper::AtomicCompareSwap(w) => {
+                Signature::new(&[W, word_kind(w), word_kind(w)], &[word_kind(w)])
+            }
+            Helper::CopyWords(_) => Signature::new(&[W, W], &[]),
+            Helper::CopyBytes => Signature::new(&[W, W, Kind::I32], &[]),
+            Helper::Move => Signature::new(&[W, W, W], &[]),
+        }
+    }
+
+    pub fn write(self) -> Written {
+        let mut code = Code::new();
+        let mut locals: Vec<Kind> = Vec::new();
+        match self {
+            Helper::Narrow => write_narrow(&mut code),
+            Helper::NarrowSigned => {
+                code.get(0);
+                code.get(0);
+                code.op(WRAP);
+                code.op(EXTEND_S);
+                code.test(W, NE);
+                let _ = code.open(IF);
+                code.trap();
+                code.close();
+                code.get(0);
+                code.op(WRAP);
+            }
+            Helper::Enter => write_enter(&mut code),
+            Helper::MulHigh => write_mul_high(&mut code, &mut locals),
+            Helper::MulHighSigned => write_mul_high_signed(&mut code),
+            Helper::SwapBytes => {
+                swap_parts(&mut code, 8, 0x00ff_00ff_00ff_00ff);
+                swap_parts(&mut code, 16, 0x0000_ffff_0000_ffff);
+                code.get(0);
+                code.i64(32);
+                code.math(W, ROTL);
+            }
+            Helper::Deposit => write_deposit(&mut code, &mut locals),
+            Helper::Extract => write_extract(&mut code, &mut locals),
+            Helper::Reciprocal(s) => {
+                let kind = if let Size::S32 = s { Kind::I32 } else { W };
+                code.constant(kind, u64::MAX);
+                code.get(0);
+                code.constant(kind, 1);
+                code.get(0);
+                code.convert(kind, W);
+                code.i64(0);
+                code.test(W, NE);
+                code.op(SELECT);
+                code.math(kind, DIV_U);
+            }
+            Helper::Carry => write_carry(&mut code, &mut locals, ADD),
+            Helper::Borrow => write_carry(&mut code, &mut locals, SUB),
+            Helper::Quotient => write_divide(&mut code, &mut locals, 1),
+            Helper::Rest => write_divide(&mut code, &mut locals, 0),
+            Helper::Round(f) => {
+                // The greatest number below one half, since a half would carry the one below it to 1.
+                let below: u64 = if let Float::F32 = f { 0x3eff_ffff } else { 0x3fdf_ffff_ffff_ffff };
+                let kind = float_kind(f);
+                code.get(0);
+                code.constant(kind, below);
+                code.get(0);
+                code.math(kind, FLOAT_COPYSIGN);
+                code.math(kind, FLOAT_ADD);
+                code.math(kind, FLOAT_TRUNC);
+            }
+            Helper::ToInteger(f, s) => write_to_integer(&mut code, f, s),
+            Helper::AtomicAdd(w) | Helper::AtomicSwap(w) | Helper::AtomicCompareSwap(w) => {
+                write_atomic(&mut code, &mut locals, self, w);
+            }
+            Helper::ShiftLanes(op, w) => lanes::write_shift(&mut code, op, w),
+            Helper::Choose(cond) => lanes::write_choose(&mut code, cond),
+            Helper::CopyWords(count) => write_copy_words(&mut code, &mut locals, count),
+            Helper::CopyBytes => {
+                for at in 0..2 {
+                    code.get(at);
+                    code.help(Helper::Narrow);
+                }
+                code.get(2);
+                code.with(COPY, 0);
+            }
+            // The addresses of a copy of nothing may be any number.
+            Helper::Move => {
+                code.get(2);
+                code.i64(0);
+                code.test(W, NE);
+                let _ = code.open(IF);
+                for at in 0..3 {
+                    code.get(at);
+                    code.help(Helper::Narrow);
+                }
+                code.with(COPY, 0);
+                code.close();
+            }
+        }
+        Written { signature: self.signature(), locals, code }
+    }
+}
+
+fn write_narrow(code: &mut Code) {
+    code.get(0);
+    code.i64(32);
+    code.math(W, SHR_U);
+    code.i64(0);
+    code.test(W, NE);
+    code.open(IF);
+    code.trap();
+    code.close();
+    code.get(0);
+    code.op(WRAP);
+}
+
+fn write_enter(code: &mut Code) {
+    // The room is the top's distance from the lowest address, which is never negative.
+    code.with(GET_GLOBAL, STACK_TOP);
+    code.address(Name::StackEnd, 0);
+    code.op(SUB);
+    code.get(0);
+    code.op(LT_U);
+    code.open(IF);
+    code.trap();
+    code.close();
+    code.with(GET_GLOBAL, STACK_TOP);
+    code.get(0);
+    code.op(SUB);
+    code.tee(0);
+    code.with(SET_GLOBAL, STACK_TOP);
+    code.get(0);
+}
+
+/// Swaps neighbouring parts of this many bits. `mask` has the low one of each two.
+fn swap_parts(code: &mut Code, bits: u64, mask: u64) {
+    code.get(0);
+    code.i64(mask);
+    code.math(W, AND);
+    code.i64(bits);
+    code.math(W, SHL);
+    code.get(0);
+    code.i64(bits);
+    code.math(W, SHR_U);
+    code.i64(mask);
+    code.math(W, AND);
+    code.math(W, OR);
+    code.set(0);
+}
+
+fn write_mul_high(code: &mut Code, locals: &mut Vec<Kind>) {
+    const HALF: u64 = 0xffff_ffff;
+    // The high halves are in 2 and 3, the low ones stay in 0 and 1.
+    let (first, second, middle) = (2u32, 3u32, 4u32);
+    for _ in 0..3 {
+        locals.push(W);
+    }
+    for (half, whole) in [(first, 0u32), (second, 1u32)] {
+        code.get(whole);
+        code.i64(32);
+        code.math(W, SHR_U);
+        code.set(half);
+        code.get(whole);
+        code.i64(HALF);
+        code.math(W, AND);
+        code.set(whole);
+    }
+    // middle = first * low + (low * low >> 32)
+    code.get(first);
+    code.get(1);
+    code.math(W, MUL);
+    code.get(0);
+    code.get(1);
+    code.math(W, MUL);
+    code.i64(32);
+    code.math(W, SHR_U);
+    code.math(W, ADD);
+    code.set(middle);
+    // first * second + (middle >> 32) + ((low * second + (middle & HALF)) >> 32)
+    code.get(first);
+    code.get(second);
+    code.math(W, MUL);
+    code.get(middle);
+    code.i64(32);
+    code.math(W, SHR_U);
+    code.math(W, ADD);
+    code.get(0);
+    code.get(second);
+    code.math(W, MUL);
+    code.get(middle);
+    code.i64(HALF);
+    code.math(W, AND);
+    code.math(W, ADD);
+    code.i64(32);
+    code.math(W, SHR_U);
+    code.math(W, ADD);
+}
+
+fn write_mul_high_signed(code: &mut Code) {
+    code.get(0);
+    code.get(1);
+    code.help(Helper::MulHigh);
+    // A negative number counts as 2^64 too much.
+    for (sign, other) in [(0u32, 1u32), (1u32, 0u32)] {
+        code.get(sign);
+        code.i64(63);
+        code.math(W, SHR_S);
+        code.get(other);
+        code.math(W, AND);
+        code.math(W, SUB);
+    }
+}
+
+/// Puts the mask's lowest set bit on the stack, and takes it off the mask, which is parameter 1.
+fn take_lowest_bit(code: &mut Code, bit: u32) {
+    code.get(1);
+    code.i64(0);
+    code.get(1);
+    code.math(W, SUB);
+    code.math(W, AND);
+    code.tee(bit);
+    code.get(1);
+    code.math(W, XOR);
+    code.set(1);
+}
+
+/// Goes back to the loop's start while the mask has bits, and closes the loop.
+fn repeat_for_mask(code: &mut Code, again: u32) {
+    code.get(1);
+    code.i64(0);
+    code.test(W, NE);
+    code.jump_if(again);
+    code.close();
+}
+
+fn write_deposit(code: &mut Code, locals: &mut Vec<Kind>) {
+    let (result, bit) = (2u32, 3u32);
+    locals.push(W);
+    locals.push(W);
+    let again = code.open(LOOP);
+    take_lowest_bit(code, bit);
+    // The bit if the source's lowest one is set, or 0
+    code.get(result);
+    code.get(bit);
+    code.i64(0);
+    code.get(0);
+    code.i64(1);
+    code.math(W, AND);
+    code.math(W, SUB);
+    code.math(W, AND);
+    code.math(W, OR);
+    code.set(result);
+    code.get(0);
+    code.i64(1);
+    code.math(W, SHR_U);
+    code.set(0);
+    repeat_for_mask(code, again);
+    code.get(result);
+}
+
+fn write_extract(code: &mut Code, locals: &mut Vec<Kind>) {
+    let (result, bit, place) = (2u32, 3u32, 4u32);
+    for _ in 0..3 {
+        locals.push(W);
+    }
+    let again = code.open(LOOP);
+    take_lowest_bit(code, bit);
+    code.get(result);
+    code.get(0);
+    code.get(bit);
+    code.math(W, AND);
+    code.i64(0);
+    code.test(W, NE);
+    code.op(EXTEND_U);
+    code.get(place);
+    code.math(W, SHL);
+    code.math(W, OR);
+    code.set(result);
+    code.get(place);
+    code.i64(1);
+    code.math(W, ADD);
+    code.set(place);
+    repeat_for_mask(code, again);
+    code.get(result);
+}
+
+/// Parameters: two numbers, and one whose lowest bit counts. `step` adds or subtracts.
+fn write_carry(code: &mut Code, locals: &mut Vec<Kind>, step: u8) {
+    locals.push(W);
+    let is_sum = step == ADD;
+    // Whether the first step wraps: the sum is less than a number, or the first number less than the second.
+    code.get(0);
+    code.get(1);
+    code.math(W, step);
+    code.set(3);
+    code.get(if is_sum { 3 } else { 0 });
+    code.get(1);
+    code.test(W, LT_U);
+    // And the second one, which adds 1 to a number of ones or takes it from 0.
+    code.get(3);
+    code.i64(if is_sum { u64::MAX } else { 0 });
+    code.test(W, EQ);
+    code.get(2);
+    code.op(WRAP);
+    code.op(AND);
+    code.op(OR);
+}
+
+/// Parameters: the number's high and low word, and the divisor, which is above the high word. Gives the parameter
+/// `result`, which is the rest for 0 and the quotient for 1.
+fn write_divide(code: &mut Code, locals: &mut Vec<Kind>, result: u32) {
+    let (rest, low, by, carry, count) = (0u32, 1u32, 2u32, 3u32, 4u32);
+    locals.push(W);
+    locals.push(Kind::I32);
+    code.get(rest);
+    code.test(W, EQZ);
+    code.open(IF);
+    code.get(low);
+    code.get(by);
+    code.math(W, if result == 0 { REM_U } else { DIV_U });
+    code.give();
+    code.close();
+    code.i32(64);
+    code.set(count);
+    let again = code.open(LOOP);
+    // Moves the number's highest bit to the rest, which then may have 65.
+    code.get(rest);
+    code.i64(63);
+    code.math(W, SHR_S);
+    code.set(carry);
+    code.get(rest);
+    code.i64(1);
+    code.math(W, SHL);
+    code.get(low);
+    code.i64(63);
+    code.math(W, SHR_U);
+    code.math(W, OR);
+    code.set(rest);
+    code.get(low);
+    code.i64(1);
+    code.math(W, SHL);
+    code.set(low);
+    // If the divisor is at most the rest, takes it away and sets the quotient's bit.
+    code.get(rest);
+    code.get(carry);
+    code.math(W, OR);
+    code.get(by);
+    code.test(W, GE_U);
+    code.open(IF);
+    code.get(rest);
+    code.get(by);
+    code.math(W, SUB);
+    code.set(rest);
+    code.get(low);
+    code.i64(1);
+    code.math(W, OR);
+    code.set(low);
+    code.close();
+    code.get(count);
+    code.i32(1);
+    code.op(SUB);
+    code.tee(count);
+    code.jump_if(again);
+    code.close();
+    code.get(result);
+}
+
+fn write_to_integer(code: &mut Code, f: Float, s: Size) {
+    let kind = float_kind(f);
+    let (to, least) = match s {
+        Size::S32 => (Kind::I32, 1u64 << 31),
+        Size::S64 => (W, 1u64 << 63),
+    };
+    // 2 to the power of 31 or 63, the first number that is too large. Those too small become the least integer.
+    let limit: u64 = match (f, s) {
+        (Float::F32, Size::S32) => 0x4f00_0000,
+        (Float::F32, Size::S64) => 0x5f00_0000,
+        (Float::F64, Size::S32) => 0x41e0_0000_0000_0000,
+        (Float::F64, Size::S64) => 0x43e0_0000_0000_0000,
+    };
+    code.get(0);
+    let from: u16 = if let Float::F32 = f { 0 } else { 2 };
+    let into: u16 = if let Size::S32 = s { 0 } else { 4 };
+    code.with(TRUNC_SAT + from + into, 0);
+    code.constant(to, least);
+    code.get(0);
+    code.constant(kind, limit);
+    code.test(kind, FLOAT_LT);
+    code.op(SELECT);
+}
+
+/// Parameters: the address and one or two numbers. No other thread runs, so the steps needn't be one.
+fn write_atomic(code: &mut Code, locals: &mut Vec<Kind>, helper: Helper, w: Width) {
+    let (bits, kind) = (width_bits(w), word_kind(w));
+    let count: u32 = if let Helper::AtomicCompareSwap(_) = helper { 3 } else { 2 };
+    let (place, old) = (count, count + 1);
+    locals.push(Kind::I32);
+    locals.push(kind);
+    code.get(0);
+    code.help(Helper::Narrow);
+    code.tee(place);
+    code.load(bits, kind, 0);
+    code.set(old);
+    if let Helper::AtomicCompareSwap(_) = helper {
+        code.get(old);
+        code.get(1);
+        if bits < 32 {
+            code.i32((1 << bits) - 1);
+            code.op(AND);
+        }
+        code.test(kind, EQ);
+        code.open(IF);
+        code.get(place);
+        code.get(2);
+        code.store(bits, kind, 0);
+        code.close();
+    } else {
+        code.get(place);
+        code.get(1);
+        if let Helper::AtomicAdd(_) = helper {
+            code.get(old);
+            code.math(kind, ADD);
+        }
+        code.store(bits, kind, 0);
+    }
+    code.get(old);
+}
+
+fn write_copy_words(code: &mut Code, locals: &mut Vec<Kind>, count: u32) {
+    let (to, from, first) = (2u32, 3u32, 4u32);
+    locals.push(Kind::I32);
+    locals.push(Kind::I32);
+    for (address, place) in [(0u32, to), (1u32, from)] {
+        code.get(address);
+        code.help(Helper::Narrow);
+        code.set(place);
+    }
+    for at in 0..count {
+        locals.push(W);
+        code.get(from);
+        code.load(64, W, 8 * at);
+        code.set(first + at);
+    }
+    for at in 0..count {
+        code.get(to);
+        code.get(first + at);
+        code.store(64, W, 8 * at);
+    }
+}

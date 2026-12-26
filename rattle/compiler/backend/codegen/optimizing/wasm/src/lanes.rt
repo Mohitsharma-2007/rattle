@@ -1,0 +1,443 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Operations on two words that are taken as lanes. The words become vectors of 128 bits, one instruction works on them,
+//! and the result is one half of its vector. An operation that is as short on words needs no vector.
+
+use crate::code::{Code, Kind, ADD, AND, EXTEND_U, LT_U, MUL, OR, SELECT, SHL, SHR_S, SHR_U, SUB, WRAP, XOR};
+use crate::facts::width_bits;
+use crate::helpers::Helper;
+use crate::tests::{opcode, Use};
+use crate::Writer;
+use machine::{FloatUn, Width};
+use mid::{BinOp, Cond, FloatCond, FloatOp, LaneOp, Operand, Test, VectorOp};
+
+// The numbers of vector instructions, for lanes of 8, 16 and 32 bits.
+const EACH_ADD: [u8; 3] = [0x6e, 0x8e, 0xae];
+const EACH_SUB: [u8; 3] = [0x71, 0x91, 0xb1];
+const EACH_SHL: [u8; 3] = [0x6b, 0x8b, 0xab];
+const EACH_SHR_S: [u8; 3] = [0x6c, 0x8c, 0xac];
+const EACH_SHR_U: [u8; 3] = [0x6d, 0x8d, 0xad];
+const EACH_ABS: [u8; 3] = [0x60, 0x80, 0xa0];
+const EACH_MIN_S: [u8; 3] = [0x76, 0x96, 0xb6];
+const EACH_MIN_U: [u8; 3] = [0x77, 0x97, 0xb7];
+const EACH_MAX_S: [u8; 3] = [0x78, 0x98, 0xb8];
+const EACH_MAX_U: [u8; 3] = [0x79, 0x99, 0xb9];
+/// The other comparisons follow it as they follow the one of numbers.
+const EACH_EQ: [u8; 3] = [0x23, 0x2d, 0x37];
+/// From signed lanes to those of twice the width.
+const EXTEND_LOW: [u8; 3] = [0x87, 0xa7, 0xc7];
+const MUL_16: u8 = 0x95;
+const MUL_32: u8 = 0xb5;
+const DOT_16: u8 = 0xba;
+const FLOATS_OF_INTS: u8 = 0xfa;
+const SWIZZLE: u8 = 0x0e;
+
+/// How WebAssembly computes the result.
+#[derive(Clone, Copy)]
+enum Way {
+    /// An instruction on `i64`.
+    Words(u8),
+    /// A vector instruction on both words.
+    Both(u8),
+    /// The same, with the second word first.
+    Swapped(u8),
+    /// A vector instruction on the second word alone, and which half of its result counts.
+    Second(u8, u32),
+    /// A vector instruction on the vector that has both words.
+    Joined(u8),
+    /// For each byte of the result its place in the first word, or 16 further in the second one.
+    Bytes(u64),
+    /// Each lane of the first word shifted by a number.
+    Shift(VectorOp),
+    ShiftAnd(VectorOp, u32),
+    Test(Cond),
+    Choose(Cond),
+    AndNot,
+    MulWide,
+    Spread,
+    Tops,
+    Lookup(bool),
+    /// A vector instruction whose lowest lane counts, below the first word's upper half.
+    Lowest(u8),
+}
+
+fn by_width(numbers: [u8; 3], w: Width) -> Option<u8> {
+    match w {
+        Width::W8 => Some(numbers[0]),
+        Width::W16 => Some(numbers[1]),
+        Width::W32 => Some(numbers[2]),
+        Width::W64 => None,
+    }
+}
+
+fn way(op: LaneOp, w: Width) -> Option<Way> {
+    match op {
+        LaneOp::Each { op } => each(op, w),
+        LaneOp::Test { cond } => Some(match by_width(EACH_EQ, w) {
+            Some(first) => Way::Both(first + (opcode(cond) - opcode(Cond::Eq))),
+            None => Way::Test(cond),
+        }),
+        LaneOp::Choose { cond } => {
+            let numbers = match cond {
+                Cond::Slt | Cond::Sle => EACH_MIN_S,
+                Cond::Ult | Cond::Ule => EACH_MIN_U,
+                Cond::Sgt | Cond::Sge => EACH_MAX_S,
+                Cond::Ugt | Cond::Uge => EACH_MAX_U,
+                Cond::Eq | Cond::Ne => return None,
+            };
+            Some(match by_width(numbers, w) {
+                Some(number) => Way::Both(number),
+                None => Way::Choose(cond),
+            })
+        }
+        LaneOp::Float { op } => float(op, w),
+        LaneOp::FloatTest { cond } => {
+            let first: u8 = if let Width::W32 = w { 0x41 } else { 0x47 };
+            Some(Way::Both(first + match cond {
+                FloatCond::Eq => 0,
+                FloatCond::Ne => 1,
+                FloatCond::Lt => 2,
+                FloatCond::Le => 4,
+            }))
+        }
+        LaneOp::FloatChoose { greater } => {
+            // It gives its first number unless the second is less (greater), so the order is the other one.
+            let least: u8 = if let Width::W32 = w { 0xea } else { 0xf6 };
+            Some(Way::Swapped(if greater { least + 1 } else { least }))
+        }
+        LaneOp::ShiftAnd { left, count } => {
+            Some(Way::ShiftAnd(if left { VectorOp::Shl } else { VectorOp::Shr }, count as u32))
+        }
+        LaneOp::Slide { skip } if skip <= 8 => Some(Way::Bytes(bytes(&|at: u32| at + skip as u32))),
+        LaneOp::Pick { low, high } if low < 4 && high < 4 => {
+            Some(Way::Bytes(bytes(&|at: u32| at % 4 + 4 * (if at < 4 { low } else { high }) as u32)))
+        }
+        LaneOp::Lookup { high } => Some(Way::Lookup(high)),
+        LaneOp::Vector { op } => vector(op, w),
+        LaneOp::Lowest { op } => match float(op, Width::W32)? {
+            Way::Both(number) => Some(Way::Lowest(number)),
+            _ => None,
+        },
+        LaneOp::Slide { .. } | LaneOp::Pick { .. } => None,
+    }
+}
+
+fn each(op: BinOp, w: Width) -> Option<Way> {
+    match (op, w) {
+        (BinOp::And, _) => Some(Way::Words(AND)),
+        (BinOp::Or, _) => Some(Way::Words(OR)),
+        (BinOp::Xor, _) => Some(Way::Words(XOR)),
+        (BinOp::Add, Width::W64) => Some(Way::Words(ADD)),
+        (BinOp::Sub, Width::W64) => Some(Way::Words(SUB)),
+        (BinOp::Mul, Width::W64) => Some(Way::Words(MUL)),
+        (BinOp::Shl, Width::W64) => Some(Way::Words(SHL)),
+        (BinOp::Shr, Width::W64) => Some(Way::Words(SHR_U)),
+        (BinOp::Sar, Width::W64) => Some(Way::Words(SHR_S)),
+        (BinOp::Add, _) => Some(Way::Both(by_width(EACH_ADD, w)?)),
+        (BinOp::Sub, _) => Some(Way::Both(by_width(EACH_SUB, w)?)),
+        (BinOp::Mul, Width::W16) => Some(Way::Both(MUL_16)),
+        (BinOp::Mul, Width::W32) => Some(Way::Both(MUL_32)),
+        (_, _) => None,
+    }
+}
+
+fn float(op: FloatOp, w: Width) -> Option<Way> {
+    let (single, double): (u8, u8) = match op {
+        FloatOp::Add => (0xe4, 0xf0),
+        FloatOp::Sub => (0xe5, 0xf1),
+        FloatOp::Mul => (0xe6, 0xf2),
+        FloatOp::Div => (0xe7, 0xf3),
+        FloatOp::Of { op } => {
+            let (single, double): (u8, u8) = match op {
+                FloatUn::Sqrt => (0xe3, 0xef),
+                FloatUn::Ceil => (0x67, 0x74),
+                FloatUn::Floor => (0x68, 0x75),
+                FloatUn::Trunc => (0x69, 0x7a),
+                FloatUn::RoundEven => (0x6a, 0x94),
+                FloatUn::Round => return None,
+            };
+            return Some(Way::Second(if let Width::W32 = w { single } else { double }, 0));
+        }
+    };
+    Some(Way::Both(if let Width::W32 = w { single } else { double }))
+}
+
+fn vector(op: VectorOp, w: Width) -> Option<Way> {
+    let size = width_bits(w) / 8;
+    match (op, w) {
+        (VectorOp::AndNot, _) => Some(Way::AndNot),
+        (VectorOp::Shl | VectorOp::Shr | VectorOp::Sar, _) => Some(Way::Shift(op)),
+        (VectorOp::MulWide, _) => Some(Way::MulWide),
+        (VectorOp::Tops, _) => Some(Way::Tops),
+        (VectorOp::SpreadLow | VectorOp::SpreadHigh, _) => Some(Way::Spread),
+        (VectorOp::Magnitude, _) => Some(Way::Second(by_width(EACH_ABS, w).unwrap_or(0xc0), 0)),
+        (VectorOp::MulAdd, _) => Some(Way::Both(DOT_16)),
+        (VectorOp::IntToFloat, Width::W32) => Some(Way::Second(FLOATS_OF_INTS, 0)),
+        (VectorOp::ExtendLow, _) => Some(Way::Second(by_width(EXTEND_LOW, w)?, 0)),
+        (VectorOp::ExtendHigh, _) => Some(Way::Second(by_width(EXTEND_LOW, w)?, 1)),
+        (VectorOp::ZipLow | VectorOp::ZipHigh, Width::W8 | Width::W16 | Width::W32) => {
+            let skipped = if op == VectorOp::ZipHigh { 4 } else { 0 };
+            Some(Way::Bytes(bytes(&|at: u32| {
+                let lane = at / size;
+                lane / 2 * size + skipped + at % size + 8 * (lane % 2)
+            })))
+        }
+        (VectorOp::Narrow, Width::W8 | Width::W16 | Width::W32) => {
+            Some(Way::Bytes(bytes(&|at: u32| at / size * 2 * size + at % size)))
+        }
+        (VectorOp::Pack, Width::W8) => Some(Way::Joined(0x66)),
+        (VectorOp::Pack, Width::W16) => Some(Way::Joined(0x86)),
+        (VectorOp::PackSigned, Width::W8) => Some(Way::Joined(0x65)),
+        (VectorOp::PackSigned, Width::W16) => Some(Way::Joined(0x85)),
+        (VectorOp::AddClampedSigned, Width::W8) => Some(Way::Both(0x6f)),
+        (VectorOp::AddClampedSigned, Width::W16) => Some(Way::Both(0x8f)),
+        (VectorOp::AddClamped, Width::W8) => Some(Way::Both(0x70)),
+        (VectorOp::AddClamped, Width::W16) => Some(Way::Both(0x90)),
+        (VectorOp::SubClampedSigned, Width::W8) => Some(Way::Both(0x72)),
+        (VectorOp::SubClampedSigned, Width::W16) => Some(Way::Both(0x92)),
+        (VectorOp::SubClamped, Width::W8) => Some(Way::Both(0x73)),
+        (VectorOp::SubClamped, Width::W16) => Some(Way::Both(0x93)),
+        (_, _) => None,
+    }
+}
+
+/// The places that `Way::Bytes` has. `from` counts through the first word and then the second.
+fn bytes(from: &impl Fn(u32) -> u32) -> u64 {
+    let mut places = 0u64;
+    for at in 0u32..8 {
+        let place = from(at);
+        let place = if place < 8 { place } else { place + 8 };
+        places |= (place as u64) << (8 * at);
+    }
+    places
+}
+
+/// Shifts what is below the count on the stack: a vector, or for lanes of 64 bits a word.
+impl Code {
+    fn shift(&mut self, op: VectorOp, w: Width) {
+        let (numbers, word) = match op {
+            VectorOp::Shl => (EACH_SHL, SHL),
+            VectorOp::Sar => (EACH_SHR_S, SHR_S),
+            _ => (EACH_SHR_U, SHR_U),
+        };
+        match by_width(numbers, w) {
+            Some(number) => {
+                self.vector(number);
+                self.half(0);
+            }
+            None => self.math(Kind::I64, word),
+        }
+    }
+}
+
+/// Writes `Helper::ShiftLanes`. Its parameters are the word and the count, which may be the width or more.
+pub fn write_shift(code: &mut Code, op: VectorOp, w: Width) {
+    let bits = width_bits(w) as u64;
+    let is_vector = !matches!(w, Width::W64);
+    code.get(0);
+    if is_vector {
+        code.splat();
+    }
+    code.get(1);
+    if op == VectorOp::Sar {
+        code.i64(bits - 1);
+        code.get(1);
+        code.i64(bits);
+        code.test(Kind::I64, LT_U);
+        code.op(SELECT);
+    }
+    if is_vector {
+        code.op(WRAP);
+    }
+    code.shift(op, w);
+    if op != VectorOp::Sar {
+        code.i64(0);
+        code.get(1);
+        code.i64(bits);
+        code.test(Kind::I64, LT_U);
+        code.op(SELECT);
+    }
+}
+
+/// Writes `Helper::Choose`: its first word where the condition holds, and else the second.
+pub fn write_choose(code: &mut Code, cond: Cond) {
+    for _ in 0..2 {
+        code.get(0);
+        code.get(1);
+    }
+    code.test(Kind::I64, opcode(cond));
+    code.op(SELECT);
+}
+
+impl Writer<'_> {
+    /// Gives the type that the result has.
+    #[partial]
+    pub fn compute_lanes(&mut self, row: u32, op: LaneOp, w: Width, lhs: Operand, rhs: Operand) -> Kind {
+        let Some(way) = way(op, w) else {
+            self.refuse(name(op));
+            return Kind::I64;
+        };
+        match way {
+            Way::Words(byte) => {
+                self.push(row, lhs, Kind::I64);
+                self.push(row, rhs, Kind::I64);
+                self.code.math(Kind::I64, byte);
+            }
+            Way::Both(number) => {
+                self.push_vector(row, lhs);
+                self.push_vector(row, rhs);
+                self.code.vector(number);
+                self.code.half(0);
+            }
+            Way::Swapped(number) => {
+                self.push_vector(row, rhs);
+                self.push_vector(row, lhs);
+                self.code.vector(number);
+                self.code.half(0);
+            }
+            Way::Second(number, half) => {
+                self.push_vector(row, rhs);
+                self.code.vector(number);
+                self.code.half(half);
+            }
+            Way::Joined(number) => {
+                self.push_joined(row, lhs, rhs);
+                self.code.i64(0);
+                self.code.splat();
+                self.code.vector(number);
+                self.code.half(0);
+            }
+            Way::Bytes(places) => {
+                self.push_vector(row, lhs);
+                self.push_vector(row, rhs);
+                self.code.shuffle(places);
+                self.code.half(0);
+            }
+            Way::Lowest(number) => {
+                self.push_vector(row, lhs);
+                self.push_vector(row, rhs);
+                self.code.vector(number);
+                self.push_vector(row, lhs);
+                self.code.shuffle(bytes(&|at: u32| if at < 4 { at } else { at + 8 }));
+                self.code.half(0);
+            }
+            Way::Shift(op) => self.compute_shift(row, op, w, lhs, rhs),
+            Way::ShiftAnd(op, count) => {
+                self.compute_shift(row, op, w, lhs, Operand::Imm { bits: count as u64 });
+                self.push(row, rhs, Kind::I64);
+                self.code.math(Kind::I64, AND);
+            }
+            Way::Test(cond) => {
+                // All ones is 0 less 1.
+                self.code.i64(0);
+                self.push_test(row, Test::Int { cond, w, lhs, rhs }, false, Use::Number);
+                self.code.op(EXTEND_U);
+                self.code.math(Kind::I64, SUB);
+            }
+            Way::Choose(cond) => {
+                self.push(row, lhs, Kind::I64);
+                self.push(row, rhs, Kind::I64);
+                self.code.help(Helper::Choose(cond));
+            }
+            Way::AndNot => {
+                self.push(row, rhs, Kind::I64);
+                self.push(row, lhs, Kind::I64);
+                self.code.i64(u64::MAX);
+                self.code.math(Kind::I64, XOR);
+                self.code.math(Kind::I64, AND);
+            }
+            Way::MulWide => {
+                self.push_low(row, lhs, 32, Kind::I64);
+                self.push_low(row, rhs, 32, Kind::I64);
+                self.code.math(Kind::I64, MUL);
+            }
+            Way::Spread => {
+                // A product with a one in each lane
+                self.push_low(row, rhs, width_bits(w), Kind::I64);
+                let ones: u64 = match w {
+                    Width::W8 => 0x0101_0101_0101_0101,
+                    Width::W16 => 0x0001_0001_0001_0001,
+                    Width::W32 => 0x0000_0001_0000_0001,
+                    Width::W64 => return Kind::I64,
+                };
+                self.code.i64(ones);
+                self.code.math(Kind::I64, MUL);
+            }
+            Way::Tops => {
+                self.push_joined(row, lhs, rhs);
+                self.code.vector(match w {
+                    Width::W8 => 0x64,
+                    Width::W16 => 0x84,
+                    Width::W32 => 0xa4,
+                    Width::W64 => 0xc4,
+                });
+                return Kind::I32;
+            }
+            Way::Lookup(is_high) => {
+                // A place from 16 on gives 0, and so does the half that isn't in the table.
+                let zero = Operand::Imm { bits: 0 };
+                let (low, high) = if is_high { (zero, lhs) } else { (lhs, zero) };
+                self.push_joined(row, low, high);
+                self.push(row, rhs, Kind::I64);
+                self.code.i64(0x8f8f_8f8f_8f8f_8f8f);
+                self.code.math(Kind::I64, AND);
+                self.code.splat();
+                self.code.vector(SWIZZLE);
+                self.code.half(0);
+            }
+        }
+        Kind::I64
+    }
+
+    #[partial]
+    fn push_vector(&mut self, row: u32, word: Operand) {
+        self.push(row, word, Kind::I64);
+        self.code.splat();
+    }
+
+    /// Puts the vector with these two halves on the stack.
+    #[partial]
+    fn push_joined(&mut self, row: u32, low: Operand, high: Operand) {
+        self.push_vector(row, low);
+        self.push(row, high, Kind::I64);
+        self.code.replace_high();
+    }
+
+    #[partial]
+    fn compute_shift(&mut self, row: u32, op: VectorOp, w: Width, lhs: Operand, count: Operand) {
+        let bits = width_bits(w);
+        let Operand::Imm { bits: count } = count else {
+            self.push(row, lhs, Kind::I64);
+            self.push(row, count, Kind::I64);
+            self.code.help(Helper::ShiftLanes(op, w));
+            return;
+        };
+        if count >= bits as u64 && op != VectorOp::Sar {
+            self.code.i64(0);
+            return;
+        }
+        let count = count.min(bits as u64 - 1);
+        if let Width::W64 = w {
+            self.push(row, lhs, Kind::I64);
+            self.code.i64(count);
+        } else {
+            self.push_vector(row, lhs);
+            self.code.i32(count as u32);
+        }
+        self.code.shift(op, w);
+    }
+}
+
+/// What a message calls an operation that has no way.
+fn name(op: LaneOp) -> &'static str {
+    match op {
+        LaneOp::Each { .. } => "a sum, product or shift of lanes of this width",
+        LaneOp::Choose { .. } => "a choice between equal lanes",
+        LaneOp::Float { .. } | LaneOp::Lowest { .. } => "a calculation with lanes of floats",
+        LaneOp::Slide { .. } | LaneOp::Pick { .. } => "a shuffle that names no lane",
+        LaneOp::Vector { op: VectorOp::ShlBy | VectorOp::ShrBy | VectorOp::SarBy } => "a shift of lanes by lanes",
+        LaneOp::Vector { op: VectorOp::Quotient } => "a quotient of lanes",
+        _ => "an operation on lanes",
+    }
+}

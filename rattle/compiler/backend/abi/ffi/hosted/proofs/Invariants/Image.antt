@@ -7,10 +7,23 @@ from Prim.Native.Nat use ◌-◌
 use Rattle.goal_lemmas.specs.Loops as loops
 use Rattle.hosted.crate.given {𝓁} as goal
 
+abbrev pub image-all_stubs : goal.image-all_stubs-given {0}
+image-all_stubs = record {
+  loop-name = λ now. loops.Counted now.name-iterator-initial now.name-iterator λ name-index. Unit;
+  loop-entry =
+      λ now. loops.Counted now.entry-iterator-initial now.entry-iterator λ entry-index. Unit;
+}
+
 abbrev pub image-can_be_unloaded : goal.image-can_be_unloaded-given {0}
 image-can_be_unloaded = record {
   loop-segment =
       λ now. loops.Counted now.segment-iterator-initial now.segment-iterator λ segment-index. Unit;
+}
+
+abbrev pub image-export_jumps : goal.image-export_jumps-given {0}
+image-export_jumps = record {
+  loop-entry =
+      λ now. loops.Counted now.entry-iterator-initial now.entry-iterator λ entry-index. Unit;
 }
 
 abbrev pub image-extent : goal.image-extent-given {0}
@@ -27,8 +40,6 @@ image-find_table = record {
 
 abbrev pub image-impl-Image-aim_jumps : goal.image-impl-Image-aim_jumps-given {0}
 image-impl-Image-aim_jumps = record {
-  loop-entry =
-      λ now. loops.Counted now.entry-iterator-initial now.entry-iterator λ entry-index. Unit;
   loop-end = λ now. loops.Counted now.end-iterator-initial now.end-iterator λ end-index. Unit;
 }
 
@@ -38,13 +49,6 @@ image-impl-Image-all_segments = record {
       λ now. loops.Counted now.segment-iterator-initial now.segment-iterator λ segment-index. Unit;
   loop-segment-2 = λ now.
       loops.Counted now.segment-iterator-initial now.segment-iterator λ segment-2-index. Unit;
-}
-
-abbrev pub image-impl-Image-all_stubs : goal.image-impl-Image-all_stubs-given {0}
-image-impl-Image-all_stubs = record {
-  loop-name = λ now. loops.Counted now.name-iterator-initial now.name-iterator λ name-index. Unit;
-  loop-entry =
-      λ now. loops.Counted now.entry-iterator-initial now.entry-iterator λ entry-index. Unit;
 }
 
 abbrev pub image-impl-Image-check_exports : goal.image-impl-Image-check_exports-given {0}
@@ -58,11 +62,6 @@ abbrev pub image-impl-Image-check_imports : goal.image-impl-Image-check_imports-
 image-impl-Image-check_imports = record {
   loop-entry =
       λ now. loops.Counted now.entry-iterator-initial now.entry-iterator λ entry-index. Unit;
-  loop-name = λ now. loops.Counted now.name-iterator-initial now.name-iterator λ name-index. Unit;
-}
-
-abbrev pub image-impl-Image-stubs : goal.image-impl-Image-stubs-given {0}
-image-impl-Image-stubs = record {
   loop-name = λ now. loops.Counted now.name-iterator-initial now.name-iterator λ name-index. Unit;
 }
 
@@ -81,4 +80,9 @@ image-largest_alignment = record {
   loop-definition = λ now.
       loops.Counted now.definition-iterator-initial now.definition-iterator
         λ definition-index. Unit;
+}
+
+abbrev pub image-stubs : goal.image-stubs-given {0}
+image-stubs = record {
+  loop-name = λ now. loops.Counted now.name-iterator-initial now.name-iterator λ name-index. Unit;
 }

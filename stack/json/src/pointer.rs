@@ -20,7 +20,7 @@ pub fn resolve<'a>(document: &'a Value, pointer: &str) -> Result<&'a Value, Poin
     let mut current = document;
     for token in &tokens {
         current = match current {
-            Value::Object(entries) => entries.iter().find(|(k, _)| k == token).map(|(_, v)| v),
+            Value::Object(object) => object.get(token),
             Value::Array(items) => {
                 if token == "-" {
                     return Err(PointerError("'-' does not name an array element"));
@@ -44,11 +44,11 @@ pub fn resolve_mut<'a>(document: &'a mut Value, pointer: &str) -> Result<&'a mut
     let mut current = document;
     for token in &tokens {
         current = match current {
-            Value::Object(entries) => {
-                let Some(pos) = entries.iter().position(|(k, _)| k == token) else {
+            Value::Object(object) => {
+                let Some(value) = object.get_mut(token) else {
                     return Err(PointerError("no value at this token"));
                 };
-                &mut entries[pos].1
+                value
             }
             Value::Array(items) => {
                 if token == "-" {

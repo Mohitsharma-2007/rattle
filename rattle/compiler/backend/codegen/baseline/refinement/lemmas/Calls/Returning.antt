@@ -76,24 +76,29 @@ result_keeps_frame (suc (suc (suc (suc (suc (suc _)))))) _ _ = refl
 
 -- Leaving a frame moves no result.
 pub result_past_frame :
-    (setting : Setting) (signature : Signature) (start s : Core) (top base back i : ℕ)
+    (setting : Setting) (signature : Signature) (start s : Core) (low base top back i : ℕ)
     → result_bytes setting signature start
-        (set_register Rsp back (set_register Rbp base (set_register Rsp top s)))
+        (set_register Rsp back
+          (set_register Rsp top (set_register Rbp base (set_register Rsp low s))))
         i
       ≡ result_bytes setting signature start s i
-result_past_frame setting signature start s top base back i = by_way signature.result
+result_past_frame setting signature start s low base top back i = by_way signature.result
   where
     by_way : (passing : Passing)
         → result_bytes setting
             (record signature { result = passing })
             start
-            (set_register Rsp back (set_register Rbp base (set_register Rsp top s)))
+            (set_register Rsp back
+              (set_register Rsp top (set_register Rbp base (set_register Rsp low s))))
             i
           ≡ result_bytes setting (record signature { result = passing }) start s i
     by_way (in_many_words _) =
-        spread_past Rsp back (set_register Rbp base (set_register Rsp top s)) i refl
-        ∙ spread_past Rbp base (set_register Rsp top s) i refl
-        ∙ spread_past Rsp top s i refl
+        spread_past Rsp back
+          (set_register Rsp top (set_register Rbp base (set_register Rsp low s)))
+          i refl
+        ∙ spread_past Rsp top (set_register Rbp base (set_register Rsp low s)) i refl
+        ∙ spread_past Rbp base (set_register Rsp low s) i refl
+        ∙ spread_past Rsp low s i refl
     by_way _ = refl
 
 first_word : (s : Core) (i : ℕ) → i < 8 → spread s i ≡ word_bytes (s.register Rax) i

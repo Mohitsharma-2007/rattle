@@ -54,5 +54,16 @@ fn main() {
             }
         }
     }
+
+    let question = Name::new(b"both", b"").unwrap().question(7, IPV4);
+    let mut bad_label = replies(&question, false).remove(0);
+    bad_label[question.len()] = 0x80;
+    println!("bad label: {}", describe(answer_to(&question, &bad_label)));
+    // A CNAME target with extra bytes inside its RDATA must not grant an address.
+    for kind in [IPV4, IPV6] {
+        let question = Name::new(b"badalias", b"").unwrap().question(7, kind);
+        let reply = replies(&question, false).remove(0);
+        assert!(matches!(answer_to(&question, &reply), Some(Answer::Failed)));
+    }
     println!("{}", accepted > 0);
 }

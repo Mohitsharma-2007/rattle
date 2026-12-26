@@ -597,6 +597,8 @@ mod proved {
     }
 
     /// The same for SHA-512 and SHA-384, whose proof is of `sha512/src/sha512.rt`.
+    // Rattle's `include_str!` reads no file outside `src/`, so only rustc runs this (stack/rattle.sh).
+    #[cfg(panic = "unwind")]
     #[test]
     fn text_is_that_of_sha512_rt() {
         let here = include_str!("sha2.rs");

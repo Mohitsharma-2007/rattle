@@ -171,6 +171,9 @@ build_low "${low/'{ 2 }'/'{ 12 }'}"
 rebuild 16
 build_low "${low/'{ 3 }'/'{ 23 }'}"
 rebuild 26
+# Only the generic body changes this time.
+build_low "$low"
+rebuild 6
 wider=${low/'pub it: u8'/'pub first: u64, pub it: u8'}
 build_low "${wider/'it: 1'/'first: 0, it: 31'}"
 rebuild 36

@@ -1,0 +1,32 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! `array::repeat` clones a value for each place but the last, and `array::from_mut` lends a value as an array.
+
+#![dialect(Rust)]
+
+use std::array;
+
+/// Counts how many clones lie between it and the first one.
+#[derive(Debug)]
+struct Copied(u32);
+
+impl Clone for Copied {
+    fn clone(&self) -> Copied {
+        Copied(self.0 + 1)
+    }
+}
+
+fn main() {
+    println!("{:?}", array::repeat::<u8, 3>(7));
+    println!("{:?}", array::repeat::<Copied, 0>(Copied(0)));
+    println!("{:?}", array::repeat::<Copied, 1>(Copied(0)));
+    println!("{:?}", array::repeat::<Copied, 4>(Copied(0)));
+    println!("{:?}", array::repeat::<String, 2>(String::from("é")));
+
+    let mut number = 3;
+    let lent = array::from_mut(&mut number);
+    println!("{lent:?}");
+    lent[0] += 2;
+    println!("{number}");
+}

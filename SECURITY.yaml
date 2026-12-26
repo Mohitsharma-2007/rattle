@@ -18,12 +18,17 @@ enforcement:
   site-text-is-never-markup:
   - test:.github/scripts/test_crate_site.py::test_hostile_text_is_never_markup
   - test:.github/scripts/test_crate_site.py::test_links_are_https_only_and_have_rel
+  unsafe-code-has-an-owner:
+  - gate:.github/scripts/unsafe_owners.py
+  - test:.github/scripts/test_unsafe_owners.py::test_no_unsafe_code_of_the_tree_lacks_an_owner
+  - test:.github/scripts/test_unsafe_owners.py::test_unsafe_code_that_an_owned_crate_depends_on_needs_an_owner
 body:
   no-keys-in-commits: No commit in a pull request may add a key or token, even one a later commit deletes. Keys live only in the maintainers' keychains and in Cloudflare or GitHub secrets.
   no-key-files: Key and environment files (.env, .pem and the like) are refused outright.
   ci-runs-only-trusted-code-with-secrets: A workflow that holds a secret runs only scripts from the base branch, never code from the pull request.
   landing-checks-the-reviewed-head: A pull request lands only at the exact commit a maintainer reviewed; a push after review stops the landing.
   site-text-is-never-markup: Text from packages and contributors is escaped before it reaches a page, and links are https only.
+  unsafe-code-has-an-owner: A Cargo package that is built into a program with an owned package has an owner, so no change to it merges without a maintainer, or it forbids unsafe code.
 # How to report a soundness or security bug. GitHub links "Report a vulnerability" to the advisory form named here.
 reporting:
   title: Security and soundness

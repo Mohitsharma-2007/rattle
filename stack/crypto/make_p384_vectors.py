@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Copyright 2026 Open Rattle contributors
 # SPDX-License-Identifier: Apache-2.0
-"""Makes testdata/p384_made.txt: P-384 keys and ECDSA signatures under SHA-256, SHA-384 and
+"""Makes src/testdata/p384_made.txt: P-384 keys and ECDSA signatures under SHA-256, SHA-384 and
 SHA-512, written with Python's own big-number arithmetic and `hashlib`, apart from the Rust code.
 
     python3 -I make_p384_vectors.py
@@ -71,7 +71,7 @@ def main():
             r, s = sign(d, name, MESSAGE, rng.randrange(1, N))
             lines.append("sig %s %s %s" % (name, MESSAGE.hex(), der(r, s).hex()))
             lines.append("sig_malleable %s %s %s" % (name, MESSAGE.hex(), der(r, N - s).hex()))
-    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "testdata", "p384_made.txt")
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "src", "testdata", "p384_made.txt")
     with open(path, "w", newline="\n") as f:
         f.write("\n".join(lines) + "\n")
 

@@ -73,6 +73,7 @@
 //! to the listener's own address (loopback for 0.0.0.0 and ::). That fails
 //! only when nothing can connect there, and `Report::woken` says so. A full
 //! connection limit does not matter, the stop is checked before the limit.
+//! (The async mode needs no such connection, its tasks are woken.)
 //!
 //! A `Transport` is what `Server<T>` leaves open: how a socket becomes the stream that requests are read from
 //! (`Plain` is the socket itself; the `https` crate has TLS). `Transport::accept` runs on the connection's own
@@ -98,8 +99,9 @@ mod asynch;
 pub use asynch::{serve_async, AsyncConfig, MAX_ASYNC_CONNECTIONS};
 
 mod h2;
+mod tunnel;
 
-pub use h2::{answer_of, fields_of, request_of, Bad, MAX_STREAMS};
+pub use h2::{answer_of, fields_of, request_of, Bad, MAX_STREAMS, MAX_TUNNELS};
 
 use http::chunked::{self, Decoder};
 use http::request::{parse, Framing, Parsed, Refused, Request, MAX_HEAD};
@@ -191,7 +193,8 @@ pub struct Report {
     /// Connections that were still open at the deadline and were cut off.
     pub cut_off: usize,
     /// The accept loop ended. False only when `stop` could not connect to the
-    /// listener, so the loop waits for the next connection from anyone.
+    /// listener, so the loop waits for the next connection from anyone. (The
+    /// async mode needs no connection: its accept tasks are woken.)
     pub woken: bool,
 }
 
@@ -202,6 +205,10 @@ struct State {
     /// Of `open`, the ones that a `101` handed over (or is about to): what
     /// `MAX_UPGRADED` limits.
     switched: usize,
+    /// WebSockets over HTTP/2 (RFC 8441), each with a thread of its own: they share `MAX_UPGRADED` with the
+    /// switched connections. Their connections are not switched: one still serves requests, and is one of
+    /// `MAX_CONNECTIONS`. (Always 0 in the async mode, which has no HTTP/2.)
+    tunnels: usize,
     /// The accept loop still owns the listener.
     accepting: bool,
     next: u64,
@@ -251,7 +258,7 @@ struct Shared {
     refused: AtomicU64,
     state: Mutex<State>,
     changed: Condvar,
-    /// Where `stop` connects to wake `accept`.
+    /// Where `stop` connects to wake the `accept` of the thread mode.
     wake: Vec<SocketAddr>,
     /// The accept tasks of the async mode (`serve_async`), which `stop` wakes without a connection.
     #[cfg(any(unix, windows))]
@@ -316,6 +323,12 @@ pub trait Transport: Send + Sync + 'static {
     fn speaks_http2(&self, _stream: &Self::Stream) -> bool {
         false
     }
+
+    /// Ends a connection whose last answer broke off, or that failed: the client must be able to tell that end from
+    /// the end of a whole answer, which dropping `stream` says. (A body with no length and no chunks ends where the
+    /// connection does.) So a transport with a goodbye of its own, such as the `close_notify` of TLS, leaves it out
+    /// here. One without drops the stream.
+    fn abandon(&self, stream: Self::Stream);
 }
 
 /// Plain HTTP: the socket as it is.
@@ -360,6 +373,11 @@ impl Transport for Plain {
 
     fn is_secure(&self) -> bool {
         false
+    }
+
+    // (a socket has one way to end)
+    fn abandon(&self, stream: PlainStream) {
+        drop(stream);
     }
 }
 
@@ -406,7 +424,7 @@ impl<T: Transport> Server<T> {
                 SocketAddr::new(Ipv4Addr::LOCALHOST.into(), local.port()),
             ],
         };
-        let state = State { open: 0, switched: 0, handshaking: 0, accepting: true, next: 0, conns: Vec::new(), report: None };
+        let state = State { open: 0, switched: 0, tunnels: 0, handshaking: 0, accepting: true, next: 0, conns: Vec::new(), report: None };
         let shared = Shared {
             stopping: AtomicBool::new(false),
             failed: AtomicU64::new(0),
@@ -699,12 +717,30 @@ fn serve_connection<T: Transport>(socket: &Arc<TcpStream>, router: &Router<Handl
     let reserved = Cell::new(false);
     let reserve = || {
         let mut state = shared.state();
-        let free = state.switched < MAX_UPGRADED;
+        let free = state.switched + state.tunnels < MAX_UPGRADED;
         if free {
             state.switched += 1;
             reserved.set(true);
         }
         free
+    };
+    // How many of those places the WebSockets of this connection hold, if it speaks HTTP/2. The connection is not
+    // switched by them: it still serves requests, and counts as one of `MAX_CONNECTIONS`.
+    let tunnels = Cell::new(0usize);
+    let reserve_tunnel = || {
+        let mut state = shared.state();
+        let room = state.tunnels + state.switched < MAX_UPGRADED;
+        if room {
+            state.tunnels += 1;
+            tunnels.set(tunnels.get() + 1);
+        }
+        room
+    };
+    let release_tunnel = || {
+        if tunnels.get() > 0 {
+            shared.state().tunnels -= 1;
+            tunnels.set(tunnels.get() - 1);
+        }
     };
     // A client that hangs up early is its own problem, not ours.
     let life = Life {
@@ -716,6 +752,8 @@ fn serve_connection<T: Transport>(socket: &Arc<TcpStream>, router: &Router<Handl
         can_switch: true,
         prior_knowledge: T::RAW,
         reserve: Some(&reserve),
+        reserve_tunnel: Some(&reserve_tunnel),
+        release_tunnel: Some(&release_tunnel),
     };
     // (HTTP/2 ends with its last answer or its GOAWAY, as it does when `run` finds the preface.)
     let ran = if transport.speaks_http2(&stream) { h2::serve(&mut stream, router, &life, Vec::new()).map(|()| End::Answered) } else { run(&mut stream, router, &life) };
@@ -736,8 +774,17 @@ fn serve_connection<T: Transport>(socket: &Arc<TcpStream>, router: &Router<Handl
             drop(stream);
             drain(socket, &shared.stopping);
         }
-        Ok(End::Quiet) | Err(_) => {}
+        // (What the client has of the answer is worth a drain too.)
+        Ok(End::Cut) => {
+            transport.abandon(stream);
+            drain(socket, &shared.stopping);
+        }
+        Ok(End::Quiet) => {}
+        // Also in the middle of an answer that could not be written.
+        Err(_) => transport.abandon(stream),
     }
+    // (HTTP/2 gives each WebSocket's place back before it returns; this is for the day that it does not.)
+    shared.state().tunnels -= tunnels.get();
     reserved.get()
 }
 
@@ -817,19 +864,26 @@ impl Stopper {
         }
         // The async mode has no thread that looks at the flag every `IDLE_TICK`: its tasks are woken to look now.
         #[cfg(any(unix, windows))]
-        {
+        let nudged = {
             for conn in &state.conns {
                 if let Handle::Task(gate) = &conn.handle {
                     gate.nudge();
                 }
             }
-            for gate in shared.acceptors.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).iter() {
+            let acceptors = shared.acceptors.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            for gate in acceptors.iter() {
                 gate.nudge();
             }
-        }
+            !acceptors.is_empty()
+        };
+        #[cfg(not(any(unix, windows)))]
+        let nudged = false;
         let accepting = state.accepting;
         drop(state);
-        let reached = accepting && shared.wake.iter().any(|address| TcpStream::connect_timeout(address, WAKE_TIMEOUT).is_ok());
+        // An accept task that was woken needs no connection. (By now its listener may be closed, and Windows takes two
+        // seconds to refuse a connection.)
+        let connect = || shared.wake.iter().any(|address| TcpStream::connect_timeout(address, WAKE_TIMEOUT).is_ok());
+        let reached = accepting && (nudged || connect());
         // Not reached can also mean that a client came first: it ended the
         // loop, and the listener is closed. The loop says so in a moment.
         let patience = Instant::now() + WAKE_TIMEOUT;
@@ -885,6 +939,11 @@ struct Life<'a> {
     /// Asked before a `101` is written: whether there is a place for one more
     /// switched connection, which this call then holds. None: no limit.
     reserve: Option<&'a dyn Fn() -> bool>,
+    /// Asked before a WebSocket over HTTP/2 is answered: whether there is a place for it among those of the
+    /// switched connections, which it then holds. None: no limit.
+    reserve_tunnel: Option<&'a dyn Fn() -> bool>,
+    /// Gives back a place that `reserve_tunnel` gave: the WebSocket is over, and its handler's thread has ended.
+    release_tunnel: Option<&'a dyn Fn()>,
 }
 
 /// The most that one `write` is given. The timeout of a socket is meant for
@@ -938,11 +997,16 @@ fn put(stream: &mut impl Write, life: &Life, mut bytes: &[u8]) -> io::Result<()>
 }
 
 /// Answers the requests on `stream`, one after the other, until one of them
-/// closes the connection or the client stops.
+/// closes the connection or the client stops. An answer that broke off (a
+/// piece of a streamed body failed) is an error, `UnexpectedEof`: what was
+/// written of it may look whole.
 pub fn handle(stream: &mut (impl Read + Write), router: &Router<Handler>) -> io::Result<()> {
     let never = AtomicBool::new(false);
-    let life = Life { stopping: &never, set_timeout: None, set_write_timeout: None, timeout: TIMEOUT, peer: None, can_switch: false, prior_knowledge: true, reserve: None };
-    run(stream, router, &life).map(drop)
+    let life = Life { stopping: &never, set_timeout: None, set_write_timeout: None, timeout: TIMEOUT, peer: None, can_switch: false, prior_knowledge: true, reserve: None, reserve_tunnel: None, release_tunnel: None };
+    match run(stream, router, &life)? {
+        End::Cut => Err(io::Error::new(ErrorKind::UnexpectedEof, "the answer broke off")),
+        End::Quiet | End::Answered | End::Switch(..) => Ok(()),
+    }
 }
 
 /// How a connection ended without an error.
@@ -951,6 +1015,8 @@ enum End<T> {
     Quiet,
     /// With an answer that is the last one, whatever the client still sends: it is drained.
     Answered,
+    /// In the middle of an answer whose body failed: the client must not take the end for the body's.
+    Cut,
     /// Handed over by a `101`: what serves it, and the bytes read past the request.
     Switch(T, Vec<u8>),
 }
@@ -999,11 +1065,12 @@ fn run(stream: &mut (impl Read + Write), router: &Router<Handler>, life: &Life) 
         }
         let response = if keep { answer.response } else { closing(answer.response) };
         if response.is_streamed() {
-            // Cut short: the client has what it has, and no more may follow it.
-            if !send_streamed(stream, life, &response, answer.head)? || !keep {
-                return Ok(End::Answered);
+            match send_streamed(stream, life, &response, answer.head)? {
+                Sent::Whole if keep => continue,
+                Sent::Whole | Sent::Refused => return Ok(End::Answered),
+                // The client has what it has, and no more may follow it.
+                Sent::Cut => return Ok(End::Cut),
             }
-            continue;
         }
         put(stream, life, &if answer.head { response.to_head_bytes() } else { response.to_bytes() })?;
         stream.flush()?;
@@ -1183,21 +1250,31 @@ pub fn pull(response: &Response) -> Option<io::Result<Vec<u8>>> {
     catch_unwind(AssertUnwindSafe(|| response.next_piece())).unwrap_or_else(|_| Some(Err(io::Error::other("a piece panicked"))))
 }
 
-/// Writes a streamed response. False when it was cut short or refused. The
+/// What became of a streamed response.
+enum Sent {
+    /// All of it was written.
+    Whole,
+    /// Its first piece failed: a whole 500 was written in its place, and the connection closes.
+    Refused,
+    /// It broke off after its head: a later piece failed, or the pieces are not as long as promised.
+    Cut,
+}
+
+/// Writes a streamed response. The
 /// first piece is read before the head is written, so that its failure is
 /// a clean 500, not a 200 that stops.
-fn send_streamed(stream: &mut impl Write, life: &Life, response: &Response, head: bool) -> io::Result<bool> {
+fn send_streamed(stream: &mut impl Write, life: &Life, response: &Response, head: bool) -> io::Result<Sent> {
     let has_body = !head && response.has_body();
     let mut next = if has_body { Some(pull(response)) } else { None };
     if let Some(Some(Err(_))) = next {
         put(stream, life, &closing(Response::text(500, "internal server error")).to_bytes())?;
         stream.flush()?;
-        return Ok(false);
+        return Ok(Sent::Refused);
     }
     put(stream, life, &response.to_head_bytes())?;
     stream.flush()?;
     if !has_body {
-        return Ok(true);
+        return Ok(Sent::Whole);
     }
     let promised = response.promised_length();
     let mut sent: u64 = 0;
@@ -1206,7 +1283,7 @@ fn send_streamed(stream: &mut impl Write, life: &Life, response: &Response, head
             Some(Ok(piece)) => {
                 sent += piece.len() as u64;
                 if promised.is_some_and(|promised| sent > promised) {
-                    return Ok(false);
+                    return Ok(Sent::Cut);
                 }
                 let bytes = if response.is_chunked() { http::response::chunk(&piece) } else { piece };
                 if !bytes.is_empty() {
@@ -1216,15 +1293,15 @@ fn send_streamed(stream: &mut impl Write, life: &Life, response: &Response, head
             }
             None => {
                 if promised.is_some_and(|promised| sent < promised) {
-                    return Ok(false);
+                    return Ok(Sent::Cut);
                 }
                 if response.is_chunked() {
                     put(stream, life, LAST_CHUNK)?;
                     stream.flush()?;
                 }
-                return Ok(true);
+                return Ok(Sent::Whole);
             }
-            Some(Err(_)) => return Ok(false),
+            Some(Err(_)) => return Ok(Sent::Cut),
         }
     }
 }

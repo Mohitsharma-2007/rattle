@@ -158,6 +158,9 @@ impl<'a> Builder<'a> {
                 Typed::apply(x, x.library("NaturalAtMost"), &sides),
                 x.field(x.lowered(x.the("required")), "0"),
             );
+            if !self.own.summary().is_unconfined {
+                self.know_environment(x.field(x.lowered(x.the("required")), "2"));
+            }
         } else if self.written_function().clauses().has_requires {
             let (entry, claim) = (
                 self.begin_entry("requires"),
@@ -165,6 +168,19 @@ impl<'a> Builder<'a> {
             );
             self.add_fact(entry, "", claim, x.the("required"));
         }
+    }
+
+    /// Only `main` is told that nothing changes the environment, and only if its program is confined.
+    pub(crate) fn know_environment(&mut self, proof: Expr<'a>) {
+        let x = self.exprs;
+        let ends = self.state.this_call.typed.field(x, "ends");
+        let entry = self.begin_entry("environment_is_fixed");
+        self.add_fact(
+            entry,
+            "",
+            Typed::apply(x, x.library("EnvironmentIsFixed"), &[ends]),
+            proof,
+        );
     }
 
     /// A number of over 32 bits doesn't compute on any target, and only the function's own are given values.

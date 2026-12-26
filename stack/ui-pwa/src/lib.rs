@@ -125,12 +125,12 @@ impl Manifest {
                         ("src".to_owned(), text(&icon.src)),
                         ("sizes".to_owned(), text(&icon.sizes)),
                         ("type".to_owned(), text(&icon.kind)),
-                    ])
+                    ].into())
                 })
                 .collect();
             entries.push(("icons".to_owned(), Value::Array(icons)));
         }
-        json::encode(&Value::Object(entries))
+        json::encode(&Value::Object(entries.into()))
     }
 }
 

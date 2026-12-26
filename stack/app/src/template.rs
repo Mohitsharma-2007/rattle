@@ -37,7 +37,7 @@ pub fn files(name: &str) -> Option<Vec<(&'static str, String)>> {
 <main>
 <h1>{name}</h1>
 <p>Change <code>assets/app.js</code> and reload.</p>
-<button id="count" type="button">Clicked 0 times</button>
+<button id="count" type="button" disabled>Clicked 0 times</button>
 </main>
 <script type="module" src="assets/app.js"></script>
 </body>
@@ -45,7 +45,7 @@ pub fn files(name: &str) -> Option<Vec<(&'static str, String)>> {
 "#
     );
     let style = "body {\n  font: 1rem/1.5 system-ui, sans-serif;\n  margin: 0 auto;\n  max-width: 40rem;\n  padding: 1rem;\n}\n\nbutton {\n  font: inherit;\n  padding: 0.5rem 1rem;\n}\n";
-    let script = "import { label } from \"./label.js\";\n\nconst button = document.getElementById(\"count\");\nlet clicks = 0;\nbutton.addEventListener(\"click\", () => {\n  clicks += 1;\n  button.textContent = label(clicks);\n});\n";
+    let script = "import { label } from \"./label.js\";\n\nconst button = document.getElementById(\"count\");\nlet clicks = 0;\nbutton.addEventListener(\"click\", () => {\n  clicks += 1;\n  button.textContent = label(clicks);\n});\n// The page shows the button before this script has loaded. It can be pressed from here on, so no click is lost.\nbutton.disabled = false;\n";
     let label = "export function label(clicks) {\n  return `Clicked ${clicks} ${clicks === 1 ? \"time\" : \"times\"}`;\n}\n";
     let readme = format!(
         "# {name}\n\n- `app serve {name}` serves it at http://127.0.0.1:8000/ while you change it.\n- `app bundle {name}` writes `{name}/dist`, to put on a host: the assets get\n  their content's hash in their names, so a browser may keep them for good.\n"

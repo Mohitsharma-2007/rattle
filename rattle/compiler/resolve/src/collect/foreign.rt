@@ -3,15 +3,18 @@
 
 //! The items of an `extern` block, which belong to the module around it.
 
-use crate::attributes::{Attributes, check_marks_agree, check_on_item, find, refuse, string};
+use crate::attributes::{
+    Attributes, check_marks_agree, check_on_item, find, linked_library, refuse, string,
+};
 use crate::collect::{Collector, Declared, Kind, bind, visibility};
 use crate::definitions::Home;
 use crate::error::Outcome;
 use crate::names::{Namespace, Target};
 use crate::{Diagnostic, Error, Feature, ForeignError};
 use base::Name;
+use foreign::windows::{library, library_of};
 use syntax::{
-    Function, GenericKind, Ident, Item, ItemKind, Literal, LiteralToken, Parameter, PatternKind,
+    Attribute, Function, GenericKind, Ident, Item, ItemKind, LiteralToken, Parameter, PatternKind,
     Predicate,
 };
 use types::{FullName, Implementation};
@@ -44,6 +47,9 @@ struct Block<'s> {
     is_linked: bool,
     is_unsafe: bool,
     is_win64: bool,
+    /// The one that `#[link(name = "..")]` says all its functions are in. Only a block of Windows
+    /// functions has one.
+    library: Option<&'static str>,
 }
 
 impl<'a, 's> Collector<'a, 's> {
@@ -160,30 +166,40 @@ impl<'s> Block<'s> {
         }
 
         let (attributes, is_unsafe) = (item.attributes(), item.is_unsafe());
-        let is_linked = matches!(abi.value(), Ok(Literal::String("Rattle")));
+        let is_linked = matches!(abi.string(), Some("Rattle"));
         // `"system"` is the platform's own convention, as in Rust: Microsoft's on Windows and C's elsewhere.
-        let is_win64 = match abi.value() {
-            Ok(Literal::String("win64")) => true,
-            Ok(Literal::String("system")) => is_windows,
+        let is_win64 = match abi.string() {
+            Some("win64") => true,
+            Some("system") => is_windows,
             _ => false,
         };
-        let rust_path = match abi.value() {
-            Ok(Literal::String("C" | "system" | "win64" | "Rattle")) if is_unsafe => None,
-            Ok(Literal::String("C" | "system" | "win64" | "Rattle")) => {
+        let rust_path = match abi.string() {
+            Some("C" | "system" | "win64" | "Rattle") if is_unsafe => None,
+            Some("C" | "system" | "win64" | "Rattle") => {
                 return Err((span, Error::Foreign(ForeignError::SafeExtern)));
             }
-            Ok(Literal::String("Rust")) => Some(path_in(attributes, "rust_path")?.ok_or((
+            Some("Rust") => Some(path_in(attributes, "rust_path")?.ok_or((
                 span,
                 Error::Foreign(ForeignError::MissingRustPath),
             ))?),
             _ => return Err((span, Error::Unsupported(Feature::Abi))),
         };
-        check_only(attributes, rust_path.and(Some("rust_path")), Kind::Other)?;
+        let allowed = match rust_path {
+            Some(_) => Some("rust_path"),
+            None if is_linked => None,
+            None => Some("link"),
+        };
+        check_only(attributes, allowed, Kind::Other)?;
+        let library = match find(attributes, "link") {
+            Some(link) => Some(windows_library(link, is_win64)?),
+            None => None,
+        };
         Ok(Block {
             rust_path,
             is_linked,
             is_unsafe,
             is_win64,
+            library,
         })
     }
 
@@ -222,7 +238,11 @@ impl<'s> Block<'s> {
                 check_marks(attributes)?;
                 Implementation::Linked
             }
-            None => Implementation::C(link_name(attributes, name, Kind::Function)?),
+            None => {
+                let symbol = link_name(attributes, name, Kind::Function)?;
+                self.check_library(name, &symbol)?;
+                Implementation::C(symbol)
+            }
         };
         let is_unsafe = self.is_unsafe && !item.is_safe();
         Ok(Foreign::Function {
@@ -231,6 +251,19 @@ impl<'s> Block<'s> {
             is_win64: self.is_win64,
             is_variadic,
         })
+    }
+
+    /// Whether the library that the block names is the one that has this function.
+    fn check_library(self, name: Ident<'s>, symbol: &Name) -> Outcome<()> {
+        let Some(library) = self.library else {
+            return Ok(());
+        };
+        let error = match library_of(symbol.as_str()) {
+            Some(other) if other == library => return Ok(()),
+            Some(other) => ForeignError::OtherLibrary(other),
+            None => ForeignError::UnlistedImport,
+        };
+        Err((name.span(), Error::Foreign(error)))
     }
 
     fn foreign_static(
@@ -336,6 +369,18 @@ fn is_generic(function: Function<'_>) -> bool {
         }
     }
     false
+}
+
+/// The file name of the library that a block's `link` names. Only Windows' functions are in one: the
+/// link finds any other import in the image.
+fn windows_library(link: Attribute<'_>, is_win64: bool) -> Outcome<&'static str> {
+    let name = linked_library(link)?;
+    let error = match library(name) {
+        Some(library) if is_win64 => return Ok(library),
+        _ if !is_win64 => ForeignError::LibraryOfImage,
+        _ => ForeignError::UnknownLibrary,
+    };
+    Err((link.name().span(), Error::Foreign(error)))
 }
 
 /// Allows one attribute of the given name, and on a function the marks that a written one may have.

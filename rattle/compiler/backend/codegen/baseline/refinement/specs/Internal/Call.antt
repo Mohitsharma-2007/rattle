@@ -71,7 +71,11 @@ abbrev pub SuitsResult : Passing → Repr → Type 0
 SuitsResult passing repr = (passing ≡ by_address) ⊎ (passing ≡ returning_of repr)
 
 abbrev pub Leave : Fragment
-Leave = Is (Lea Rsp (above Rbp 8)) ▹ Is (Mov Rbp (Mem (above Rbp 0))) ▹ Is Ret
+Leave =
+    Is (Lea Rsp (above Rbp 0))
+    ▹ Is (Mov Rbp (Mem (above Rsp 0)))
+    ▹ Is (Lea Rsp (above Rsp 8))
+    ▹ Is Ret
 
 mod _ (plan : Plan) where
   abbrev pub WordOfAs : Repr → (to : Register) → Operand → (offset : ℕ) → Fragment

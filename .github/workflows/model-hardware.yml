@@ -1,0 +1,103 @@
+# The Lean models of x86-64 and ARM64 against real processors: one instruction
+# at a time, from many states, and the state after it has to be one that the
+# model allows (.github/scripts/model_hardware.py). A wrong rule planted in each
+# model must be found. x86-model/x86-compare/README.md says what this leaves out.
+name: model-hardware
+
+on:
+  pull_request:
+    paths:
+      - "arm64-model/**"
+      - "x86-model/x86/lean/**"
+      - "x86-model/x86-user/lean/**"
+      - "x86-model/x86-compare/**"
+      - "rattle/compiler/backend/x86/tests/forms/**"
+      - ".github/scripts/model_hardware.py"
+      - ".github/workflows/model-hardware.yml"
+  push:
+    branches: [main]
+    paths:
+      - "arm64-model/**"
+      - "x86-model/x86/lean/**"
+      - "x86-model/x86-user/lean/**"
+      - "x86-model/x86-compare/**"
+      - "rattle/compiler/backend/x86/tests/forms/**"
+      - ".github/scripts/model_hardware.py"
+      - ".github/workflows/model-hardware.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: model-hardware-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # Nothing starts for a pull request nobody ran the checks on (pr_box.py).
+  ready:
+    name: the author ran the checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: The base's copy of the box check, never the pull request's own
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+          sparse-checkout: .github
+          persist-credentials: false
+      - name: Its author ran tools/check.py (the line in the description)
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          [ -f base/.github/scripts/pr_box.py ] || { echo "::notice::pr_box.py is not on the base yet"; exit 0; }
+          python3 -B base/.github/scripts/pr_box.py "$PR"
+
+  compare:
+    name: The ${{ matrix.model }} model does what this processor does
+    needs: ready
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include:
+          - model: x86
+            runner: ubuntu-24.04
+            archive: lean-4.33.1-linux
+            sha256: 890afd185370f85666025b883914ab4f4b339136f8c96167b69cfb62aecaf235
+          - model: arm64
+            runner: ubuntu-24.04-arm
+            archive: lean-4.33.1-linux_aarch64
+            sha256: f7353a8b2a8741c84558523e450556f9a1c45e3cafcf54399ce68c6a24c55f07
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Lean, the version in the models' lean-toolchain
+        env:
+          VERSION: 4.33.1
+          ARCHIVE: ${{ matrix.archive }}
+          SHA256: ${{ matrix.sha256 }}
+        run: |
+          for f in arm64-model x86-model/x86/lean x86-model/x86-compare; do
+            [ "$(cat "$f/lean-toolchain")" = "leanprover/lean4:v$VERSION" ] || { echo "::error::$f wants another Lean than $VERSION"; exit 1; }
+          done
+          f="$ARCHIVE.tar.zst"
+          curl -fsSL -o "$RUNNER_TEMP/$f" "https://github.com/leanprover/lean4/releases/download/v$VERSION/$f"
+          echo "$SHA256  $RUNNER_TEMP/$f" | sha256sum -c -
+          tar --zstd -xf "$RUNNER_TEMP/$f" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/$ARCHIVE/bin" >> "$GITHUB_PATH"
+      - name: Run the instructions, compare, and find a planted error
+        env:
+          MODEL: ${{ matrix.model }}
+        run: python3 -B .github/scripts/model_hardware.py "$MODEL"

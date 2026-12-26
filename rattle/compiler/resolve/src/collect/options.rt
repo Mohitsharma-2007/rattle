@@ -250,15 +250,14 @@ impl Definitions {
         let configuration = &self.settings.configuration;
         let (is_before_2021, is_before_2024) =
             (configuration.is_before(2021), configuration.is_before(2024));
+        let edition = configuration.edition;
         for (&module, &extension) in files.iter() {
             let is_rs = extension == Extension::Rs;
             if is_before_2024 {
-                let age = if !is_rs {
-                    Age::Newest
-                } else if is_before_2021 {
-                    Age::Before2021
+                let age = if is_rs {
+                    Age::of(edition)
                 } else {
-                    Age::Before2024
+                    Age::Newest
                 };
                 self.names_mut().set_age(module, age);
             }

@@ -10,7 +10,7 @@
 //! Never absorbs: the JSON encoder (the `json` crate writes every line), the
 //! source of random ids (the caller gives one, `IdSource`), shipping lines
 //! anywhere else (stderr, a file or a pipe is the caller's choice), and an
-//! exporter (OpenTelemetry's protocol is out of scope).
+//! exporter (the `telemetry` crate sends the lines on).
 //!
 //! The properties it keeps, tested in `tests.rs`: `time` is RFC 3339 in UTC
 //! with milliseconds, right on every day from year 0000 to 9999 (leap years
@@ -27,7 +27,7 @@
 //! `Secret` value are written as `[hidden]`, and nothing else is hidden
 //! (see `field`); a level below the minimum writes nothing and never
 //! computes its fields; a number that a JSON reader would round (more than
-//! 2^53) is written as a string; a `Sink` takes whole lines from many
+//! 2^53 - 1) is written as a string; a `Sink` takes whole lines from many
 //! threads and never mixes them; a write that fails (disk full, closed pipe,
 //! a writer that panics) never reaches the caller, counts the line in
 //! `Sink::lost`, and the next line starts on a fresh line, so a cut line is

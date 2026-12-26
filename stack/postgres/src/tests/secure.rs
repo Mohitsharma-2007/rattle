@@ -3,14 +3,17 @@
 //!
 //! What is kept: the certificate is checked (name, chain, time) before the start-up message, the password or a
 //! statement goes out; a server that does not do TLS is an error and never plain text; bytes that come after the
-//! `S` before the handshake are refused; a cut without `close_notify` is an error.
+//! `S` before the handshake are refused; a cut without `close_notify` is an error; the password proof is bound to
+//! the certificate that the server presented (see `binding`).
 
 use super::*;
+use crate::binding;
+use crate::scram::MECHANISM_PLUS;
 use crate::{upgrade, Tls};
 use crypto::p256::SigningKey;
 use std::io;
 use std::sync::Arc;
-use tls::connection::{EcdsaP256, Limits, ServerConfig, ServerConnection, Status, SystemRandom};
+use tls::connection::{EcdsaP256, ServerConfig, ServerConnection, Status, SystemRandom};
 use tls::stream::Error as TlsError;
 use tls::AlertDescription;
 use x509::oid;
@@ -72,6 +75,20 @@ fn certificate(
     names: Option<&[Vec<u8>]>,
     validity: (&str, &str),
 ) -> Vec<u8> {
+    certificate_with(&seq(&[&id(ECDSA)]), cn, issuer_cn, subject, issuer, names, validity)
+}
+
+/// `certificate` with another signature algorithm written in it. The signature stays an ECDSA one, so only a test
+/// that does not check it can use such a certificate.
+fn certificate_with(
+    alg: &[u8],
+    cn: &str,
+    issuer_cn: &str,
+    subject: &SigningKey,
+    issuer: &SigningKey,
+    names: Option<&[Vec<u8>]>,
+    validity: (&str, &str),
+) -> Vec<u8> {
     let name = |cn: &str| seq(&[&tlv(0x31, &seq(&[&id(oid::COMMON_NAME), &tlv(0x0C, cn.as_bytes())]))]);
     let spki = seq(&[&seq(&[&id(oid::EC_PUBLIC_KEY), &id(oid::SECP256R1)]), &bits(0, &subject.public_key())]);
     let extensions = match names {
@@ -89,12 +106,11 @@ fn certificate(
         }
     };
     let list: Vec<&[u8]> = extensions.iter().map(|e| e.as_slice()).collect();
-    let alg = seq(&[&id(ECDSA)]);
     let dates = seq(&[&tlv(0x17, validity.0.as_bytes()), &tlv(0x17, validity.1.as_bytes())]);
     let tbs = seq(&[
         &tlv(0xA0, &tlv(0x02, &[2])),
         &tlv(0x02, &[1]),
-        &alg,
+        alg,
         &name(issuer_cn),
         &dates,
         &name(cn),
@@ -102,7 +118,7 @@ fn certificate(
         &tlv(0xA3, &seq(&list)),
     ]);
     let signature = issuer.sign(&tbs).to_der();
-    seq(&[&tbs, &alg, &bits(0, &signature)])
+    seq(&[&tbs, alg, &bits(0, &signature)])
 }
 
 /// A root (key 1) and a server certificate (key 9) from it.
@@ -138,12 +154,8 @@ struct Secure {
 
 impl Secure {
     fn new(tcp: TcpStream, pki: &Pki, alpn: &[&[u8]]) -> Secure {
-        let config = ServerConfig {
-            chain: pki.chain.clone(),
-            alpn: alpn.iter().map(|a| a.to_vec()).collect(),
-            signer: Box::new(EcdsaP256(key(9))),
-            limits: Limits::default(),
-        };
+        let mut config = ServerConfig::new(pki.chain.clone(), Box::new(EcdsaP256(key(9))));
+        config.alpn = alpn.iter().map(|a| a.to_vec()).collect();
         Secure { tcp, conn: ServerConnection::new(Arc::new(config), Box::new(SystemRandom)) }
     }
 
@@ -315,11 +327,12 @@ fn nothing_may_be_waiting_after_the_s() {
 fn a_session_over_tls_checks_the_certificate_then_signs_in_asks_and_ends_in_order() {
     let pki = Pki::new();
     let roots = pki.roots();
-    let fake = serve(pki, |p| {
+    let end_point = sha256(&pki.chain[0]);
+    let fake = serve(pki, move |p| {
         let start = p.startup();
         assert_eq!(start, b"\0\x03\0\0user\0alice\0client_encoding\0UTF8\0database\0shop\0\0");
-        p.send(&auth(10, b"SCRAM-SHA-256\0\0"));
-        assert!(p.scram("pencil", false));
+        p.send(&auth(10, BOTH));
+        assert!(p.scram_with(MECHANISM_PLUS, BOUND, &end_point, "pencil", false));
         p.send(&ready(b'I'));
         let (sql, values) = p.query();
         assert_eq!(sql, "SELECT $1::int + 1");
@@ -541,8 +554,170 @@ fn a_dropped_tls_connection_says_terminate_and_close_notify() {
 fn the_debug_form_shows_the_tls_settings_and_no_password() {
     let config = Config::new("db", 5432, "alice").password("pencil").tls(Pki::new().roots());
     let text = format!("{config:?}");
-    assert!(text.contains("Tls { roots: 1, server_name: None, direct: false }"), "{text}");
+    assert!(text.contains("Tls { roots: 1, server_name: None, direct: false, require_channel_binding: false }"), "{text}");
     assert!(!text.contains("pencil"));
+}
+
+// ---- channel binding ----
+
+/// What PostgreSQL offers over TLS, and what it offers when it has none (or a server that does not do binding).
+const BOTH: &[u8] = b"SCRAM-SHA-256-PLUS\0SCRAM-SHA-256\0\0";
+const PLAIN: &[u8] = b"SCRAM-SHA-256\0\0";
+const BOUND: &str = "p=tls-server-end-point,,";
+
+/// TLS with `roots`, only with a bound password.
+fn requiring(fake: &Fake, roots: Arc<Roots>) -> Config {
+    let mut tls = Tls::new(roots);
+    tls.require_channel_binding = true;
+    fake.config().with_tls(tls)
+}
+
+/// A leaf that names `alg` (the content of its `AlgorithmIdentifier`) as its signature algorithm.
+fn leaf_with(alg: &[&[u8]]) -> Vec<u8> {
+    certificate_with(&seq(alg), "db", "Test Root", &key(9), &key(1), Some(&[dns("db.example.test")]), (FROM, TO))
+}
+
+#[test]
+fn the_end_point_is_the_hash_of_the_signature_algorithm_over_the_whole_certificate() {
+    let null = tlv(0x05, &[]);
+    let known: [(&[u8], &[u8], fn(&[u8]) -> Vec<u8>); 6] = [
+        (oid::ECDSA_WITH_SHA256, &[], |m| crypto::sha256(m).to_vec()),
+        (oid::ECDSA_WITH_SHA384, &[], |m| crypto::sha384(m).to_vec()),
+        (oid::ECDSA_WITH_SHA512, &[], |m| crypto::sha512(m).to_vec()),
+        (oid::SHA256_WITH_RSA, &null, |m| crypto::sha256(m).to_vec()),
+        (oid::SHA384_WITH_RSA, &null, |m| crypto::sha384(m).to_vec()),
+        (oid::SHA512_WITH_RSA, &null, |m| crypto::sha512(m).to_vec()),
+    ];
+    for (algorithm, parameters, hash) in known {
+        let leaf = leaf_with(&[&id(algorithm), parameters]);
+        assert_eq!(binding::server_end_point(&leaf), Ok(hash(&leaf)), "{algorithm:x?}");
+    }
+    // No hash (Ed25519), one that is in the parameters (RSASSA-PSS), one that is too weak (SHA-1 with RSA), and
+    // what is no certificate.
+    let sha1_with_rsa = [0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x01, 0x05];
+    let rsassa_pss = [0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x01, 0x0A];
+    let others = [leaf_with(&[&id(oid::ED25519)]), leaf_with(&[&id(&rsassa_pss), &seq(&[])]), leaf_with(&[&id(&sha1_with_rsa), &null]), vec![0x30, 0]];
+    for leaf in others {
+        assert!(matches!(binding::server_end_point(&leaf), Err(Error::Auth(_))));
+    }
+}
+
+#[test]
+fn a_certificate_that_cannot_be_bound_to_ends_the_sign_in_when_binding_is_offered() {
+    let login = || login(Some("pencil")).over_tls(leaf_with(&[&id(oid::ED25519)]), false);
+    let both = Backend::AuthSasl(vec!["SCRAM-SHA-256-PLUS".into(), "SCRAM-SHA-256".into()]);
+    assert!(matches!(login().on_message(both), Err(Error::Auth(_))));
+    // With no offer there is nothing to compute, and the client says that it saw none.
+    let Ok(Step::Send(sent)) = login().on_message(sasl_offer()) else { panic!("not sent") };
+    assert!(sent.windows(6).any(|w| w == b"y,,n=,"), "{sent:?}");
+}
+
+#[test]
+fn without_tls_an_offer_of_channel_binding_is_not_taken() {
+    let fake = Fake::start(|p| {
+        p.startup();
+        p.send(&auth(10, BOTH));
+        assert!(p.scram("pencil", false));
+        p.send(&ready(b'I'));
+    });
+    drop(connect(&fake));
+    fake.finish();
+}
+
+#[test]
+fn a_required_binding_signs_in_when_the_certificate_matches() {
+    let pki = Pki::new();
+    let roots = pki.roots();
+    let end_point = sha256(&pki.chain[0]);
+    let fake = serve(pki, move |p| {
+        p.startup();
+        p.send(&auth(10, BOTH));
+        assert!(p.scram_with(MECHANISM_PLUS, BOUND, &end_point, "pencil", false));
+        p.send(&ready(b'I'));
+    });
+    drop(Connection::connect(&requiring(&fake, roots), &options()).unwrap());
+    fake.finish();
+}
+
+#[test]
+fn a_proof_bound_to_another_certificate_is_refused_by_the_server() {
+    // Someone in the middle has a certificate for the same name that the client's roots trust, and passes the
+    // messages on to the real server, which knows the password and its own certificate.
+    let real = Pki::new();
+    let middle = Pki::with(&[dns("db.example.test"), address(&[127, 0, 0, 1])], (FROM, "481231235959Z"), 1);
+    assert_ne!(real.chain, middle.chain);
+    let roots = real.roots();
+    let end_point = sha256(&real.chain[0]);
+    let fake = serve(middle, move |p| {
+        p.startup();
+        p.send(&auth(10, BOTH));
+        assert!(!p.scram_with(MECHANISM_PLUS, BOUND, &end_point, "pencil", false));
+    });
+    let Err(Error::Server(e)) = Connection::connect(&secure(&fake, roots), &options()) else { panic!("signed in") };
+    assert_eq!((e.sqlstate.as_str(), e.message.as_str()), ("28000", "SCRAM channel binding check failed"));
+    fake.finish();
+}
+
+#[test]
+fn a_server_without_channel_binding_is_told_that_the_client_saw_no_offer() {
+    let pki = Pki::new();
+    let roots = pki.roots();
+    let fake = serve(pki, |p| {
+        p.startup();
+        p.send(&auth(10, PLAIN));
+        assert!(p.scram_with(MECHANISM, "y,,", &[], "pencil", false));
+        p.send(&ready(b'I'));
+    });
+    drop(Connection::connect(&secure(&fake, roots), &options()).unwrap());
+    fake.finish();
+}
+
+#[test]
+fn a_server_whose_offer_was_taken_out_on_the_way_refuses_the_client() {
+    let pki = Pki::new();
+    let roots = pki.roots();
+    let fake = serve(pki, |p| {
+        p.startup();
+        // The server offered both, and this is what is left of it.
+        p.send(&auth(10, PLAIN));
+        let (_, first) = p.msg();
+        // PostgreSQL, over TLS, refuses a client that says `y`.
+        assert!(first.windows(6).any(|w| w == b"y,,n=,"), "the server cannot see that its offer was lost");
+        p.refuse("28000", "SCRAM channel binding negotiation error");
+    });
+    let Err(Error::Server(e)) = Connection::connect(&secure(&fake, roots), &options()) else { panic!("signed in") };
+    assert_eq!(e.sqlstate, "28000");
+    fake.finish();
+}
+
+#[test]
+fn a_required_binding_that_is_not_offered_is_refused_before_anything_of_the_password_is_sent() {
+    // SCRAM without binding, and no password asked for at all (`trust`): neither shows that this is the server.
+    for request in [auth(10, PLAIN), auth(0, &[])] {
+        let pki = Pki::new();
+        let roots = pki.roots();
+        let fake = serve(pki, move |p| {
+            p.startup();
+            p.send(&request);
+            assert!(p.closed(), "the client went on without channel binding");
+        });
+        let result = Connection::connect(&requiring(&fake, roots), &options());
+        assert!(matches!(result, Err(Error::Auth(why)) if why.contains("channel binding is required")), "{:?}", result.err());
+        fake.finish();
+    }
+}
+
+/// Against a real PostgreSQL with `ssl=on` and `scram-sha-256` (run by hand: see the README). `PGSSLROOTCERT` is
+/// the root in DER, `PGHOST` a name in the server's certificate.
+#[test]
+#[ignore = "needs a PostgreSQL server with TLS: PGHOST, PGPORT, PGSSLROOTCERT; run with --ignored"]
+fn a_real_server_takes_the_bound_password() {
+    let root = std::fs::read(std::env::var("PGSSLROOTCERT").expect("PGSSLROOTCERT names the root")).unwrap();
+    let mut tls = Tls::new(Arc::new(Roots::from_der([root.as_slice()]).unwrap()));
+    tls.require_channel_binding = true;
+    let mut db = Connection::connect(&real_config().with_tls(tls), &Options::default()).unwrap();
+    assert_eq!(db.query("SELECT 1", &[]).unwrap().len(), 1);
+    db.close().unwrap();
 }
 
 // ---- COPY goes through the secure channel, not the bare socket ----

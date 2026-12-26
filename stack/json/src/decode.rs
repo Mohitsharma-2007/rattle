@@ -3,7 +3,9 @@
 //! Owns: the grammar of RFC 8259 and the nesting limit.
 //! Never absorbs: writing, which is `encode.rs`.
 
-use crate::Value;
+use crate::{Object, Value};
+use std::collections::hash_map::RandomState;
+use std::collections::HashMap;
 
 /// The deepest nesting of arrays and objects `decode` reads.
 pub const MAX_DEPTH: usize = 128;
@@ -92,9 +94,13 @@ impl Reader<'_> {
     fn object(&mut self, depth: usize) -> Result<Value, Refused> {
         self.at += 1;
         let mut entries: Vec<(String, Value)> = Vec::new();
+        // A map, not a search of `entries`: a search makes reading a large
+        // object take the square of its key count. It is kept as the
+        // object's index afterwards, so the keys are hashed once.
+        let mut seen: HashMap<String, usize, RandomState> = HashMap::with_hasher(RandomState::new());
         self.space();
         if self.eat(b"}") {
-            return Ok(Value::Object(entries));
+            return Ok(Value::Object(Object::from_parts(entries, seen)));
         }
         loop {
             self.space();
@@ -103,9 +109,10 @@ impl Reader<'_> {
             }
             let key_at = self.at;
             let key = self.string()?;
-            if entries.iter().any(|(k, _)| *k == key) {
+            if seen.contains_key(&key) {
                 return Err(Refused { at: key_at, why: "repeated key" });
             }
+            seen.insert(key.clone(), entries.len());
             self.space();
             if !self.eat(b":") {
                 return self.refuse("expected :");
@@ -114,7 +121,7 @@ impl Reader<'_> {
             entries.push((key, value));
             self.space();
             if self.eat(b"}") {
-                return Ok(Value::Object(entries));
+                return Ok(Value::Object(Object::from_parts(entries, seen)));
             }
             if !self.eat(b",") {
                 return self.refuse("expected , or }");

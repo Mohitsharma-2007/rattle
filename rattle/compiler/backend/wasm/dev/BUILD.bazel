@@ -1,0 +1,22 @@
+# Copyright 2026 Open Rattle contributors
+# SPDX-License-Identifier: Apache-2.0
+
+load("//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "wasm_dev",
+    proved = False,
+    deps = [
+        "//compiler/backend/bodies:mir_library",
+        "//compiler/backend/build:backend",
+        "//compiler/backend/codegen",
+        "//compiler/backend/passes/optimize:mir_optimizer",
+        "//compiler/backend/runtime",
+        "//compiler/backend/wasm",
+        "//compiler/base",
+        "//compiler/cli",
+        "//compiler/limits",
+        "//compiler/pool",
+        "//library/std",
+    ],
+)

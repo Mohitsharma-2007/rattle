@@ -45,6 +45,7 @@
 //! already names the `index.html` file, so it is answered like the slash
 //! form and is never redirected.
 
+use crate::listing;
 use crate::path::{self, Refusal};
 use crate::plan::{self, Meta, Plan};
 use http::request::Request;
@@ -73,6 +74,7 @@ pub struct Files {
     root: PathBuf,
     prefix: String,
     dotfiles: bool,
+    list_directories: bool,
     immutable: bool,
     /// Whether `/folder` redirects to `/folder/` when the folder has an
     /// `index.html`.
@@ -95,12 +97,19 @@ impl Files {
         if !plain {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "the prefix must be empty or like /static"));
         }
-        Ok(Files { root, prefix: prefix.to_string(), dotfiles: false, immutable: false, redirect: false })
+        Ok(Files { root, prefix: prefix.to_string(), dotfiles: false, list_directories: false, immutable: false, redirect: false })
     }
 
     /// Whether names that start with a dot are served (not by default).
     pub fn serve_dotfiles(mut self, yes: bool) -> Files {
         self.dotfiles = yes;
+        self
+    }
+
+    /// Whether a folder without an index gets a listing at its slash form.
+    /// Off by default.
+    pub fn list_directories(mut self, yes: bool) -> Files {
+        self.list_directories = yes;
         self
     }
 
@@ -159,7 +168,17 @@ impl Files {
                 }
                 (plan, file)
             }
-            Err(status) => (Plan { status, headers: Vec::new(), body: None }, None),
+            Err(status) => {
+                let status = if self.list_directories && status == 404 {
+                    match self.directory_listing(&request.path, now) {
+                        Ok(response) => return response,
+                        Err(status) => status,
+                    }
+                } else {
+                    status
+                };
+                (Plan { status, headers: Vec::new(), body: None }, None)
+            }
         };
         finish(plan, file, now)
     }
@@ -197,6 +216,73 @@ impl Files {
         let name = names.last().map_or("", String::as_str);
         let plan = plan::plan(request, &Meta { name, len: meta.len(), secs, nanos }, now);
         Ok((plan, Some(file)))
+    }
+
+    fn directory_listing(&self, target: &str, now: i64) -> Result<Response, u16> {
+        if target != self.prefix && !target.ends_with('/') && !target.ends_with("%2f") && !target.ends_with("%2F") {
+            return Err(404);
+        }
+        let mut names = path::resolve(&self.prefix, target, false).map_err(|_| 404u16)?;
+        names.pop();
+        let real = self.real_inside(&names)?;
+        if !real.is_dir() || !self.visible_path(&real) {
+            return Err(404);
+        }
+
+        let base = listing::directory_url(&self.prefix, &names);
+        let decoded_len: usize = names.iter().map(|name| 1 + name.len()).sum();
+        let mut entries = Vec::new();
+        // A folder that may not be read stays 404, as it is without listings.
+        let on_disk = fs::read_dir(real).map_err(|e| if e.kind() == io::ErrorKind::PermissionDenied { 404 } else { open_status(e) })?;
+        for (at, entry) in on_disk.enumerate() {
+            // Stop even when most names would be filtered out. Returning a
+            // partial list would make the selection depend on disk order.
+            if at >= listing::MAX_ENTRIES {
+                return listing_response(listing::page(&base, None), now);
+            }
+            let name = entry.map_err(open_status)?.file_name();
+            let Some(name) = listing::entry_name(&name) else { continue };
+            if names.len() >= MAX_DEPTH {
+                continue;
+            }
+            names.push(name.to_string());
+            let folder = self.listed_kind(&names);
+            names.pop();
+            if let Some(folder) = folder
+                && decoded_len + 1 + name.len() + usize::from(folder) <= path::MAX_PATH
+            {
+                entries.push((name.to_string(), folder));
+            }
+        }
+        entries.sort_unstable();
+        listing_response(listing::page(&base, Some(&entries)), now)
+    }
+
+    /// Whether `names` is a folder, if a listing may show it: a file that
+    /// opens, or a folder whose slash form gives its index or a listing.
+    fn listed_kind(&self, names: &[String]) -> Option<bool> {
+        let real = self.real_inside(names).ok()?;
+        if !self.visible_path(&real) {
+            return None;
+        }
+        let meta = fs::metadata(&real).ok()?;
+        if meta.is_dir() {
+            let mut index = names.to_vec();
+            index.push("index.html".to_string());
+            let answers = match self.find(&index) {
+                Ok(index) => self.visible_path(&index) && File::open(index).is_ok(),
+                Err(404) => fs::read_dir(real).is_ok(),
+                Err(_) => false,
+            };
+            answers.then_some(true)
+        } else {
+            (meta.is_file() && File::open(real).is_ok()).then_some(false)
+        }
+    }
+
+    /// Whether no name of `real` below the folder is a dotfile.
+    fn visible_path(&self, real: &Path) -> bool {
+        real.strip_prefix(&self.root).is_ok_and(|inside| inside.iter().all(|name| !name.as_encoded_bytes().starts_with(b".")))
     }
 
     /// The real path of the file `names` means, if it is a file under the folder.
@@ -257,6 +343,15 @@ impl Files {
         want.push("index.html".to_string());
         form == want
     }
+}
+
+fn listing_response(body: Vec<u8>, now: i64) -> Result<Response, u16> {
+    let mut response = Response::new(200);
+    response.body = body;
+    response.header("Content-Type", "text/html; charset=utf-8")
+        .and_then(|response| response.header("X-Content-Type-Options", "nosniff"))
+        .and_then(|response| response.header("Date", &crate::date::format(now)))
+        .map_err(|_| 500)
 }
 
 fn open_status(e: io::Error) -> u16 {

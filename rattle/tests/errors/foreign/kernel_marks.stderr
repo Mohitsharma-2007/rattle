@@ -1,0 +1,13 @@
+error: this attribute can't go here
+ --> kernel_marks.rt:6:3
+  |
+6 | #[kernel]
+  |   ^^^^^^
+
+error: this attribute has the wrong form
+ --> kernel_marks.rt:9:3
+  |
+9 | #[kernel(f32)]
+  |   ^^^^^^
+
+found 2 errors

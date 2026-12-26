@@ -107,6 +107,32 @@ A contract never rules out running out of stack, and only [a special limit](../c
 
 Contracts can also describe [IO](../tests/programs/cat/src/main.rt), [locks](../tests/programs/counter/src/main.rt) and [cancellation](../tests/programs/cancel/src/main.rt). See [the notation table](../library/core/README.md#reading-a-contract) for how to read these, and [the contract reference](../compiler/proving/statements/README.md) for the other clauses.
 
+### Checking what a contract leaves out
+
+Two reviewers approve a request. Each cites either the standard rule or an
+exception. Knowing that both approved isn't enough for the caller to decide
+which rule to apply. If the reasons differ, the request needs another review.
+
+| First reason (`x`) | Second reason (`y`) | Required result |
+|---|---|---|
+| Standard | Standard | Standard |
+| Standard | Exception | Review |
+| Exception | Standard | Review |
+| Exception | Exception | Exception |
+
+Suppose the only `ensures` clause says "if the reasons agree, return that
+reason." A function that always returns the first reason satisfies this clause,
+even though it gives the wrong answer in both middle rows. Add a guarantee that
+the result is `Review` when the reasons differ.
+
+Now try adding `requires { x ≡ y }`. Each verified caller would have to prove
+agreement before the call. That excludes both middle rows, so always
+returning the first reason satisfies even the stronger guarantee.
+
+When reviewing a contract, pick a case like `(Standard, Exception)` and ask
+two questions. Does `requires` admit the call? Does `ensures` rule out every
+wrong result for that call?
+
 ### Invariants and models
 
 Types can have contracts too. An invariant is a fact that verified code keeps true for every value of a type, and a model is the mathematical value that stands for it in contracts.

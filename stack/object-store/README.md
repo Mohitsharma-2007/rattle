@@ -75,6 +75,8 @@ checks each signature:
   bytes are percent-encoded;
 - keys are percent-encoded as SigV4 requires (unreserved characters kept,
   everything else `%XX` uppercase);
+- the headers given with an object (`put_with`) are signed, and one that could
+  change the request is refused before anything is sent;
 - errors are read from the HTTP status and the XML `Code` element;
 - keys (1024 bytes) and bodies (10 MiB) have size limits;
 - secrets never appear in `Debug` output or in any error.

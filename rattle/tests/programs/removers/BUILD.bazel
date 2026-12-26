@@ -1,0 +1,27 @@
+# Copyright 2026 Open Rattle contributors
+# SPDX-License-Identifier: Apache-2.0
+
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
+load("//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "removers",
+    deps = ["//library/std"],
+)
+
+sh_test(
+    name = "removes_test",
+    size = "small",
+    srcs = ["removes.sh"],
+    args = [
+        "$(rootpath removers)",
+        "$(rootpath //tests/programs/removers/reuse)",
+    ],
+    data = [
+        "removers",
+        "//tests/programs/removers/reuse",
+    ],
+    tags = [
+        "runs_program",
+    ],
+)

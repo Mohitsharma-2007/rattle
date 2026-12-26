@@ -66,14 +66,32 @@ cargo build --release -p antt -p antt-core
 
 Start with [the primer](docs/primer.md). See [the index](docs/README.md) for the rest of the documentation. [The standard library](lib/README.md) is in `lib/`, `editors/` has grammars for AnTT, and `antt lsp` provides a language server. Files ported from other projects are under `third_party/` and symlinked into the correct locations, so copy folders such as `lib/` with `cp -rL`.
 
+## Building the same checker
+
+To check someone else's proofs with the same checker that they used, build it from the same commit with [`../rattle/bootstrap/antt.sh`](../rattle/bootstrap/antt.sh). It needs x86-64 Linux, rustup and network access, but no C compiler. It builds `antt` and `antt-core` as static executables, with the toolchain, lock file and allocator that stage 0 of [Rattle's bootstrap](../rattle/README.md#bootstrapping) uses, and stops there, so it takes minutes rather than hours. It needs about 7 GiB of memory. Where the checkout, Cargo's home or the toolchain lies does not change the executables, so two people can compare their SHA-256 sums:
+
+```sh
+../rattle/bootstrap/antt.sh       # writes ../rattle/build/cargo/release/{antt,antt-core,SHA256SUMS}
+export ANTT_CACHE_DIR=$(mktemp -d)
+../rattle/build/cargo/release/antt check lib
+../rattle/build/cargo/release/antt-core --show std.Nat.add_comm $ANTT_CACHE_DIR
+```
+
+A matching sum says where the checker came from, not that it is right:
+
+- The [trusted base](#trusted-base) is unchanged. In particular, you still trust the Rust toolchain that rustup downloads and the crates that `Cargo.lock` names.
+- These executables are not what `cargo build --release` gives. They use musl, and Rattle's allocator (`../rattle/bootstrap/image`) instead of `mimalloc`, which you then trust in its place. Two LLVM passes are turned off (`../rattle/bazel/rust.bzl`).
+- Cargo still reads its configuration files, such as `~/.cargo/config.toml`. A setting there that changes the build, such as a profile, changes the sums.
+- A check repeats someone else's only with a fresh cache, since antt trusts its cache.
+
 ## Trusted base
 
-This repository contains a fast AnTT kernel and a slow AnTT kernel, the latter of which was verified via [Aeneas](https://github.com/AeneasVerif/aeneas)[^5] (an interesting project would be to bootstrap, writing the fast AnTT kernel in Rattle). `antt check` trusts the fast kernel, the serializer and other code that pass terms to it, any cache from previous runs, any enabled native extensions, the third-party crates `libc`, `num-bigint`, and `mimalloc`, and the Rust toolchain. It also trusts that the elaborator and any plugins transform your source into the intended statement. As a final check for an important theorem, you can recheck it with a fresh cache and the slow kernel:
+This repository contains a fast AnTT kernel and a slow AnTT kernel, the latter of which was verified via [Aeneas](https://github.com/AeneasVerif/aeneas)[^5] (an interesting project would be to bootstrap, writing the fast AnTT kernel in Rattle). `antt check` trusts the fast kernel, the serializer and other code that pass terms to it, any cache from previous runs, any enabled native extensions, the third-party crates `libc`, `num-bigint`, and `mimalloc`, and the Rust toolchain. It also trusts that the elaborator and any plugins transform your source into the intended statement. As a final check for an important theorem, you can recheck it with a fresh cache and the slow kernel. After building, put the binaries on `PATH` from the AnTT checkout (`export PATH="$PWD/target/release:$PATH"`), or invoke them by their paths in the AnTT checkout, `target/release/antt` and `target/release/antt-core`. Then, from your project (whose sources are in `src`):
 
 ```sh
 export ANTT_CACHE_DIR=$(mktemp -d)
 antt check src
-antt-core --show NAME $ANTT_CACHE_DIR
+antt-core --show NAME "$ANTT_CACHE_DIR"
 ```
 
 Here `NAME` is the fully qualified name of a definition, such as `std.Nat.add_comm`. `antt-core` rechecks the core terms that `antt check` wrote, using the slow kernel by default, and prints the elaborated form of the transitive closure of `NAME`'s type, so that you can check it against the intended statement. Note that:

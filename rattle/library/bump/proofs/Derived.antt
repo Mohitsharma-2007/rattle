@@ -6,12 +6,13 @@ from RattleGenerated.Prelude use ThisTarget
 mod Derived {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.bump.contracts {𝓁} as contracts
 use Rattle.bump.crate.goals {𝓁} as goals
-from Rattle.bump.crate.proofs.Cell {𝓁} use CellType, TopType
+from Rattle.bump.crate.proofs.Cell {𝓁} use TopType
 use Rattle.bump.crate.src
 use Rattle.core.contracts {𝓁} as core
 from Rattle.core.specs.Lemmas.Steps.ByHand {𝓁} use
     callee_floor, calls_down, nth_pointer, passing_in, scalar_owned, with_plain
 from Rattle.core.specs.Lemmas.Threads.Cells {𝓁} use in_cell, struct_fields
+from Rattle.core.specs.Lemmas.Threads.PointerCell {𝓁} use CellType
 from Rattle.core.specs.Lemmas.Steps.Entering {𝓁} use entered, passed_on
 from Rattle.core.specs.Lemmas.Steps.Invoking use invoking
 from Rattle.core.specs.Lemmas.Steps.Unlimited {𝓁} use implementing_plain

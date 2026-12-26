@@ -1,0 +1,19 @@
+# Copyright 2026 Open Rattle contributors
+# SPDX-License-Identifier: Apache-2.0
+
+load("//bazel:rules.bzl", "rattle_binary")
+
+# It has no verdict: PTX is outside of what the compiler's theorems cover (see src/main.rt).
+rattle_binary(
+    name = "emit_ptx",
+    cc_deps = [],
+    proved = False,
+    deps = [
+        "//compiler/backend/bodies:mir_library",
+        "//compiler/backend/ptx",
+        "//compiler/cli",
+        "//compiler/limits",
+        "//compiler/pool",
+        "//library/std",
+    ],
+)

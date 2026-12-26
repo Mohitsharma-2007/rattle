@@ -1,0 +1,15 @@
+# Project rules a reviewer applies on top of the general audit: what is
+# special about this repository.
+# Enforced by: check_project_yaml.py (shape); each assertion names the test
+# that checks it
+schema: audit-addendum-v1
+document: AUDIT-ADDENDUM
+purpose: "Project rules a reviewer applies on top of the general audit: what is special about this repository."
+enforced_by: "check_project_yaml.py (shape); each assertion names the test that checks it"
+row_shapes:
+  assertions: [id, rule, checked_by]
+assertions: []
+# assertions row:
+# - id: kebab-case id
+#   rule: what must hold
+#   checked_by: the test or gate

@@ -1,0 +1,17 @@
+# Copyright 2026 Open Rattle contributors
+# SPDX-License-Identifier: Apache-2.0
+
+files:
+  - {"path": "rattle/library/std/specs/Owners/Arc.antt", "change": "edited", "why": "An observer and a `Weak` of an `Arc` name the model of the block's value (#1813)"}
+  - {"path": "rattle/library/std/src/sync/arc/counts.rt", "change": "edited", "why": "`Observer` and `Counts` have their block's value, and `of_owner`, `try_own` and `observe` keep it (#1813)"}
+  - {"path": "rattle/library/std/proofs/Shared/WeakLaws.antt", "change": "edited", "why": "The laws of `Observer` and `Counts` carry the value's model (#1813)"}
+  - {"path": "rattle/library/std/proofs/Shared/Weak.antt", "change": "edited", "why": "Prove that `of_owner`, `try_own` and `observe` keep the value (#1813)"}
+  - {"path": "rattle/library/std/proofs/Shared/Empty.antt", "change": "edited", "why": "Prove `sync::Weak`'s functions with its model as an `Option` of the value (#1813)"}
+  - {"path": "rattle/library/std/proofs/Shared/ArcLast.antt", "change": "edited", "why": "The last owner's block becomes an observer of the same value (#1813)"}
+  - {"path": "rattle/library/std/proofs/Shared/Object.antt", "change": "edited", "why": "`hide` forgets the value's model of an observer, which a `dyn`'s pointer doesn't name (#1813)"}
+  - {"path": "rattle/library/third_party/rust/std/src/sync/arc/weak.rt", "change": "edited", "why": "A `sync::Weak` is seen as an `Option` of its `Arc`'s value, and `upgrade` says which value it gives (#1813)"}
+  - {"path": "rattle/library/std/proofs/Agreeing.antt", "change": "edited", "why": "A type may recur through a `sync::Weak` that reads its value (#1813)"}
+  - {"path": "rattle/library/std/specs/Lemmas/Threadless.antt", "change": "edited", "why": "Follow the new shape of a `sync::Weak`'s definition (#1813)"}
+  - {"path": "rattle/library/std/README.md", "change": "edited", "why": "An `Arc`'s `upgrade` is no longer among the gaps (#1813)"}
+  - {"path": "rattle/docs/THREAT_MODEL_DETAILS.md", "change": "edited", "why": "A clause sees a `sync::Weak` of a sized type as an `Option` of a value (#1813)"}
+  - {"path": "rattle/compiler/proving/statements/README.md", "change": "edited", "why": "A `sync::Weak` of a sized type is no longer among what a clause sees nothing of (#1813)"}

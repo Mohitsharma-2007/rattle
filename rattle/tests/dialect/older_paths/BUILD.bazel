@@ -1,0 +1,25 @@
+# Copyright 2026 The Open Rattle contributors
+# SPDX-License-Identifier: Apache-2.0
+
+load("//tests:defs.bzl", "program_test")
+
+[
+    program_test(
+        name = "imports_" + edition,
+        srcs = ["imports/main.rs"],
+        crate_edition = edition,
+        output = "imports/" + edition + ".txt",
+        root = "imports/main.rs",
+        deps = ["//library/std"],
+    )
+    for edition in ("2015", "2018", "2021", "2024")
+]
+
+program_test(
+    name = "roots_2015",
+    srcs = ["roots/main.rs"],
+    crate_edition = "2015",
+    output = "roots/2015.txt",
+    root = "roots/main.rs",
+    deps = ["//library/std"],
+)

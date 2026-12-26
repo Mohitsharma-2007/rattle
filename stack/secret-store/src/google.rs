@@ -1,13 +1,15 @@
 //! Google Cloud Secret Manager: the `access` call of a secret's version.
 //!
 //! Owns: `Config` (project and access token), `Store`, the request and reading
-//! the answer. Getting the token is the caller's part: a server on Google Cloud
-//! asks the metadata service, and each token lasts about an hour.
+//! the answer. Getting the token is the caller's part, with `google_storage`'s
+//! `Tokens`: from the metadata service on Google Cloud, or with an account's key
+//! file elsewhere. Each token lasts about an hour.
 
 use crate::exchange::{is_name, Place};
 use crate::{base64, Error, Secret, Version};
 use client::request::Request;
 use client::Roots;
+use google_storage::checksum::crc32c;
 use json::Value;
 use std::fmt;
 use std::net::SocketAddr;
@@ -21,6 +23,10 @@ pub struct Config {
     /// An OAuth 2.0 access token.
     pub token: String,
 }
+
+/// What a token has to be good for, for `Tokens::of_key_file_for`. The service
+/// takes no narrower one: give the account the role for its secrets alone.
+pub const SCOPE: &str = "https://www.googleapis.com/auth/cloud-platform";
 
 impl fmt::Debug for Config {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -95,7 +101,14 @@ fn read(answer: &Value, name: &str, version: Version) -> Result<Secret, Error> {
     if matches!(version, Version::Id(asked) if asked != id) {
         return Err(Error::BadAnswer("it is about another version"));
     }
-    let data = answer.get("payload").and_then(|payload| payload.get("data")).and_then(Value::as_str);
+    let payload = answer.get("payload");
+    let data = payload.and_then(|payload| payload.get("data")).and_then(Value::as_str);
     let value = base64::decode(data.ok_or(Error::BadAnswer("it has no value"))?).ok_or(Error::BadAnswer("its value is not base64"))?;
+    // The reference has a checksum in the answer, but doesn't promise that it is always there.
+    if let Some(sum) = payload.and_then(|payload| payload.get("dataCrc32c")) {
+        if sum.as_str().and_then(|sum| sum.parse().ok()) != Some(crc32c(&value)) {
+            return Err(Error::BadAnswer("its value does not fit its checksum"));
+        }
+    }
     Ok(Secret { value, version: id.to_string() })
 }

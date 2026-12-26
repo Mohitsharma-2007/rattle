@@ -143,3 +143,14 @@ program_test(
     root = "repeated_layouts.rs",
     deps = ["//library/std"],
 )
+
+program_test(
+    name = "filled_rooms",
+    srcs = ["filled_rooms.rs"],
+    const_eval = True,
+    output = "filled_rooms.stdout",
+    # It reaches functions with no contract yet.
+    proved = False,
+    root = "filled_rooms.rs",
+    deps = ["//library/std"],
+)

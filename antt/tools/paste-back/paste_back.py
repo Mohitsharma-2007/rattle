@@ -5993,6 +5993,7 @@ def stand_in_cases(expect):  # noqa: C901 (a list of cases, each with its stand-
     # A whole run over a small tree, with a script that stands in for antt: first every hole, then two listed ones under two programs.
     script = f"""#!/usr/bin/env python3
 import json, os, sys, time
+sys.dont_write_bytecode = True  # importing paste_back must not alter the source tree
 sys.path.insert(0, {os.path.dirname(os.path.abspath(__file__))!r})
 import paste_back
 name, args = os.path.basename(sys.argv[0]), sys.argv[1:]

@@ -1,0 +1,93 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! The names of Rust that only a program for Windows has: `std::os::windows::{ffi, fs, io}` and
+//! `io::Error::last_os_error`. Run on Windows only. It prints one line for each check that fails (and `os_names ok` if
+//! none), and exits with the number of the first check that failed, 0 if none. An account that may not make symbolic
+//! links skips the checks of `fs` and says so.
+
+use std::ffi::OsStr;
+use std::fs;
+use std::io::{self, ErrorKind};
+use std::net::{TcpListener, UdpSocket};
+use std::os::windows::ffi::OsStrExt;
+use std::os::windows::fs::{symlink_dir, symlink_file};
+use std::os::windows::io::AsRawSocket;
+use std::os::windows::kernel32::SetLastError;
+use std::os::windows::ws2_32::closesocket;
+
+#[derive(Drop)]
+struct Report {
+    first: u8,
+}
+
+impl Report {
+    fn check(&mut self, number: u8, what: &str, ok: bool) {
+        if !ok {
+            println!("FAIL {number}: {what}");
+            if self.first == 0 {
+                self.first = number;
+            }
+        }
+    }
+}
+
+fn names(report: &mut Report) {
+    let units: Vec<u16> = OsStr::new("aÄ𝄞").encode_wide().chain([0]).collect();
+    report.check(1, "encode_wide", units == [0x61, 0xC4, 0xD834, 0xDD1E, 0]);
+
+    SetLastError(5);
+    let denied = io::Error::last_os_error();
+    report.check(2, "an access denied is PermissionDenied", denied.kind() == ErrorKind::PermissionDenied);
+    SetLastError(2);
+    let missing = io::Error::last_os_error();
+    report.check(3, "a missing file has Linux's number", missing.raw_os_error() == Some(2));
+    report.check(3, "a missing file is NotFound", missing.kind() == ErrorKind::NotFound);
+}
+
+fn sockets(report: &mut Report) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let datagrams = UdpSocket::bind("127.0.0.1:0").unwrap();
+    report.check(4, "two sockets, two numbers", listener.as_raw_socket() != datagrams.as_raw_socket());
+    // Only the number that Winsock itself knows can be closed with it.
+    let answer = unsafe { closesocket(datagrams.as_raw_socket() as usize) };
+    report.check(5, "closesocket takes the number", answer == 0);
+    report.check(6, "and the socket is closed", datagrams.send_to(&[1], "127.0.0.1:9").is_err());
+}
+
+fn links(report: &mut Report) -> io::Result<()> {
+    let folder = std::env::temp_dir().join(format!("rattle_os_names_{}", std::process::id()));
+    fs::create_dir(&folder)?;
+    fs::write(folder.join("file"), "text")?;
+    fs::create_dir(folder.join("inner"))?;
+    fs::write(folder.join("inner").join("file"), "below")?;
+
+    if let Err(error) = symlink_file("file", folder.join("to_file")) {
+        report.check(7, "symlink_file is refused only for want of the right", error.kind() == ErrorKind::PermissionDenied);
+        println!("skipped: this account may not make symbolic links");
+        return fs::remove_dir_all(&folder);
+    }
+    report.check(8, "a link to a file", fs::read(folder.join("to_file"))? == b"text");
+    symlink_dir("inner", folder.join("to_inner"))?;
+    report.check(9, "a link to a directory", fs::read(folder.join("to_inner").join("file"))? == b"below");
+    // The caller says the kind, and the target need not be there yet.
+    symlink_dir("later", folder.join("to_later"))?;
+    fs::create_dir(folder.join("later"))?;
+    fs::write(folder.join("later").join("file"), "new")?;
+    report.check(10, "a link made before its directory", fs::read(folder.join("to_later").join("file"))? == b"new");
+    let refused = symlink_file("a\0b", folder.join("zero"));
+    report.check(11, "a zero in a name", refused.is_err_and(|error| error.kind() == ErrorKind::InvalidInput));
+    fs::remove_dir_all(&folder)
+}
+
+fn main() -> u8 {
+    let mut report = Report { first: 0 };
+    names(&mut report);
+    sockets(&mut report);
+    let linked = links(&mut report);
+    report.check(12, "no call about a link failed", linked.is_ok());
+    if report.first == 0 {
+        println!("os_names ok");
+    }
+    report.first
+}

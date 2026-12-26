@@ -13,7 +13,7 @@ use crate::token::{
 };
 use crate::trace::Home;
 use crate::transcribe::takes_mark;
-use crate::{Error, docs, writers};
+use crate::{Error, docs, older_text, writers};
 use base::ItemId;
 use syntax::TokenKind::{
     self, Colon, ColonColon, Crate, FatArrow, Identifier, OpenParen, Plus, Question, Semicolon,
@@ -75,7 +75,8 @@ impl Macro {
         edition: u16,
     ) -> Result<Macro, Error> {
         let (written, texts) = read_around_antt(rules)?;
-        let written = with_older_fragments(edition, docs::in_rules(rules.as_str(), written)?);
+        let written = older_text::in_rules(edition, docs::in_rules(rules.as_str(), written)?)?;
+        let written = with_older_fragments(edition, written);
         let list = with_root(is_rooted.then_some(root), with_crates(root, written));
         Macro::compile(list, texts, is_source(rules))
     }

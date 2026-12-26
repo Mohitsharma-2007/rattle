@@ -122,10 +122,11 @@ pub fn errno_of(code: u32) -> u16 {
         120 => ENOSYS,
         // ERROR_SEM_TIMEOUT, ERROR_TIMEOUT
         121 | 1460 => ETIMEDOUT,
-        // ERROR_NO_SYSTEM_RESOURCES: what `DuplicateHandle`, `CreateFileW` and `CreatePipe` answer when the process has
-        // all the handles that Windows gives one (about 16.7 million; measured on Windows Server 2025). Linux's word
-        // for that is `EMFILE`, which `std`'s callers (`try_clone_to_owned`, `File::open`, `pipe`) already expect. The
-        // code also names other shortages of the system's own resources, but a program meets it in this one.
+        // What `DuplicateHandle`, `CreateFileW` and `CreatePipe` answer when the process has all the handles that
+        // Windows gives one (about 16.7 million; measured on Windows Server 2025). Linux's word for that is `EMFILE`,
+        // which `std`'s callers (`try_clone_to_owned`, `File::open`, `pipe`) already expect. The code also names other
+        // shortages of the system's own resources, but a program meets it in this one.
+        // ERROR_NO_SYSTEM_RESOURCES
         1450 => EMFILE,
         // ERROR_INSUFFICIENT_BUFFER, ERROR_ARITHMETIC_OVERFLOW
         122 | 534 => ERANGE,

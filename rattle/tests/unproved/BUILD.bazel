@@ -145,6 +145,13 @@ logic_test(
 )
 
 logic_test(
+    name = "lints_test",
+    size = "small",
+    compiler = "//bazel:rattle",
+    program = "lints.sh",
+)
+
+logic_test(
     name = "explained_test",
     size = "small",
     compiler = "//bazel:rattle",

@@ -23,7 +23,7 @@ A hosted service needs a key and the roots to trust: `Client::new("https://api.e
 
 ## What has been tried
 
-The tests read answers that were recorded from vLLM 0.27.1: a whole one, a streamed one, both cut by a token limit, and a refusal. The answers that ask to slow down are written by hand after the HTTP standard, since nothing here can overload a service. By hand, the example above ran against that server, and `https://api.openai.com/v1` was reached over TLS and refused a request without a key (401), which was read as `Error::Refused`. **No answer of a hosted service has been read yet.** `client` offers ChaCha20-Poly1305 only, so a service that needs AES-GCM cannot be reached.
+The tests read answers that were recorded from vLLM 0.27.1: a whole one, a streamed one, both cut by a token limit, and a refusal. The answers that ask to slow down are written by hand after the HTTP standard, since nothing here can overload a service. By hand, the example above ran against that server, and `https://api.openai.com/v1` was reached over TLS and refused a request without a key (401), which was read as `Error::Refused`. **No answer of a hosted service has been read yet.** `client` speaks TLS 1.3 only and offers ChaCha20-Poly1305 first and AES-128-GCM second, so a service that has only TLS 1.2 or only AES-256-GCM cannot be reached.
 
 ## The properties it keeps
 

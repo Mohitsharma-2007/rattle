@@ -14,7 +14,7 @@ use driver::{Diagnostic, Loaded, Session, Tests};
 use encoding::Encode;
 use engine::Mode;
 use files::Disk;
-use hosted::{Boundary, Image};
+use hosted::{Archive, Boundary, Image};
 use link::Rope;
 use link::elf::lines::{self, Position};
 use link_versions::Versions;
@@ -211,7 +211,7 @@ pub fn link_inputs(
     positions: &[Position],
     pool: &Pool,
 ) -> Result<(), String> {
-    if arguments.is_windows {
+    if arguments.platform.is_windows() {
         return windows_link::link(arguments, inputs, pool);
     }
     if let Some(path) = arguments.image {
@@ -302,6 +302,28 @@ fn link_hosted(
     disk::write_executable(arguments.output, &executable)
 }
 
+#[unconfined]
+pub fn archive(arguments: &Arguments<'_>, pool: &Pool) -> Result<(), String> {
+    let (versions, objects) = read_objects(arguments, pool)?;
+    check_versions(&versions)?;
+    let boundary = boundary_of(arguments, &objects)?;
+    let (limits, config) = (arguments.limits, arguments.runtime());
+    let failed = |error: hosted::Error| image_error(arguments.output, &error);
+
+    let room = runtime::table_bytes(config.table_space());
+    let mut archive = Archive::new(&boundary, room).map_err(failed)?;
+    let objects = adapters::add(objects, limits).map_err(
+        |error| format!("error: {}", messages::adapter_error(&error)),
+    )?;
+    let mut needed = pruned(objects, boundary.roots(), pool);
+    let stubs = archive.stubs(&boundary, &needed).map_err(failed)?;
+    needed.push(stubs);
+
+    let program = codegen::link_archive(needed, limits, config, arguments.foreign_stack, pool)
+        .map_err(|error| link_error(arguments, &error))?;
+    disk::write(arguments.output, &archive.finish(&program).map_err(failed)?)
+}
+
 fn boundary_of(arguments: &Arguments<'_>, objects: &[Object]) -> Result<Boundary, String> {
     Boundary::of(objects, arguments.crate_name).map_err(
         |error| format!("error: {}", messages::export_error(&error)),
@@ -378,7 +400,7 @@ pub fn open_objects(
 pub fn link_error(arguments: &Arguments<'_>, error: &BuildError) -> String {
     let main = format!("{}::main", arguments.crate_name);
     match error {
-        BuildError::Link(error) if arguments.is_windows => {
+        BuildError::Link(error) if arguments.platform.is_windows() => {
             format!("error: {}", messages::windows_link_error(error, &main))
         }
         BuildError::Link(error) => format!("error: {}", messages::link_error(error, &main)),
@@ -477,7 +499,7 @@ fn load(
     session.set_lossy_casts(arguments.has_lossy_casts(arguments.crate_name));
     session.set_edition(arguments.edition_of(arguments.crate_name));
     session.set_variables(arguments.variables_of(arguments.crate_name));
-    session.set_windows(arguments.is_windows);
+    session.set_platform(arguments.platform);
     session.set_may_be_library(has_name(&arguments.library_crates, arguments.crate_name));
     let mut outcome = session.load(&Disk, root, pool);
     if outcome.is_ok() {

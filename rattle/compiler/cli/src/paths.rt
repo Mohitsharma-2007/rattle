@@ -7,13 +7,13 @@
 
 /// The path with each `\` as `/`, so that `C:\x\lib.rt` is `C:/x/lib.rt`. Windows reads both. The error names
 /// the path as it was written, for a form that has no such spelling:
-/// - `\\server\share\x` and `\\?\C:\x` begin with two separators. The second is not read the same way when
-///   it has `/`, and the first is not one that a source root is likely to be.
+/// - `\\server\share\x`, `//server/share/x` and `\\?\C:\x` begin with two separators. The second is not read
+///   the same way when it has `/`, and the first is not one that a source root is likely to be.
 /// - `C:lib.rt` is in the current folder of the drive C, which a path with `/` can't say.
 pub fn slashed(path: &str) -> Result<String, String> {
     let mut chars = path.chars();
     let (first, second, third) = (chars.next(), chars.next(), chars.next());
-    if matches!((first, second), (Some('\\'), Some('\\' | '/')) | (Some('/'), Some('\\'))) {
+    if matches!((first, second), (Some('\\'), Some('\\' | '/')) | (Some('/'), Some('\\' | '/'))) {
         return Err(format!(
             "error: `{path}` begins with two separators, as a network path or a `\\\\?\\` path does; write a path from a drive or from the current folder"
         ));

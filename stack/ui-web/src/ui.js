@@ -253,6 +253,10 @@ const PHASES = ["pointerdown", "pointermove", "pointerup", "pointercancel"];
 const WAKE = 4;
 const LONG_PRESS = 500; // Milliseconds, as `gestures::LONG_PRESS`.
 
+// Runs the app's timers that are due. Not an event's name either.
+const TICK = "#tick";
+typed.set(TICK, [1 << 17, () => []]);
+
 // A page can make a `CustomEvent` with a standard name. Its data is its
 // detail, so it goes as a custom event.
 const isTyped = event => typed.has(event.type) && !(event instanceof CustomEvent);
@@ -347,6 +351,22 @@ export function mount(host, app, {hydrate, report, emit, log, work} = {}) {
         host.firstElementChild?.dispatchEvent(new CustomEvent("languagechange", {detail: navigator.languages}));
     }
 
+    // The window's size and preferences, for `ui_web::window`. They are there
+    // before `ui_start` and again on each change.
+    const dark = view?.matchMedia?.("(prefers-color-scheme: dark)");
+    const calm = view?.matchMedia?.("(prefers-reduced-motion: reduce)");
+    function sendWindow() {
+        const scheme = dark?.matches ? "dark" : "light";
+        const motion = calm?.matches ? "reduce" : "no-preference";
+        const text = encoder.encode(`${view?.innerWidth ?? 0} ${view?.innerHeight ?? 0} ${scheme} ${motion}`);
+        const address = app.ui_window(text.length);
+        new Uint8Array(app.memory.buffer, address, text.length).set(text);
+    }
+    function windowChanged() {
+        sendWindow();
+        host.firstElementChild?.dispatchEvent(new CustomEvent("window-change", {detail: {}}));
+    }
+
     // An attribute callback can fire before later moves in the same
     // frame. Only dispatch against the completed tree.
     let applying = false;
@@ -437,11 +457,18 @@ export function mount(host, app, {hydrate, report, emit, log, work} = {}) {
         for (const type of PHASES.slice(1)) page[change](type, follow, true);
     }
 
+    // The app's timers go by the page's clock, and the page wakes the app when
+    // the next one is due. It asks once at the start; an app without timers is
+    // not woken again.
+    let alarm = 0;
+    const tellTime = () => app.ui_clock?.(performance.now());
+    const tick = () => deliver(TICK, host, {type: TICK});
+
     // True if the app was asked: an element on the way up listens.
     function deliver(type, target, event, pending, draft, call) {
         const names = type === CONTACT ? GESTURES : [type];
         const path = [];
-        let handled = false;
+        let handled = type === TICK;
         // event.target is retargeted at a shadow boundary. The component's
         // internal nodes have no indices in the app's tree.
         for (let node = target; node !== host; node = node.parentNode) {
@@ -478,9 +505,14 @@ export function mount(host, app, {hydrate, report, emit, log, work} = {}) {
             } else {
                 input.set(payload, offset);
             }
-            const [stop, prevent, patches, out = [], queued = []] = frame(app.ui_event());
+            tellTime();
+            const [stop, prevent, patches, out = [], queued = [], wait] = frame(app.ui_event());
             emitted = out;
             scripts = queued;
+            if (wait !== undefined) {
+                clearTimeout(alarm);
+                if (wait !== null) alarm = setTimeout(tick, wait);
+            }
             // A gesture is not the browser's, and has nothing to stop.
             if (stop) event?.stopPropagation?.();
             if (prevent) event?.preventDefault?.();
@@ -520,15 +552,23 @@ export function mount(host, app, {hydrate, report, emit, log, work} = {}) {
     // One snippet per channel name; each answer reaches the app as the
     // custom event `name` on its root element. As with a message port, a
     // post waits until the snippet sets `onmessage`. `signal` aborts when the
-    // app stops or another snippet takes the name.
+    // app stops or on the next task after another snippet takes the name.
     const channels = new Map();
     function run(name, code) {
-        const answer = detail => {
-            if (live) host.firstElementChild?.dispatchEvent(new CustomEvent(name, {detail}));
-        };
         let receive = null;
         const waiting = [];
         const end = new AbortController();
+        const take = message => receive ? receive(message) : waiting.push(message);
+        const port = {take, end};
+        // `send` belongs only to the current snippet; its own completion may
+        // still be due when another run takes the name in the same event.
+        // Once the next task starts, a replaced port is aborted and can no
+        // longer answer at all.
+        const answer = (detail, own = false) => {
+            if (live && !port.end.signal.aborted && (own || channels.get(name) === port)) {
+                host.firstElementChild?.dispatchEvent(new CustomEvent(name, {detail}));
+            }
+        };
         const channel = {
             signal: end.signal,
             send: message => answer({message: message ?? null}),
@@ -542,15 +582,14 @@ export function mount(host, app, {hydrate, report, emit, log, work} = {}) {
                 while (receive && waiting.length) receive(waiting.shift());
             },
         };
-        const take = message => receive ? receive(message) : waiting.push(message);
-        const port = {take, end};
-        channels.get(name)?.end.abort();
+        const previous = channels.get(name);
+        if (previous) setTimeout(() => previous.end.abort(), 0);
         channels.set(name, port);
         // A later microtask, so the snippet never runs inside a dispatch.
         Promise.resolve()
             .then(() => new AsyncFunction("channel", code)(channel))
-            .then(result => answer({result: result ?? null}),
-                  error => answer({error: String(error?.message ?? error)}))
+            .then(result => answer({result: result ?? null}, true),
+                  error => answer({error: String(error?.message ?? error)}, true))
             .finally(() => {
                 if (channels.get(name) === port) channels.delete(name);
             });
@@ -583,8 +622,14 @@ export function mount(host, app, {hydrate, report, emit, log, work} = {}) {
         page.removeEventListener("selectionchange", handleSelection);
         followAll(host, "removeEventListener");
         clearTimeout(wake);
+        clearTimeout(alarm);
         listening.clear();
         view?.removeEventListener("languagechange", languagesChanged);
+        if (app.ui_window) {
+            view?.removeEventListener("resize", windowChanged);
+            dark?.removeEventListener("change", windowChanged);
+            calm?.removeEventListener("change", windowChanged);
+        }
         release(host);
         app.ui_stop();
         host.replaceChildren(saved);
@@ -593,6 +638,8 @@ export function mount(host, app, {hydrate, report, emit, log, work} = {}) {
     try {
         // An app that gets its frames from another program has no such export.
         if (app.ui_languages) sendLanguages();
+        if (app.ui_window) sendWindow();
+        tellTime();
         const first = hydrate ? null : frame(app.ui_start());
         const root = hydrate ? null : build(host.ownerDocument, first, childSpace(host));
         if (!hydrate) release(host);
@@ -610,6 +657,11 @@ export function mount(host, app, {hydrate, report, emit, log, work} = {}) {
         if (root) host.replaceChildren(root);
         for (const type of events) host.addEventListener(type, handle);
         if (app.ui_languages) view?.addEventListener("languagechange", languagesChanged);
+        if (app.ui_window) {
+            view?.addEventListener("resize", windowChanged);
+            dark?.addEventListener("change", windowChanged);
+            calm?.addEventListener("change", windowChanged);
+        }
         drain();
         if (first) listen(customNames(first, new Set()));
         else for (const node of host.querySelectorAll("*")) {
@@ -627,6 +679,9 @@ export function mount(host, app, {hydrate, report, emit, log, work} = {}) {
                 if (host.contains(field)) deliver("input", field, undefined, pending, drafts.get(field));
             }
         }
+        // The first frame does not say when a timer it started is due. An app
+        // that takes no time has none.
+        if (live && app.ui_clock) tick();
     } catch (error) {
         if (live) unmount();
         else app.ui_stop();

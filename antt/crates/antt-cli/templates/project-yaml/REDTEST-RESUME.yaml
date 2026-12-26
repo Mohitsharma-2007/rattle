@@ -1,0 +1,14 @@
+# Where the last development-check run stopped, so the next one resumes there.
+# Enforced by: check_project_yaml.py (shape); written by the check runner
+schema: redtest-resume-v1
+document: REDTEST-RESUME
+purpose: "Where the last development-check run stopped, so the next one resumes there."
+enforced_by: "check_project_yaml.py (shape); written by the check runner"
+row_shapes:
+  pending: [check, reason]
+# last_run: the commit and date of the last run
+last_run: null
+pending: []
+# pending row:
+# - check: the REDTEST-CHECKLIST.yaml check id
+#   reason: why it did not finish

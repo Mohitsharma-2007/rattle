@@ -18,6 +18,7 @@ Each preset has its own specializer, since one for both is slower. A dev build's
 | `codegen/` | The three code generators, what they share, and the crate that calls them. |
 | `x86/` | x86-64's instructions, their bytes and the assembler. |
 | `abi/` | Layouts, the tables that generic code reads, and foreign calls. |
+| `wasm/` | Writes a program as [a WebAssembly module](#webassembly) instead, without a proof. |
 | `object/`, `link/`, `runtime/` | Object files, the linker, and the code that every executable has. |
 | `refinement/` | What it means for machine code to do what its MIR does. |
 | `bodies/` | Holds a crate's MIR, and picks the bodies that other crates may see. |
@@ -68,6 +69,19 @@ Two builds of one program can need very different amounts of stack. In a test th
 `--profile FILE`, or a binary's `profile`, names [what ran](profile/src/lib.rt) when the program was last measured. O3 then inlines the hot calls, places spills, and orders blocks and functions by the counts. The file reaches only those choices, so a stale or wrong one costs only speed, and stack where it has a call inlined. There is no tool yet that makes a profile of your own program, only [one for the compiler's](../../tools/profile/README.md).
 
 `rattle object -O3` writes one crate's object at O3, which no theorem covers. Given a crate's bodies in place of its export, it may inline any of them, so rebuild the object whenever any of its inputs changes. With `--whole-program` it takes every crate's bodies, and writes one object for them all. An unproved program with foreign code is built from either kind.
+
+## WebAssembly
+
+`wasm/` writes a WebAssembly module that a page can load. **No theorem covers it.** It runs O3's passes and then, in place of `codegen/optimizing/x86/`, [the crate that writes WebAssembly's instructions](codegen/optimizing/wasm/src/lib.rt). The `rattle` command has no option for it yet. Only [a program for tests](wasm/dev/src/main.rt) calls it.
+
+- **Addresses have 64 bits, and the memory's have 32.** Each access is checked in 64 bits, with its whole length. One that doesn't fit stops the program, and never wraps to another address. This layout isn't that of WASI Preview 1, whose pointers have 32 bits.
+- **What it can't write is an error,** which names the function, the reason and the functions that lead to it. No module is written then. A module has one thread and imports nothing, so it can't start another thread or call the system.
+- **Exports take and give numbers.** A `usize` is a number of 32 bits for JavaScript, and is checked. A `u64` is a `BigInt`.
+- **The default allocator is a small one,** [`free_lists`](../../library/free_lists), when `std` is built for `wasm32-unknown-unknown`. With one thread, nothing needs `heap`'s caches. [Its file in `std`](../../library/std/src/default_heap.wasm.rt) says why there is only one.
+- **The browser has to know vectors of 128 bits.**
+- **A panic's message stays readable.** What the program writes to standard error is kept in the module's memory, up to the last 4096 bytes. The export `report` gives its address, and `report_bytes` its length, which the page may set to 0. What it writes to standard output is lost.
+
+[The cases in `tests/wasm`](../../tests/wasm/run.sh) run as a module and as a native program, and their results have to agree.
 
 ## Unproved tests
 

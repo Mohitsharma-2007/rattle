@@ -9,7 +9,7 @@
 schema: gc-v1
 document: GC
 purpose: "What the collector removes from GitHub Actions on its own, so no one clears the run queue by hand."
-enforced_by: "check_project_yaml.py (shape); test_ci_queue.GcYaml (each rule has a test, each limit is read, each removed kind has a rule)"
+enforced_by: "root_yaml.py (shape); test_ci_queue.GcYaml (each rule has a test, each limit is read, each removed kind has a rule)"
 row_shapes:
   rules: [id, removes, action, test]
   schedulers: [id, where, runs]

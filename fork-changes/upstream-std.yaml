@@ -1,0 +1,12 @@
+# Copyright 2026 Open Rattle contributors
+# SPDX-License-Identifier: Apache-2.0
+
+files:
+  - {"path": "rattle/library/std/src/net/dns/settings.rt", "change": "edited", "why": "fix(std/net): ignore trailing comments on options lines in resolv.conf (anthropics/rattle#1624)"}
+  - {"path": "rattle/library/std/tests/system/dns/server.rt", "change": "edited", "why": "fix(std/net): ignore trailing comments on options lines in resolv.conf (anthropics/rattle#1624)"}
+  - {"path": "rattle/library/std/src/net/dns/message.rt", "change": "edited", "why": "fix(std/net): reject reserved DNS label prefixes in after_name (anthropics/rattle#1626)"}
+  - {"path": "rattle/library/std/tests/system/dns/messages.rt", "change": "edited", "why": "fix(std/net): reject reserved DNS label prefixes in after_name (anthropics/rattle#1626)"}
+  - {"path": "rattle/library/std/tests/system/dns/messages.txt", "change": "edited", "why": "fix(std/net): reject reserved DNS label prefixes in after_name (anthropics/rattle#1626)"}
+  - {"path": "rattle/library/std/src/net/dns/message.rt", "change": "edited", "why": "fix(dns): enforce CNAME target RDATA boundary (anthropics/rattle#1611)"}
+  - {"path": "rattle/library/std/tests/system/dns/messages.rt", "change": "edited", "why": "fix(dns): enforce CNAME target RDATA boundary (anthropics/rattle#1611)"}
+  - {"path": "rattle/library/std/tests/system/dns/replies.rt", "change": "edited", "why": "fix(dns): enforce CNAME target RDATA boundary (anthropics/rattle#1611)"}

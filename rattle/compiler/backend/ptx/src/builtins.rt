@@ -1,0 +1,144 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! The foreign functions that stand for what only a GPU has: a thread's place, the block's shared memory, its
+//! barrier and atomic operations. A crate declares those that it needs in an `unsafe extern "C"` block, and `emit_ptx`
+//! writes each call as the instruction. A declaration with other types is refused.
+
+use crate::kernel::{Value, Writer};
+use crate::registers::Class;
+use mir::{Format, IntTy, Local, Operand};
+
+/// Each takes nothing and gives a `u32`. PTX sets these registers for each thread, and no kernel can write to them.
+const SPECIAL_REGISTERS: [(&str, &str); 12] = [
+    ("rattle_gpu_thread_index_x", "%tid.x"),
+    ("rattle_gpu_thread_index_y", "%tid.y"),
+    ("rattle_gpu_thread_index_z", "%tid.z"),
+    ("rattle_gpu_block_dim_x", "%ntid.x"),
+    ("rattle_gpu_block_dim_y", "%ntid.y"),
+    ("rattle_gpu_block_dim_z", "%ntid.z"),
+    ("rattle_gpu_block_index_x", "%ctaid.x"),
+    ("rattle_gpu_block_index_y", "%ctaid.y"),
+    ("rattle_gpu_block_index_z", "%ctaid.z"),
+    ("rattle_gpu_grid_dim_x", "%nctaid.x"),
+    ("rattle_gpu_grid_dim_y", "%nctaid.y"),
+    ("rattle_gpu_grid_dim_z", "%nctaid.z"),
+];
+
+/// The name in a module of the shared memory whose size a launch chooses.
+pub const SHARED: &str = "rattle_shared";
+
+#[derive(Clone, Copy)]
+pub enum Builtin {
+    Register(&'static str),
+    /// `rattle_gpu_sync_threads()`.
+    SyncThreads,
+    /// `rattle_gpu_shared_memory() -> *mut u8`.
+    SharedMemory,
+    /// `rattle_gpu_atomic_OP_TYPE(to: *mut TYPE, ...) -> TYPE`, which gives what was there before. It takes a value,
+    /// or for `compare_exchange` the expected value and then the new one.
+    Atomic { instruction: &'static str, class: Class, values: usize },
+}
+
+impl Builtin {
+    pub fn of(symbol: &str) -> Option<Builtin> {
+        for (name, register) in SPECIAL_REGISTERS {
+            if name == symbol {
+                return Some(Builtin::Register(register));
+            }
+        }
+        match symbol {
+            "rattle_gpu_sync_threads" => Some(Builtin::SyncThreads),
+            "rattle_gpu_shared_memory" => Some(Builtin::SharedMemory),
+            _ => atomic(symbol.strip_prefix("rattle_gpu_atomic_")?),
+        }
+    }
+}
+
+/// PTX's atomic operations are relaxed, and reach every block of the launch.
+fn atomic(name: &str) -> Option<Builtin> {
+    let (operation, ty) = name.rsplit_once('_')?;
+    let class = match ty {
+        "u32" => Class::Int(IntTy::U32),
+        "i32" => Class::Int(IntTy::I32),
+        "u64" => Class::Int(IntTy::U64),
+        "i64" => Class::Int(IntTy::I64),
+        "f32" => Class::Float(Format::Binary32),
+        "f64" => Class::Float(Format::Binary64),
+        _ => return None,
+    };
+    let is_float = matches!(class, Class::Float(_));
+    let is_long = class.size() == 8;
+    let instruction = match operation {
+        // The same bits come out of a signed and an unsigned addition.
+        "add" => match class {
+            Class::Float(Format::Binary32) => "atom.add.f32",
+            Class::Float(Format::Binary64) => "atom.add.f64",
+            _ if is_long => "atom.add.u64",
+            _ => "atom.add.u32",
+        },
+        "min" | "max" if !is_float => {
+            let is_min = operation == "min";
+            match (class.number_type(), is_min) {
+                ("u32", true) => "atom.min.u32",
+                ("u32", false) => "atom.max.u32",
+                ("s32", true) => "atom.min.s32",
+                ("s32", false) => "atom.max.s32",
+                ("u64", true) => "atom.min.u64",
+                ("u64", false) => "atom.max.u64",
+                (_, true) => "atom.min.s64",
+                (_, false) => "atom.max.s64",
+            }
+        }
+        "and" if !is_float => if is_long { "atom.and.b64" } else { "atom.and.b32" },
+        "or" if !is_float => if is_long { "atom.or.b64" } else { "atom.or.b32" },
+        "xor" if !is_float => if is_long { "atom.xor.b64" } else { "atom.xor.b32" },
+        "exchange" => if is_long { "atom.exch.b64" } else { "atom.exch.b32" },
+        "compare_exchange" if !is_float => if is_long { "atom.cas.b64" } else { "atom.cas.b32" },
+        _ => return None,
+    };
+    let values = if operation == "compare_exchange" { 2 } else { 1 };
+    Some(Builtin::Atomic { instruction, class, values })
+}
+
+impl<'a, 'm, 'c> Writer<'a, 'm, 'c> {
+    /// Writes a call of one.
+    pub fn builtin(
+        &mut self,
+        local: Local,
+        builtin: Builtin,
+        name: &str,
+        arguments: &[Operand],
+    ) -> Result<(), String> {
+        let mut values = Vec::new();
+        for argument in arguments {
+            values.push(self.value(*argument)?);
+        }
+        let result = self.register(local)?;
+        let given: Vec<Class> = values.iter().map(|value| value.class).collect();
+
+        match (builtin, result) {
+            (Builtin::Register(register), Some((to, Class::Int(IntTy::U32)))) if given.is_empty() => {
+                self.instruction(&format!("mov.u32 {to}, {register}"));
+            }
+            (Builtin::SyncThreads, None) if given.is_empty() => self.instruction("bar.sync 0"),
+            (Builtin::SharedMemory, Some((to, Class::Pointer))) if given.is_empty() => {
+                self.module.uses_shared_memory = true;
+                self.instruction(&format!("mov.u64 {to}, {SHARED}"));
+                self.instruction(&format!("cvta.shared.u64 {to}, {to}"));
+            }
+            (Builtin::Atomic { instruction, class, values: count }, Some((to, result)))
+                if result == class
+                    && given.first() == Some(&Class::Pointer)
+                    && given.len() == count + 1
+                    && given.iter().skip(1).all(|it| *it == class) =>
+            {
+                let operands: Vec<&str> = values.iter().skip(1).map(|value| value.text.as_str()).collect();
+                let address = values.first().map_or("", |value: &Value| value.text.as_str());
+                self.instruction(&format!("{instruction} {to}, [{address}], {}", operands.join(", ")));
+            }
+            _ => return Err(format!("it declares `{name}` with types other than its own")),
+        }
+        Ok(())
+    }
+}

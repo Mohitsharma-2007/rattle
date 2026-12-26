@@ -1,6 +1,6 @@
 //! The messages that a server writes: `ServerHello`, `HelloRetryRequest`,
-//! `EncryptedExtensions`, `Certificate`, `CertificateVerify` and `Finished`
-//! (RFC 9846 sections 4.2.3, 4.2.4, 4.4.1, 4.5.1, 4.5.2 and 4.5.3).
+//! `EncryptedExtensions`, `CertificateRequest`, `Certificate`, `CertificateVerify` and `Finished`
+//! (RFC 9846 sections 4.2.3, 4.2.4, 4.4.1, 4.4.2, 4.5.1, 4.5.2 and 4.5.3).
 //!
 //! Each `write_*` returns the whole handshake message, header included, ready
 //! to be put in records and to be hashed into the transcript. Each has a
@@ -237,6 +237,38 @@ pub fn parse_encrypted_extensions(body: &[u8]) -> Result<Extensions<'_>> {
     let list = Extensions::read(&mut r)?;
     r.finish()?;
     Ok(list)
+}
+
+// ---------------------------------------------------------------------------
+// CertificateRequest
+
+/// `CertificateRequest` (section 4.4.2): `context` is empty in a handshake, and at most 255 bytes. The extensions
+/// must have `signature_algorithms`.
+pub fn write_certificate_request(context: &[u8], extensions: &[Extension<'_>]) -> Result<Vec<u8>> {
+    if !extensions.iter().any(|e| e.kind == types::SIGNATURE_ALGORITHMS) {
+        return Err(Error::internal("a CertificateRequest without signature_algorithms"));
+    }
+    let mut w = Writer::new();
+    w.vec(1, 0, |w| {
+        w.bytes(context);
+        Ok(())
+    })?;
+    extension::write_extensions(&mut w, extensions)?;
+    handshake::write_message(handshake_types::CERTIFICATE_REQUEST, &w.finish())
+}
+
+/// Reads the body of a `CertificateRequest`: the context and the extensions. `missing_extension` if they do not have
+/// `signature_algorithms`.
+pub fn parse_certificate_request(body: &[u8]) -> Result<(&[u8], Extensions<'_>)> {
+    let mut r = Reader::new(body);
+    let context = r.vec8()?;
+    let extensions = Extensions::read(&mut r)?;
+    r.finish()?;
+    if extensions.get(types::SIGNATURE_ALGORITHMS).is_none() {
+        let reason = "no signature_algorithms in a CertificateRequest";
+        return Err(Error::new(AlertDescription::MissingExtension, reason));
+    }
+    Ok((context, extensions))
 }
 
 // ---------------------------------------------------------------------------
@@ -545,6 +577,24 @@ mod tests {
         assert_eq!(write_encrypted_extensions(&twice).unwrap_err().alert(), A::IllegalParameter);
         assert!(parse_encrypted_extensions(&[0, 0, 0]).is_err());
         assert!(parse_encrypted_extensions(&[0, 1]).is_err());
+    }
+
+    #[test]
+    fn a_certificate_request_without_signature_algorithms_is_refused() {
+        let algorithms = Extension { kind: types::SIGNATURE_ALGORITHMS, data: &[0, 2, 4, 3] };
+        let for_certificates = Extension { kind: types::SIGNATURE_ALGORITHMS_CERT, data: &[0, 2, 4, 3] };
+        let message = write_certificate_request(&[], &[algorithms]).unwrap();
+        assert_eq!(message, [13, 0, 0, 11, 0, 0, 8, 0, 13, 0, 4, 0, 2, 4, 3]);
+        let (context, list) = parse_certificate_request(&message[4..]).unwrap();
+        assert_eq!((context, list.iter().count()), (&[][..], 1));
+        for cut in 4..message.len() {
+            let refused = parse_certificate_request(&message[4..cut]).unwrap_err();
+            assert_eq!(refused.alert(), A::DecodeError, "{cut}");
+        }
+        // The other list does not stand in for it, neither read nor written.
+        assert_eq!(write_certificate_request(&[], &[for_certificates]).unwrap_err().alert(), A::InternalError);
+        let body = [0, 0, 8, 0, 50, 0, 4, 0, 2, 4, 3];
+        assert_eq!(parse_certificate_request(&body).unwrap_err().alert(), A::MissingExtension);
     }
 
     #[test]

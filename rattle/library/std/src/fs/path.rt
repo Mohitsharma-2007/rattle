@@ -102,13 +102,20 @@ impl Terminated {
     pub(super) fn outcome<T>(self, answer: Result<T, Errno>) -> io::Result<T>
         ensures { self.refusal ≡ None → result ≡ specs.io.described answer λ errno. errno.field-0 }
     {
-        let Terminated { string: _string, refusal } = self;
         match answer {
             Ok(value) => Ok(value),
-            Err(errno) => match refusal {
-                Some(error) => Err(error),
-                None => Err(Error::from_errno(errno)),
-            },
+            Err(errno) => Err(self.error(errno)),
+        }
+    }
+
+    /// The error of a failed call on this path, or why the path was refused.
+    pub(super) fn error(self, errno: Errno) -> Error
+        ensures { self.refusal ≡ None → result ≡ errno.field-0 }
+    {
+        let Terminated { string: _string, refusal } = self;
+        match refusal {
+            Some(error) => error,
+            None => Error::from_errno(errno),
         }
     }
 }

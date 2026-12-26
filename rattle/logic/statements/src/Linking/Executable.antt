@@ -15,6 +15,7 @@ from RattleDenotation.Program use Program
 from RattleDescriptions.Calls use Wanted, alive_floor, needs_for
 from RattleDescriptions.Io.Sessions use AlwaysInSessions, HoldsAfter, Step
 from RattleDescriptions.Io.Tokens {𝓁} use every_claimed_call, is_claimed
+from RattleDescriptions.Io.Started use started_by
 from RattleDescriptions.Linking.Main use main_is_confined
 from RattleDescriptions.Program use
     EndsInSessions, MainClauses, MainContract, MainEnsures, MainMarks, about_io, claim_of,
@@ -129,13 +130,22 @@ executable_of host valid code main launch measure = record {
   rules = none;
   shares_log = has_io main.clauses;
   retires_main = main.wanted.is_total;
-  started = some launch.started;
+  started = some (started_by (main_is_confined main.clauses) launch.started);
   Returns = λ value events.
       (status : ℕ) × status < 256
       × (Value.int u8 (pos status) ≡ value)
       × Lift {κ ⊔ μ, 𝓁} (MainEnsures launch.started main.clauses status events);
   Exits = λ _ _. Lift {0, 𝓁} ⊥;
 }
+
+-- Only an unconfined program may do anything, such as end with whatever status.
+pub only_unconfined : (may_panic : Bool) (clauses : MainClauses {κ, μ})
+    → ((permissions_of may_panic clauses).exits ≡ true) ⊎ Lift {0, 𝓁} ⊥
+    → main_is_confined clauses ≡ false
+only_unconfined _ unconfined _ = refl
+only_unconfined _ (without_io _) (inl clash) = absurd (cc only clash)
+only_unconfined _ (about_io _ _) (inl clash) = absurd (cc only clash)
+only_unconfined _ _ (inr never) = absurd never.lower
 
 -- The same executable, where some functions have no MIR.
 abbrev pub beside : (trees : ℕ → Trees) (specs : Declarations → Specs) → Executable → Executable

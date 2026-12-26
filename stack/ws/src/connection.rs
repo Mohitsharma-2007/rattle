@@ -18,9 +18,15 @@
 //! the peer, once reported to `fail`, sends one close frame with the code of
 //! `Error` unless one went out already, and the connection reads no more
 //! (section 7.1.7). This type never sends a second close frame.
+//!
+//! A message may be read in pieces: `receive_piece` and `answer_part` are
+//! `receive` and `answer` for that way, with the same states and the same
+//! answers owed. **The pieces are not a message until one with `last` has
+//! come** (`decode::Piece`); `decode` has the rules, for a compressed
+//! message too.
 
 use crate::close::{CloseCode, Error};
-use crate::decode::{Decoder, Event, Limits, Role};
+use crate::decode::{Decoder, Event, Limits, Part, PieceLimits, Role};
 use crate::encode::{Encoder, Keys, SendError};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,7 +59,7 @@ impl Connection {
     /// A server's end for a connection that negotiated `permessage-deflate`
     /// (RFC 7692): RSV1 is accepted and compressed messages are decompressed
     /// on the way in, and data messages are compressed on the way out. The
-    /// `max_message` limit applies after decompression.
+    /// `max_message` limit counts decompressed bytes.
     pub fn server_deflate(limits: Limits) -> Connection {
         Connection {
             decoder: Decoder::new_deflate(Role::Server, limits),
@@ -85,6 +91,12 @@ impl Connection {
         }
     }
 
+    /// The same connection with `pieces` as the limits of a message that is
+    /// read with `receive_piece`; see `Decoder::with_pieces`.
+    pub fn with_pieces(self, pieces: PieceLimits) -> Connection {
+        Connection { decoder: self.decoder.with_pieces(pieces), ..self }
+    }
+
     pub fn state(&self) -> State {
         match (self.encoder.is_closed(), self.received_close) {
             _ if self.failed => State::Closed,
@@ -101,7 +113,9 @@ impl Connection {
     }
 
     /// Reads bytes of the peer; see `Decoder::feed`. Call `answer` with each
-    /// event, and `fail` with an error.
+    /// event, and `fail` with an error. `Error::Misuse` (the message in
+    /// progress was begun with `receive_piece`) need not fail the
+    /// connection: nothing was read.
     pub fn receive(&mut self, input: &[u8]) -> Result<(usize, Option<Event>), Error> {
         if self.failed {
             return Err(Error::Protocol("the connection has failed"));
@@ -113,6 +127,28 @@ impl Connection {
         Ok((used, event))
     }
 
+    /// **The pieces it gives are not a message until one with `last` has
+    /// come**; see `Decoder::feed_piece`, which this is. Call `answer_part`
+    /// with each part, and `fail` with an error. `Error::Misuse` (the
+    /// message in progress was begun with `receive`) need not fail the
+    /// connection: nothing was read.
+    pub fn receive_piece(&mut self, input: &[u8]) -> Result<(usize, Option<Part>), Error> {
+        if self.failed {
+            return Err(Error::Protocol("the connection has failed"));
+        }
+        let (used, part) = self.decoder.feed_piece(input)?;
+        if matches!(part, Some(Part::Close(_) | Part::Cut(_))) {
+            self.received_close = true;
+        }
+        Ok((used, part))
+    }
+
+    /// Gives up the message in progress, so that the next one can be read;
+    /// see `Decoder::skip_message`.
+    pub fn skip_message(&mut self) {
+        self.decoder.skip_message();
+    }
+
     /// The frame to write in answer to `event`, if one is owed: a pong for a
     /// ping while the state is `Open`, the close that completes the handshake
     /// for a close that came first. Nothing for the rest.
@@ -121,6 +157,17 @@ impl Connection {
             Event::Ping(data) if self.state() == State::Open => self.encoder.pong(data).ok(),
             Event::Close(Some(close)) => self.encoder.close(close.code, "").ok(),
             Event::Close(None) => self.encoder.close_without_code().ok(),
+            _ => None,
+        }
+    }
+
+    /// `answer` for a part: the same pong for a ping, the same close for a
+    /// close, whether it is `Part::Close` or `Part::Cut`. Nothing for a piece.
+    pub fn answer_part(&mut self, part: &Part) -> Option<Vec<u8>> {
+        match part {
+            Part::Ping(data) if self.state() == State::Open => self.encoder.pong(data).ok(),
+            Part::Close(Some(close)) | Part::Cut(Some(close)) => self.encoder.close(close.code, "").ok(),
+            Part::Close(None) | Part::Cut(None) => self.encoder.close_without_code().ok(),
             _ => None,
         }
     }

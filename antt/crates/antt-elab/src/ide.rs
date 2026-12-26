@@ -2605,10 +2605,16 @@ impl SurfaceAnalysis {
     }
 
     /// The smallest elaborated node whose span holds `offset` (an empty span holds its start);
-    /// on a parenthesis, the largest node the pair encloses — the parenthesized term, which has no
-    /// node of its own.
+    /// on a parenthesis, the node that spans the pair when a tuple or a nested action has one, and
+    /// else the largest node the pair encloses — the parenthesized term, which has no node of its own.
     fn node_at(&self, offset: u32) -> Option<(Span, &Printed)> {
         if let Some(&(o, c)) = self.parens.get(&offset) {
+            // a tuple literal and a nested action record a node that takes in both delimiters;
+            // grouping parentheses record none of their own
+            let pair = Span::new(o as usize, c as usize + 1);
+            if let Some(ty) = self.node_of(pair) {
+                return Some((pair, ty));
+            }
             // (the nodes are sorted by where they start)
             let from = self.nodes.partition_point(|(s, _)| s.start <= o);
             let to = self.nodes.partition_point(|(s, _)| s.start <= c);

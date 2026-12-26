@@ -30,3 +30,24 @@ writing-impl-Terms-a-instantiate-loop-slot-preserved known =
           ∷ known.borrow-next.new =
       rw known.in-Some.is at known.next.ensures.value.lower in
     loops.counted_step slot-loop slot-steps grind_qf
+
+pub writing-impl-Terms-a-instantiate_slot-argument-requires :
+    goal.writing-impl-Terms-a-instantiate_slot-argument-requires-goal
+writing-impl-Terms-a-instantiate_slot-argument-requires known =
+    let slot-same : known.into_iter.result ≡ known.slots.result.now = grind_qf in
+    let slot-loop = known.loop-slot.invariant in
+    let slot-steps : known.loop-slot.slot-iterator ≡ known.in-Some.field-0.now
+          ∷ known.borrow-next.new =
+      rw known.in-Some.is at known.next.ensures.value.lower in
+    let slot-test = loops.counted_inside slot-loop slot-same slot-steps in
+    let slot-item = loops.counted_item slot-loop slot-same slot-steps known.in-Some.field-0.now in
+    grind usual
+
+pub writing-impl-Terms-a-instantiate_slot-loop-slot-preserved :
+    goal.writing-impl-Terms-a-instantiate_slot-loop-slot-preserved-goal
+writing-impl-Terms-a-instantiate_slot-loop-slot-preserved known =
+    let slot-loop = known.loop-slot.invariant in
+    let slot-steps : known.loop-slot.slot-iterator ≡ known.in-Some.field-0.now
+          ∷ known.borrow-next.new =
+      rw known.in-Some.is at known.next.ensures.value.lower in
+    loops.counted_step slot-loop slot-steps grind_qf

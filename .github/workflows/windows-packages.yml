@@ -68,6 +68,4 @@ jobs:
       - name: The tests of the crates that make it
         if: ${{ !cancelled() }}
         shell: pwsh
-        env:
-          STACK_KEEP_GOING: "1"
         run: ./stack/test.ps1 compress app

@@ -139,8 +139,8 @@ fn count_star_picked_alone_makes_having_legal_without_group_by() {
     // An empty table is one group of zero rows.
     run(&mut t, "CREATE TABLE e (x INTEGER)").unwrap();
     assert_eq!(rows(&mut t, "SELECT count(*) FROM e HAVING 1 = 1"), vec![vec![int(0)]]);
-    // Without HAVING the bare count(*) keeps its own rule under LIMIT.
-    assert_eq!(rows(&mut t, "SELECT count(*) FROM sale LIMIT 2"), vec![vec![int(2)]]);
+    // Without HAVING it is the same one group, so LIMIT 2 leaves its one row.
+    assert_eq!(rows(&mut t, "SELECT count(*) FROM sale LIMIT 2"), vec![vec![int(5)]]);
     // Without GROUP BY and without any aggregate, HAVING is still refused.
     assert!(run(&mut t, "SELECT region FROM sale HAVING 1 = 1").unwrap_err().contains("HAVING"));
 }

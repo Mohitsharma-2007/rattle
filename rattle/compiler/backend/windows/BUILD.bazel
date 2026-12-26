@@ -28,11 +28,9 @@ rattle_library(
 
 # The closed list of imports and the script that checks it against `library/std/src/os/windows/`.
 # `//tests/unproved:std_windows_test` runs the script, so that a new Windows declaration without its row fails there.
+# The list is one line, since `bootstrap/steps.sh` takes each line that begins with a label for a crate that this one uses.
 filegroup(
     name = "windows_imports",
-    srcs = [
-        "check/windows_imports.py",
-        "src/known_imports.rt",
-    ],
+    srcs = ["check/windows_imports.py", "//compiler/backend/abi/ffi/foreign:src/windows/known_imports.rt"],
     visibility = ["//tests/unproved:__pkg__", "//tests/windows:__pkg__"],
 )

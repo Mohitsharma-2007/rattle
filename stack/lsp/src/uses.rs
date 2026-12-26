@@ -171,6 +171,7 @@ fn missed(workspace: &Workspace, name: &str, (path, why): &Missed) -> String {
 
 const FIELD_TOO: &str = "it is a field's name and a variable's at once; write `field: variable` there first";
 const TAKEN: &str = "the new name is already used";
+const TYPE_PARAMETER: &str = "a type parameter has this name";
 const OTHER_NAME: &str = "a contract, a macro or an `as` has a name like it";
 const IN_TEXT: &str = "a string has it in braces, which may print it";
 
@@ -178,6 +179,9 @@ fn variable(workspace: &mut Workspace, path: &Path, source: &Source, bind: usize
     let own = &source.binds[bind];
     let name = own.name.as_str();
     let refuse = |workspace: &Workspace, at: usize, why: &str| Err(unsure(workspace, path, source, at, name, why));
+    if let Some(param) = source.binds.iter().find(|b| b.is_type && b.name == name && b.live.contains(&own.at.start)) {
+        return refuse(workspace, param.at.start, TYPE_PARAMETER);
+    }
     // The outermost function around it: nothing outside can name it.
     let around = source.decls.iter().filter(|d| d.what == What::Fn && d.whole.contains(&own.at.start));
     let around = around.map(|d| d.whole.clone()).max_by_key(|r| r.len()).unwrap_or(0..source.text.len());
@@ -261,6 +265,10 @@ fn item(workspace: &mut Workspace, path: &Path, offset: usize, name: &str, new: 
                 Some(Named::Declared(_)) if file == target.path && at == decl.at.start => {
                     places.push(at..source.tokens[token].end);
                     continue;
+                }
+                // In fn make<T>() -> crate::T { T }, the last T can be a constructor.
+                Some(Named::Variable(b)) if source.binds[b].is_type && source.binds[b].at.start != at => {
+                    return refuse(finder.workspace, &file, &source, at, TYPE_PARAMETER);
                 }
                 Some(Named::Variable(_) | Named::Declared(_)) => continue,
                 None => return refuse(finder.workspace, &file, &source, at, OTHER_NAME),

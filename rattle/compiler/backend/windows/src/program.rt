@@ -59,7 +59,7 @@ impl Error {
                 name.as_str()
             )),
             Error::WindowsName(name) => Some(format!(
-                "the program declares `{}` with `extern \"C\"`, and that name is a function of Windows (`windows::known_imports`): declare it with `extern \"win64\"`, or give the function in the DLL another name",
+                "the program declares `{}` with `extern \"C\"`, and that name is a function of Windows (`foreign::windows`): declare it with `extern \"win64\"`, or give the function in the DLL another name",
                 name.as_str()
             )),
             Error::TooManyImports => Some(format!(

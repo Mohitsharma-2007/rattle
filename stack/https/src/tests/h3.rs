@@ -426,6 +426,11 @@ fn a_request_that_no_handler_may_see_is_refused() {
         let stream = it.say(&bytes, false);
         assert_eq!(it.answer(stream).0, status);
     }
+    // The 431 is well formed for a client that sent a GET: a length that it says is that of its content.
+    let stream = it.say(&head(&many), false);
+    let answer = it.answer(stream);
+    assert_eq!((answer.0, answer.2.len()), (431, 0));
+    assert!(field(&answer, "content-length").is_none_or(|it| it == "0"), "{answer:?}");
     assert_eq!(calls.load(Ordering::SeqCst), 0);
     assert_eq!(it.get("/hi").0, 200);
     // An answer to HEAD has no body, whatever it says.

@@ -1,0 +1,79 @@
+error: this function is in `ws2_32.dll`, not in the library that its block's `link` names
+  --> link.rt:23:8
+   |
+23 |     fn WSAStartup(version: u16, data: *mut u8) -> i32;
+   |        ^^^^^^^^^^
+
+error: this isn't in the list of Windows functions that a program may import; a block for the DLL of `--image` has no `link`
+  --> link.rt:24:8
+   |
+24 |     fn NotInTheList();
+   |        ^^^^^^^^^^^^
+
+error: a program can't import from this library of Windows; a `link` names one as `name = "kernel32"`, and a block for the DLL of `--image` has no `link`
+  --> link.rt:27:3
+   |
+27 | #[link(name = "kernel32.dll")]
+   |   ^^^^
+
+error: not supported yet: a `link` that says more than a library's `name` and the `kind` "dylib" or "raw-dylib"
+  --> link.rt:31:3
+   |
+31 | #[link(name = "kernel32", kind = "static")]
+   |   ^^^^
+
+error: not supported yet: a `link` that says more than a library's `name` and the `kind` "dylib" or "raw-dylib"
+  --> link.rt:34:3
+   |
+34 | #[link(name = "kernel32", modifiers = "+verbatim")]
+   |   ^^^^
+
+error: not supported yet: a `link` that says more than a library's `name` and the `kind` "dylib" or "raw-dylib"
+  --> link.rt:37:3
+   |
+37 | #[link(name = "kernel32", name = "ws2_32")]
+   |   ^^^^
+
+error: this attribute has the wrong form
+  --> link.rt:41:3
+   |
+41 | #[link(kind = "dylib")]
+   |   ^^^^
+
+error: this attribute has the wrong form
+  --> link.rt:44:3
+   |
+44 | #[link = "kernel32"]
+   |   ^^^^
+
+error: this attribute has the wrong form
+  --> link.rt:47:3
+   |
+47 | #[link(kernel32)]
+   |   ^^^^
+
+error: a `link` names a library of Windows, so it goes on a block of `extern "win64"`, or of `"system"` for Windows; any other import is found in the `--image`
+  --> link.rt:51:3
+   |
+51 | #[link(name = "c")]
+   |   ^^^^
+
+error: a `link` names a library of Windows, so it goes on a block of `extern "win64"`, or of `"system"` for Windows; any other import is found in the `--image`
+  --> link.rt:54:3
+   |
+54 | #[link(name = "kernel32")]
+   |   ^^^^
+
+error: this attribute can't go here
+  --> link.rt:57:3
+   |
+57 | #[link(name = "kernel32")]
+   |   ^^^^
+
+error: this attribute can't go here
+  --> link.rt:60:3
+   |
+60 | #[link(name = "kernel32")]
+   |   ^^^^
+
+found 13 errors

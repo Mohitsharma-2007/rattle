@@ -207,3 +207,57 @@ fn no_hash_ends_in_a_module_that_another_step_checked() {
     assert!(shown("z") != shown("s z"));
     EVERYWHERE.set("Core");
 }
+
+/// If the old parts in a step's folder cannot be moved away or deleted as a check begins, the
+/// session is refused before any new file is written beside them (C125).
+#[test]
+fn a_check_is_refused_if_old_parts_cannot_be_removed() {
+    let room = Room::new("linked-unremovable-parts");
+    interface_of(&room, ("Aa", HEAD), (&[], &[]), &[]);
+    let aa_dir = room.0.join("Aa");
+    let carried = aa_dir.join("carried");
+    let edited = format!("{HEAD}pub extra : N\nextra = z\n");
+    let run_again = || {
+        let handed = vec![("Aa", vec![("Aa.Top", edited.clone())])];
+        step_if_it_opens(&room, ("Aa", &["Aa.Top"]), handed, &[], false)
+    };
+    let checked_files = || {
+        files(&aa_dir)
+            .into_iter()
+            .filter(|(path, _)| path.extension().is_some_and(|ext| ext == "oantt"))
+            .collect::<Vec<_>>()
+    };
+
+    // Unconditional case (works even as root): a regular file at `carried` cannot be removed as a
+    // directory, so the check refuses to start and leaves checked files untouched.
+    std::fs::remove_dir_all(&carried).expect("removed");
+    std::fs::write(&carried, "not a folder").expect("written");
+    let before_checked = checked_files();
+    let why = run_again().err().unwrap_or_default();
+    assert!(why.contains("cannot remove the old parts"), "{why}");
+    assert!(checked_files() == before_checked);
+
+    // Exact C125 rename-failure case on non-root Unix: `Aa/carried` exists as a folder, but `Aa`
+    // denies renames, so the check refuses before writing any new file beside the old parts.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let ro = std::fs::Permissions::from_mode(0o555);
+        let rw = std::fs::Permissions::from_mode(0o755);
+        let probe = room.0.join("probe");
+        std::fs::create_dir_all(&probe).expect("a directory");
+        std::fs::write(probe.join("a"), "").expect("written");
+        std::fs::set_permissions(&probe, ro.clone()).expect("chmod");
+        let enforced = std::fs::rename(probe.join("a"), probe.join("b")).is_err();
+        std::fs::set_permissions(&probe, rw.clone()).expect("chmod");
+        if enforced {
+            interface_of(&room, ("Aa", HEAD), (&[], &[]), &[]);
+            let before = files(&aa_dir);
+            std::fs::set_permissions(&aa_dir, ro).expect("chmod");
+            let why = run_again().err().unwrap_or_default();
+            std::fs::set_permissions(&aa_dir, rw).expect("chmod");
+            assert!(why.contains("cannot remove the old parts"), "{why}");
+            assert!(files(&aa_dir) == before);
+        }
+    }
+}

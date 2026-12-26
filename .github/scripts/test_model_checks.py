@@ -16,6 +16,16 @@ def answers(*given):
     return run
 
 
+class Errors(unittest.TestCase):
+    def test_an_error_in_another_folder_with_the_same_name_is_seen(self):
+        said = "error: ././test/A64/Exec.lean:1:1: false\n"
+        self.assertEqual(m.seen_elsewhere(said, "A64/Exec.lean"), ["test/A64/Exec.lean"])
+
+    def test_an_error_in_the_planted_file_with_a_prefix_is_not_seen(self):
+        said = "error: ././A64/Exec.lean:47:3: no\n"
+        self.assertEqual(m.seen_elsewhere(said, "A64/Exec.lean"), [])
+
+
 @unittest.skipUnless((m.ROOT / "arm64-model").exists(), "ci_controls.py runs a copy of .github/ alone")
 class Models(unittest.TestCase):
     def check(self, *given):
@@ -33,6 +43,9 @@ class Models(unittest.TestCase):
 
     def test_a_plant_that_only_breaks_its_own_file_is_refused(self):
         self.assertIn("no other file saw it", self.check((0, ""), (1, "error: A64/Exec.lean:47:3: no\n"))[0])
+
+    def test_an_error_in_another_folder_with_the_same_name_is_detected(self):
+        self.assertEqual(self.check((0, ""), (1, "error: ././test/A64/Exec.lean:1:1: false\n")), [])
 
     def test_every_plant_finds_its_line_once(self):
         for name, (build, _, (file, old, new)) in m.MODELS.items():

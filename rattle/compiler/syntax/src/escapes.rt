@@ -66,7 +66,11 @@ pub fn string_of(token: &str) -> Option<String> {
     String::from_utf8(bytes).ok()
 }
 
+/// A tab, line feed or carriage return in it must be escaped.
 pub fn character(text: &[u8]) -> Option<char> {
+    if text.iter().any(|it| matches!(*it, b'\t' | b'\n' | b'\r')) {
+        return None;
+    }
     let bytes = unescape(text, Escapes::Characters)?;
     let mut characters = std::str::from_utf8(&bytes).ok()?.chars();
     let only = characters.next()?;

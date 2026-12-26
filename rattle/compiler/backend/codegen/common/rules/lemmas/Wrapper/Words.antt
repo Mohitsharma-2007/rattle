@@ -33,15 +33,18 @@ is_not_list (in_register _) _ = refl
 is_not_list _ _ = refl
 
 -- Registers that closing the frame leaves alone.
-pub still_returns : (place : Place) (rsp rbp last : ℕ) (s : Core)
+pub still_returns : (place : Place) (low rbp rsp last : ℕ) (s : Core)
     → can_return place ≡ true
-    → word_at (set_register Rsp last (set_register Rbp rbp (set_register Rsp rsp s))) place
+    → word_at
+        (set_register Rsp last
+          (set_register Rsp rsp (set_register Rbp rbp (set_register Rsp low s))))
+        place
       ≡ word_at s place
-still_returns (in_register Rsp) _ _ _ _ never = absurd (false≢true never)
-still_returns (in_register Rbp) _ _ _ _ never = absurd (false≢true never)
-still_returns (in_register _) _ _ _ _ _ = refl
-still_returns (in_xmm _) _ _ _ _ _ = refl
-still_returns (on_stack _) _ _ _ _ never = absurd (false≢true never)
+still_returns (in_register Rsp) _ _ _ _ _ never = absurd (false≢true never)
+still_returns (in_register Rbp) _ _ _ _ _ never = absurd (false≢true never)
+still_returns (in_register _) _ _ _ _ _ _ = refl
+still_returns (in_xmm _) _ _ _ _ _ _ = refl
+still_returns (on_stack _) _ _ _ _ _ never = absurd (false≢true never)
 
 pub all_return : (places : List Place) (s t : Core)
     → all can_return places ≡ true

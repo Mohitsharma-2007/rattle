@@ -12,6 +12,7 @@ abbrev pub allowances : List (String × Allowance)
 allowances = [
   ("", allocations),
   ("Error::impl-Drop::drop", fallible_allocations),
+  ("archive::Archive::impl-Drop::drop", fallible_allocations),
   ("boundary::Boundary::impl-Drop::drop", fallible_allocations),
   ("boundary::ExportError::impl-Drop::drop", fallible_allocations),
   ("elf::Header::impl-Clone::clone", no_more),

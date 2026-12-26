@@ -12,7 +12,7 @@ and exactly the functions of that list, once each, in the order of the closed li
 the entry point starts with those bytes.
 
 The table is the runtime's 13 functions first (the three of `api-ms-win-core-synch-l1-2-0.dll`, then ten of `kernel32.dll`), and then the program's, each DLL once, in the order of
-the closed list (`compiler/backend/windows/src/known_imports.rt`): its DLLs in the order of their first function there, and
+the closed list (`compiler/backend/abi/ffi/foreign/src/windows/known_imports.rt`): its DLLs in the order of their first function there, and
 the functions of a DLL in the order there. A call of an import is `lea rax, [rip + table]; mov rax, [rax + 8 * number]`
 and then `call rax` (the runtime) or `jmp rax` (the routine that the link adds for each function of the program, which an
 adapter calls). Every such site has to point at the address table and at the slot of a function (not at a zero that ends
@@ -115,7 +115,7 @@ RUNTIME = [SYNCH + '!' + n for n in ('WaitOnAddress', 'WakeByAddressSingle', 'Wa
     'TerminateProcess', 'GetStdHandle', 'WriteFile', 'VirtualAlloc', 'VirtualFree', 'SetErrorMode', 'CreateThread', 'CloseHandle', 'SwitchToThread', 'GetLastError')]
 need(names[:len(RUNTIME)] == RUNTIME and dlls[:2] == [SYNCH, 'kernel32.dll'], "the table does not start with the runtime's 13 functions")
 # The rest follows the closed list: the order of its DLLs and of its functions.
-known = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'compiler', 'backend', 'windows', 'src', 'known_imports.rt')
+known = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'compiler', 'backend', 'abi', 'ffi', 'foreign', 'src', 'windows', 'known_imports.rt')
 if os.path.exists(known):
     listed = [dll + '!' + fn for dll, fn in re.findall(r'\("([^"]+)", "([^"]+)"\)', open(known, encoding='utf-8').read())]
     for n in names[len(RUNTIME):]:

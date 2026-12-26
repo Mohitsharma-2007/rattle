@@ -3,9 +3,9 @@
 Blank copies of the YAML documents a project keeps at its root (`TODO.yaml`,
 `MISTAKES.yaml`, `REDTEST-CHECKLIST.yaml`, `ARCHITECTURE.yaml`, `DECISIONS.yaml`
 and the rest: one file per `*.yaml` here). They are for **your** project: an
-app, library or tool written in Rattle. Keeping them is your choice, and
-nothing adds them to your repository unless you ask. If you do keep them, keep
-them all: the checker below fails when one is missing.
+app, library or tool written in Rattle. They are mandatory, all of them:
+`antt check` on a project writes each one that is missing, and the checker below
+fails when one is missing.
 
 - `samples/` holds each template filled in for a small made-up app, so an
   agent can see what a filled row looks like.
@@ -15,19 +15,20 @@ them all: the checker below fails when one is missing.
 
 ## For the human
 
-Run `antt init --project-notes` anywhere inside your git repository. It writes
-each of these files that is missing to the repository root, and never
-overwrites one you already have. No other command writes them. Or copy this
-folder's YAML files into the root yourself. Then hand them to your coding
-agent: you fill nothing in yourself.
+`antt check` on a project writes each of these files that is missing to the root
+of your git repository, says which, and never overwrites one you already have.
+Commit them, and hand them to your coding agent: you fill nothing in yourself.
+To have them before the first check, run `antt init --project-notes` anywhere
+inside the repository, or copy this folder's YAML files into the root yourself.
 
 ## For the agent
 
 You own these files for your project. Fill them from your own repository, never
 from ours: our rows describe the Rattle compiler and proof checker, not your app.
 
-1. Only if your user wants these files: run `antt init --project-notes`, or
-   copy every `*.yaml` here to your repository root. Keep `schema:`, `document:`, `enforced_by:` and
+1. Get every file: `antt check` on the project writes the missing ones, and so
+   does `antt init --project-notes`. Or copy every `*.yaml` here to your
+   repository root. Keep `schema:`, `document:`, `enforced_by:` and
    `row_shapes:` as they are; tools key on them. Use the file of the same name
    in `samples/` as a guide to the shape of each row.
 2. Fill `DOCUMENTATION.yaml` first: list every root document you keep.

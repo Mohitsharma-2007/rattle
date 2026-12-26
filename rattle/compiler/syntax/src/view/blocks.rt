@@ -150,12 +150,16 @@ fn ends_statement(byte: u8) -> bool {
 fn starts_as_item(text: &[u8]) -> bool {
     match (byte_at(text, 0), byte_at(text, 1)) {
         (b'#', _) | (b'a', b's') | (b'c', b'o') | (b'e', b'n' | b'x') | (b'f', b'i' | b'n') => true,
-        (b'g', b'h') | (b'i', b'm') | (b'm', b'a' | b'o') | (b'p', b'u') | (b's', b't') => true,
+        (b'g', b'h') | (b'i', b'm') | (b'm', b'a' | b'o') | (b'p', b'u') | (b's', b'a' | b't') => {
+            true
+        }
         (b't', b'r' | b'y') | (b'u', b'n' | b's') => true,
         _ => false,
     }
 }
 
+/// Whether an item may start here, by its first word alone. This is only a quick filter: the parser's
+/// `at_item` decides, and this may be true of more, such as a name that starts with `safe`.
 fn may_be_item(text: &[u8]) -> bool {
     let (kind, len) = scan::token(text);
     match kind {
@@ -172,6 +176,7 @@ fn may_be_item(text: &[u8]) -> bool {
             text.starts_with("macro_rules".as_bytes())
                 || text.starts_with("asm".as_bytes())
                 || text.starts_with("union".as_bytes())
+                || text.starts_with("safe".as_bytes())
         }
     }
 }

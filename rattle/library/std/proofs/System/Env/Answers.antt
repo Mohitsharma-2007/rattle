@@ -10,11 +10,12 @@ use Rattle.std.crate.needs {𝓁} as needs
 from Rattle.std.crate.proofs.System.Env.Strings {𝓁} use both_parts, ends_with, rise_at_first
 from Rattle.std.specs.System.Env use
     IsBlock, Rise, Run, Takes, arguments, arguments_size, around_sign, bytes_of, environment,
-    first_size, first_value, onto_name, pieces, variable
+    first_size, first_value, onto_name, pieces, variable, variables
 from Rattle.std.specs.System.Path.Parts use Lacks
 from RattleGenerated.Prelude use None, Option, Some
 from RattleLanguage.Value use Pointer
 from RattleLinuxInputs.Inputs use terminated
+from RattleStatements.Io.Started use not_both
 from native.List use drop, length, length-drop, lengths, take
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr
@@ -57,8 +58,8 @@ env-environment-returns known =
 
 -- ---- Finding a variable
 
-pub env-var_bytes-returns-in-Some : needs.env-var_bytes-returns-in-Some-goal
-env-var_bytes-returns-in-Some known =
+pub env-value_at_start-returns-in-Some : needs.env-value_at_start-returns-in-Some-goal
+env-value_at_start-returns-in-Some known =
     let name = known.args.name.now in
     let rest = known.borrow-next_bytes.new in
     let took =
@@ -74,8 +75,8 @@ env-var_bytes-returns-in-Some known =
     ∙ known.loop-entries.invariant
     ∙ ap (first_value name) all
 
-pub env-var_bytes-returns : needs.env-var_bytes-returns-goal
-env-var_bytes-returns known =
+pub env-value_at_start-returns : needs.env-value_at_start-returns-goal
+env-value_at_start-returns known =
     let name = known.args.name.now in
     let rest = known.borrow-next_bytes.new in
     let took =
@@ -84,10 +85,25 @@ env-var_bytes-returns known =
     let all = known.environment-entries.ensures.value in
     ap (first_value name) (sym took.0) ∙ known.loop-entries.invariant ∙ ap (first_value name) all
 
+-- Wherever there is a change, the environment isn't fixed.
+pub env-var_bytes-returns-in-Some : needs.env-var_bytes-returns-in-Some-goal
+env-var_bytes-returns-in-Some known is_fixed =
+    absurd (not_both known.this-call.ends known.check.ensures.value is_fixed)
+
+pub env-var_bytes-returns : needs.env-var_bytes-returns-goal
+env-var_bytes-returns known _ = known.value_at_start.ensures.value
+
+pub env-strings-vars_os-returns-in-Some : needs.env-strings-vars_os-returns-in-Some-goal
+env-strings-vars_os-returns-in-Some known is_fixed =
+    absurd (not_both known.this-call.ends known.check.ensures.value is_fixed)
+
+pub env-strings-vars_os-returns : needs.env-strings-vars_os-returns-goal
+env-strings-vars_os-returns known _ = ap variables known.environment.ensures.value
+
 pub env-var_text-returns : needs.env-var_text-returns-goal
-env-var_text-returns known =
+env-var_text-returns known is_fixed =
     let bytes = known.in-Some.field-0.now in
-    let is_first = ap bytes_of (sym known.in-Some.is) ∙ known.var_bytes-bytes.ensures.value in
+    let is_first = ap bytes_of (sym known.in-Some.is) ∙ known.var_bytes-bytes.ensures.value is_fixed in
     let copies = equal_clones bytes known.to_vec.result known.to_vec.ensures.value in
     let decodes = known.from_utf8.ensures.value in
     elim known.match-from_utf8.branch [
@@ -100,14 +116,13 @@ env-var_text-returns known =
 pub env-var_text-returns-clause-unnamed-2 : needs.env-var_text-returns-clause-unnamed-2-goal
 env-var_text-returns-clause-unnamed-2 known =
     let bytes = known.in-Some.field-0.now in
-    let is_first = ap bytes_of (sym known.in-Some.is) ∙ known.var_bytes-bytes.ensures.value in
     let copies = equal_clones bytes known.to_vec.result known.to_vec.ensures.value in
     let decodes = known.from_utf8.ensures.value in
     elim known.match-from_utf8.branch [
-      | inl text ↦ grind only (is_first, copies, decodes, text.in-Ok.is, text.value-2-is)
+      | inl text ↦ grind only (copies, decodes, text.in-Ok.is, text.value-2-is)
       | inr other ↦
           let again = equal_clones bytes other.to_vec-in-Err.result other.to_vec-in-Err.ensures.value in
-          grind only (is_first, copies, again, decodes, other.in-Err.is, other.value-2-is)
+          grind only (copies, again, decodes, other.in-Err.is, other.value-2-is)
     ]
 
 pub env-impl-Args-next_bytes_back-invariant_of-self : needs.env-impl-Args-next_bytes_back-invariant_of-self-goal

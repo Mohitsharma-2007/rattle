@@ -12,6 +12,7 @@ from RattleDenotation.Operations use Invocation
 from RattleDenotation.Program use Program
 from RattleDescriptions.Crate {𝓁} use
     AllHold, AnyStatic, AreAmong, Contents, Every, IsInListing, Listing, MeetIfAsked
+from RattleDescriptions.Io.Started use started_by
 from RattleDescriptions.Use {𝓁} use HasStaticName, Use
 from RattleGuarantees.Guarantee use main_call
 from RattleGuarantees.Verified use Loader, LoadsAlone, StartsWith, with_statics
@@ -22,7 +23,7 @@ from RattleMachine.Machine use Starts, State
 from RattleMachine.Statics use Placement, position_of
 from RattleOwnership.Formula {𝓁} use Definition
 from RattleOwnership.Meaning {𝓁} use mean
-from RattleOwnership.Model use Model, nil
+from RattleOwnership.Model use Model, end_of, nil
 from RattleOwnership.Name {𝓁} use Name
 from RattleOwnership.Setting {𝓁} use
     Setting, the_base, the_declarations, the_lifetimes, the_machine, the_notes
@@ -38,6 +39,8 @@ from RattleSpecs.Runtime {𝓁} use HasRuntime
 from RattleStatements.Linking.Loading {𝓁} use HaveOwnIds, all_load, have_room, have_values
 from RattleStatements.Linking.ThreadLocals {𝓁} use local_items
 from RattleStatements.Program {𝓁} use Launcher
+from RattleTriples.Memory {𝓁} use Granted
+from RattleTriples.Permissions use usual_permissions
 from RattleTypes.Tracking {𝓁} use ended_with
 from native.Bool use eqb
 from std.Bool use Bool, cond, false, true, ◌&&◌
@@ -95,13 +98,16 @@ pub record KnownLoader : Type (𝓁 + 3) where
       → ((more : List Static) (placement : Placement P.declarations.target)
           → load_before P more placement ≡ true)
       → LoadsWithInputs launcher.loader P
+  -- The link marks what an unconfined program starts with.
+  pub is_unmarked : (input : launcher.Input) → end_of (launcher.model input) ≡ 0
   pub starts :
       ⦃R : Resources⦄ ⦃S : Setting⦄ (P : Program) (placement : Placement P.declarations.target)
-      (input : launcher.Input)
+      (input : launcher.Input) (is_confined : Bool)
+      → (Granted usual_permissions → is_confined ≡ false)
       → launcher.loader.may_give input ≡ true
       → P.declarations ≡ S.declarations
       → Sees (sharing_crate sharing).exports
-      → ended_with 1 (launcher.model input)
+      → ended_with 1 (started_by is_confined (launcher.model input))
           ∗ statics_bytes P placement (launcher.loader.statics input)
         ⇛ mean (fstatics sharing.entries)
   pub uses_hold :
@@ -168,7 +174,8 @@ no_loader = record {
             });
         given = λ _ _ _. same;
       };
-  starts = λ _ _ _ _ _ _. entailed (second _);
+  is_unmarked = λ _. refl;
+  starts = λ _ _ _ _ _ _ _ _. entailed (second _);
   uses_hold = λ _ _ _ _ _. tt;
   uses_are_listed = λ _. tt;
 }

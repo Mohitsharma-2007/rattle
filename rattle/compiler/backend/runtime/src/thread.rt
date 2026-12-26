@@ -139,6 +139,15 @@ pub fn record_settings(asm: &mut Assembler, tables: u64)
     asm.emit(Store(Width::Bits64, at(Rdi, STACK_SIZE), R12));
 }
 
+/// Has the tables go to the address in `rdi` instead, which has as much room as [`record_settings`] was
+/// given. No theorem covers a program that does this.
+pub fn place_tables(asm: &mut Assembler)
+    ensures settles { SettlesWithin asm.old asm.new 256 }
+{
+    load_settings(asm, Rax);
+    asm.emit(Store(Width::Bits64, at(Rax, TABLES_START), Rdi));
+}
+
 /// `r13` has the stack's lowest address.
 fn run_main(asm: &mut Assembler, main: Symbol, reserve: i32, fills: &Fills)
     requires few { spec.AreFew fills.now.ids fills.now.holes }

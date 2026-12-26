@@ -145,7 +145,7 @@ fn lock(open: &Mutex<Open>) -> MutexGuard<'_, Open> {
 
 fn answer_with(cx: Context<'_>, key: &str, value: Value) -> Response {
     let mut response = Response::new(200).header("content-type", Format::Json.content_type()).expect("a valid field");
-    response.body = Format::Json.encode(&Value::Object(vec![(key.to_string(), value)]));
+    response.body = Format::Json.encode(&Value::Object(vec![(key.to_string(), value)].into()));
     cx.apply(response)
 }
 

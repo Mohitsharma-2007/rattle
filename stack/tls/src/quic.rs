@@ -19,6 +19,11 @@
 //! | `Handshake` | secrets for both directions with the ServerHello | the same, when the ServerHello has come |
 //! | `Application` | write secret with its flight, read secret with the client's `Finished` (section 5.7) | both with the server's `Finished` |
 //!
+//! A server may ask for the client's certificate (`ServerConfig::client_auth`), in the handshake and as over records: the
+//! request and the answer are bytes of the `Handshake` level. After the handshake nobody may ask (section 4.4).
+//! The write secret of the `Application` level comes before the client has said who it is: whoever sends with it before
+//! `is_complete` sends to a stranger, also if the server lets nobody in without a certificate.
+//!
 //! There is no 0-RTT: no ticket is sent or kept, and none is offered. The AEAD is always that of
 //! [`CIPHER_SUITE`]. The key update of QUIC (section 6) needs nothing from here.
 //!
@@ -434,6 +439,17 @@ pub struct QuicHandshake {
     machine: Machine,
 }
 
+#[cfg(test)]
+impl QuicHandshake {
+    /// Whether a client has what a session is made of. (It never has: nothing is resumed over QUIC.)
+    pub(crate) fn keeps_tickets(&self) -> bool {
+        match &self.machine {
+            Machine::Client(client) => crate::client::harness::keeps_tickets(client),
+            Machine::Server(_) => false,
+        }
+    }
+}
+
 fn check_config(alpn: &[Vec<u8>], params: &[u8]) -> std::result::Result<(), StartError> {
     if alpn.is_empty() {
         return Err(StartError::BadConfig("QUIC needs an application protocol"));
@@ -513,6 +529,15 @@ impl QuicHandshake {
         match &self.machine {
             Machine::Server(machine) => machine.alpn(),
             Machine::Client(machine) => machine.alpn(),
+        }
+    }
+
+    /// Who the client is, for a server that asked (`ServerConnection::client_certificate`), once `is_complete`. Always
+    /// `None` at the client's side.
+    pub fn client_certificate(&self) -> Option<&[u8]> {
+        match &self.machine {
+            Machine::Server(machine) => machine.client_certificate(),
+            Machine::Client(_) => None,
         }
     }
 

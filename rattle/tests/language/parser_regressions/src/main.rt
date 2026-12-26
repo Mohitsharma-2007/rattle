@@ -1,0 +1,19 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//! Hinted macro items with paths that do not start with an identifier.
+
+#![dialect(Rust)]
+
+macro_rules! make_item {
+    ($name:ident) => { fn $name() {} };
+}
+pub(crate) use make_item;
+
+#[rattlefmt::note] crate::make_item!(made_crate);
+#[rattlefmt::note] self::make_item!(made_self);
+mod inner {
+    #[rattlefmt::note] super::make_item!(made_super);
+}
+
+fn main() {}

@@ -484,7 +484,7 @@ For a thread local `POOL`, or a type that has `uses`, a crate's `types` has the 
 
 ## `main`'s lock limit
 
-`main`'s proof knows that `main-lock_limit ≤ this-call.lock_limit`. That number is 2^32, unless `specs/Lib.antt` has a `pub` item of exactly that name.
+`main`'s proof knows that `main-lock_limit ≤ this-call.lock_limit`. That number is 2^32, unless `specs/Lib.antt` has a `pub` item of exactly that name. Unless the program is unconfined, it also knows `specs.env.IsFixed this-call.ends`, as `known.environment_is_fixed`.
 
 ## Recursive types
 
@@ -509,7 +509,7 @@ An `Unseen` value is all that the logic records of the program's value. A clause
 
 ## Cells and locks
 
-A clause sees nothing inside a `Cell`, `RefCell`, `OnceCell`, `Mutex`, atomic or `Weak`, so any two are equal, as are such fields of another type. It does see a lock's level. `ensures { result ≡ a }` holds of a function that takes two cells and returns `b`.
+A clause sees nothing inside a `Cell`, `RefCell`, `OnceCell`, `Mutex`, atomic or `rc::Weak`, so any two are equal, as are such fields of another type. A `sync::Weak` of a sized type is seen as an `Option` of its `Arc`'s value. It does see a lock's level. `ensures { result ≡ a }` holds of a function that takes two cells and returns `b`.
 
 ## Types and levels
 

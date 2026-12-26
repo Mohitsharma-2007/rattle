@@ -1,0 +1,15 @@
+# Copyright 2026 Open Rattle contributors
+# SPDX-License-Identifier: Apache-2.0
+
+files:
+  - {"path": "rattle/docs/GUIDE.md", "change": "edited", "why": "docs: show how a stronger precondition can hide a missing case (anthropics/rattle#388)"}
+  - {"path": "antt/README.md", "change": "edited", "why": "docs: fix factual inaccuracies in README, reference and model docs (anthropics/rattle#176)"}
+  - {"path": "x86-model/README.md", "change": "edited", "why": "docs: fix factual inaccuracies in README, reference and model docs (anthropics/rattle#176)"}
+  - {"path": "x86-model/x86-examples/README.md", "change": "edited", "why": "docs: fix factual inaccuracies in README, reference and model docs (anthropics/rattle#176)"}
+  - {"path": "x86-model/x86-run/README.md", "change": "edited", "why": "docs: fix factual inaccuracies in README, reference and model docs (anthropics/rattle#176)"}
+  - {"path": "x86-model/x86-run/docs/BOOT.md", "change": "edited", "why": "docs: fix factual inaccuracies in README, reference and model docs (anthropics/rattle#176)"}
+  - {"path": "x86-model/x86-user/README.md", "change": "edited", "why": "docs: fix factual inaccuracies in README, reference and model docs (anthropics/rattle#176)"}
+  - {"path": "antt/docs/overview.md", "change": "edited", "why": "E291 is shut (#1210)"}
+  - {"path": "antt/docs/soundness-record.md", "change": "edited", "why": "E291 is shut (#1210)"}
+  - {"path": "antt/docs/tooling.md", "change": "edited", "why": "E291 is shut (#1210)"}
+  - {"path": "antt/docs/what-accepted-says.md", "change": "edited", "why": "E291 is shut (#1210)"}

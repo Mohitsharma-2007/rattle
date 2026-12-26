@@ -210,7 +210,7 @@ impl App for Dial {
         };
         *value = turned as i64;
         if name == "turn" {
-            emit::emit("value-change", Value::Object(vec![("value".into(), Value::Number(turned))])).unwrap();
+            emit::emit("value-change", Value::Object(vec![("value".into(), Value::Number(turned))].into())).unwrap();
             if turned > 5.0 {
                 emit::emit("value-change", Value::Null).unwrap();
             }
@@ -370,7 +370,10 @@ fn malformed_snapshots_do_not_start_an_app() {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+mod clock;
+#[cfg(not(target_arch = "wasm32"))]
 mod frames;
+#[cfg(not(target_arch = "wasm32"))]
 mod geo;
 mod js;
 mod notify;
@@ -379,6 +382,7 @@ mod share;
 mod stream;
 mod typed;
 mod vibrate;
+mod window;
 mod workers;
 
 struct Chatty;

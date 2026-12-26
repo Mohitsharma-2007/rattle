@@ -7,6 +7,10 @@ use expansion::find_forbidden_in_rs;
 fn comments_and_literals_may_hold_invisible_characters() {
     for text in [
         "// \u{200d}\u{2028}\r a",
+        "//// a\rb",
+        "//* a\rb",
+        "/*** a\rb */",
+        "/*/ a\rb */",
         "/* \u{1b} */ \"\u{200d}\" '\u{85}'",
         "r#\"\"\u{0}\"#",
     ] {
@@ -20,6 +24,9 @@ fn the_others_are_found() {
         "// \u{202a}",
         "\"\u{1}a\u{2066}\"",
         "///\ra",
+        "//!\ra",
+        "/**\ra */",
+        "/*!\ra */",
         "\"ab\ra\"",
         "\"\u{1}\"\u{1}",
         "//\n\u{200d}",

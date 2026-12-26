@@ -152,7 +152,9 @@ fn follow_one(
 {
     let written = progress.import.path[index];
     let name = written.as_str();
-    let step = if index > 0 {
+    let step = if progress.import.starts_at(index) {
+        follow_from_root(names, progress, name, namespace)
+    } else if index > 0 {
         follow_next(names, progress, reached, name, namespace)
     } else if let Some(target) = dollar_crate(written.origin(), namespace) {
         Ok(Followed { target, ..reached })
@@ -162,6 +164,23 @@ fn follow_one(
         follow_first(names, progress, name, namespace)
     };
     at(written.span(), step)
+}
+
+/// For the first name of a path before the edition 2018.
+fn follow_from_root(
+    names: &Names,
+    progress: &Progress<'_, '_>,
+    name: &str,
+    namespace: Namespace,
+) -> Result<Followed, Error> {
+    let root = names.root();
+    let start = Followed {
+        target: Target::Module(root),
+        visibility: Visibility::Public,
+        may_be_hidden: false,
+        starts_at_home: names.get(root, name, namespace).is_some(),
+    };
+    follow_next(names, progress, start, name, namespace)
 }
 
 fn follow_first(

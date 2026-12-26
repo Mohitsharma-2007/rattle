@@ -1,0 +1,594 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! One kernel, or a function that kernels call: its parameters, its registers and its statements.
+//!
+//! MIR's control flow is structured already, so each body is written in place, and a jump goes to the end of an
+//! enclosing block or the top of an enclosing loop.
+
+use crate::module::Module;
+use crate::registers::{Class, Register, Registers};
+use layout::{Kind, Layout, Layouts, ShapeId};
+use mir::{
+    AbortKind, Arm, Body, Entry, Function, FunctionRef, IntTy, List, Local, Operand, Place, Projection, Statement,
+    Term, Ty,
+};
+use std::collections::HashMap;
+
+/// How much memory a kernel or a function may have for its variables. Every thread gets as much.
+pub const MOST_STORAGE: u64 = 1 << 16;
+
+/// An operand as PTX writes it: a register or a number.
+#[derive(Clone, Drop)]
+pub struct Value {
+    pub text: String,
+    pub class: Class,
+}
+
+/// Writes a kernel. An error says what it does that PTX code can't, or not yet.
+pub fn kernel(symbol: &str, function: &Function<'_>, module: &mut Module<'_>) -> Result<String, String> {
+    let mut writer = Writer::new(function, module)?;
+    if writer.class(function.result)?.is_some() {
+        return Err(String::from("it returns a value; a kernel writes its results through a pointer"));
+    }
+    let parameters = writer.kernel_parameters(symbol, function.parameters.len())?;
+    writer.body(function.body.clone())?;
+    writer.jump("ret");
+    Ok(writer.finish(&format!(".visible .entry {symbol}({parameters})")))
+}
+
+/// Writes a function that a kernel calls, and says what a call gets.
+pub fn function(symbol: &str, function: &Function<'_>, module: &mut Module<'_>) -> Result<Called, String> {
+    let mut writer = Writer::new(function, module)?;
+    let result = writer.class(function.result)?;
+    let mut declared = String::new();
+    if let Some(class) = result {
+        declared = format!("(.reg .{} result) ", class.passed().number_type());
+    }
+    let parameters = writer.function_parameters(function.parameters.len())?;
+    writer.body(function.body.clone())?;
+    // Control doesn't get here in a function that has a result.
+    writer.jump(if result.is_some() { "trap" } else { "ret" });
+    Ok(Called {
+        text: writer.finish(&format!(".func {declared}{symbol}({parameters})")),
+        result,
+    })
+}
+
+/// A function that has been written.
+#[derive(Drop)]
+pub struct Called {
+    pub text: String,
+    pub result: Option<Class>,
+}
+
+#[derive(Drop)]
+pub struct Writer<'a, 'm, 'c> {
+    pub module: &'m mut Module<'c>,
+    terms: Vec<Term<'a>>,
+    types: Vec<Ty>,
+    /// A local gets its register when it is first named, since many are of types that no register holds, and unused.
+    locals: Vec<Option<Register>>,
+    registers: Registers,
+    /// The label that an exit from each enclosing block or loop goes to.
+    targets: Vec<u32>,
+    labels: u32,
+    /// Whether nothing reaches the next instruction, until there is a label.
+    is_dead: bool,
+    pub layouts: Layouts<'c>,
+    /// How many bytes of the thread's memory are in use, and the most that ever are.
+    storage_size: u64,
+    storage_most: u64,
+    storage_align: u64,
+    /// Where each local that is an array or a struct lies in `values`, and how much of that is taken.
+    pub slots: HashMap<Local, u64>,
+    pub slots_size: u64,
+    pub slots_align: u64,
+    text: String,
+}
+
+impl<'a, 'm, 'c> Writer<'a, 'm, 'c> {
+    fn new(function: &Function<'a>, module: &'m mut Module<'c>) -> Result<Self, String> {
+        if function.generics.parameter_count > 0 {
+            return Err(String::from("it is generic"));
+        }
+        if !matches!(function.entry, Entry::Start) {
+            return Err(String::from("it is a coroutine"));
+        }
+        let mut items = module.items;
+        let layouts = Layouts::new(&function.generics, &mut items)
+            .map_err(|missing| format!("no crate has the type `{}`", module.names.of(missing.0)))?;
+        Ok(Writer {
+            module,
+            terms: function.generics.terms.clone().collect(),
+            types: function.parameters.clone().chain(function.variables.clone()).collect(),
+            locals: Vec::new(),
+            registers: Registers::new(),
+            targets: Vec::new(),
+            labels: 0,
+            is_dead: false,
+            layouts,
+            storage_size: 0,
+            storage_most: 0,
+            storage_align: 1,
+            slots: HashMap::new(),
+            slots_size: 0,
+            slots_align: 1,
+            text: String::new(),
+        })
+    }
+
+    fn finish(self, head: &str) -> String {
+        let mut declarations = self.registers.declarations();
+        if self.storage_most > 0 {
+            let (align, size) = (self.storage_align, self.storage_most);
+            declarations = format!("    .local .align {align} .b8 storage[{size}];\n{declarations}");
+        }
+        if self.slots_size > 0 {
+            let (align, size) = (self.slots_align, self.slots_size);
+            declarations = format!("    .local .align {align} .b8 values[{size}];\n{declarations}");
+        }
+        format!("{head}\n{{\n{declarations}\n{}}}\n", self.text)
+    }
+
+    pub fn instruction(&mut self, text: &str) {
+        if !self.is_dead {
+            self.text.push_str("    ");
+            self.text.push_str(text);
+            self.text.push_str(";\n");
+        }
+    }
+
+    /// An instruction that the next one doesn't follow.
+    fn jump(&mut self, text: &str) {
+        self.instruction(text);
+        self.is_dead = true;
+    }
+
+    fn label(&mut self) -> u32 {
+        self.labels += 1;
+        self.labels
+    }
+
+    fn place_label(&mut self, label: u32) {
+        self.text.push_str(&format!("L{label}:\n"));
+        self.is_dead = false;
+    }
+
+    pub fn fresh(&mut self, class: Class) -> Register {
+        self.registers.fresh(class)
+    }
+
+    /// `None` for a type whose values say nothing.
+    pub fn class(&self, ty: Ty) -> Result<Option<Class>, String> {
+        let class = match ty {
+            Ty::Unit => return Ok(None),
+            Ty::Bool => Class::Bool,
+            Ty::Usize => Class::Int(IntTy::U64),
+            Ty::Isize => Class::Int(IntTy::I64),
+            Ty::RawPointer | Ty::NonNull => Class::Pointer,
+            Ty::Int(IntTy::U128 | IntTy::I128) => {
+                return Err(String::from("it uses a 128-bit integer"));
+            }
+            Ty::Int(ty) => Class::Int(ty),
+            Ty::Float(format) | Ty::MaybeNan(format) => Class::Float(format),
+            Ty::Term(index) => {
+                return match self.terms.get(index as usize) {
+                    Some(Term::Type(ty)) => self.class(*ty),
+                    Some(term) => Err(self.refused_type(term)),
+                    None => Err(String::from("its MIR names a type that it lacks")),
+                };
+            }
+        };
+        Ok(Some(class))
+    }
+
+    fn refused_type(&self, term: &Term<'_>) -> String {
+        let what = match term {
+            Term::Named(id, _) => format!("a value of the type `{}`", self.module.names.of(*id)),
+            Term::FixedArray(..) | Term::Array(..) => String::from("an array"),
+            Term::FixedSimd(..) | Term::Simd(..) => String::from("a vector"),
+            _ => String::from("a value that isn't a number, a bool or a pointer"),
+        };
+        format!("it has {what} that no pass split into numbers")
+    }
+
+    /// The same, where only a value will do.
+    pub fn some_class(&self, ty: Ty) -> Result<Class, String> {
+        self.class(ty)?.ok_or_else(|| String::from("it computes with `()`"))
+    }
+
+    pub fn type_of(&self, local: Local) -> Result<Ty, String> {
+        match self.types.get(local as usize) {
+            Some(ty) => Ok(*ty),
+            None => Err(String::from("its MIR names a variable that it lacks")),
+        }
+    }
+
+    /// `None` for a local whose type is `()`.
+    pub fn register(&mut self, local: Local) -> Result<Option<(Register, Class)>, String> {
+        let ty = self.type_of(local)?;
+        let Some(class) = self.class(ty)? else {
+            return Ok(None);
+        };
+        while self.locals.len() <= local as usize {
+            self.locals.push(None);
+        }
+        let register = match self.locals[local as usize] {
+            Some(register) => register,
+            None => {
+                let register = self.fresh(class);
+                self.locals[local as usize] = Some(register);
+                register
+            }
+        };
+        Ok(Some((register, class)))
+    }
+
+    pub fn value(&mut self, operand: Operand) -> Result<Value, String> {
+        let (ty, bits) = match operand {
+            Operand::Copy(local) => {
+                return match self.register(local)? {
+                    Some((register, class)) => Ok(Value { text: format!("{register}"), class }),
+                    None => Err(String::from("it computes with `()`")),
+                };
+            }
+            Operand::Constant(ty, bits) => (ty, bits),
+            Operand::WideConstant(..) => return Err(String::from("it uses a 128-bit integer")),
+        };
+
+        let class = self.some_class(ty)?;
+        let text = match class {
+            // A predicate has no constants of its own in most instructions.
+            Class::Bool => {
+                let register = self.fresh(class);
+                self.instruction(&format!("setp.eq.u32 {register}, {bits}, 1"));
+                format!("{register}")
+            }
+            _ => crate::constant(class, bits),
+        };
+        Ok(Value { text, class })
+    }
+
+    /// The parameters, in the order of the source, which is the order that a launch passes the arguments in.
+    fn kernel_parameters(&mut self, symbol: &str, count: usize) -> Result<String, String> {
+        let mut lines = Vec::new();
+        for index in 0..count {
+            let Some((register, class)) = self.register(index as Local)? else {
+                return Err(String::from("it takes a `()`"));
+            };
+            let name = format!("{symbol}_param_{index}");
+            lines.push(format!("\n    .param .{} {name}", class.memory_type()));
+            self.load(".param", class, &format!("{register}"), &name);
+        }
+        Ok(if lines.is_empty() { String::new() } else { format!("{}\n", lines.join(",")) })
+    }
+
+    fn function_parameters(&mut self, count: usize) -> Result<String, String> {
+        let mut all = Vec::new();
+        for index in 0..count {
+            if let Some((register, class)) = self.register(index as Local)? {
+                all.push(format!(".reg .{} parameter_{index}", class.passed().number_type()));
+                self.unpass(class, &format!("{register}"), &format!("parameter_{index}"));
+            }
+        }
+        Ok(all.join(", "))
+    }
+
+    /// Reads what a call has passed. PTX has no calls with a predicate, so a bool is a word there.
+    fn unpass(&mut self, class: Class, to: &str, from: &str) {
+        match class {
+            Class::Bool => self.instruction(&format!("setp.ne.u32 {to}, {from}, 0")),
+            _ => self.instruction(&format!("mov.{} {to}, {from}", class.number_type())),
+        }
+    }
+
+    /// What a call passes for a value.
+    pub fn passed(&mut self, value: Value) -> String {
+        match value.class {
+            Class::Bool => format!("{}", self.byte_of(&value.text)),
+            _ => value.text,
+        }
+    }
+
+    /// 1 or 0.
+    fn byte_of(&mut self, bool: &str) -> Register {
+        let byte = self.fresh(Class::Int(IntTy::U8));
+        self.instruction(&format!("selp.u32 {byte}, 1, 0, {bool}"));
+        byte
+    }
+
+    /// Loads a value. `space` is empty for a generic address.
+    pub fn load(&mut self, space: &str, class: Class, to: &str, address: &str) {
+        let ty = class.memory_type();
+        match class {
+            Class::Bool => {
+                let byte = self.fresh(Class::Int(IntTy::U8));
+                self.instruction(&format!("ld{space}.{ty} {byte}, [{address}]"));
+                self.instruction(&format!("setp.ne.u32 {to}, {byte}, 0"));
+            }
+            _ => self.instruction(&format!("ld{space}.{ty} {to}, [{address}]")),
+        }
+    }
+
+    pub fn load_place(&mut self, to: Register, class: Class, place: Place<'_>) -> Result<(), String> {
+        let (address, _) = self.accessed(place)?;
+        self.load("", class, &format!("{to}"), &address);
+        Ok(())
+    }
+
+    fn store(&mut self, place: Place<'_>, value: Operand) -> Result<(), String> {
+        if !self.is_something(value)? {
+            return Ok(());
+        }
+        let (address, class) = self.accessed(place)?;
+        let value = self.value(value)?;
+        let value = self.passed(value);
+        self.instruction(&format!("st.{} [{address}], {value}", class.memory_type()));
+        Ok(())
+    }
+
+    /// The address and class of a place that a kernel reads or writes.
+    fn accessed(&mut self, place: Place<'_>) -> Result<(String, Class), String> {
+        let (address, shape, may_be_unaligned) = self.address(place)?;
+        let Kind::Scalar(ty) = self.layouts.kind(shape) else {
+            return Err(String::from("it reads or writes a whole struct or array at once"));
+        };
+        let class = self.some_class(ty)?;
+        if may_be_unaligned && class.size() > 1 {
+            return Err(String::from("it reads or writes through a pointer that may be unaligned"));
+        }
+        Ok((address, class))
+    }
+
+    /// Where a place is, what is there, and whether its address may be of a lower alignment.
+    pub fn address(&mut self, place: Place<'_>) -> Result<(String, ShapeId, bool), String> {
+        let unknown = || String::from("it has a type of unknown size");
+        let mut shape = self.layouts.shape(place.ty).ok_or_else(unknown)?;
+        let mut address = self.value(place.pointer)?.text;
+        let mut may_be_unaligned = false;
+        for projection in place.projections {
+            let bytes = match projection {
+                Projection::Further(count) => {
+                    let size = self.layouts.layout(shape).size();
+                    self.times(count, size)?
+                }
+                Projection::Element(index) => {
+                    shape = self.layouts.element(shape).ok_or_else(unknown)?;
+                    let size = self.layouts.layout(shape).size();
+                    self.times(index, size)?
+                }
+                Projection::Field(variant, index) => {
+                    let of_struct = self.layouts.find_shape(shape).ok_or_else(unknown)?;
+                    let offset = of_struct.offset(variant, index as u64).ok_or_else(unknown)?;
+                    shape = self.layouts.field(shape, variant, index as u64).ok_or_else(unknown)?;
+                    crate::constant(Class::Pointer, offset)
+                }
+                Projection::Unaligned => {
+                    may_be_unaligned = true;
+                    continue;
+                }
+            };
+            address = self.sum(&address, &bytes);
+        }
+        Ok((address, shape, may_be_unaligned))
+    }
+
+    /// So many times this size.
+    fn times(&mut self, count: Operand, size: u64) -> Result<String, String> {
+        if let Operand::Constant(_, count) = count {
+            return Ok(crate::constant(Class::Pointer, count.wrapping_mul(size)));
+        }
+        let (count, bytes) = (self.value(count)?, self.fresh(Class::Pointer));
+        self.instruction(&format!("mul.lo.u64 {bytes}, {}, {size}", count.text));
+        Ok(format!("{bytes}"))
+    }
+
+    pub fn sum(&mut self, address: &str, bytes: &str) -> String {
+        if bytes == "0" {
+            return String::from(address);
+        }
+        let sum = self.fresh(Class::Pointer);
+        self.instruction(&format!("add.u64 {sum}, {address}, {bytes}"));
+        format!("{sum}")
+    }
+
+    pub fn layout_of(&self, ty: Ty) -> Result<Layout, String> {
+        let shape = self.layouts.shape(ty).ok_or_else(|| String::from("it has a type of unknown size"))?;
+        Ok(self.layouts.layout(shape))
+    }
+
+    /// Runs a body with memory of its own, which is the thread's.
+    fn storage(&mut self, local: Local, ty: Ty, body: Body<'a>) -> Result<(), String> {
+        let Some((to, _)) = self.register(local)? else {
+            return Err(String::from("its MIR has storage without a pointer"));
+        };
+        let layout = self.layout_of(ty)?;
+        let (start, align) = (self.storage_size, layout.align().max(1));
+        let offset = start.checked_next_multiple_of(align);
+        let end = offset.and_then(|offset| offset.checked_add(layout.size()));
+        let (Some(offset), Some(end)) = (offset, end) else {
+            return Err(String::from("its variables take too much memory"));
+        };
+        if end > MOST_STORAGE {
+            return Err(format!("its variables take {end} bytes of memory, and a thread has {MOST_STORAGE}"));
+        }
+
+        self.storage_most = self.storage_most.max(end);
+        self.storage_align = self.storage_align.max(align);
+        let all = self.fresh(Class::Pointer);
+        self.instruction(&format!("mov.u64 {all}, storage"));
+        self.instruction(&format!("cvta.local.u64 {all}, {all}"));
+        self.instruction(&format!("add.u64 {to}, {all}, {offset}"));
+        self.storage_size = end;
+        self.body(body)?;
+        self.storage_size = start;
+        Ok(())
+    }
+
+    fn body(&mut self, body: Body<'a>) -> Result<(), String> {
+        for statement in body {
+            self.statement(statement)?;
+        }
+        Ok(())
+    }
+
+    fn statement(&mut self, statement: Statement<'a>) -> Result<(), String> {
+        match statement {
+            Statement::Assign(local, value) => match self.aggregate_of(local)? {
+                Some(shape) => self.assign_aggregate(local, shape, value)?,
+                None => match self.register(local)? {
+                    Some((to, class)) => self.assign(to, class, value)?,
+                    None => {}
+                },
+            },
+            Statement::Store(place, value) => match self.aggregate_operand(value)? {
+                Some((local, shape)) => self.store_aggregate(place, local, shape)?,
+                None => self.store(place, value)?,
+            },
+            Statement::Call(local, callee, arguments) => {
+                let arguments: Vec<Operand> = arguments.collect();
+                self.call(local, &callee, &arguments)?;
+            }
+            Statement::Cond(test, on_true, on_false) => self.cond(test, on_true, on_false)?,
+            Statement::Switch(value, arms, otherwise) => self.switch(value, arms, otherwise)?,
+            Statement::Block(body) => {
+                let end = self.label();
+                self.targets.push(end);
+                self.body(body)?;
+                self.targets.pop();
+                self.place_label(end);
+            }
+            Statement::Loop(body) => {
+                let top = self.label();
+                self.place_label(top);
+                self.targets.push(top);
+                self.body(body)?;
+                self.targets.pop();
+                self.jump(&format!("bra L{top}"));
+            }
+            Statement::Exit(depth) => {
+                let index = self.targets.len().checked_sub(depth as usize + 1);
+                let Some(target) = index.and_then(|index| self.targets.get(index).copied()) else {
+                    return Err(String::from("its MIR leaves a block that it isn't in"));
+                };
+                self.jump(&format!("bra L{target}"));
+            }
+            Statement::Return(value) => self.return_value(value)?,
+            // The driver reports a trap to the host, so the program learns that the kernel didn't finish.
+            Statement::Abort(AbortKind::UserAbort) | Statement::Unreachable => self.jump("trap"),
+            Statement::Abort(_) => return Err(String::from("it may run out of memory for a type or a table")),
+            Statement::WithStorage(local, ty, body) => self.storage(local, ty, body)?,
+            Statement::Vector(..) => return Err(String::from("it uses a vector")),
+            Statement::Bulk(..) => return Err(String::from("it copies, fills or compares a run of memory")),
+            Statement::ReadConstant(..) | Statement::WithWitness(..) => {
+                return Err(String::from("it uses a `dyn`"));
+            }
+            Statement::Label(_) => return Err(String::from("it is a coroutine")),
+        }
+        Ok(())
+    }
+
+    fn return_value(&mut self, operand: Operand) -> Result<(), String> {
+        if self.is_something(operand)? {
+            let value = self.value(operand)?;
+            let ty = value.class.passed().number_type();
+            let passed = self.passed(value);
+            self.instruction(&format!("mov.{ty} result, {passed}"));
+        }
+        self.jump("ret");
+        Ok(())
+    }
+
+    /// Calls a function, or writes what a foreign function of `builtins` stands for.
+    fn call(&mut self, local: Local, callee: &FunctionRef<'_>, arguments: &[Operand]) -> Result<(), String> {
+        let FunctionRef::Function(id, _) = callee else {
+            return Err(String::from("it calls through a `dyn` or a function pointer"));
+        };
+        if let Some(builtin) = self.module.names.builtin(*id) {
+            let name = String::from(self.module.names.of(*id));
+            return self.builtin(local, builtin, &name, arguments);
+        }
+
+        let (symbol, result) = self.module.call(*id)?;
+        let mut passed = Vec::new();
+        for argument in arguments {
+            if self.is_something(*argument)? {
+                let value = self.value(*argument)?;
+                passed.push(self.passed(value));
+            }
+        }
+        let passed = passed.join(", ");
+        match (result, self.register(local)?) {
+            (Some(class), Some((to, _))) => {
+                let got = self.fresh(class.passed());
+                self.instruction(&format!("call.uni ({got}), {symbol}, ({passed})"));
+                self.unpass(class, &format!("{to}"), &format!("{got}"));
+            }
+            (None, None) if passed.is_empty() => self.instruction(&format!("call.uni {symbol}")),
+            (None, None) => self.instruction(&format!("call.uni {symbol}, ({passed})")),
+            _ => return Err(String::from("its MIR has a call of the wrong type")),
+        }
+        Ok(())
+    }
+
+    /// Whether an operand has any bits, unlike `()`.
+    pub fn is_something(&self, operand: Operand) -> Result<bool, String> {
+        let ty = match operand {
+            Operand::Copy(local) => self.type_of(local)?,
+            Operand::Constant(ty, _) => ty,
+            Operand::WideConstant(..) => return Ok(true),
+        };
+        Ok(self.class(ty)?.is_some())
+    }
+
+    fn cond(&mut self, test: Operand, on_true: Body<'a>, on_false: Body<'a>) -> Result<(), String> {
+        let test = self.value(test)?;
+        if test.class != Class::Bool {
+            return Err(String::from("its MIR branches on a number"));
+        }
+        let otherwise = self.label();
+        self.instruction(&format!("@!{} bra L{otherwise}", test.text));
+        self.body(on_true)?;
+        if on_false.is_empty() {
+            self.place_label(otherwise);
+            return Ok(());
+        }
+
+        let end = self.label();
+        self.jump(&format!("bra L{end}"));
+        self.place_label(otherwise);
+        self.body(on_false)?;
+        self.place_label(end);
+        Ok(())
+    }
+
+    fn switch(&mut self, value: Operand, arms: List<'a, Arm<'a>>, otherwise: Body<'a>) -> Result<(), String> {
+        let value = self.value(value)?;
+        let Class::Int(_) = value.class else {
+            return Err(String::from("its MIR switches on what isn't an integer"));
+        };
+
+        let mut bodies = Vec::new();
+        for Arm { keys, body } in arms {
+            let label = self.label();
+            for key in keys {
+                let is_it = self.fresh(Class::Bool);
+                let key = crate::constant(value.class, key as u64);
+                self.instruction(&format!("setp.eq.{} {is_it}, {}, {key}", value.class.number_type(), value.text));
+                self.instruction(&format!("@{is_it} bra L{label}"));
+            }
+            bodies.push((label, body));
+        }
+
+        let end = self.label();
+        self.body(otherwise)?;
+        for (label, body) in bodies {
+            self.jump(&format!("bra L{end}"));
+            self.place_label(label);
+            self.body(body)?;
+        }
+        self.place_label(end);
+        Ok(())
+    }
+}

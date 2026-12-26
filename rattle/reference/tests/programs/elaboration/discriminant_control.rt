@@ -1,0 +1,20 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+//= returns 1
+
+use core::mem::discriminant;
+
+#[derive(Drop)]
+enum Shape {
+    Dot,
+    Line(u8),
+}
+
+fn main() -> u8 {
+    if discriminant(&Shape::Dot) == discriminant(&Shape::Line(1)) {
+        0
+    } else {
+        1
+    }
+}

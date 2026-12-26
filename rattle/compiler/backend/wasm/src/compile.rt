@@ -1,0 +1,118 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! One function through the passes that every target shares, up to its instructions.
+
+use crate::source::Source;
+use base::ItemId;
+use mid_wasm::code::Written;
+use mir::Function;
+use mid::{Inst, Operand};
+use o3_graph::{Graph, Target};
+use o3_passes::{Options, Pass};
+use object::{Runtime, Symbol};
+use recipes::Slots;
+use x64_backend::{Signature, Signatures};
+
+#[derive(Drop)]
+pub struct Compiled {
+    pub written: Written,
+    /// The constants that the code loads from `Name::Pool`.
+    pub pool: Vec<u64>,
+    /// What the function reads from its `Symbol::Shortcut`.
+    pub slots: Slots,
+    /// The functions of the runtime that it calls, with how many words each takes and gives.
+    pub runtime: Vec<(Runtime, usize, usize)>,
+}
+
+/// The tables of the passes. They are large, so there is one of each.
+#[derive(Drop)]
+pub struct Compiler {
+    tables: o3_passes::Tables,
+}
+
+impl Compiler {
+    /// `None` if the system has no room for them.
+    pub fn new() -> Option<Compiler> {
+        Some(Compiler { tables: o3_worker::zeroed::tables()?.passes })
+    }
+
+    /// An error says what the function has that this can't compile.
+    pub fn compile(&mut self, source: &Source<'_>, id: ItemId, function: &Function<'_>) -> Result<Compiled, String> {
+        let layouts = source
+            .layouts(&function.generics)
+            .ok_or_else(|| String::from("a type that can't be found"))?;
+        let mut callees: Vec<(ItemId, Signature)> = Vec::new();
+        for callee in x64_backend::generic_callees(function) {
+            if !callees.iter().any(|it| it.0 == callee)
+                && let Some(found) = source.function(callee)
+                && let Some(signature) = source.signature(&found)
+            {
+                callees.push((callee, signature));
+            }
+        }
+        let mut signatures = Signatures::new();
+        for it in &callees {
+            signatures.insert(it.0, &it.1);
+        }
+        let mut lowered = to_mid::lower(id, function, &layouts, &signatures)
+            .map_err(|why| format!("the optimizer declines it ({why:?})"))?;
+        place_thread_locals(&mut lowered.graph);
+        let graph = &lowered.graph;
+
+        // What makes code longer costs more here than on a processor, since the browser optimizes it again.
+        // A copy of any length is one instruction.
+        let options =
+            Options { unrolls: false, vectorizes: false, doubles: false, keeps_moves: true, ..Options::usual() };
+        let pool = self
+            .expand(graph, options)
+            .map_err(|pass| format!("a pass refuses it ({pass:?})"))?;
+
+        let middle = &mut self.tables.middle;
+        let analyses = &mut middle.simplify.analyses;
+        analyses.update(&*middle.spare);
+        analyses.live.fill(&analyses.graph, &*middle.spare);
+        let results = graph.callees[0].results.len as usize;
+        let written = mid_wasm::write(
+            &*middle.spare,
+            &graph.callees,
+            &graph.symbols,
+            results,
+            &analyses.graph,
+            &analyses.dom,
+            &analyses.live,
+        )
+        .map_err(|refusal| String::from(refusal.what))?;
+
+        let mut runtime: Vec<(Runtime, usize, usize)> = Vec::new();
+        for callee in &graph.callees {
+            if let Target::Symbol(Symbol::Runtime(it)) = callee.target {
+                runtime.push((it, callee.parameters.len as usize, callee.results.len as usize));
+            }
+        }
+        Ok(Compiled { written, pool, slots: lowered.slots, runtime })
+    }
+
+    fn expand(&mut self, graph: &Graph, options: Options) -> Result<Vec<u64>, Pass> {
+        let none = mid_func::lanes::NONE;
+        match o3_passes::expand(graph, options, none, &mut self.tables) {
+            Err(Pass::Expand) => {
+                let plain = Options { simplifies: false, ..options };
+                o3_passes::expand(graph, plain, none, &mut self.tables)
+            }
+            outcome => outcome,
+        }
+    }
+}
+
+/// A module has one thread, whose variables are where the file has them. The passes are told so before they run, since
+/// they then compute with a variable's address as with a static's.
+fn place_thread_locals(graph: &mut Graph) {
+    for line in graph.instructions.iter_mut() {
+        if let Inst::Call { callee, results, .. } = *line
+            && let Target::ThreadOffset = graph.callees[callee.id as usize].target
+        {
+            *line = Inst::Move { dst: graph.results[results.first as usize], src: Operand::Imm { bits: 0 } };
+        }
+    }
+}

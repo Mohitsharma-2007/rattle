@@ -1,0 +1,450 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Warns about what a crate has and never uses, and about its uses of what it calls deprecated.
+//! It knows no types. A name counts as used wherever else its word is written, except in a comment, so
+//! each warning is meant to be right, and some unused things get none.
+
+mod crate_items;
+mod deprecated;
+mod imports;
+mod levels;
+mod mutable;
+mod page;
+mod results;
+mod tokens;
+
+use base::{ItemId, SourceFile, Span};
+use cli::arguments::Arguments;
+use cli::steps::open_lazily;
+use cli::{disk, render};
+use crate_items::CrateItems;
+use deprecated::{Deprecated, add_deprecated_uses};
+use imports::add_unused_imports;
+use levels::{Expectation, Level, Lint, level_of};
+use mutable::{add_unused_mut, assigns};
+use page::{Entry, Expected, Page, Place, end_of, start_of};
+use pool::Pool;
+use results::add_unused_results;
+use std::collections::HashMap;
+use std::io::Write;
+use syntax::{
+    AnyNode, Attribute, Form, Function, Ident, Item, ItemKind, List, Parameter, PatternKind,
+    Scratch, TokenKind, Visibility,
+};
+use tokens::{Tokens, bare, is_name, only_reads};
+
+#[derive(Drop)]
+struct Finding {
+    lint: Lint,
+    span: Span,
+    message: String,
+}
+
+/// Where such a thing may be, though nothing here can tell. An `expect` around it isn't reported.
+type Doubt = (Lint, usize);
+
+#[never_panics]
+#[unconfined]
+pub fn run(arguments: &Arguments<'_>, pool: &Pool) -> Result<(), String> {
+    let session = open_lazily(arguments, arguments.tests, pool)?;
+
+    let (mut pages, mut inherited) = (Vec::new(), HashMap::<ItemId, Vec<levels::Setting>>::new());
+    for module in session.modules() {
+        if let Some(&(span, _)) = module.file().file().errors().first() {
+            return Err(unread(module.path(), module.source(), span));
+        }
+        let position = pages.len();
+        pages.push(Page::new(module, position, &mut inherited));
+    }
+
+    let items = CrateItems::new(&pages);
+    let deprecated = Deprecated::new(&pages);
+    let (mut scratch, mut found) = (Scratch::new(), Vec::new());
+    // Each `expect` with something to expect, or where nothing here can say so.
+    let mut fulfilled = Vec::<Expectation>::new();
+    for (position, page) in pages.iter().enumerate() {
+        // Nothing here says whether a file that only a macro's text declares is the crate's.
+        if !session.is_declared(position) {
+            for it in page.settings_at(0) {
+                fulfilled.extend(it.expectation);
+            }
+            found.push(Vec::new());
+            continue;
+        }
+        let (mut findings, mut doubts) = (dead_items(page, &pages), Vec::<Doubt>::new());
+        add_unused_imports(page, &pages, &items, &mut findings);
+        add_deprecated_uses(page, &items, &deprecated, &mut findings);
+        for &entry in &page.items {
+            let span = entry.item.span();
+            let ItemKind::Function(function) = entry.item.kind() else {
+                if let ItemKind::Macro { .. }
+                | ItemKind::MacroRules { .. }
+                | ItemKind::Const { .. }
+                | ItemKind::Static { .. } = entry.item.kind()
+                {
+                    fulfilled.append(&mut page.expectations_around(span));
+                }
+                continue;
+            };
+            if entry.item.is_asm() {
+                fulfilled.append(&mut page.expectations_around(span));
+                continue;
+            }
+            let bound = bound_by(page, function, &mut scratch, &mut doubts)?;
+            if let Some(tokens) = Tokens::within(page.text, start_of(span), end_of(span)) {
+                add_unused_variables(page, entry.item, &bound, &mut findings);
+                add_doubtful_variables(&bound, &tokens, &items, &mut doubts);
+                add_hidden_code(&tokens, &mut doubts);
+                add_unused_mut(page, &tokens, &mut findings, &mut doubts);
+                add_unused_results(entry, &tokens, &items, &mut findings);
+                for index in 0..tokens.len() {
+                    if tokens.is_in_macro(index)
+                        && let Some(token) = tokens.get(index)
+                    {
+                        for it in &page.expected {
+                            if it.expectation.start == token.start {
+                                fulfilled.push(it.expectation);
+                            }
+                        }
+                    }
+                }
+            } else {
+                add_unused_variables(page, entry.item, &bound, &mut findings);
+                fulfilled.append(&mut page.expectations_around(span));
+            }
+        }
+        for &(lint, at) in &doubts {
+            fulfilled.extend(level_of(lint, &page.settings_at(at)).1);
+        }
+        for it in &findings {
+            let settings = page.settings_at(start_of(it.span));
+            fulfilled.extend(level_of(it.lint, &settings).1);
+        }
+        found.push(findings);
+    }
+
+    let (mut report, mut warnings, mut errors) = (String::new(), 0usize, 0usize);
+    for (position, (page, findings)) in pages.iter().zip(found).enumerate() {
+        if !session.is_declared(position) {
+            continue;
+        }
+        // Where each is, and where its level is read.
+        let mut placed = Vec::new();
+        for it in findings {
+            placed.push((start_of(it.span), it));
+        }
+        for &it in &page.expected {
+            if !fulfilled.contains(&it.expectation)
+                && let Some(finding) = unfulfilled(page, it)
+            {
+                placed.push((it.target, finding));
+            }
+        }
+        placed.sort_by_key(|it| it.1.span.start());
+
+        // The module's own source has spaces where an attribute was erased.
+        let written = SourceFile::new(String::from(page.text)).ok();
+        for (at, it) in &placed {
+            let label = match level_of(it.lint, &page.settings_at(*at)).0 {
+                Level::Allow => continue,
+                Level::Warn => {
+                    warnings = warnings.saturating_add(1);
+                    "warning"
+                }
+                Level::Deny | Level::Forbid => {
+                    errors = errors.saturating_add(1);
+                    "error"
+                }
+            };
+            report.push_str(&format!("{label}: {} [{}]\n", it.message, it.lint.name()));
+            let module = page.module;
+            let source = written.as_ref().unwrap_or(module.source());
+            report.push_str(&render::excerpt(module.path(), source, it.span, None));
+            report.push('\n');
+        }
+    }
+
+    if errors > 0 {
+        return Err(render::with_count(&report, errors));
+    }
+    if warnings > 0 {
+        let noun = if warnings == 1 { "warning" } else { "warnings" };
+        report.push_str(&format!("found {warnings} {noun}\n"));
+        let outcome = std::io::stderr().write_all(report.as_bytes());
+        outcome.map_err(|error| format!("error: can't print the warnings: {error}"))?;
+    }
+    disk::write(arguments.output, report.as_bytes())
+}
+
+#[never_panics]
+fn unread(path: &str, source: &SourceFile, span: Span) -> String {
+    render::diagnostic(
+        path,
+        source,
+        span,
+        "this doesn't parse, so `lint` can't read it, and `interface` or `object` says why",
+    )
+}
+
+/// It gives `None` if text that isn't read here is a part of the file.
+#[never_panics]
+fn unfulfilled(page: &Page<'_>, expected: Expected) -> Option<Finding> {
+    let Expectation { start, len, .. } = expected.expectation;
+    let name = page.text.get(start..start.saturating_add(len))?;
+    if !page.module.included_files().is_empty() {
+        return None;
+    }
+    Some(Finding {
+        lint: Lint::UnfulfilledExpectation,
+        span: span_of(start, name),
+        message: format!("this expects `{name}`, and `lint` finds none here"),
+    })
+}
+
+#[never_panics]
+fn dead_items(page: &Page<'_>, pages: &[Page<'_>]) -> Vec<Finding> {
+    let mut found = Vec::new();
+    for &entry in &page.items {
+        let Some((what, name)) = private_name(entry) else {
+            continue;
+        };
+        let (name, span) = (name.bare(), name.span());
+        if name.starts_with('_') || name == "main" {
+            continue;
+        }
+
+        let mut uses = 0usize;
+        for it in pages {
+            uses = uses.saturating_add(it.count(name));
+        }
+        if uses <= page.count_in(name, entry.item.span()) {
+            found.push(Finding {
+                lint: Lint::DeadCode,
+                span,
+                message: format!("{what} `{name}` is never used"),
+            });
+        }
+    }
+    found
+}
+
+/// It gives `None` if something outside the crate's text may use the item.
+#[never_panics]
+fn private_name(entry: Entry<'_>) -> Option<(&'static str, Ident<'_>)> {
+    let Entry { item, place, .. } = entry;
+    if place == Place::Fixed
+        || matches!(item.visibility(), Visibility::Public)
+        || !are_harmless(item.attributes())
+    {
+        return None;
+    }
+    match item.kind() {
+        ItemKind::Function(it) => Some(("function", it.name())),
+        ItemKind::Struct(it) => Some(("struct", it.name())),
+        ItemKind::Union(it) => Some(("union", it.name())),
+        ItemKind::Enum(it) => Some(("enum", it.name())),
+        ItemKind::Trait(it) => Some(("trait", it.name())),
+        ItemKind::TypeAlias { name, .. } => Some(("type alias", name)),
+        ItemKind::Const { name, .. } => Some(("constant", name)),
+        ItemKind::Static { name, .. } => Some(("static", name)),
+        _ => None,
+    }
+}
+
+/// Any other attribute may export an item, or have the compiler find it.
+#[never_panics]
+fn are_harmless(attributes: List<'_, Attribute<'_>>) -> bool {
+    for index in 0..attributes.len() {
+        let Some(attribute) = attributes.get(index) else {
+            return false;
+        };
+        let name = attribute.name().as_str();
+        if !syntax::is_contract_attribute(name)
+            && !matches!(name, "cold" | "derive" | "doc" | "inline" | "must_use" | "repr")
+        {
+            return false;
+        }
+    }
+    true
+}
+
+#[never_panics]
+fn span_of(start: usize, text: &str) -> Span {
+    Span::new(u32::try_from(start).unwrap_or(u32::MAX), u32::try_from(text.len()).unwrap_or(0))
+}
+
+/// Where each name is that it binds: its parameters', and those of each pattern in its body.
+#[never_panics]
+fn bound_by(
+    page: &Page<'_>,
+    function: Function<'_>,
+    scratch: &mut Scratch,
+    doubts: &mut Vec<Doubt>,
+) -> Result<Vec<Span>, String> {
+    let Some(text) = function.body() else {
+        return Ok(Vec::new());
+    };
+    let start = text.span().start();
+    let body = match syntax::parse_body_text(text, scratch) {
+        Ok(body) => body,
+        Err((span, _)) => {
+            let module = page.module;
+            return Err(unread(
+                module.path(),
+                module.source(),
+                Span::new(start.saturating_add(span.start()), span.len()),
+            ));
+        }
+    };
+
+    let mut names = Vec::new();
+    let parameters = function.parameters();
+    for index in 0..parameters.len() {
+        if let Some(Parameter::Pattern { pattern, .. }) = parameters.get(index) {
+            match pattern.kind() {
+                PatternKind::Path(path) => names.extend(path.as_ident().map(|it| it.span())),
+                PatternKind::Binding { name, .. } => names.push(name.span()),
+                PatternKind::Wildcard => {}
+                _ => doubts.push((Lint::UnusedVariables, start_of(pattern.span()))),
+            }
+        }
+    }
+    for it in bound_in(body.root()) {
+        names.push(Span::new(start.saturating_add(it.start()), it.len()));
+    }
+    Ok(names)
+}
+
+#[never_panics]
+fn add_unused_variables(
+    page: &Page<'_>,
+    item: Item<'_>,
+    bound: &[Span],
+    findings: &mut Vec<Finding>,
+) {
+    let source = page.module.source().as_str();
+    for &span in bound {
+        let Some(written) = source.get(start_of(span)..end_of(span)) else {
+            continue;
+        };
+        let name = bare(written);
+        if may_be_variable(name)
+            && page.has_at(name, start_of(span))
+            && page.count_in(name, item.span()) == 1
+        {
+            findings.push(Finding {
+                lint: Lint::UnusedVariables,
+                span,
+                message: format!("unused variable: `{name}`"),
+            });
+        }
+    }
+}
+
+/// The word of a variable may be there again and mean something else, or only give it a value.
+#[never_panics]
+fn add_doubtful_variables(
+    bound: &[Span],
+    tokens: &Tokens<'_>,
+    items: &CrateItems<'_>,
+    doubts: &mut Vec<Doubt>,
+) {
+    let starts: Vec<usize> = bound.iter().map(|it| start_of(*it)).collect();
+    let is_bound = |at: usize| tokens.get(at).is_some_and(|it| starts.contains(&it.start));
+    for index in 0..tokens.len() {
+        let name = bare(tokens.text(index));
+        if !is_bound(index) || !may_be_variable(name) {
+            continue;
+        }
+        let same = |at: &usize| bare(tokens.text(*at)) == name;
+        let bound_here = (0..tokens.len()).filter(|at| same(at) && is_bound(*at)).count();
+        let is_read =
+            (0..tokens.len()).any(|at| same(&at) && !is_bound(at) && may_read(tokens, at));
+        if (bound_here != 1 || !is_read || !items.named(name).is_empty())
+            && let Some(token) = tokens.get(index)
+        {
+            doubts.push((Lint::UnusedVariables, token.start));
+        }
+    }
+}
+
+/// Whether a variable's name there can only stand for its value.
+#[never_panics]
+fn may_read(tokens: &Tokens<'_>, at: usize) -> bool {
+    let next = at.saturating_add(1);
+    let after = tokens.text(next);
+    // `it.field = 1` reads nothing.
+    let after_field = tokens.text(at.saturating_add(3));
+    !matches!(tokens.before(at, 1), "." | "::" | "let" | "mut" | "ref" | "'")
+        && !matches!(after, ":" | "::" | "(" | "!" | "@" | "[")
+        && !assigns(after)
+        && !(after == "." && assigns(after_field))
+        && !tokens.is_in_macro(at)
+}
+
+/// A macro's call and an item in the body may have anything, and nothing here looks into them.
+#[never_panics]
+fn add_hidden_code(tokens: &Tokens<'_>, doubts: &mut Vec<Doubt>) {
+    let mut is_inside = false;
+    for index in 0..tokens.len() {
+        let Some(token) = tokens.get(index) else {
+            continue;
+        };
+        let next = tokens.text(index.saturating_add(1));
+        let before = tokens.before(index, 1);
+        let is_call = token.text == "!"
+            && matches!(next, "(" | "[" | "{")
+            && is_name(before)
+            && !only_reads(before);
+        if is_call || tokens.is_in_macro(index) {
+            doubts.push((Lint::UnusedVariables, token.start));
+            doubts.push((Lint::UnusedMut, token.start));
+        }
+        if matches!(token.text, "fn" | "const" | "static") && is_name(next) && is_inside {
+            doubts.push((Lint::UnusedVariables, token.start));
+        }
+        is_inside = is_inside || token.text == "fn";
+    }
+}
+
+/// A name with a capital may be a constant's or a variant's, and one with `_` says that it is unused.
+#[never_panics]
+fn may_be_variable(name: &str) -> bool {
+    name != "self" && matches!(name.as_bytes().first(), Some(b'a'..=b'z'))
+}
+
+/// Each name in a pattern there, except in a macro's call or an inner item.
+#[never_panics]
+fn bound_in(root: AnyNode<'_>) -> Vec<Span> {
+    let (mut found, mut pending) = (Vec::new(), vec![(root, false)]);
+    while let Some((node, is_pattern)) = pending.pop() {
+        let (form, children) = (node.form(), node.children());
+        if is_pattern && form == Form::Token && node.token() == TokenKind::Identifier {
+            found.push(node.span());
+        }
+        for index in 0..children.len() {
+            if let Some(child) = children.get(index) {
+                let binds = (is_pattern && form == Form::List) || has_pattern_at(form, index);
+                pending.push((child, binds));
+            }
+        }
+    }
+    found
+}
+
+/// Whether that child is a pattern, a list of them or a binding's name.
+#[never_panics]
+fn has_pattern_at(form: Form, index: usize) -> bool {
+    match form {
+        Form::AtPattern | Form::OrPattern | Form::SlicePattern | Form::TuplePattern => true,
+        Form::Arm | Form::Let | Form::LetStatement | Form::Parameter => index == 0,
+        Form::FieldPattern
+        | Form::For
+        | Form::ReferencePattern
+        | Form::StructPattern
+        | Form::VariantPattern => index == 1,
+        Form::Binding => index == 3,
+        _ => false,
+    }
+}

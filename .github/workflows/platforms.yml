@@ -1,6 +1,6 @@
 # AnTT on more platforms, on free GitHub-hosted runners (public repo: no cost).
 # Each lane builds the release binary and checks the standard library, as the
-# macOS lane in antt.yml does. These are not required checks while the ports
+# Linux x86-64 job in antt.yml does; macOS is macos-build.yml. These are not required checks while the ports
 # are new: a red lane is a to-do on ROADMAP.yaml, not a broken main.
 #   Linux ARM64: #21   Windows x86-64 and ARM64: #16
 name: platforms
@@ -61,6 +61,7 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
           LABELS: ${{ join(github.event.pull_request.labels.*.name, ' ') }}
+        shell: bash   # with pipefail, so a crash of the question is red
         run: |
           # shellcheck disable=SC2086 # LABELS is split into words on purpose: one argument a label
           python3 -B .github/scripts/platform_lanes.py "$EVENT" "$BASE" "$HEAD" $LABELS | tee -a "$GITHUB_OUTPUT"
@@ -100,10 +101,5 @@ jobs:
           key: ${{ matrix.os }}
       - name: Build
         run: cargo build --release -p antt -p antt-core
-      - name: Check the standard library
-        run: ./target/release/antt${{ matrix.exe }} check lib
-      - name: Check it again from the cache
-        run: |
-          ./target/release/antt${{ matrix.exe }} check lib 2> err.txt
-          cat err.txt
-          if grep -q 'cannot tell which build it is' err.txt; then exit 1; fi
+      - name: Check the standard library, then again from the cache
+        run: python3 -B ../.github/scripts/antt_std_check.py target/release/antt${{ matrix.exe }}

@@ -1,0 +1,633 @@
+-- Copyright 2026 Open Rattle contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+-- `PathSession`: calls by path, made with a session's token.
+from RattleGenerated.Prelude use ThisTarget
+mod PathSessions {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, ℕ
+from Rattle.core.specs.Lemmas.Steps.ByHand {𝓁} use calls_down, nth_number, rewriting_latest
+from Rattle.core.specs.Lemmas.Steps.Entering {𝓁} use entered, passed_on
+from Rattle.core.specs.Lemmas.Steps.Invoking use invoking
+from Rattle.core.specs.Lemmas.Steps.Listed {𝓁} use implementing_listed, may_make_call
+from Rattle.core.specs.Lemmas.Unsafe.Slices {𝓁} use
+    arguments_of, decoded_length, slice_facts, slice_parts, slices_used
+from Rattle.core.specs.Lemmas.Written use
+    asked_possible, fact_among, from_asked, from_io_asked, io_asked_possible, to_clause,
+    with_clause
+use Rattle.core.types {𝓁} as core_types
+use Rattle.std.contracts {𝓁} as contracts
+use Rattle.std.crate.contracts {𝓁} as private
+use Rattle.std.crate.goals {𝓁} as goals
+from Rattle.std.crate.proofs.System.Fs.Tokens {𝓁} use
+    as_made, has_made, in_order, is_misused, longer, may_close, ready
+from Rattle.std.crate.proofs.System.Fs.ByPath {𝓁} use by_one_path
+from Rattle.std.crate.proofs.System.Fs.Removing {𝓁} use on_a_path, path_rule
+from Rattle.std.crate.proofs.System.Fs.Renaming {𝓁} use a_rename, renaming_rule
+from Rattle.std.crate.proofs.System.Fs.Streams {𝓁} use
+    a_stream, end_stream, stream_back, using_stream
+from Rattle.std.crate.proofs.System.Fs.Types {𝓁} use OwnsAs, as_file
+from Rattle.std.crate.proofs.System.Io.Beside use beside_observed
+from Rattle.std.crate.proofs.System.Io.Steps {𝓁} use
+    an_isize, is_false, may_rest, signed_decodes, the_len, the_len_use, the_ptr, the_ptr_use
+from Rattle.std.crate.proofs.System.Linux.Steps {𝓁} use outlives_nth, u32_is
+use Rattle.std.crate.src
+from Rattle.std.specs.System.Files use Stage, misused, next_stage, stage_in, started
+from Rattle.std.specs.System.Fs.Clauses use Ends, Following, Ghost, IsStart, MayDo, next, progress
+use Rattle.std.specs.System.Fs.Clauses
+from Rattle.std.specs.System.Fs.Models use IsListed, calls_in
+from Rattle.std.specs.System.Fs.Paths use IsDirCreation, IsRemovalWith, IsRename
+from Rattle.std.specs.System.Io use IsAnswer
+from Rattle.std.specs.System.Fs.Owning use
+    history_in, id_in, origin_in, file_model, decode_stream, stream_definition
+from Rattle.std.specs.Lemmas.Files {𝓁} use may_add, no_files
+from Rattle.std.specs.Lemmas.Fs use no_log
+use Rattle.std.types {𝓁} as types
+from RattleAssertions.Assertion {𝓁} use Resources, ◌∗◌
+from RattleContracts.Steps use implementing
+from RattleContracts.Steps {𝓁, 𝓁} use leaving
+from RattleContracts.Witness {𝓁} use unpinned
+from RattleDenotation.Platform use Event, Exchange, SystemRequest, replied, requested
+from RattleDescriptions.Io.Known use HasMade
+from RattleDescriptions.Io.Sessions use a_start, is_start
+from RattleDescriptions.Linking.HostFacts {𝓁} use SupportsSystemCalls, makes_system_call
+from RattleDescriptions.Use {𝓁} use of_the_host
+from RattleLanguage.Syntax use Ty, u8
+from RattleLanguage.Target use signed_word
+from RattleLanguage.Types use instance_of, to_args
+from RattleLanguage.Value use Value, aggregate, ptr, to_values
+use RattleLinuxSignatures.Signatures
+from RattleOwnership.Lifetime use meet
+from RattleOwnership.Model use Model, left_of, nil, number, number_of, pair, right_of
+from RattleOwnership.Name {𝓁} use concrete_of
+from RattleOwnership.Proofs.Lifetime use ⊑_static, ⊑_trans
+from RattleOwnership.References use mut_name, mut_now, numbers_of, scalar_model
+from RattleOwnership.Setting {𝓁} use
+    Setting, the_base, the_declarations, the_lifetimes, the_machine, the_notes
+from RattleOwnership.Slice {𝓁} use U8
+from RattleOwnership.Stored.World {𝓁} use ◌⇛◌
+from RattleOwnership.Tokens use halved
+from RattleOwnership.Values use
+    a_usize, first_value, int_type, other_values, pointer_of, slice_length, slice_start,
+    slice_value
+from RattleSep.Obtaining use learn
+from RattleSep.Operations.SystemCalls {𝓁} use logs_reply, logs_request, with_no_spec
+from RattleSep.Places.Laws {𝓁} use points_room
+from RattleSep.Places.Typing use declared_variants, int_typed
+from RattleSep.Script {𝓁} use resuming, ◌▸◌
+from RattleSep.Statements.Copies {𝓁} use past_copies
+from RattleSep.Statements.Effects {𝓁} use by_intrinsic, performing
+from RattleSep.Statements.Steps {𝓁} use assigning, receiving, returning, rewriting, typing
+from RattleSpecs.Contract {𝓁} use the_logic
+from RattleSpecs.Proofs.SepAssertion {𝓁} use add_emp, alone, first, itself, mono, same, ◌⨾◌
+from RattleSpecs.Proofs.SepObtaining use obtain
+from RattleSpecs.Proofs.SepQuantifiers use choosing, give
+from RattleSpecs.Proofs.SepScript {𝓁} use
+    begin, by, entailed, finish, have, update, ◌>>=◌, ◌>>◌
+from RattleSpecs.Steps {𝓁, 𝓁} use on_thread
+from RattleStatements.Io.Known use session_of
+from RattleStatements.Proofs.Calls {𝓁} use goal_contract, known_by
+from RattleStatements.Proofs.HostFacts {𝓁} use host_calls
+from RattleStatements.Proofs.Sessions {𝓁} use IsClaimed, Right, session_right, start_session
+from RattleTriples.State.Trace {𝓁} use log_state
+from RattleTypes.Alive {𝓁} use alive_join, alive_split
+from RattleTypes.Builtin.Owned {𝓁} use scalar_in, scalar_out
+from RattleTypes.Lifetime use meet_left, meet_right
+from RattleTypes.Observing use observed_always, observed_mono
+from RattleTypes.Rules.Borrows {𝓁} use ghost
+from RattleTypes.Slice.Buffers {𝓁} use open_bytes
+from RattleTypes.Slice.References {𝓁} use ref_slice_out
+from RattleTyping.Givens {𝓁} use use_among
+from native.List use length
+from std.Bool use false
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use none
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- A session's token as a right to make one call, as `Rights` has it for a file.
+mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ (ghost : Ghost {𝓁}) (id : ℕ) (calls : Model)
+    (Is : Exchange → Type 0) where
+  abbrev by_token : Right {𝓁}
+  by_token =
+      session_right (Following ghost) id (calls_in calls)
+        λ ends. MayDo ghost (session_of id (calls_in calls) ends) Is
+
+  pub token_asks : (origin : Model) (thread : ℕ) (request : SystemRequest) ⦃claimed : IsClaimed request⦄ (events : List Event)
+      → log_state events ∗ ready ghost id calls origin Is
+        ⇛ log_state (events ++ [ requested thread request ]) ∗ ready ghost id calls origin Is
+  token_asks (number _) thread request events = by do
+    begin [ "machine", "token", "known" ]
+    granted ← learn [ "token" ] itself
+    have [] [ "permit" ] itself
+    update [ "machine", "permit" ] [ "machine", "_" ]
+        (logs_request with_no_spec thread request events (granted.calls _ refl))
+    finish [ "machine", "token", "known" ] itself
+  token_asks (pair _ _) thread request events = by do
+    begin [ "machine", "token", "known" ]
+    may_close ← obtain "token" itself
+    update [ "machine", "token", "known" ] [ "machine", "token", "known" ]
+        (by_token.asks thread request events)
+    finish [ "machine", "token", "known" ] (mono itself (mono (give may_close) itself))
+
+  pub token_hears : (stage : Stage) (origin : Model) (thread : ℕ) (call : Exchange) ⦃claimed : IsClaimed call.request⦄ (events : List Event)
+      → Is call
+      → IsListed call.request.name
+      → is_start call ≡ false
+      → next_stage (stage_in id (calls_in calls)) call ≡ stage
+      → false ≡ is_misused stage
+      → log_state events ∗ ready ghost id calls origin Is
+        ⇛ log_state (events ++ [ replied thread call ]) ∗ has_made ghost id calls origin call
+  token_hears _ (number _) thread call events _ _ _ _ _ = by do
+    begin [ "machine", "token", "known" ]
+    granted ← learn [ "token" ] itself
+    have [] [ "permit" ] itself
+    update [ "machine", "permit" ] [ "machine", "_" ]
+        (logs_reply with_no_spec thread call events (granted.calls _ refl) tt)
+    finish [ "machine", "token", "known" ]
+        (mono itself (mono itself (observed_mono λ _ _ now is_now. absurd (no_log now is_now))))
+  token_hears stage (pair _ _) thread call events is is_listed is_real stays fine = by do
+    begin [ "machine", "token", "known" ]
+    may_close ← obtain "token" itself
+    update [ "machine", "token", "known" ] [ "machine", "all" ] (
+        by_token.hears thread call events (is_real,
+          λ ends may.
+            may_add (Clauses.allowed ghost) (session_of id (calls_in calls) ends) call
+              (in_order stage stays fine)
+              λ now is_now kept so_far. may call now is is_now so_far kept.0 kept.1))
+    finish [ "machine", "all" ] (mono itself (as_made ghost id calls may_close call is_listed))
+
+  -- For a session at a known stage. The call has to be listed, be a real call, and be allowed there. An `openat`
+  -- may lead to another stage.
+  abbrev pub MayBeNext : (stage : Stage) → Exchange → Type 0
+  MayBeNext stage call =
+      Is call × IsListed call.request.name × (is_start call ≡ false) × (false ≡ is_misused (next_stage stage call))
+
+  abbrev pub token_right : (stage : Stage)
+      → stage_in id (calls_in calls) ≡ stage
+      → (origin : Model) → Right {0}
+  token_right stage is_at origin = record {
+    before = ready ghost id calls origin Is;
+    after = has_made ghost id calls origin;
+    MayHear = MayBeNext stage;
+    asks = token_asks origin;
+    hears = λ thread call events may.
+        let (is, is_listed, is_real, fine) = may in
+        token_hears (next_stage stage call) origin thread call events is is_listed is_real
+          (λ i. next_stage (is_at i) call) fine;
+  }
+
+mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
+  pub fs-session-path_session-io-by_hand : goals.fs-session-path_session-io
+  fs-session-path_session-io-by_hand G B (x, Allowed) uses _ _ =
+      let used = goals.fs-session-path_session-uses in
+      let ghost = x.PathSession-ghosts.allows in
+      let Paths = types.fs-session-PathSession-name x.PathSession-ghosts in
+      let stream_type : OwnsAs Paths (stream_definition ghost) =
+        as_file
+          (use_among G B.callees used uses contracts.fs-session-PathSession-ownership refl) in
+      implementing src.fs-session-path_session []
+        (goal_contract contracts.fs-session-path_session-io-contract none B (x, Allowed))
+        (known_by G B.callees used uses) refl refl
+        λ (a, _) _ _ _ _. do
+          have [ "pre" ] [ "_", "requires", "log" ] itself
+          z ← learn [ "requires" ] (io_asked_possible _ _)
+          let old = (a.ghost.1).1
+          let (at_first, may_close) = z.1.0.0.io.0
+          let session = λ (run : Ends). next (progress run old)
+          let May = λ (run : Ends). MayDo ghost (session run) IsStart
+          have [ "requires" ] [ "may" ] (from_io_asked {Q = May} λ _ h. h.0.0.io.1)
+          update [ "log", "may" ] [ "log", "token" ] (
+              start_session Allowed old (Following ghost) May (no_files, at_first)
+                (λ it kept. ((z.1).0).1 it (record { lower = kept }))
+                λ run may.
+                  may_add (Clauses.allowed ghost) (session run) a_start
+                    (λ wrong. let clash : started ≡ misused = wrong in cc only clash)
+                    λ now is_now kept so_far. may a_start now refl is_now so_far kept.0 kept.1)
+          have [ "token" ] [ "token", "made" ]
+              (as_made ghost (suc (length old)) nil may_close a_start refl)
+          let model = file_model 1 (pair nil nil) (length old) (longer nil a_start)
+          let value = aggregate (concrete_of Paths) 0 (to_values [])
+          have [ "token" ] [ "result" ] (a_stream ghost stream_type model value refl)
+          assigning refl
+          returning refl
+          leaving [ "result", "log", "made" ] refl (
+              choosing _ (model, value)
+                (mono (give refl) (
+                  add_emp
+                  ⨾ mono (observed_always λ _. tt) (
+                      choosing _ (old ++ [ a_start ]) (
+                        beside_observed _ (λ run. HasMade (decode_stream run model))
+                          λ _ made. record {
+                            lower = record { plain = tt; io = ((refl, made), refl) };
+                          })))))
+
+  -- `unlinkat`, by the session's token. The call is by path and in the working directory, so the session
+  -- stays where its start left it.
+  pub fs-session-impl-PathSession-call_remove-by_hand :
+      goals.fs-session-impl-PathSession-call_remove
+  fs-session-impl-PathSession-call_remove-by_hand G B x uses _ _ =
+      let used = goals.fs-session-impl-PathSession-call_remove-uses in
+      let K = known_by G B.callees used uses in
+      let has = use_among G B.callees used uses in
+      let fact = fact_among G B.callees used uses in
+      let instance builtins = G.runtime.builtins in
+      let instance slices = slices_used G B.callees used uses refl in
+      let instance calls = host_calls (fact (of_the_host 6 SupportsSystemCalls) refl) in
+      let ghost = x.PathSession-ghosts.allows in
+      let Paths = types.fs-session-PathSession-name x.PathSession-ghosts in
+      let stream_type : OwnsAs Paths (stream_definition ghost) =
+        as_file (has contracts.fs-session-PathSession-ownership refl) in
+      implementing_listed src.fs-session-impl-PathSession-call_remove []
+        private.fs-session-impl-PathSession-call_remove-contract none B x K refl
+        refl
+        λ permitted (a, _) whole_token t lasts suits. do
+          let instance calm = entered B t suits
+          let τ = halved whole_token
+          let κ = a.ghost.0 1
+          let self = first_value a.values
+          let γ = mut_name (left_of a.models)
+          let old = mut_now (left_of a.models)
+          let id = core_types.slice-RefSlice-head.id
+          let c = instance_of id (to_args [ int_type u8 ])
+          let v = first_value (other_values a.values)
+          let m = left_of (right_of a.models)
+          let p = pointer_of (slice_start v)
+          let path = numbers_of m
+          let later = meet κ B.witnesses.during
+          let self_lasts = ⊑_trans lasts (meet_left (a.ghost.0 0) later)
+          let in_use =
+              ⊑_trans lasts
+                (⊑_trans (meet_right (a.ghost.0 0) later) (meet_left κ B.witnesses.during))
+          have [ "pre" ] [ "arguments", "requires" ] itself
+          have [ "arguments" ] [ "self", "path", "flags", "_" ] itself
+          z ← learn [ "requires" ] (asked_possible _)
+          let asked = z.1.0.is_string
+          let partly = is_false B.wanted.is_total (z.1).1
+          have [ "alive" ] [ "alive", "spare" ] (alive_split whole_token)
+          update [ "self", "spare" ] [ "self" ]
+              (using_stream ghost stream_type τ (left_of a.models) self self_lasts)
+          handle ← obtain "self" itself
+          is_started ← obtain "self" itself
+          have [ "self" ] [ "lent", "self", "token" ] itself
+          typed ← typing 1 refl
+          rewriting 1 refl
+              (slice_parts
+                (declared_variants (K.has_types id _ refl) (to_args [ int_type u8 ]) refl) typed).0
+          is ← learn [ "path" ] (slice_facts c κ U8 m v)
+          rewriting 1 refl (
+              ap (λ k. slice_value c (ptr p) (a_usize k)) (sym (decoded_length number_of m is.0)))
+          let flags = nth_number a.models 2
+          typed ← typing 2 refl
+          is ← learn [ "flags" ] (scalar_out _ _ _)
+          rewriting 2 refl (u32_is typed is)
+          _ ←
+              invoking τ t (the_len G B (has the_len_use refl) partly)
+                (slice_value c (ptr p) (a_usize (length path))) [] "field" refl ⊑_static
+                (passed_on B t _ suits) (calls_down B 1) itself
+          is_field ← obtain "field" itself
+          rewriting_latest refl is_field
+          _ ←
+              invoking τ t (the_ptr G B (has the_ptr_use refl) partly)
+                (slice_value c (ptr p) (a_usize (length path))) [] "field" refl ⊑_static
+                (passed_on B t _ suits) (calls_down B 1) itself
+          is_field ← obtain "field" itself
+          rewriting_latest refl is_field
+          update [ "path", "alive" ] [ "bytes" ] (
+              entailed (mono (ref_slice_out c κ U8 m v) itself)
+              ▸ open_bytes τ p (slice_length v) m in_use)
+          xs ← obtain "bytes" itself
+          have [ "bytes" ] [ "bytes", "opened" ] itself
+          let Is = IsRemovalWith flags path
+          have [ "token", "requires" ] [ "token" ] (
+              mono itself (from_asked λ _ h. h.0.allowed)
+              ⨾ same (ready ghost (id_in old) (history_in old) (origin_in old) Is))
+          let why =
+              token_right ghost (id_in old) (history_in old) Is started is_started
+                (origin_in old)
+          have [ "bytes", "token" ] [ "ready" ] itself
+          answer ← performing [ "ready", "thread" ] "after" refl (by_intrinsic refl) (
+              path_rule "unlinkat" flags why (fact (makes_system_call "unlinkat" on_a_path) refl)
+                (on_thread t) (may_rest B t suits (z.1).1) p
+                (record { share = xs.0; bytes = xs.1; numbers = path })
+                ⦃allowed = may_make_call B.wanted permitted "unlinkat" _ refl⦄ asked xs.2
+                λ _ _. (refl, refl, refl, refl))
+          have [ "after" ] [ "after", "thread" ] itself
+          r ← obtain "after" itself
+          let is_word = (r.1).0
+          have [ "after" ] [ "bytes", "token" ] itself
+          let call = by_one_path "unlinkat" flags path r.0 answer
+          update [ "opened", "bytes" ] [ "alive" ] (resuming _)
+          update [ "lent", "self", "token" ] [ "made", "spare" ] (
+              stream_back ghost stream_type (a.ghost.0 0) τ γ old self handle call is_started refl
+                refl)
+          receiving refl refl (int_typed _ answer is_word)
+          returning refl
+          let decodes = signed_decodes (signed_word S.declarations.target) answer is_word
+          have [] [ "result" ]
+              (scalar_in (Ty.int (signed_word S.declarations.target)) (an_isize answer))
+          have [ "alive", "spare" ] [ "alive" ] (alive_join whole_token)
+          leaving [ "result", "made" ] refl (
+              choosing _ (scalar_model (an_isize answer)) (
+                mono itself (
+                  to_clause
+                    λ _ made.
+                      (call, refl, made, decodes, subst IsAnswer (sym decodes) (r.1).1))))
+
+  -- `mkdirat`, in the same way.
+  pub fs-session-impl-PathSession-call_create_dir-by_hand :
+      goals.fs-session-impl-PathSession-call_create_dir
+  fs-session-impl-PathSession-call_create_dir-by_hand G B x uses _ _ =
+      let used = goals.fs-session-impl-PathSession-call_create_dir-uses in
+      let K = known_by G B.callees used uses in
+      let has = use_among G B.callees used uses in
+      let fact = fact_among G B.callees used uses in
+      let instance builtins = G.runtime.builtins in
+      let instance slices = slices_used G B.callees used uses refl in
+      let instance calls = host_calls (fact (of_the_host 6 SupportsSystemCalls) refl) in
+      let ghost = x.PathSession-ghosts.allows in
+      let Paths = types.fs-session-PathSession-name x.PathSession-ghosts in
+      let stream_type : OwnsAs Paths (stream_definition ghost) =
+        as_file (has contracts.fs-session-PathSession-ownership refl) in
+      implementing_listed src.fs-session-impl-PathSession-call_create_dir []
+        private.fs-session-impl-PathSession-call_create_dir-contract none B x K refl
+        refl
+        λ permitted (a, _) whole_token t lasts suits. do
+          let instance calm = entered B t suits
+          let τ = halved whole_token
+          let κ = a.ghost.0 1
+          let self = first_value a.values
+          let γ = mut_name (left_of a.models)
+          let old = mut_now (left_of a.models)
+          let id = core_types.slice-RefSlice-head.id
+          let c = instance_of id (to_args [ int_type u8 ])
+          let v = first_value (other_values a.values)
+          let m = left_of (right_of a.models)
+          let p = pointer_of (slice_start v)
+          let path = numbers_of m
+          let later = meet κ B.witnesses.during
+          let self_lasts = ⊑_trans lasts (meet_left (a.ghost.0 0) later)
+          let in_use =
+              ⊑_trans lasts
+                (⊑_trans (meet_right (a.ghost.0 0) later) (meet_left κ B.witnesses.during))
+          have [ "pre" ] [ "arguments", "requires" ] itself
+          have [ "arguments" ] [ "self", "path", "_" ] itself
+          z ← learn [ "requires" ] (asked_possible _)
+          let asked = z.1.0.is_string
+          let partly = is_false B.wanted.is_total (z.1).1
+          have [ "alive" ] [ "alive", "spare" ] (alive_split whole_token)
+          update [ "self", "spare" ] [ "self" ]
+              (using_stream ghost stream_type τ (left_of a.models) self self_lasts)
+          handle ← obtain "self" itself
+          is_started ← obtain "self" itself
+          have [ "self" ] [ "lent", "self", "token" ] itself
+          typed ← typing 1 refl
+          rewriting 1 refl
+              (slice_parts
+                (declared_variants (K.has_types id _ refl) (to_args [ int_type u8 ]) refl) typed).0
+          is ← learn [ "path" ] (slice_facts c κ U8 m v)
+          rewriting 1 refl (
+              ap (λ k. slice_value c (ptr p) (a_usize k)) (sym (decoded_length number_of m is.0)))
+          _ ←
+              invoking τ t (the_len G B (has the_len_use refl) partly)
+                (slice_value c (ptr p) (a_usize (length path))) [] "field" refl ⊑_static
+                (passed_on B t _ suits) (calls_down B 1) itself
+          is_field ← obtain "field" itself
+          rewriting_latest refl is_field
+          _ ←
+              invoking τ t (the_ptr G B (has the_ptr_use refl) partly)
+                (slice_value c (ptr p) (a_usize (length path))) [] "field" refl ⊑_static
+                (passed_on B t _ suits) (calls_down B 1) itself
+          is_field ← obtain "field" itself
+          rewriting_latest refl is_field
+          update [ "path", "alive" ] [ "bytes" ] (
+              entailed (mono (ref_slice_out c κ U8 m v) itself)
+              ▸ open_bytes τ p (slice_length v) m in_use)
+          xs ← obtain "bytes" itself
+          have [ "bytes" ] [ "bytes", "opened" ] itself
+          let Is = IsDirCreation path
+          have [ "token", "requires" ] [ "token" ] (
+              mono itself (from_asked λ _ h. h.0.allowed)
+              ⨾ same (ready ghost (id_in old) (history_in old) (origin_in old) Is))
+          let why =
+              token_right ghost (id_in old) (history_in old) Is started is_started
+                (origin_in old)
+          have [ "bytes", "token" ] [ "ready" ] itself
+          answer ← performing [ "ready", "thread" ] "after" refl (by_intrinsic refl) (
+              path_rule "mkdirat" 0x1ff why (fact (makes_system_call "mkdirat" on_a_path) refl)
+                (on_thread t) (may_rest B t suits (z.1).1) p
+                (record { share = xs.0; bytes = xs.1; numbers = path })
+                ⦃allowed = may_make_call B.wanted permitted "mkdirat" _ refl⦄ asked xs.2
+                λ _ _. (refl, refl, refl, refl))
+          have [ "after" ] [ "after", "thread" ] itself
+          r ← obtain "after" itself
+          let is_word = (r.1).0
+          have [ "after" ] [ "bytes", "token" ] itself
+          let call = by_one_path "mkdirat" 0x1ff path r.0 answer
+          update [ "opened", "bytes" ] [ "alive" ] (resuming _)
+          update [ "lent", "self", "token" ] [ "made", "spare" ] (
+              stream_back ghost stream_type (a.ghost.0 0) τ γ old self handle call is_started refl
+                refl)
+          receiving refl refl (int_typed _ answer is_word)
+          returning refl
+          let decodes = signed_decodes (signed_word S.declarations.target) answer is_word
+          have [] [ "result" ]
+              (scalar_in (Ty.int (signed_word S.declarations.target)) (an_isize answer))
+          have [ "alive", "spare" ] [ "alive" ] (alive_join whole_token)
+          leaving [ "result", "made" ] refl (
+              choosing _ (scalar_model (an_isize answer)) (
+                mono itself (
+                  to_clause
+                    λ _ made.
+                      (call, refl, made, decodes, subst IsAnswer (sym decodes) (r.1).1))))
+
+  -- `renameat2`, by the session's token. Both paths are taken from the working directory.
+  pub fs-session-impl-PathSession-call_rename-by_hand :
+      goals.fs-session-impl-PathSession-call_rename
+  fs-session-impl-PathSession-call_rename-by_hand G B x uses _ _ =
+      let used = goals.fs-session-impl-PathSession-call_rename-uses in
+      let K = known_by G B.callees used uses in
+      let has = use_among G B.callees used uses in
+      let fact = fact_among G B.callees used uses in
+      let instance builtins = G.runtime.builtins in
+      let instance slices = slices_used G B.callees used uses refl in
+      let instance calls = host_calls (fact (of_the_host 6 SupportsSystemCalls) refl) in
+      let ghost = x.PathSession-ghosts.allows in
+      let Paths = types.fs-session-PathSession-name x.PathSession-ghosts in
+      let stream_type : OwnsAs Paths (stream_definition ghost) =
+        as_file (has contracts.fs-session-PathSession-ownership refl) in
+      implementing_listed src.fs-session-impl-PathSession-call_rename []
+        private.fs-session-impl-PathSession-call_rename-contract none B x K refl
+        refl
+        λ permitted (a, _) whole_token t lasts suits. do
+          let instance calm = entered B t suits
+          let τ = halved whole_token
+          let self = first_value a.values
+          let γ = mut_name (left_of a.models)
+          let old = mut_now (left_of a.models)
+          let id = core_types.slice-RefSlice-head.id
+          let c = instance_of id (to_args [ int_type u8 ])
+          have [ "pre" ] [ "arguments", "requires" ] itself
+          have [ "arguments" ] [ "self", "old_name", "new_name", "_" ] itself
+          z ← learn [ "requires" ] (asked_possible _)
+          let asked = z.1.0.are_strings
+          let partly = is_false B.wanted.is_total (z.1).1
+          have [ "alive" ] [ "alive", "spare" ] (alive_split whole_token)
+          update [ "self", "spare" ] [ "self" ] (
+              using_stream ghost stream_type τ (left_of a.models) self
+                (outlives_nth a.ghost.0 3 B.witnesses.during 0 refl lasts))
+          handle ← obtain "self" itself
+          is_started ← obtain "self" itself
+          have [ "self" ] [ "lent", "self", "token" ] itself
+          let old_name_value = first_value (other_values a.values)
+          let old_name_model = left_of (right_of a.models)
+          let old_name_start = pointer_of (slice_start old_name_value)
+          let old_name = numbers_of old_name_model
+          typed ← typing 1 refl
+          rewriting 1 refl
+              (slice_parts
+                (declared_variants (K.has_types id _ refl) (to_args [ int_type u8 ]) refl) typed).0
+          is ←
+              learn [ "old_name" ]
+                (slice_facts c (a.ghost.0 1) U8 old_name_model old_name_value)
+          rewriting 1 refl (
+              ap (λ k. slice_value c (ptr old_name_start) (a_usize k))
+                (sym (decoded_length number_of old_name_model is.0)))
+          let new_name_value = first_value (other_values (other_values a.values))
+          let new_name_model = left_of (right_of (right_of a.models))
+          let new_name_start = pointer_of (slice_start new_name_value)
+          let new_name = numbers_of new_name_model
+          typed ← typing 2 refl
+          rewriting 2 refl
+              (slice_parts
+                (declared_variants (K.has_types id _ refl) (to_args [ int_type u8 ]) refl) typed).0
+          is ←
+              learn [ "new_name" ]
+                (slice_facts c (a.ghost.0 2) U8 new_name_model new_name_value)
+          rewriting 2 refl (
+              ap (λ k. slice_value c (ptr new_name_start) (a_usize k))
+                (sym (decoded_length number_of new_name_model is.0)))
+          _ ←
+              invoking τ t (the_len G B (has the_len_use refl) partly)
+                (slice_value c (ptr old_name_start) (a_usize (length old_name))) [] "field" refl
+                ⊑_static (passed_on B t _ suits) (calls_down B 1) itself
+          is_field ← obtain "field" itself
+          rewriting_latest refl is_field
+          _ ←
+              invoking τ t (the_ptr G B (has the_ptr_use refl) partly)
+                (slice_value c (ptr old_name_start) (a_usize (length old_name))) [] "field" refl
+                ⊑_static (passed_on B t _ suits) (calls_down B 1) itself
+          is_field ← obtain "field" itself
+          rewriting_latest refl is_field
+          _ ←
+              invoking τ t (the_len G B (has the_len_use refl) partly)
+                (slice_value c (ptr new_name_start) (a_usize (length new_name))) [] "field" refl
+                ⊑_static (passed_on B t _ suits) (calls_down B 1) itself
+          is_field ← obtain "field" itself
+          rewriting_latest refl is_field
+          _ ←
+              invoking τ t (the_ptr G B (has the_ptr_use refl) partly)
+                (slice_value c (ptr new_name_start) (a_usize (length new_name))) [] "field" refl
+                ⊑_static (passed_on B t _ suits) (calls_down B 1) itself
+          is_field ← obtain "field" itself
+          rewriting_latest refl is_field
+          have [ "alive" ] [ "one half", "other half" ] (alive_split τ)
+          update [ "old_name", "one half" ] [ "old" ] (
+              entailed
+                (mono (ref_slice_out c (a.ghost.0 1) U8 old_name_model old_name_value) itself)
+              ▸ open_bytes (halved τ) old_name_start (slice_length old_name_value)
+                  old_name_model (outlives_nth a.ghost.0 3 B.witnesses.during 1 refl lasts))
+          update [ "new_name", "other half" ] [ "new" ] (
+              entailed
+                (mono (ref_slice_out c (a.ghost.0 2) U8 new_name_model new_name_value) itself)
+              ▸ open_bytes (halved τ) new_name_start (slice_length new_name_value)
+                  new_name_model (outlives_nth a.ghost.0 3 B.witnesses.during 2 refl lasts))
+          xs ← obtain "old" itself
+          ys ← obtain "new" itself
+          have [ "old" ] [ "old", "old opened" ] itself
+          have [ "new" ] [ "new", "new opened" ] itself
+          let Is = IsRename old_name new_name
+          have [ "token", "requires" ] [ "token" ] (
+              mono itself (from_asked λ _ h. h.0.allowed)
+              ⨾ same (ready ghost (id_in old) (history_in old) (origin_in old) Is))
+          let why =
+              token_right ghost (id_in old) (history_in old) Is started is_started
+                (origin_in old)
+          have [ "old", "new", "token" ] [ "ready" ] itself
+          answer ← performing [ "ready", "thread" ] "after" refl (by_intrinsic refl) (
+              renaming_rule why
+                (fact (makes_system_call "renameat2" Signatures.renameat2) refl) (on_thread t)
+                (may_rest B t suits (z.1).1) old_name_start new_name_start
+                (record { share = xs.0; bytes = xs.1; numbers = old_name })
+                (record { share = ys.0; bytes = ys.1; numbers = new_name })
+                ⦃allowed = may_make_call B.wanted permitted "renameat2" _ refl⦄ asked.0 asked.1
+                xs.2 ys.2 λ _ _. (refl, refl, refl, refl))
+          have [ "after" ] [ "after", "thread" ] itself
+          r ← obtain "after" itself
+          let is_word = (r.1).0
+          have [ "after" ] [ "old", "new", "token" ] itself
+          let call = a_rename old_name new_name r.0 answer
+          update [ "old opened", "old" ] [ "one half" ] (resuming _)
+          update [ "new opened", "new" ] [ "other half" ] (resuming _)
+          have [ "one half", "other half" ] [ "alive" ] (alive_join τ)
+          update [ "lent", "self", "token" ] [ "made", "spare" ] (
+              stream_back ghost stream_type (a.ghost.0 0) τ γ old self handle call is_started refl
+                refl)
+          receiving refl refl (int_typed _ answer is_word)
+          returning refl
+          let decodes = signed_decodes (signed_word S.declarations.target) answer is_word
+          have [] [ "result" ]
+              (scalar_in (Ty.int (signed_word S.declarations.target)) (an_isize answer))
+          have [ "alive", "spare" ] [ "alive" ] (alive_join whole_token)
+          leaving [ "result", "made" ] refl (
+              choosing _ (scalar_model (an_isize answer)) (
+                mono itself (
+                  to_clause
+                    λ _ made.
+                      (call, refl, made, decodes, subst IsAnswer (sym decodes) (r.1).1))))
+
+  pub fs-session-impl-PathSession-end-by_hand : goals.fs-session-impl-PathSession-end
+  fs-session-impl-PathSession-end-by_hand G B x uses _ _ =
+      let used = goals.fs-session-impl-PathSession-end-uses in
+      let ghost = x.PathSession-ghosts.allows in
+      let Paths = types.fs-session-PathSession-name x.PathSession-ghosts in
+      let stream_type : OwnsAs Paths (stream_definition ghost) =
+        as_file
+          (use_among G B.callees used uses contracts.fs-session-PathSession-ownership refl) in
+      implementing_listed src.fs-session-impl-PathSession-end []
+        contracts.fs-session-impl-PathSession-end-contract none B x
+        (known_by G B.callees used uses) refl refl
+        λ _ (a, _) _ _ _ _. do
+          let m = left_of a.models
+          have [ "pre" ] [ "self" ] (first _ ⨾ first _)
+          update [ "self" ] [ "ended" ] (end_stream ghost stream_type m (first_value a.values))
+          past_copies refl
+          returning refl
+          leaving [ "ended" ] refl (
+              choosing _ (scalar_model Value.unit) (
+                add_emp
+                ⨾ mono (scalar_in ⦃B = G.runtime.builtins⦄ Ty.unit Value.unit)
+                    (to_clause λ _ ended. ended)))
+
+  pub fs-session-impl-Drop-for-PathSession-drop-by_hand :
+      goals.fs-session-impl-Drop-for-PathSession-drop
+  fs-session-impl-Drop-for-PathSession-drop-by_hand G B x uses _ _ =
+      let used = goals.fs-session-impl-Drop-for-PathSession-drop-uses in
+      let Paths = types.fs-session-PathSession-name x.PathSession-ghosts in
+      implementing src.fs-session-impl-Drop-for-PathSession-drop []
+        (goal_contract contracts.fs-session-impl-Drop-for-PathSession-drop-contract none B x)
+        (known_by G B.callees used uses) refl refl
+        λ (a, _) _ _ _ _. do
+          _ ← obtain "pre" (
+              first _
+              ⨾ first _
+              ⨾ unpinned (concrete_of Paths) (arguments_of Paths) (left_of a.models)
+                  (pointer_of (first_value a.values))
+                  (use_among G B.callees used uses contracts.fs-session-PathSession-ownership
+                    refl)
+                  λ _. refl)
+          have [ "pre" ] [ "bytes", "_" ] itself
+          returning refl
+          leaving [ "bytes" ] refl (
+              choosing _ (scalar_model Value.unit) (
+                alone
+                ⨾ mono (points_room _ _ _) (scalar_in ⦃B = G.runtime.builtins⦄ Ty.unit Value.unit)
+                ⨾ with_clause λ _. tt))

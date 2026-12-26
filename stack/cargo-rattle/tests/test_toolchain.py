@@ -21,7 +21,7 @@ import urllib.request
 from pathlib import Path
 from unittest import mock
 
-from test_cargo_rattle import _cwd, cargo_rattle, run_cargo_rattle
+from test_cargo_rattle import _cwd, cargo_rattle, no_compiler_around, run_cargo_rattle
 
 FILES = (("rattle", b"#!/bin/sh\necho one\n", 0o755), ("std/std.rti", b"std", 0o644))
 
@@ -283,7 +283,7 @@ class Choose(Case):
         os.environ["RATTLE_COMPILER"] = str(self.built())
         self.assertEqual(self.shown(cwd=inner), str(self.base / "built"))
         self.assertEqual(self.shown("+two", cwd=inner), "two")
-        self.assertEqual(cargo_rattle.find_compiler(None), self.folder("two").resolve())
+        self.assertEqual(cargo_rattle.locate_compiler(None).exe.parent, self.folder("two"))
 
     def test_a_plus_lasts_for_one_run(self):
         self.shown("+two")
@@ -292,15 +292,15 @@ class Choose(Case):
     def test_the_commands_that_build_use_it_and_compiler_wins(self):
         self.tc("default", "two")
         with _cwd(self.work):
-            self.assertEqual(cargo_rattle.find_compiler(None), self.folder("two").resolve())
-            self.assertEqual(cargo_rattle.find_compiler(str(self.folder("three"))),
-                             self.folder("three").resolve())
+            self.assertEqual(cargo_rattle.locate_compiler(None).exe.parent, self.folder("two"))
+            self.assertEqual(cargo_rattle.locate_compiler(str(self.folder("three"))).exe.parent,
+                             self.folder("three"))
         self.assertIn("give one", self.run_in("+one", "bench", "--compiler", "x", code=1))
 
     def test_no_choice_is_no_compiler(self):
         self.tc("uninstall", "one")
-        with _cwd(self.work):
-            self.assertIsNone(cargo_rattle.find_compiler(None))
+        with _cwd(self.work), no_compiler_around():
+            self.assertIsNone(cargo_rattle.locate_compiler(None))
         self.assertIn("no toolchain is chosen", self.tc("show", code=1))
 
     def test_a_missing_toolchain_is_named_and_not_replaced_by_the_default(self):

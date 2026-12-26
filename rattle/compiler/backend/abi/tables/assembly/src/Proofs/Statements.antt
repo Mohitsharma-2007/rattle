@@ -48,7 +48,7 @@ IsCallable it frame Call =
     → Has it frame now []
     → ((number address : ℕ)
         → number < length arguments
-        → address + 8 * (number + 1) ≡ frame
+        → address ≡ frame + 8 * (number + 1)
         → stack address ≡ value_of number arguments)
     → HasScratch it frame stack memory.scratch_word stack
     → ComesBack it frame stack Return
@@ -80,7 +80,7 @@ performs it rules labels (first ▸ second) from to Next spans rest_is_safe now 
 mod _ (it : Activation) (rules : Rules it) (labels : Label → ℕ) (frame count : ℕ) (base : Stack)
     (Call : Name → List ℕ → Memory → Postcondition → Type 0)
     (Try : Bool → Name → List ℕ → Memory → Postcondition → Type 0) (Return : Postcondition)
-    (has_room : bottom it + 2 * frame_bytes ≤ frame)
+    (has_room : bottom it + frame_bytes ≤ frame)
     (is_callable : IsCallable it (frame - frame_bytes) Call)
     (can_attempt : CanAttempt it (frame - frame_bytes) Try) (handler_fits : it.handler ≤ top it)
     (comes_back : ComesBack it frame base Return) where
@@ -119,7 +119,7 @@ mod _ (it : Activation) (rules : Rules it) (labels : Label → ℕ) (frame count
       → Executes it labels (store rsp (home number) from) (it.IsSafe to) now stack memory.tables
   stores {now} to Next rest_is_safe number from n memory facts has framed holds =
       let fits = framed.has_frame.fits in
-      (frame - 8 * (number + 1), omega only (fits, facts, (clearing has).each.0),
+      (frame + 8 * (number + 1), omega only (fits, facts, (clearing has).each.0),
         rest_is_safe _ memory now _ holds (clearing has)
           (setting_variable framed number _ _ n facts.0 (omega only (fits, facts.0)) facts.2))
 
@@ -417,15 +417,16 @@ mod _ (it : Activation) (rules : Rules it) (labels : Label → ℕ) (frame count
           → InFrame it frame base count variables memory.scratch_word after
           → ((number address : ℕ)
               → number < length values
-              → address + frame_bytes + 8 * (length earlier + number + 1) ≡ frame
+              → address + frame_bytes ≡ frame + 8 * (length earlier + number + 1)
               → after address ≡ value_of number values)
+          → length values ≤ length arguments
           → Next later after memory.tables)
       → Performs it labels (pass arguments (length earlier)) Next now stack memory.tables
   passes _ _ stack framed _ [] _ earlier _ now _ _ given has done =
       (omega only ((clearing has).each.0, has_room),
         done [] _ stack given
           (record { each = lowering it frame now earlier (frame_bytes - 8) has.each }) framed
-          λ _ _ inside _. absurd (omega only inside))
+          (λ _ _ inside _. absurd (omega only inside)) omega)
   passes variables memory stack framed sound (argument ∷ rest) Next earlier Then now scoped few
         holds has done =
       let (own, others) = both_true _ _ scoped in
@@ -436,20 +437,22 @@ mod _ (it : Activation) (rules : Rules it) (labels : Label → ℕ) (frame count
             fitting argument
               (λ m. GiveAll it.caller variables memory rest λ values. Then (m ∷ values)) n given
               small in
-          let address = frame - frame_bytes - 8 * (length earlier + 1) in
+          let address = frame - frame_bytes + 8 * (length earlier + 1) in
           passes variables memory stack framed sound rest _ (n ∷ earlier)
             (λ values. Then (n ∷ values)) later others (omega only few) goes_on more
-            λ values last after all_given has_last framed_last stored. (address,
+            λ values last after all_given has_last framed_last stored short. (address,
               omega only (framed.has_frame.fits, has_room, few, fits, has_last.each.0,
                 (clearing has_last).each.0),
               done (n ∷ values) last _ all_given (popping has_last)
                 (setting_below framed_last address _ (omega only (has_room, few)))
                 (elim [
-                  | zero ↦ λ _ _ at. changed-same _ _ _ _ (omega only at) ∙ has_last.each.0
+                  | zero ↦
+                      λ _ _ at. changed-same _ _ _ _ (omega only (at, has_room)) ∙ has_last.each.0
                   | suc number ↦ λ other inside at.
-                      changed-other _ _ _ _ (omega only at)
+                      changed-other _ _ _ _ (omega only (at, has_room))
                       ∙ stored number other (omega only inside) (omega only at)
-                ]))
+                ])
+                (omega only short))
 
   invokes : (to next : ℕ) (name : Name) (arguments : List Expression)
       → to < count × length arguments ≤ max_variables
@@ -462,7 +465,7 @@ mod _ (it : Activation) (rules : Rules it) (labels : Label → ℕ) (frame count
         λ sound.
           passes variables memory stack framed sound arguments _ [] _ now scoped (omega only limits)
             holds has
-            λ values later after called has_later framed_later stored.
+            λ values later after called has_later framed_later stored _.
               let known = has_later.each in
               let inner = frame - frame_bytes in
               (inner, omega only (known.0, has_room, framed.has_frame.fits),
@@ -496,12 +499,12 @@ mod _ (it : Activation) (rules : Rules it) (labels : Label → ℕ) (frame count
         λ sound.
           passes variables memory stack framed sound arguments _ [] _ now scoped (omega only limits)
             holds has
-            λ values later after called has_later framed_later stored.
+            λ values later after called has_later framed_later stored short.
               let known = has_later.each in
               let fits = framed.has_frame.fits in
               let inner = frame - frame_bytes in
-              let place = frame - 8 * (number + 1) in
-              let is_place : place + 8 * (number + 1) ≡ frame = omega only (fits, limits) in
+              let place = frame + 8 * (number + 1) in
+              let is_place : place ≡ frame + 8 * (number + 1) = refl in
               let saved = changed after place (later handler) in
               (place, omega only (known, fits, limits, handler_fits, sound.top_fits),
                 (omega only (known.0, has_room), (inner, omega only (known.0, has_room, fits),
@@ -516,7 +519,7 @@ mod _ (it : Activation) (rules : Rules it) (labels : Label → ℕ) (frame count
                     (λ index address inside at.
                       changed-other saved inner back address (omega only at)
                       ∙ changed-other after place (later handler) address
-                          (omega only (at, is_place, fits, limits))
+                          (omega only (at, is_place, inside, short, limits, has_room))
                       ∙ stored index address inside (omega only (at, has_room)))
                     pushed.has_frame.has_scratch
                     λ last registers final goes_on facts has_scratch kept.
@@ -677,7 +680,7 @@ mod _ (it : Activation) (rules : Rules it) (labels : Label → ℕ) (frame count
               λ n. Then n (with_value counter done v) m
       tests done Then fits enters leaves v m r s given has_done in_frame =
           let bounds = in_frame.has_frame.fits in
-          let address = frame - 8 * (counter + 1) in
+          let address = frame + 8 * (counter + 1) in
           let after = changed s address (r rcx) in
           let counted = with_value counter done v in
           let stored : InFrame it frame base count counted m.scratch_word after =

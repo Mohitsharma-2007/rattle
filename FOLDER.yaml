@@ -19,6 +19,7 @@ body:
     site/: The static site behind openrattle.org.
     rfcs/: Design RFCs.
     reviews/: Full higher-model review reports.
+    fork-changes/: Rows of the fork-change list that came in a file of their own.
     tools/: Local guards and git hooks.
     .github/: Workflows and the check scripts they run.
   build_folder: One target folder per checkout; every workspace shares it.

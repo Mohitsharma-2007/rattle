@@ -14,6 +14,8 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+# (sweep.py sets this too, but too late for its own .pyc: Python writes that before the file's first line runs)
+sys.dont_write_bytecode = True
 try:
     from . import sweep
 except ImportError:  # run by its path

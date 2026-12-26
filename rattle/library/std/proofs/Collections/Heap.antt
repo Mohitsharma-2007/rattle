@@ -176,9 +176,9 @@ pub by_ord : {A : Type 0} {cmp : A → A → Ordering}
     → Follows (λ other. Lift {0, 𝓁} ((x y : A) → cmp x y ≡ other x y)) cmp
 by_ord total = inl (total, record { lower = λ _ _. refl })
 
-pub collections-binary_heap-impl-BinaryHeap-T-peek-returns-clause-greatest :
-    needs.collections-binary_heap-impl-BinaryHeap-T-peek-returns-clause-greatest-goal
-collections-binary_heap-impl-BinaryHeap-T-peek-returns-clause-greatest g known top x same =
+pub collections-binary_heap-impl-BinaryHeap-T-A-peek-returns-clause-greatest :
+    needs.collections-binary_heap-impl-BinaryHeap-T-A-peek-returns-clause-greatest-goal
+collections-binary_heap-impl-BinaryHeap-T-A-peek-returns-clause-greatest g known top x same =
     let list = known.fields_of-self.elements in
     subst (λ it. IsGreatest g.T-Ord.cmp it (some top)) (sym known.fields_of-self.is)
       (root_is_greatest g.T-Ord.total list top known.invariant_of-self.order grind) top x refl
@@ -499,9 +499,9 @@ pub collections-binary_heap-sifting-sink-sift_down-requires-clause-serves :
 collections-binary_heap-sifting-sink-sift_down-requires-clause-serves g known =
     serves_any g.O-Order.serving known.requires _
 
-pub collections-binary_heap-impl-BinaryHeap-T-into_sorted_vec-sort_heap-requires-clause-serves :
-    needs.collections-binary_heap-impl-BinaryHeap-T-into_sorted_vec-sort_heap-requires-clause-serves-goal
-collections-binary_heap-impl-BinaryHeap-T-into_sorted_vec-sort_heap-requires-clause-serves
+pub collections-binary_heap-impl-BinaryHeap-T-A-into_sorted_vec-sort_heap-requires-clause-serves :
+    needs.collections-binary_heap-impl-BinaryHeap-T-A-into_sorted_vec-sort_heap-requires-clause-serves-goal
+collections-binary_heap-impl-BinaryHeap-T-A-into_sorted_vec-sort_heap-requires-clause-serves
       g known =
     (tt, are_unlimited known.as_mut_slice.result.old)
 

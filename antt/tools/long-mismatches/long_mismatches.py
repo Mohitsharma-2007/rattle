@@ -73,6 +73,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 
 
 def _paste_back():
+    # The imported module sets this too, but that runs after importlib can write its .pyc.
+    sys.dont_write_bytecode = True
     path = os.path.join(HERE, "..", "paste-back", "paste_back.py")
     spec = importlib.util.spec_from_file_location("paste_back", path)
     module = importlib.util.module_from_spec(spec)

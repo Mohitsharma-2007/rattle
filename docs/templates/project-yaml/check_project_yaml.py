@@ -22,6 +22,7 @@ It needs only Python 3 (no YAML library): it reads the block-style subset of
 YAML the templates use, and says so when a line is outside that subset.
 """
 import argparse
+import json
 import re
 import sys
 from pathlib import Path
@@ -39,73 +40,168 @@ def _scalar(text):
         return []
     if text == "{}":
         return {}
-    if text.startswith("[") and text.endswith("]"):
+    if text[0] in "[{" and not _is_closed(text):
+        raise Unreadable(f"the brackets of {text!r} do not match on this line")
+    if text[0] == "[":
         return [_scalar(p) for p in _split_flow(text[1:-1])]
-    if text.startswith("{") and text.endswith("}"):
+    if text[0] == "{":
         out = {}
         for part in _split_flow(text[1:-1]):
             key, _, value = part.partition(":")
-            out[_unquote(key.strip())] = _scalar(value)
+            name = _unquote(key.strip())
+            if name in out:
+                raise Unreadable(f"duplicate key {name!r}")
+            out[name] = _scalar(value)
         return out
     return _unquote(text)
 
 
 def _unquote(text):
-    if len(text) >= 2 and text[0] == text[-1] and text[0] in "\"'":
-        return text[1:-1]
-    return text
+    if len(text) < 2 or text[0] != text[-1] or text[0] not in "\"'":
+        return text
+    if text[0] == "'":
+        return text[1:-1].replace("''", "'")
+    # YAML's double-quoted escapes are JSON's and a few more.
+    as_json = re.sub(r"\\(?:x([0-9a-fA-F]{2})|(.))", lambda m: f"\\u00{m[1]}" if m[1] else {"\\ ": " ", "\\e": "\\u001b", "\\0": "\\u0000"}.get(m[0], m[0]), text)
+    try:
+        return json.loads(as_json, strict=False)
+    except ValueError:
+        raise Unreadable(f"an escape this reader does not know in {text!r}") from None
+
+
+def _quote_end(text, start):
+    """The index after the quoted text opening at start, or None if it stays open."""
+    quote, i = text[start], start + 1
+    while i < len(text):
+        if quote == '"' and text[i] == "\\":
+            i += 2
+        elif text[i] != quote:
+            i += 1
+        elif quote == "'" and text[i + 1 : i + 2] == "'":
+            i += 2
+        else:
+            return i + 1
+    return None
+
+
+def _is_closed(text):
+    """Whether the bracket that opens a flow list or mapping closes at the very end of it."""
+    closers, i = [], 0
+    while i < len(text):
+        ch = text[i]
+        if ch in "\"'" and text[:i].rstrip()[-1:] in (":", "[", "{", ","):
+            i = _quote_end(text, i) or len(text)
+            continue
+        if ch in "[{":
+            closers.append("]" if ch == "[" else "}")
+        elif ch in "]}":
+            if closers.pop() != ch:
+                return False
+            if not closers:
+                return i + 1 == len(text)
+        i += 1
+    return False
 
 
 def _split_flow(text):
     """Split a flow list or mapping body on top-level commas."""
-    parts, depth, quote, start = [], 0, None, 0
-    for i, ch in enumerate(text):
-        if quote:
-            if ch == quote:
-                quote = None
-        elif ch in "\"'":
-            quote = ch
-        elif ch in "[{":
+    parts, depth, start, i = [], 0, 0, 0
+    while i < len(text):
+        ch = text[i]
+        if ch in "\"'" and text[start:i].rstrip()[-1:] in ("", ":", "[", "{", ","):
+            i = _quote_end(text, i) or len(text)
+            continue
+        if ch in "[{":
             depth += 1
         elif ch in "]}":
             depth -= 1
         elif ch == "," and depth == 0:
             parts.append(text[start:i])
             start = i + 1
+        i += 1
     if text[start:].strip():
         parts.append(text[start:])
     return [p.strip() for p in parts if p.strip()]
 
 
-def _strip_comment(line):
-    quote = None
-    for i, ch in enumerate(line):
-        if quote:
-            if ch == quote:
-                quote = None
-        elif ch in "\"'":
-            quote = ch
-        elif ch == "#" and (i == 0 or line[i - 1] in " \t"):
-            return line[:i].rstrip()
-    return line.rstrip()
+KEY = re.compile(r"^([^\s:#\-\[{\"'][^:]*?|\"(?:[^\"\\]|\\.)*\"|'(?:[^']|'')*'):(?:\s+(.*))?$")
+BLOCK = re.compile(r"[>|][+-]?")
 
 
-KEY = re.compile(r"^([^\s:#\-\[{][^:]*?|\"[^\"]*\"|'[^']*'):(?:\s+(.*))?$")
+def _value_start(body):
+    """Where the value on this line begins, after its dashes and its key, and
+    where its owner does: the key, or the last dash if there is no key."""
+    at = dash = 0
+    while body.startswith("- ", at):
+        dash = at
+        at += 2
+        at += len(body) - at - len(body[at:].lstrip())
+    match = KEY.match(body[at:])
+    if match:
+        return at + (match.start(2) if match.group(2) is not None else match.end()), at
+    return at, dash
+
+
+def _comment_at(text, start):
+    """Where a comment opens in a value: (index or None, is a quote still open)."""
+    i, flow = start, text[start : start + 1] in ("[", "{")
+    while i < len(text):
+        before = text[start:i].rstrip()[-1:]
+        if text[i] in "\"'" and (not before or (flow and before in "[{,:")):
+            i = _quote_end(text, i)
+            if i is None:
+                return None, True
+        elif text[i] == "#" and (i == 0 or text[i - 1] in " \t"):
+            return i, False
+        else:
+            i += 1
+    return None, False
+
+
+def _lines(text, name):
+    """(number, indent, body) for each line with content, comments removed and
+    quoted text that runs over several lines joined into one."""
+    out, raws, at = [], text.splitlines(), 0
+    while at < len(raws):
+        raw, number = raws[at], at + 1
+        at += 1
+        body = raw.strip()
+        if not body or body.startswith("#"):
+            continue
+        if "\t" in raw[: len(raw) - len(raw.lstrip())]:
+            raise Unreadable(f"{name}:{number}: indent with spaces, not tabs")
+        indent = len(raw) - len(raw.lstrip())
+        start, owner = _value_start(body)
+        comment, is_open = _comment_at(body, start)
+        while is_open:
+            if at == len(raws):
+                raise Unreadable(f"{name}:{number}: a quote opens here and never closes")
+            follow = raws[at].strip()
+            at += 1
+            if body[start] == '"' and re.search(r"(?<!\\)(?:\\\\)*\\$", body):
+                body = body[:-1] + follow
+            else:
+                body += " " + follow
+            comment, is_open = _comment_at(body, start)
+        if comment is not None:
+            body = body[:comment].rstrip()
+        out.append((number, indent, body))
+        if BLOCK.fullmatch(body[start:]):
+            # Block text is taken as written: a # or a quote in it means nothing.
+            # Under "- key: |" it ends at the key's column, where the row's next key stands.
+            while at < len(raws) and (not raws[at].strip() or len(raws[at]) - len(raws[at].lstrip()) > indent + owner):
+                if raws[at].strip():
+                    out.append((at + 1, len(raws[at]) - len(raws[at].lstrip()), raws[at].strip()))
+                at += 1
+    return out
 
 
 def load(text, name="<yaml>"):
     """Parse the block-style YAML subset the templates use."""
-    lines = []
-    for number, raw in enumerate(text.splitlines(), 1):
-        if "\t" in raw[: len(raw) - len(raw.lstrip())]:
-            raise Unreadable(f"{name}:{number}: indent with spaces, not tabs")
-        body = _strip_comment(raw)
-        if body.strip():
-            lines.append((number, len(body) - len(body.lstrip()), body.strip()))
+    lines = _lines(text, name)
     value, at = _block(lines, 0, 0, name)
     if at != len(lines):
-        number = lines[at][0]
-        raise Unreadable(f"{name}:{number}: unexpected indentation")
+        raise Unreadable(f"{name}:{lines[at][0]}: unexpected indentation")
     return value
 
 
@@ -127,15 +223,18 @@ def _folded(lines, at, indent):
 
 def _value(lines, at, indent, rest, name):
     """The value after `key:` (rest) on a line at `indent`; returns (value, next)."""
-    if rest in (">-", ">", "|", "|-"):
+    if rest and BLOCK.fullmatch(rest):
         return _folded(lines, at, indent)
     if rest is None or rest == "":
         if at < len(lines) and (lines[at][1] > indent or (lines[at][1] == indent and lines[at][2].startswith("- "))):
             return _block(lines, at, lines[at][1], name)
         return None, at
-    value = _scalar(rest)
+    try:
+        value = _scalar(rest)
+    except Unreadable as e:
+        raise Unreadable(f"{name}:{lines[at - 1][0]}: {e}") from None
     # A plain scalar may continue on more deeply indented lines.
-    while at < len(lines) and lines[at][1] > indent and isinstance(value, str):
+    while at < len(lines) and lines[at][1] > indent and isinstance(value, str) and rest[0] not in "\"'":
         if KEY.match(lines[at][2]) or lines[at][2].startswith("- "):
             raise Unreadable(f"{name}:{lines[at][0]}: a value cannot hold a nested block; is the indentation wrong?")
         value += " " + lines[at][2]
@@ -162,7 +261,7 @@ def _list(lines, at, indent, name):
     while at < len(lines) and lines[at][1] == indent and (lines[at][2].startswith("- ") or lines[at][2] == "-"):
         number, _, body = lines[at]
         rest = body[1:].strip()
-        match = KEY.match(rest) if rest and rest[0] not in "[{\"'" else None
+        match = KEY.match(rest)
         if match:
             # A mapping item: its first key sits on the dash line.
             inner = indent + 2
@@ -177,8 +276,8 @@ def _list(lines, at, indent, name):
                 item.update(more)
             out.append(item)
         elif rest:
-            out.append(_scalar(rest))
-            at += 1
+            item, at = _value(lines, at + 1, indent, rest, name)
+            out.append(item)
         else:
             item, at = _block(lines, at + 1, indent + 2, name)
             out.append(item)

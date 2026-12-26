@@ -1,0 +1,197 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Finds an import that nothing names.
+//! A trait or a named impl works without being named, so one that may be either gets no warning.
+
+use super::crate_items::CrateItems;
+use super::levels::Lint;
+use super::page::{Entry, Page};
+use super::{Finding, are_harmless};
+use base::Span;
+use syntax::{Import, ImportKind, ItemKind, Visibility};
+
+#[never_panics]
+pub fn add_unused_imports(
+    page: &Page<'_>,
+    pages: &[Page<'_>],
+    items: &CrateItems<'_>,
+    findings: &mut Vec<Finding>,
+) {
+    // The words of a file that a macro includes aren't in the page.
+    if !page.module.included_files().is_empty() {
+        return;
+    }
+    for &entry in &page.items {
+        let ItemKind::Use(import) = entry.item.kind() else {
+            continue;
+        };
+        if !matches!(entry.item.visibility(), Visibility::Private)
+            || !are_harmless(entry.item.attributes())
+        {
+            continue;
+        }
+        for (path, name, span) in names_in(import) {
+            if name != "_" && has_no_hidden_use(&path, items) && !is_named(entry, name, page, pages, items) {
+                findings.push(Finding {
+                    lint: Lint::UnusedImports,
+                    span,
+                    message: format!("unused import: `{}`", path.join("::")),
+                });
+            }
+        }
+    }
+}
+
+/// The path of each, the name that it gets, and where that is. A glob gives none.
+#[never_panics]
+pub fn names_in(import: Import<'_>) -> Vec<(Vec<&str>, &str, Span)> {
+    let (mut found, mut pending) = (Vec::new(), vec![(Vec::new(), import)]);
+    while let Some((mut path, import)) = pending.pop() {
+        match import.kind() {
+            ImportKind::Name { name, alias } => {
+                // `a::{self}` brings in `a`.
+                if name.as_str() != "self" {
+                    path.push(name.bare());
+                }
+                let last = path.last().copied().unwrap_or("_");
+                match alias {
+                    Some(alias) => found.push((path, alias.bare(), alias.span())),
+                    None => found.push((path, last, name.span())),
+                }
+            }
+            ImportKind::Within { name, rest } => {
+                path.push(name.bare());
+                pending.push((path, rest));
+            }
+            ImportKind::Group(all) => {
+                for index in 0..all.len() {
+                    if let Some(it) = all.get(index) {
+                        pending.push((path.clone(), it));
+                    }
+                }
+            }
+            ImportKind::Glob => {}
+        }
+    }
+    found
+}
+
+/// Whether the word stands where the import reaches, or in rules that may write it there.
+#[never_panics]
+fn is_named(
+    entry: Entry<'_>,
+    name: &str,
+    page: &Page<'_>,
+    pages: &[Page<'_>],
+    items: &CrateItems<'_>,
+) -> bool {
+    if page.count(name) > page.count_in(name, entry.item.span()) {
+        return true;
+    }
+    for it in pages {
+        let id = it.module.id();
+        // A module below sees the import only by a path that goes up to it.
+        if id != page.module.id()
+            && items.is_within(id, entry.module)
+            && it.count(name) > 0
+            && (it.count("super") > 0 || it.count("crate") > 0)
+        {
+            return true;
+        }
+        for other in &it.items {
+            if let ItemKind::MacroRules { .. } = other.item.kind()
+                && it.count_in(name, other.item.span()) > 0
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Whether what the path means is surely neither a trait nor a named impl.
+#[never_panics]
+fn has_no_hidden_use(path: &[&str], items: &CrateItems<'_>) -> bool {
+    let Some((&name, before)) = path.split_last() else {
+        return false;
+    };
+    let named = items.named(name);
+    for item in named {
+        if matches!(item.kind(), ItemKind::Trait(_) | ItemKind::Impl(_)) {
+            return false;
+        }
+    }
+
+    // A variant is in something with a capital, and only functions, modules and macros have none.
+    if starts_small(name) || before.last().is_some_and(|it| !starts_small(it)) {
+        return true;
+    }
+    if name.len() > 1 && !name.bytes().any(|it| it.is_ascii_lowercase()) {
+        return true;
+    }
+    match before.first().copied().unwrap_or("") {
+        "crate" | "self" | "super" => !named.is_empty(),
+        "alloc" | "core" | "std" => is_library_type(name),
+        _ => false,
+    }
+}
+
+#[never_panics]
+fn starts_small(name: &str) -> bool {
+    matches!(name.as_bytes().first(), Some(b'a'..=b'z' | b'_'))
+}
+
+/// Some of the library's types. Its interface isn't read here.
+#[never_panics]
+fn is_library_type(name: &str) -> bool {
+    matches!(
+        name,
+        "Arc"
+            | "BTreeMap"
+            | "BTreeSet"
+            | "BinaryHeap"
+            | "Box"
+            | "BufReader"
+            | "BufWriter"
+            | "Cell"
+            | "Command"
+            | "Condvar"
+            | "Cow"
+            | "Cursor"
+            | "Duration"
+            | "ExitCode"
+            | "File"
+            | "HashMap"
+            | "HashSet"
+            | "Instant"
+            | "Layout"
+            | "ManuallyDrop"
+            | "MaybeUninit"
+            | "Mutex"
+            | "MutexGuard"
+            | "NonNull"
+            | "NonZero"
+            | "OnceCell"
+            | "OnceLock"
+            | "Ordering"
+            | "Path"
+            | "PathBuf"
+            | "PhantomData"
+            | "Pin"
+            | "Range"
+            | "RangeInclusive"
+            | "Rc"
+            | "RefCell"
+            | "RwLock"
+            | "String"
+            | "SystemTime"
+            | "TcpListener"
+            | "TcpStream"
+            | "UnsafeCell"
+            | "Vec"
+            | "VecDeque"
+            | "Weak"
+            | "Wrapping"
+    )
+}

@@ -1,7 +1,7 @@
 - Start date: 2026-12-22
 - RFC PR: #1245
 - Tracking issue: #1152
-- Status: the design is accepted. Of the two designs in the [amendment](#amendment-what-has-to-change-below-std), design B is decided. Nothing is built yet
+- Status: the design is accepted. Of the two designs in the [amendment](#amendment-what-has-to-change-below-std), design B is decided and built. See [what was built](#what-was-built)
 
 # Summary
 
@@ -128,9 +128,9 @@ Can wait for the implementation:
 
 # Amendment: what has to change below `std`
 
-**Decided 23 Dec 2026: design B.** Before anything is built, the first question under [What is still open](#what-is-still-open) has to be answered: can an `#[unconfined]` function carry the mark without a clause? If it can't, this decision is looked at again.
+**Decided 23 Dec 2026: design B.** The question under [What is still open](#what-is-still-open) has an answer, and design B is built: see [What was built](#what-was-built).
 
-Nothing here is built or proved. The text below is the proposal of 2026-12-22. It comes from reading the definitions, and what follows from them is marked as expected where no proof was tried.
+The text from here to there is the proposal of 2026-12-22, as it was before anything was built. It comes from reading the definitions, and what follows from them is marked as expected where no proof was tried.
 
 The accepted text says that nothing new should be trusted and that the table is ordinary Rattle code. That misses two things. Without a change under `rattle/logic`, the contracts above can't be proved.
 
@@ -203,8 +203,27 @@ Build B, starting with the open point. It makes ported programs run, keeps every
 
 What the decision for B means: steps 1 to 3 above become the mark, the readers' condition, and the table. The chain, `changed` and `HasNow` wait. No contract can say that `var` returns what `set_var` has set until someone adds A's list on top.
 
+# What was built
+
+**An unconfined function needs no clause.** Being unconfined is `Granted usual_permissions`, and that alone gives the mark. The launch puts one more fact beside what the program started with, in the invariant that every part of a program can already read: `Granted usual_permissions → is_confined ≡ false`. It is proved once for a whole program. If `main` is confined, nothing in it has that permission; if `main` is unconfined, the mark is there. So nothing between `main` and `set_var` passes anything on, closures and trait methods included, and ported code needs no clause.
+
+What differs from the text above:
+
+- The mark is not only in `main`'s `requires`. It also reaches each unconfined function through that invariant, so more files changed than the two rows of the table: those under `statements/src/Io` and `statements/src/Linking` that name what the program started with, and `linux/host/src/Loading.antt`.
+- `set_var` and `remove_var` have no `requires`. They are `#[unconfined]`, which says the same.
+- The names are `specs.env.IsFixed` (the program makes no changes) and `specs.env.MayChange`. Each reader's clause starts with `IsFixed this-call.ends →`.
+- The table is a list that only grows, and takes no lock. So a reader never waits, also in a signal handler.
+
+What a program that calls them should know:
+
+- Each change keeps its name and value until the program ends, and each reader passes all the changes so far. A program that changes variables in a long loop gets slower and larger.
+- `var_bytes` follows the changes (the second unresolved question).
+- C code that is linked into the program doesn't see the changes, and neither does `GetTempPathW`, which `temp_dir` asks on Windows.
+- `std::process` can't start a program yet, so what a started program inherits is still to be done with that.
+
 # Revisions
 
 - 2026-12-22: first draft.
 - 2026-12-22: proposed amendment: the changes that the design needs under `rattle/logic`, and a smaller design without the list.
 - 2026-12-23: decided for the smaller design, B.
+- 2026-12-23: built. An unconfined function has the mark without a clause.

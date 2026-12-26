@@ -1,0 +1,18 @@
+REPLACED: Ok("old") ["old"]
+REPLACED: Ok("new") ["new"]
+REPLACED: Ok("") [""]
+[("REPLACED", "old")]
+REMOVED: Err(NotPresent) []
+NEVER_SET: Err(NotPresent) []
+REMOVED: Ok("again") ["again"]
+ADDED: Ok("a=b") ["a=b"]
+Some(("ADDED", "a=b"))
+ADDED: Ok("é") ["é"]
+ADDED: Ok("é") ["é"]
+ADDE: Ok("shorter") ["shorter"]
+"/of/this/test"
+OF_0: Ok("49") ["49"]
+OF_1: Ok("49") ["49"]
+OF_2: Ok("49") ["49"]
+OF_3: Ok("49") ["49"]
+1

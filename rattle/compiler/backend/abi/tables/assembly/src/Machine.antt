@@ -14,6 +14,7 @@ from RattleTableAssembly.Assembly use
     keep_low, label, load_built_in, load_cache, load_cache_size, load_entry, load_limit,
     load_overflow, load_shared, load_target, mask, memory_at, move, move_large, multiply, nothing,
     out_of_room, r11, rax, rdx, register, ret, rsp, scramble, shift_right, store, subtract, up, ◌▸◌
+from RattleTableAssembly.Compile use frame_bytes
 from RattleTableAssembly.Reserve use frames_bytes, stack_bytes
 from RattleTableRuntime.Language use Name
 from RattleTableRuntime.Meaning use
@@ -70,14 +71,17 @@ mod _ (it : Activation) where
 
   abbrev pub IsFrame : (frame : ℕ) → Type 0
   IsFrame frame =
-      frame ≤ top
+      ((frame ≡ top) ⊎ (frame + frame_bytes ≤ top))
       × (frame % 8 ≡ bottom % 8)
-      × top + 8 ≤ scratch_at
+      × top + frame_bytes ≤ scratch_at
       × (scratch_at ≡ bottom + frames_bytes)
 
-  -- A procedure with this frame leaves such a word alone.
+  -- A procedure with this frame leaves such a word alone: its return address, and what lies above its
+  -- variables.
   abbrev pub IsCallers : (frame address : ℕ) → Type 0
-  IsCallers frame address = frame ≤ address × ((address < scratch_at) ⊎ (ceiling ≤ address))
+  IsCallers frame address =
+      ((address ≡ frame) ⊎ (frame + frame_bytes ≤ address))
+      × ((address < scratch_at) ⊎ (ceiling ≤ address))
 
   abbrev pub IsReadable : (address : ℕ) → Type 0
   IsReadable address = bottom ≤ address × address ≤ ceiling × (address % 8 ≡ bottom % 8)
@@ -90,6 +94,7 @@ mod _ (it : Activation) where
       × (address % 8 ≡ bottom % 8)
       × ((it.handler ≡ 0)
           ⊎ (address < top)
+          ⊎ (top < address × address < top + frame_bytes)
           ⊎ (scratch_at ≤ address × address < scratch_at + 8 * function_frame)
           ⊎ (scratch_at + 8 * item_frame ≤ address))
 

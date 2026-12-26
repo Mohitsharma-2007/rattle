@@ -21,7 +21,7 @@ import textwrap
 import unittest
 from pathlib import Path
 
-from test_cargo_rattle import _cwd, cargo_rattle, run_cargo_rattle
+from test_cargo_rattle import _cwd, cargo_rattle, no_compiler_around, run_cargo_rattle
 
 
 def examples(source):
@@ -249,6 +249,19 @@ class Names(unittest.TestCase):
             ''')
         self.assertEqual(modules, [((), "one"), ((), "two"), (("inline",), "three")])
 
+    def test_a_raw_name_is_read_without_its_mark(self):
+        blocks, modules = self.blocks('''\
+            mod r#match;
+            pub(crate) mod r#plain ;
+            mod r#loop {
+                mod r#in;
+                /// Deep.
+                pub fn r#move() {}
+            }
+            ''')
+        self.assertEqual(modules, [((), "match"), ((), "plain"), (("loop",), "in")])
+        self.assertEqual(blocks, [(5, ("loop", "move"))])
+
     def test_a_test_is_named_like_rustdoc_names_it(self):
         test = cargo_rattle.DocTest("c", "src/lib.rt", 5, ("inner", "twice"), set(), "")
         self.assertEqual(test.name, "src/lib.rt - inner::twice (line 5)")
@@ -281,6 +294,15 @@ class Collect(unittest.TestCase):
         self.assertEqual(names, ["src/lib.rt - (line 1)", "src/outer.rt - outer::f (line 2)",
                                  "src/outer/deep.rt - outer::deep::g (line 1)"])
 
+    def test_examples_in_a_module_with_a_raw_name_are_found(self):
+        example = "/// ```\n/// let a = 1;\n/// ```\npub fn f() {}\n"
+        write(self.package, {"Rattle.json": MANIFEST, "src/lib.rt": "pub mod r#loop;\npub mod r#plain;\n",
+                             "src/loop.rt": "pub mod r#in;\n" + example, "src/loop/in.rt": example,
+                             "src/plain/mod.rt": example})
+        names = [t.name for t in cargo_rattle.collect_doc_tests(self.package)["tiny"]]
+        self.assertEqual(names, ["src/loop.rt - loop::f (line 2)", "src/loop/in.rt - loop::in::f (line 1)",
+                                 "src/plain/mod.rt - plain::f (line 1)"])
+
     def test_a_package_without_examples_has_no_tests(self):
         write(self.package, {"Rattle.json": MANIFEST,
                              "src/lib.rt": "/// No example here.\n/// ```text\n/// x\n/// ```\npub fn f() {}\n"})
@@ -289,6 +311,16 @@ class Collect(unittest.TestCase):
     def test_a_crate_without_a_library_root_is_left_out(self):
         write(self.package, {"Rattle.json": MANIFEST, "src/main.rt": "/// ```\n/// 1\n/// ```\nfn main() {}\n"})
         self.assertEqual(cargo_rattle.collect_doc_tests(self.package), {})
+
+    def test_a_broken_manifest_is_named(self):
+        (self.package / "tests").mkdir(parents=True)
+        for text, words in (("{", "Rattle.json is not valid JSON"), ("[1]", "Rattle.json is not a JSON object")):
+            write(self.package, {"Rattle.json": text})
+            for argv in (["test"], ["test", "--doc"]):
+                with self.subTest(text=text, argv=argv), _cwd(self.package):
+                    code, _, err = run_cargo_rattle(*argv)
+                    self.assertEqual(code, 1)
+                    self.assertIn(words, err)
 
 
 # The stand-in for `rattle build ... --output OUT ... app=EXAMPLE,...`. The example's text says
@@ -395,9 +427,51 @@ class Running(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertEqual([c.split()[0] for c in self.calls()], ["build"])
 
+    def test_a_cycle_between_crates_is_refused_before_building(self):
+        write(self.package, {
+            "Rattle.json": '{"name": "tiny", "version": "0.1.0", "crates": {"a": {"path": ".", "deps": ["b"]}, "b": {"path": ".", "deps": ["a"]}}}',
+            "src/lib.rt": "/// ```\n/// assert!(true);\n/// ```\npub fn f() {}\n"})
+        code, out, err = self.run_doc("--no-run")
+        self.assertEqual(code, 1, out + err)
+        self.assertEqual(out, "")
+        self.assertIn("the crates need each other in a circle: a -> b -> a", err)
+        self.assertNotIn("Traceback", err)
+        self.assertEqual(self.calls(), [])
+        self.assertFalse((self.package / "target").exists())
+
     def test_no_run_still_fails_when_the_example_does_not_compile(self):
         self.lib(("no_run", "COMPILE_ERROR"))
         self.assertEqual(self.run_doc()[0], 101)
+
+    def test_the_no_run_option_builds_every_example_and_runs_none(self):
+        self.lib(("", "FAIL"), ("should_panic", "PANIC"), ("no_run", "HANG"), ("compile_fail", "COMPILE_ERROR"),
+                 ("ignore", "COMPILE_ERROR"))
+        code, out, err = self.run_doc("--no-run")
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual([c.split()[0] for c in self.calls()], ["build"] * 4)
+        self.assertIn("building, not running, 5 doc tests\n", out)
+        for name, verdict in (("f0 (line 1)", "built"), ("f1 (line 5)", "built"), ("f2 (line 9)", "built"),
+                              ("f3 (line 13)", "ok"), ("f4 (line 17)", "ignored")):
+            self.assertIn("test src/lib.rt - %s ... %s\n" % (name, verdict), out)
+        self.assertIn("build result: ok. 3 built and not run; 1 refused by the compiler, as marked; "
+                      "0 failed; 1 ignored; 0 filtered out", out)
+        self.assertNotIn("passed", out)
+
+    def test_the_no_run_option_still_fails_for_what_the_build_shows(self):
+        self.lib(("", "COMPILE_ERROR"), ("compile_fail", "fine"), ("", "fine"))
+        code, out, _ = self.run_doc("--no-run")
+        self.assertEqual(code, 101)
+        self.assertIn("error: the stand-in refuses this", out)
+        self.assertIn("marked `compile_fail`, and it compiled", out)
+        self.assertIn("build result: FAILED. 1 built and not run; 0 refused by the compiler, as marked; 2 failed", out)
+        self.assertNotIn("run", [c.split()[0] for c in self.calls()])
+
+    def test_the_no_run_option_with_no_compiler_is_refused(self):
+        self.lib(("", "assert!(true);"))
+        with _cwd(self.package), no_compiler_around():
+            code, _, err = run_cargo_rattle("test", "--doc", "--no-run")
+        self.assertEqual(code, 1)
+        self.assertIn("no Rattle compiler found to build 1 doc test", err)
 
     def test_should_panic_passes_on_a_panic_and_fails_on_anything_else(self):
         self.lib(("should_panic", "PANIC"), ("should_panic", "FAIL"), ("should_panic", "ok"))
@@ -441,20 +515,25 @@ class Running(unittest.TestCase):
 
     def test_examples_without_a_compiler_are_refused_and_nothing_is_said_to_pass(self):
         self.lib(("", "assert!(true);"))
-        self.addCleanup(os.environ.update, dict(os.environ))
-        os.environ.pop("RATTLE_COMPILER", None)
-        with _cwd(self.package):
+        with _cwd(self.package), no_compiler_around():
             code, out, err = run_cargo_rattle("test", "--doc")
         self.assertEqual(code, 1)
-        self.assertIn("no compiler to run them", err)
+        self.assertIn("no Rattle compiler found to run 1 doc test (--no-doc leaves them out):", err)
         self.assertNotIn("passed", out)
+
+    def test_examples_that_are_all_ignored_need_no_compiler(self):
+        self.lib(("ignore", "assert!(true);"))
+        with _cwd(self.package), no_compiler_around():
+            code, out, err = run_cargo_rattle("test", "--doc")
+        self.assertEqual(code, 0, err)
+        self.assertIn("0 passed; 0 failed; 1 ignored", out)
 
     def test_a_folder_that_is_not_a_compiler_is_refused(self):
         self.lib(("", "assert!(true);"))
         with _cwd(self.package):
             code, _, err = run_cargo_rattle("test", "--doc", "--compiler", str(self.package))
         self.assertEqual(code, 1)
-        self.assertIn("has no `rattle` and `std/std.rti`", err)
+        self.assertIn("has no `rattle` and no `std/std.rti`", err)
 
     def test_outside_a_package_it_refuses(self):
         with tempfile.TemporaryDirectory() as bare:
@@ -515,12 +594,10 @@ class AfterTheTargets(unittest.TestCase):
         log.write_text("1 passed, 0 failed\n")
 
     def test_without_a_compiler_the_run_is_refused_and_no_doc_leaves_them_out(self):
-        self.addCleanup(os.environ.update, dict(os.environ))
-        os.environ.pop("RATTLE_COMPILER", None)
-        with _cwd(self.root):
+        with _cwd(self.root), no_compiler_around():
             code, out, err = run_cargo_rattle("test")
             self.assertEqual(code, 1)
-            self.assertIn("no compiler to run them", err)
+            self.assertIn("no Rattle compiler found to run 1 doc test", err)
             code, out, _ = run_cargo_rattle("test", "--no-doc")
         self.assertEqual(code, 0, out)
         self.assertNotIn("Doc-tests", out)
