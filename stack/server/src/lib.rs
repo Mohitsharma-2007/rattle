@@ -1034,7 +1034,8 @@ fn run(stream: &mut (impl Read + Write), router: &Router<Handler>, life: &Life) 
         }
     }
     for served in 1..=MAX_REQUESTS {
-        let Some(answer) = answer(stream, router, &mut buffer, life)? else { return Ok(End::Quiet) };
+        let Some(mut answer) = answer(stream, router, &mut buffer, life)? else { return Ok(End::Quiet) };
+        answer.response = final_answer(answer.response);
         // A stop closes the connection after the request in hand; pipelined
         // requests behind it are not answered (RFC 9112 section 9.3.2: the
         // client may send them again).
@@ -1320,6 +1321,16 @@ fn refusal(refused: Refused) -> Response {
 /// 204 or a 304 sends no body, so nothing ends there.
 fn ends_at_close(response: &Response, head: bool) -> bool {
     response.is_streamed() && !response.is_chunked() && response.promised_length().is_none() && !head && response.has_body()
+}
+
+/// `response`, or a 501 for a status under 200 that does not hand the connection over. A 1xx is an interim answer
+/// that another must follow (RFC 9110 section 15), so a client would take the answer to its next request for the
+/// one to this. Under 100 there is no valid status.
+fn final_answer(response: Response) -> Response {
+    if response.status < 200 && !response.is_switching() {
+        return Response::text(501, "this connection cannot switch protocols");
+    }
+    response
 }
 
 fn closing(response: Response) -> Response {
