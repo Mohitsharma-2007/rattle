@@ -5829,15 +5829,16 @@ def cmd_uninstall(args):
     """`cargo rattle uninstall NAME...`: remove programs that `install` put in bin/."""
     root = install_root(args.root)
     record = read_install_record(root)
-    missing = [name for name in args.name if name not in record]
+    names = list(dict.fromkeys(args.name))
+    missing = [name for name in names if name not in record]
     if missing:
         die("not installed by `cargo rattle` in %s: %s (see `install --list`); nothing was "
             "removed" % (root, ", ".join(q(m) for m in missing)))
-    for name in args.name:
+    for name in names:
         dest = root / "bin" / name
         if dest.is_dir() and not dest.is_symlink():
             die("%s is a folder, not a program; it was left alone" % dest)
-    for name in args.name:
+    for name in names:
         dest = root / "bin" / name
         try:
             dest.unlink()
