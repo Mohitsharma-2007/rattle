@@ -103,8 +103,20 @@ def storeAtomU32 (mem : AtomMem) (address : UInt32) (value : UInt32) : Option At
   let index ← byteIndex address
   storeAtomCell index value mem
 
-/-- CTA-level instruction set extending the vector-add subset with `.shared`,
-`bar.sync`, shifts, `<` predicate, and scoped `atom.add.u32`. -/
+inductive VoteMode
+  | all
+  | any
+deriving DecidableEq, Repr
+
+inductive ShflMode
+  | up
+  | down
+  | bfly
+  | idx
+deriving DecidableEq, Repr
+
+/-- CTA instructions include shared memory, barriers, scoped atomics and
+full-mask warp operations. Shuffle operands b and c are immediates. -/
 inductive CtaInstr
   | movU32 (dst : CtaReg) (imm : UInt32)
   | addU32 (dst lhs rhs : CtaReg)
@@ -118,6 +130,8 @@ inductive CtaInstr
   | stGlobalF32 (addr src : CtaReg)
   | ldSharedF32 (dst addr : CtaReg)
   | stSharedF32 (addr src : CtaReg)
+  | vote (mode : VoteMode) (dst src : CtaReg)
+  | shfl (mode : ShflMode) (dst src : CtaReg) (b c : UInt32)
   | barSync (barrierId : UInt32)
   | atomAddU32 (scope : AtomScope) (space : MemSpace) (dst addr src : CtaReg)
   | ret
@@ -191,8 +205,7 @@ def mkCtaThreads (remaining nextTid : Nat) : List CtaThreadState :=
       halted := false
       waitingBarrier := none } :: mkCtaThreads r (nextTid + 1)
 
-/-- Execute one non-barrier, non-ret instruction for a single CTA thread.
-`.barSync` and `.ret` are handled by `runThreadPhase` so phase transitions stay explicit. -/
+/-- Execute a single-thread instruction. Collectives wait for their peers. -/
 def stepCta (code : List CtaInstr) (phase : Nat)
     (ts : CtaThreadState) (gmem smem : Memory) (amem : AtomMem) :
     Option (CtaThreadState × Memory × Memory × AtomMem × Option CtaAccessEvent) := do
@@ -267,18 +280,16 @@ def stepCta (code : List CtaInstr) (phase : Nat)
         { threadIdx := ts.threadIdx, space, address, kind := .atomicReadWrite scope, phase }
       pure ({ ts with regs := setCtaReg dst (.u32 oldVal) ts.regs, pc := ts.pc + 1 },
         gmem, smem, amem', some ev)
-  | .barSync _ => none
-  | .ret => none
+  | .barSync _ | .ret | .vote .. | .shfl .. => none
 
-/-- Run one thread until it reaches `.barSync id` or `.ret`.
-`fuel` is a per-phase recursion budget for interpretability, not a hardware guarantee. -/
+/-- Run one thread until a collective or return. Fuel bounds this segment. -/
 def runThreadPhase (code : List CtaInstr) (phase : Nat)
     (ts : CtaThreadState) (gmem smem : Memory) (amem : AtomMem)
     (revTrace : List CtaAccessEvent) :
     Nat → Except CtaError (CtaThreadState × Memory × Memory × AtomMem × List CtaAccessEvent)
   | 0 => .error .outOfFuel
   | fuel + 1 =>
-    if ts.halted then .ok (ts, gmem, smem, amem, revTrace)
+    if ts.halted || ts.waitingBarrier.isSome then .ok (ts, gmem, smem, amem, revTrace)
     else
       match ctaInstructionAt ts.pc code with
       | none => .error (.trap ts.threadIdx)
@@ -286,6 +297,8 @@ def runThreadPhase (code : List CtaInstr) (phase : Nat)
           .ok ({ ts with halted := true, waitingBarrier := none }, gmem, smem, amem, revTrace)
       | some (.barSync barrierId) =>
           .ok ({ ts with waitingBarrier := some barrierId }, gmem, smem, amem, revTrace)
+      | some (.vote ..) | some (.shfl ..) =>
+          .ok (ts, gmem, smem, amem, revTrace)
       | some _ =>
           match stepCta code phase ts gmem smem amem with
           | none => .error (.trap ts.threadIdx)
@@ -309,6 +322,58 @@ def runThreadsPhase (code : List CtaInstr) (phase : Nat) (phaseFuel : Nat)
       let (rest', gmem'', smem'', amem'', revTrace'') ←
         runThreadsPhase code phase phaseFuel rest gmem' smem' amem' revTrace'
       .ok (ts' :: rest', gmem'', smem'', amem'', revTrace'')
+
+/-- PTX shfl.sync.b32. Crossing the segment bound selects the caller's own lane. -/
+def shflSource (mode : ShflMode) (lane b c : UInt32) : UInt32 :=
+  let offset := b &&& 31
+  let mask := (c >>> 8) &&& 31
+  let base := lane &&& mask
+  let bound := base ||| (c &&& 31 &&& ~~~mask)
+  let src := match mode with
+    | .up => lane - offset
+    | .down => lane + offset
+    | .bfly => lane ^^^ offset
+    | .idx => base ||| (offset &&& ~~~mask)
+  let valid : Bool := match mode with
+    | .up => offset <= lane && src >= bound
+    | _ => src <= bound
+  if valid then src else lane
+
+/-- A thread that stopped in runThreadPhase without returning or reaching bar.sync
+is waiting at a warp instruction. -/
+def CtaThreadState.atWarpOp (t : CtaThreadState) : Bool :=
+  !t.halted && t.waitingBarrier.isNone
+
+/-- All live lanes must reach the same instruction. Keep exited lanes in their
+original slots for shuffle addressing, but exclude them from both votes. -/
+def resumeWarp (code : List CtaInstr) (warp : List CtaThreadState) :
+    Except CtaError (List CtaThreadState) := do
+  let some first := warp.find? CtaThreadState.atWarpOp | return warp
+  if let some other := warp.find? (fun t => !t.halted && t.pc != first.pc) then
+    throw (.trap other.threadIdx)
+  let write (t : CtaThreadState) (dst : CtaReg) (v : CtaValue) :=
+    { t with regs := setCtaReg dst v t.regs, pc := t.pc + 1 }
+  match ctaInstructionAt first.pc code with
+  | some (.vote mode dst src) =>
+      let mut result := mode == .all
+      for t in warp do
+        if t.halted then continue
+        let some p := getCtaBool t.regs src | throw (.trap t.threadIdx)
+        result := match mode with
+          | .all => result && p
+          | .any => result || p
+      return warp.map fun t => if t.halted then t else write t dst (.boolean result)
+  | some (.shfl mode dst src b c) =>
+      -- Read every source from the pre-instruction state, even when dst = src.
+      warp.mapM fun t => do
+        if t.halted then return t
+        let lane := shflSource mode (t.threadIdx % 32) b c
+        let some peer := warp[lane.toNat]? | throw (.trap t.threadIdx)
+        if peer.halted then throw (.trap t.threadIdx)
+        match getCtaReg peer.regs src with
+        | .boolean _ => throw (.trap peer.threadIdx)
+        | v => return write t dst v
+  | _ => throw (.trap first.threadIdx)
 
 /-- Classification of thread exit states at the end of a CTA phase. -/
 inductive PhaseOutcome
@@ -352,6 +417,12 @@ def runCtaPhasesLoop (code : List CtaInstr) (phaseFuel : Nat)
   | remPhases + 1 => do
       let (threads', gmem', smem', amem', revTrace') ←
         runThreadsPhase code phase phaseFuel threads gmem smem amem revTrace
+      -- Warp operations do not order memory or start a new CTA barrier phase.
+      if threads'.any CtaThreadState.atWarpOp then
+        let warps := threads'.splitBy fun a b => a.threadIdx / 32 == b.threadIdx / 32
+        let resumed ← warps.flatMapM (resumeWarp code)
+        return ← runCtaPhasesLoop code phaseFuel phase resumed
+          gmem' smem' amem' revTrace' remPhases
       match classifyPhaseThreads threads' with
       | .allHalted =>
           .ok { globalMem := gmem'

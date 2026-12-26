@@ -26,6 +26,29 @@ shared-memory races (uniform barriers with a phase-0 race), CTA-scoped
 isolation, `shr.u32` shifts `>= 32`, `-0.0` preservation, and binary32
 tree-reduction order (`2^24 + 1`).
 
+## Warp votes and shuffles
+
+The CTA interpreter groups consecutive threads into 32-lane warps. A final
+partial warp participates with just its launched lanes. Each operation uses
+the full member mask and requires all non-exited lanes of that warp to meet
+at the same instruction. A vote or shuffle does not end a memory race-check
+phase. Only `bar.sync` does.
+
+- `.vote .all dst src` and `.vote .any dst src` model
+  [vote.sync](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#parallel-synchronization-and-communication-instructions-vote-sync).
+  They write the same Boolean to every live lane. A lane that returned
+  earlier contributes nothing and receives no result.
+- `.shfl mode dst src b c` models
+  [shfl.sync.b32](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#data-movement-and-conversion-instructions-shfl-sync)
+  with immediate offset/index `b` and packed segment mask and clamp `c`.
+  Modes are `.up`, `.down`, `.bfly`, and `.idx`. A clamped lane reads its
+  own original register. Reading an absent or exited lane is undefined in
+  PTX, so the model traps. Exiting never renumbers the remaining lanes.
+
+See `PTXModel/BarrierTests.lean` for executable examples. Partial member
+masks, predicated execution, and the optional shuffle predicate output are
+outside this subset.
+
 ## Build and check
 
 From this directory, with Lean 4.33.1 installed through elan:
@@ -129,10 +152,12 @@ is not a general semantic twin.
 `PTXModel/Barrier.lean` is a lockstep, phase-locked CTA model rather than the
 full axiomatic PTX weak memory-consistency model (Lustig et al.):
 
-- Within each phase, threads execute sequentially in `tid` order rather than enumerating all concurrent interleavings, weak reorderings, or fence/acquire-release visibility edges.
+- In each round, threads run in `tid` order up to the next collective or return. The model does not enumerate all concurrent interleavings, weak reorderings, or fence/acquire-release visibility edges.
 - `ctaConflicts` treats any two atomic accesses to the same `(phase, space, address)` as race-free; full PTX memory consistency additionally requires compatible scopes (`cta` / `gpu` / `sys`) for inter-CTA or host-visible synchronization.
 - `atomMem` (`List UInt32`) is stored separately from `globalMem`/`sharedMem` (`List Float32`) so integer atomic counters and exact binary32 cells do not alias silently; non-atomic vs atomic conflicts are still caught when `space` and `address` match in the same phase.
-- Warp-level intrinsics (shuffles, ballots, independent thread scheduling beyond barrier divergence) and inter-CTA barriers are not modeled.
+- Warp ballots, independent thread scheduling and inter-CTA barriers are not modeled.
 - NaN payload bits are intentionally omitted from the cross-hardware bit-exact matrix.
 - `cosim/run_cosim.py` tests self-contained `vector_add` and `reduce_sum` PTX kernels through the CUDA driver API; it does not prove the vendor compiler, driver, firmware, or GPU.
-- `fuel`, `phaseFuel`, and `maxPhases` are recursion budgets, not instruction counts. They are interpretability devices for this executable model, not assumptions from Rattle's threat model or hardware guarantees.
+- `phaseFuel` bounds each thread's run to a collective or return. Each round
+  of warp operations also consumes a `maxPhases` iteration without advancing
+  the CTA phase counter. These budgets bound the interpreter only.
