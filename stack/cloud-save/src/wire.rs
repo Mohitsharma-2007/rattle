@@ -109,6 +109,10 @@ pub fn read_error(status: u16, body: &[u8]) -> Error {
         (Some("too-many-slots"), Some(max)) => Error::TooManySlots { max },
         (Some("too-many-versions"), _) => Error::TooManyVersions,
         (Some("damaged"), _) => Error::Damaged,
+        (Some("refused"), _) if status < 500 && status != 429 => Error::Refused(
+            value.get("why").and_then(Value::as_str).map(str::to_string)
+                .unwrap_or_else(|| format!("status {status}")),
+        ),
         _ if status >= 500 || status == 429 => Error::Unavailable(format!("status {status}")),
         _ => Error::Refused(format!("status {status}")),
     }
