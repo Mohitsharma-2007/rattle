@@ -131,6 +131,49 @@ macro_rules! either_pointer {
                 self.with_addr(wrapping_sub(self.addr(), bytes))
             }
 
+            #[inline]
+            pub fn wrapping_byte_add(self, bytes: usize) -> Self
+                ensures { result ≡ specs.addresses.bytes_away (2 ^ usize_bits) self (pos bytes) }
+            {
+                self.with_addr(wrapping_add(self.addr(), bytes))
+            }
+
+            #[inline]
+            pub fn wrapping_byte_sub(self, bytes: usize) -> Self
+                ensures { result ≡ specs.addresses.bytes_away (2 ^ usize_bits) self (specs.int.negated (pos bytes)) }
+            {
+                self.with_addr(wrapping_sub(self.addr(), bytes))
+            }
+
+            #[inline]
+            pub fn wrapping_byte_offset(self, bytes: isize) -> Self
+                ensures { result ≡ specs.addresses.bytes_away (2 ^ usize_bits) self bytes }
+            {
+                self.with_addr(wrapping_add(self.addr(), truncating_cast(bytes)))
+            }
+
+            #[inline]
+            pub unsafe fn byte_offset(self, bytes: isize) -> Self
+                ensures { result ≡ specs.addresses.bytes_away (2 ^ usize_bits) self bytes }
+            {
+                self.wrapping_byte_offset(bytes)
+            }
+
+            #[inline]
+            pub unsafe fn byte_offset_from<U>(self, origin: *const U) -> isize
+                ensures { result ≡ specs.int.wrapped usize_bits (pos self.address -ℤ pos origin.address) }
+            {
+                truncating_cast(wrapping_sub(self.addr(), origin.addr()))
+            }
+
+            #[inline]
+            pub unsafe fn byte_offset_from_unsigned<U>(self, origin: *const U) -> usize
+                requires { origin.address ≤ self.address }
+                ensures { result ≡ self.address - origin.address }
+            {
+                self.addr().wrapping_sub(origin.addr())
+            }
+
             /// In unproved code, it panics if `T` has no size.
             #[inline]
             pub unsafe fn offset_from(self, origin: *const T) -> isize

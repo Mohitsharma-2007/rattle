@@ -31,6 +31,8 @@ pub enum E {
     /// dimensions (as `Var`s), the family, then face and value by turns
     Ext(Run, Labels, T, Run),
     ExtApp(T, Run),
+    /// the dimension that the line binds; from, to, the line, what is carried
+    Coe(X, Name, Run),
     App(T, Run),
     /// binders (as `Var`s, or none), types
     RecTy(Labels, Run, Run),
@@ -537,6 +539,11 @@ impl Judge<'_, '_, '_> {
             E::ExtApp(e, dims) => {
                 let (e, dims) = (self.write(e, depth, out), self.all(dims, depth, out));
                 self.el.mk(Node::ExtApp(e, &dims))
+            }
+            E::Coe(x, name, parts) => {
+                let [r, s, t] = [0, 1, 3].map(|k| self.write(self.nth(parts, k), depth, out));
+                let line = inner(self, x, self.nth(parts, 2), out);
+                self.el.m.out().named(Node::Coe([r, s, line, t]), &[name])
             }
             E::App(f, args) => {
                 let (f, args) = (self.write(f, depth, out), self.all(args, depth, out));

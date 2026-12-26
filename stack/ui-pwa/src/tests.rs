@@ -111,6 +111,27 @@ fn write_puts_a_manifest_and_a_worker_that_caches_every_file() {
     fs::remove_dir_all(&dir).unwrap();
 }
 
+#[test]
+fn a_listed_manifest_is_the_one_that_is_written() {
+    let dir = folder("listed");
+    fs::write(dir.join("index.html"), "<p>hi</p>").unwrap();
+    let worker_of = |name: &str, files: &[&str]| {
+        write(&dir, &Manifest::new(name), "index.html", files).unwrap();
+        fs::read_to_string(dir.join(WORKER)).unwrap()
+    };
+    // There is none in the folder yet, and an older one the second time.
+    let first = worker_of("Hi", &["index.html", MANIFEST]);
+    assert!(first.contains(r#"const FILES = ["./index.html","./manifest.webmanifest"];"#), "{first}");
+    assert_eq!(worker_of("Hi", &["index.html", MANIFEST]), first);
+    assert_eq!(worker_of("Hi", &["index.html"]), first);
+    let changed = worker_of("Hello", &["index.html", MANIFEST]);
+    assert_ne!(cache_name(&changed), cache_name(&first));
+    assert_eq!(worker_of("Hello", &["index.html", MANIFEST]), changed);
+    let twice = write(&dir, &Manifest::new("Hi"), "index.html", &["index.html", MANIFEST, MANIFEST]);
+    assert_eq!(twice, Err(PwaError::Twice { path: MANIFEST.into() }));
+    fs::remove_dir_all(&dir).unwrap();
+}
+
 fn cache_name(worker: &str) -> &str {
     let start = worker.find("const CACHE = \"").unwrap() + "const CACHE = \"".len();
     let rest = &worker[start..];

@@ -117,6 +117,26 @@ macro_rules! dividing {
                 remainder
             }
 
+            #[inline]
+            pub const fn strict_div_euclid(self, other: $T) -> $T
+                ensures value { result ≡ specs.int.div_euclid self other }
+                ensures nonzero { ¬ (other ≡ pos 0) }
+                ensures fits { $at usize_bits λ bits. specs.int.Fits bits (specs.int.quotient self other) }
+                panics_only_if { $at usize_bits λ bits. ¬ specs.int.CanDivide bits self other }
+            {
+                self.div_euclid(other)
+            }
+
+            #[inline]
+            pub const fn strict_rem_euclid(self, other: $T) -> $T
+                ensures value { result ≡ specs.int.rem_euclid self other }
+                ensures nonzero { ¬ (other ≡ pos 0) }
+                ensures fits { $at usize_bits λ bits. specs.int.Fits bits (specs.int.quotient self other) }
+                panics_only_if { $at usize_bits λ bits. ¬ specs.int.CanDivide bits self other }
+            {
+                self.rem_euclid(other)
+            }
+
             // ---- These panic only if the divisor is 0.
 
             #[inline]
@@ -187,6 +207,65 @@ macro_rules! dividing {
                     crate::panicking::abort("attempt to divide by zero");
                 }
                 if other == -1 { self.saturating_neg() } else { self.over(other) }
+            }
+
+            /// The one quotient that doesn't fit wraps to the least number, which is `self`.
+            #[inline]
+            pub const fn wrapping_div_euclid(self, other: $T) -> $T
+                ensures value {
+                    $at usize_bits λ bits. specs.int.CanDivide bits self other → result ≡ specs.int.div_euclid self other
+                }
+                ensures nonzero { ¬ (other ≡ pos 0) }
+                panics_only_if { other ≡ pos 0 }
+            {
+                if other == 0 {
+                    crate::panicking::abort("attempt to divide by zero");
+                }
+                let Some(quotient) = self.checked_div_euclid(other) else { return self };
+                quotient
+            }
+
+            #[inline]
+            pub const fn wrapping_rem_euclid(self, other: $T) -> $T
+                ensures value {
+                    $at usize_bits λ bits. specs.int.CanDivide bits self other → result ≡ specs.int.rem_euclid self other
+                }
+                ensures nonzero { ¬ (other ≡ pos 0) }
+                panics_only_if { other ≡ pos 0 }
+            {
+                if other == 0 {
+                    crate::panicking::abort("attempt to calculate the remainder with a divisor of zero");
+                }
+                let Some(remainder) = self.checked_rem_euclid(other) else { return 0 };
+                remainder
+            }
+
+            #[inline]
+            pub const fn overflowing_div_euclid(self, other: $T) -> ($T, bool)
+                ensures value {
+                    $at usize_bits λ bits. specs.int.CanDivide bits self other → result.0 ≡ specs.int.div_euclid self other
+                }
+                ensures overflow {
+                    $at usize_bits λ bits. specs.int.FalseIf result.1 (specs.int.CanDivide bits self other)
+                }
+                ensures nonzero { ¬ (other ≡ pos 0) }
+                panics_only_if { other ≡ pos 0 }
+            {
+                (self.wrapping_div_euclid(other), !self.can_divide(other, $most))
+            }
+
+            #[inline]
+            pub const fn overflowing_rem_euclid(self, other: $T) -> ($T, bool)
+                ensures value {
+                    $at usize_bits λ bits. specs.int.CanDivide bits self other → result.0 ≡ specs.int.rem_euclid self other
+                }
+                ensures overflow {
+                    $at usize_bits λ bits. specs.int.FalseIf result.1 (specs.int.CanDivide bits self other)
+                }
+                ensures nonzero { ¬ (other ≡ pos 0) }
+                panics_only_if { other ≡ pos 0 }
+            {
+                (self.wrapping_rem_euclid(other), !self.can_divide(other, $most))
             }
         }
     )*};

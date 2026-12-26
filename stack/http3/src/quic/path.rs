@@ -6,7 +6,7 @@
 //! It reads no clock and makes no random numbers: the caller gives both. Its
 //! memory is a fixed number of challenges, however many a peer sends.
 //!
-//! Never absorbs which path is in use (section 9), nor the tokens of Retry and
+//! Never absorbs which path is in use (section 9, `places`), nor the tokens of Retry and
 //! NEW_TOKEN (sections 8.1.2 to 8.1.4).
 
 use super::frame::Frame;
@@ -15,6 +15,10 @@ use super::recovery::{INITIAL_RTT, Rtt};
 /// A datagram with a PATH_CHALLENGE or a PATH_RESPONSE is padded to this size if
 /// `room` allows it (section 8.2.1).
 pub const FULL_DATAGRAM: usize = 1200;
+
+/// Less room than this isn't worth a packet: the longest header with a tag, and 32 bytes
+/// of frames.
+pub const LEAST_DATAGRAM: u64 = 73;
 
 /// How many bytes may be sent for each that came (section 8.1).
 const AMPLIFICATION: u64 = 3;
@@ -121,6 +125,11 @@ impl Path {
         self.has_failed = false;
     }
 
+    /// Ends a check without a result: nobody waits for one any more.
+    pub fn stop(&mut self) {
+        self.check = None;
+    }
+
     /// Whether a check is going on.
     pub fn is_checking(&self) -> bool {
         self.check.is_some()
@@ -129,6 +138,11 @@ impl Path {
     /// When to ask `is_challenge_due` and to call `on_timeout`.
     pub fn timer(&self) -> Option<u64> {
         self.check.as_ref().map(|it| it.next.min(it.end))
+    }
+
+    /// When the check fails if no answer comes.
+    pub fn end(&self) -> Option<u64> {
+        self.check.as_ref().map(|it| it.end)
     }
 
     /// Whether to send a PATH_CHALLENGE now.

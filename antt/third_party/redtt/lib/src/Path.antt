@@ -330,6 +330,24 @@ unfoldable pub ∙_assoc⁻¹ {ℓ} :
     path_j' (λ d r. p ∙ (q ∙⁻¹ r) ≡ (p ∙ q) ∙⁻¹ r)
       (ap (λ s. p ∙ s) (∙⁻¹_refl q) ∙ sym (∙⁻¹_refl (p ∙ q))) r
 
+-- sym is an involution, and both ap and sym respect composition: each by path induction on the
+-- path whose endpoint is free, from the unit laws above (and ap f refl ≡ refl)
+unfoldable pub sym-sym {ℓ} : {A : Type ℓ} {a b : A} (p : a ≡ b) → sym (sym p) ≡ p
+sym-sym p = path_j (λ b p. sym (sym p) ≡ p) (ap (λ r. sym r) sym_refl ∙ sym_refl) p
+
+unfoldable pub ap-∙ {ℓ ℓ'} :
+    {A : Type ℓ} {B : Type ℓ'} (f : A → B) {a b c : A} (p : a ≡ b) (q : b ≡ c)
+    → ap f (p ∙ q) ≡ ap f p ∙ ap f q
+ap-∙ f p q =
+    path_j (λ c q. ap f (p ∙ q) ≡ ap f p ∙ ap f q)
+      (ap (λ r. ap f r) (∙_refl p) ∙ sym (∙_refl (ap f p))) q
+
+unfoldable pub sym-∙ {ℓ} :
+    {A : Type ℓ} {a b c : A} (p : a ≡ b) (q : b ≡ c) → sym (p ∙ q) ≡ sym q ∙ sym p
+sym-∙ p q =
+    path_j (λ c q. sym (p ∙ q) ≡ sym q ∙ sym p)
+      (ap (λ r. sym r) (∙_refl p) ∙ sym (ap (λ r. r ∙ sym p) sym_refl ∙ refl_∙ (sym p))) q
+
 deform {ℓ} : {A : Type ℓ} (x : A) (k i j : 𝕀)
     → A [ k = 0 ↦ conn (refl {a = x}) i j | k = 1 ↦ x | i = 0 ↦ x | i = 1 ↦ x | j = 0 ↦ x ]
 deform x = λ k i j.

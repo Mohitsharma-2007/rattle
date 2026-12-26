@@ -65,11 +65,6 @@ pub parser-types-binder-returns : goal.parser-types-binder-returns-goal
 unfolding binder
 parser-types-binder-returns known = (grind_qf, grind)
 
-pub parser-types-borrow_access-returns-then-not-second_is :
-    goal.parser-types-borrow_access-returns-then-not-second_is-goal
-unfolding borrow_access
-parser-types-borrow_access-returns-then-not-second_is known = (grind_qf, grind)
-
 pub parser-types-borrow_access-returns : goal.parser-types-borrow_access-returns-goal
 unfolding borrow_access
 parser-types-borrow_access-returns known = (grind_qf, grind)

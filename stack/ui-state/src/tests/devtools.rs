@@ -34,15 +34,10 @@ fn fresh() {
     devtools::set_minimum(Level::Debug);
 }
 
-// A build with Rattle leaves out the two tests that render a function item (`tree.render(page, 12)`) and what
-// only they use: a function item is not `Any` there, and `Tree` asks for it. `panic` is "abort" under Rattle and
-// "unwind" under rustc, so the attribute keeps them under rustc only (stack/rattle.sh).
-#[cfg(panic = "unwind")]
 fn tag(name: &str, children: Vec<Element>) -> Element {
     Element::node(Node::new(name).unwrap().with_children(children).unwrap())
 }
 
-#[cfg(panic = "unwind")]
 fn cart(items: &u32, cx: &mut Scope) -> Element {
     let opened = cx.state(|| 1u32);
     log(Level::Info, "cart", || format!("{items} items, opened {} times", cx.get(opened)));
@@ -52,14 +47,12 @@ fn cart(items: &u32, cx: &mut Scope) -> Element {
     tag("p", vec![Element::text(&format!("{items} items"))])
 }
 
-#[cfg(panic = "unwind")]
 fn page(items: &u32, cx: &mut Scope) -> Element {
     let body = cx.child(None, cart, *items);
     tag("main", vec![body])
 }
 
 #[test]
-#[cfg(panic = "unwind")]
 fn a_component_logs_once_to_every_sink_in_order() {
     fresh();
     let memory = Memory::new();
@@ -192,26 +185,22 @@ fn the_overlay_names_each_problem_or_is_absent() {
     assert!(one.contains("Build failed: 1 problem<"), "{one}");
 }
 
-#[cfg(panic = "unwind")]
 fn leaf(_: &(), cx: &mut Scope) -> Element {
     cx.state(|| 0u8);
     cx.state(|| 0u8);
     tag("i", vec![])
 }
 
-#[cfg(panic = "unwind")]
 fn middle(_: &(), cx: &mut Scope) -> Element {
     let a = cx.child(Some("x"), leaf, ());
     let b = cx.child(Some("y"), leaf, ());
     tag("span", vec![a, b])
 }
 
-#[cfg(panic = "unwind")]
 thread_local! {
     static TOP: Cell<Option<State<u8>>> = const { Cell::new(None) };
 }
 
-#[cfg(panic = "unwind")]
 fn top(_: &(), cx: &mut Scope) -> Element {
     TOP.set(Some(cx.state(|| 0u8)));
     let a = cx.child(None, middle, ());
@@ -220,7 +209,6 @@ fn top(_: &(), cx: &mut Scope) -> Element {
 }
 
 #[test]
-#[cfg(panic = "unwind")]
 fn the_inspector_shows_the_live_tree_and_the_signals() {
     let mut tree = Tree::new();
     tree.render(top, ());

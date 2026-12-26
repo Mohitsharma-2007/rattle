@@ -18,7 +18,7 @@ reference/stage0/stage0.sh --unproved crates ./app
 
 Each line of `crates` has a crate's name, its root file relative to that list, and the earlier crates that it uses. The first is `core`. The last has `main`, which returns a `u8` or an `ExitCode`.
 
-`core` alone takes a few minutes, and the compiler about two hours on 12 cores. Resolving `std`'s names takes 17 GB, whatever `JOB_MEMORY` is.
+`core` alone takes a few minutes, and the compiler about two hours on 12 cores. Whatever `JOB_MEMORY` is, cutting the compiler's items into batches takes 7.3 GiB in one process, and no crate's names take over 3.7 GiB. A large crate's imports are resolved one round per process, since a process frees its memory only when it ends.
 
 | Variable | Meaning | Default |
 |---|---|---|

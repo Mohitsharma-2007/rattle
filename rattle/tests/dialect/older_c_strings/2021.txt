@@ -1,0 +1,14 @@
+a literal 1
+c and the literal a 2
+a literal 1
+a literal 1
+a literal 1
+a literal 1
+a literal 1
+4
+("a literal", 1)
+a literal
+another literal
+"{}"
+one literal
+tokens

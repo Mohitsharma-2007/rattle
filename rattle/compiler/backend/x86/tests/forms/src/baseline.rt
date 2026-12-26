@@ -1,0 +1,290 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Every instruction that the baseline backend's assembler spells.
+
+use crate::list::Forms;
+use assembler::Register::{R8, R11, R12, R13, R14, R15, Rax, Rbp, Rbx, Rcx, Rdi, Rdx, Rsi};
+use assembler::{
+    Address, AluOp, Assembler, BitsOp, Condition, FloatOp, Instruction, LockedOp, Precision, Register,
+    RelativeOp, Rounding, ShiftOp, Source, Width, Xmm,
+};
+
+every!(WIDTHS, width: Width { Bits8, Bits16, Bits32, Bits64 });
+every!(PRECISIONS, precision: Precision { Single, Double });
+every!(ALU_OPS, alu: AluOp { Add, Or, Adc, Sbb, And, Sub, Xor, Cmp });
+every!(SHIFT_OPS, shift: ShiftOp { Shl, Shr, Sar });
+every!(BITS_OPS, bits: BitsOp { Popcnt, Lzcnt, Tzcnt });
+every!(LOCKED_OPS, locked: LockedOp { Swap, Add, CompareSwap });
+every!(ROUNDINGS, rounding: Rounding { TiesEven, TowardNegative, TowardPositive, TowardZero });
+every!(CONDITIONS, condition: Condition {
+    Below, AboveOrEqual, Equal, NotEqual, BelowOrEqual, Above, Parity, NoParity, Less, GreaterOrEqual,
+    LessOrEqual, Greater,
+});
+
+variants!(INSTRUCTIONS, instruction_name: Instruction {
+    Mov, MovAbs, Lea, LeaWide, Load, Store, ZeroExtend, SignExtend, Alu, Imul, Cqo, Mul, Div, Idiv, Shift,
+    ShiftImm, Rorx, Set, Cmov, Bits, Locked, ToXmm, FromXmm, Float, MulAdd, Ucomis, IntToFloat, FloatToInt,
+    FloatToFloat, LoadWide, StoreWide, EqualWide, SignsWide, SpreadWide, ClearHighHalves, Relative,
+    CallIndirect, JumpIndirect, Ret, Ud2, Syscall, Pause,
+});
+variants!(SOURCES, source_name: Source { Reg, Mem, Imm });
+variants!(FLOAT_OPS, float_op_name: FloatOp { Add, Sub, Mul, Div, Sqrt, Round });
+variants!(RELATIVE_OPS, relative_name: RelativeOp { Jump, JumpIf, Call, LoadAddress });
+
+const ADDRESSES: [Address; 4] = [
+    Address {
+        base: Rbx,
+        offset: 0,
+    },
+    Address {
+        base: Rbp,
+        offset: 0,
+    },
+    Address {
+        base: R12,
+        offset: -11,
+    },
+    Address {
+        base: R13,
+        offset: 0x90,
+    },
+];
+
+/// Low registers, high ones, and one register twice.
+const PAIRS: [(Register, Register); 3] = [(Rax, Rsi), (R8, R15), (Rdi, Rdi)];
+
+const XMMS: [(Xmm, Xmm); 3] = [
+    (Xmm::Xmm1, Xmm::Xmm2),
+    (Xmm::Xmm7, Xmm::Xmm3),
+    (Xmm::Xmm4, Xmm::Xmm4),
+];
+
+struct Baseline {
+    forms: Forms,
+    seen: Vec<&'static str>,
+}
+
+impl Baseline {
+    fn see(&mut self, name: &'static str) {
+        if !self.seen.contains(&name) {
+            self.seen.push(name);
+        }
+    }
+
+    fn name(&mut self, parts: &[&str]) {
+        self.forms.name("baseline", parts);
+    }
+
+    fn emit(&mut self, instruction: Instruction) {
+        self.see(instruction_name(&instruction));
+        let mut asm = Assembler::new();
+        asm.emit(instruction);
+        let code = asm.finish_short();
+        self.forms.add(code.bytes());
+    }
+
+    fn sources(&mut self) -> [Source; 7] {
+        let all = [
+            Source::Reg(Rsi),
+            Source::Reg(R15),
+            Source::Mem(ADDRESSES[0]),
+            Source::Mem(ADDRESSES[2]),
+            Source::Mem(ADDRESSES[3]),
+            Source::Imm(-3),
+            Source::Imm(0x7654_3210),
+        ];
+        for source in &all {
+            self.see(source_name(source));
+        }
+        all
+    }
+
+    fn integers(&mut self) {
+        for source in self.sources() {
+            self.name(&["Mov", source_name(&source)]);
+            self.emit(Instruction::Mov(Rax, source));
+            self.emit(Instruction::Mov(R8, source));
+            self.name(&["Imul", source_name(&source)]);
+            self.emit(Instruction::Imul(Rax, source));
+            self.emit(Instruction::Imul(R8, source));
+            for &op in ALU_OPS {
+                self.name(&["Alu", alu(op), source_name(&source)]);
+                self.emit(Instruction::Alu(op, Rax, source));
+                self.emit(Instruction::Alu(op, R8, source));
+            }
+        }
+        self.name(&["MovAbs"]);
+        self.emit(Instruction::MovAbs(Rax, 0x0123_4567_89ab_cdef));
+        self.emit(Instruction::MovAbs(R15, 0xffff_ffff_8000_0000));
+        for address in ADDRESSES {
+            self.name(&["Lea"]);
+            self.emit(Instruction::Lea(R11, address));
+            for &w in WIDTHS {
+                self.name(&["Load", width(w)]);
+                self.emit(Instruction::Load(Rdx, w, address));
+                self.emit(Instruction::Load(R15, w, address));
+                self.name(&["Store", width(w)]);
+                self.emit(Instruction::Store(w, address, Rsi));
+                self.emit(Instruction::Store(w, address, R8));
+                for &op in LOCKED_OPS {
+                    self.name(&["Locked", locked(op), width(w)]);
+                    self.emit(Instruction::Locked(op, w, address, Rsi));
+                    self.emit(Instruction::Locked(op, w, address, R8));
+                }
+            }
+        }
+        self.name(&["LeaWide"]);
+        self.emit(Instruction::LeaWide(Rax, 0x89ab_cdef));
+        self.emit(Instruction::LeaWide(R15, 0x100));
+        self.name(&["Cqo"]);
+        self.emit(Instruction::Cqo);
+        for &c in CONDITIONS {
+            self.name(&["Set", condition(c)]);
+            for (dst, _) in PAIRS {
+                self.emit(Instruction::Set(c, dst));
+            }
+            self.name(&["Cmov", condition(c)]);
+            for (dst, src) in PAIRS {
+                self.emit(Instruction::Cmov(c, dst, src));
+            }
+        }
+        for reg in [Rsi, Rcx, R15] {
+            for &w in WIDTHS {
+                self.name(&["ZeroExtend", width(w)]);
+                self.emit(Instruction::ZeroExtend(reg, w));
+                self.name(&["SignExtend", width(w)]);
+                self.emit(Instruction::SignExtend(reg, w));
+            }
+            self.name(&["Mul"]);
+            self.emit(Instruction::Mul(reg));
+            self.name(&["Div"]);
+            self.emit(Instruction::Div(reg));
+            self.name(&["Idiv"]);
+            self.emit(Instruction::Idiv(reg));
+            for &op in SHIFT_OPS {
+                self.name(&["Shift", shift(op)]);
+                self.emit(Instruction::Shift(op, reg));
+                self.name(&["ShiftImm", shift(op)]);
+                for count in [1, 31, 63] {
+                    self.emit(Instruction::ShiftImm(op, reg, count));
+                }
+            }
+            self.name(&["Rorx"]);
+            self.emit(Instruction::Rorx(reg, 13));
+        }
+        for &op in BITS_OPS {
+            self.name(&["Bits", bits(op)]);
+            for (dst, src) in PAIRS {
+                self.emit(Instruction::Bits(op, dst, src));
+            }
+        }
+    }
+
+    fn floats(&mut self) {
+        for (n, reg) in [(Xmm::Xmm1, Rax), (Xmm::Xmm6, R15)] {
+            self.name(&["ToXmm"]);
+            self.emit(Instruction::ToXmm(n, reg));
+            for &p in PRECISIONS {
+                self.name(&["FromXmm", precision(p)]);
+                self.emit(Instruction::FromXmm(p, reg, n));
+                self.name(&["IntToFloat", precision(p)]);
+                self.emit(Instruction::IntToFloat(p, n, reg));
+                self.name(&["FloatToInt", precision(p)]);
+                self.emit(Instruction::FloatToInt(p, reg, n));
+            }
+        }
+        for &p in PRECISIONS {
+            for (a, b) in XMMS {
+                for op in [
+                    FloatOp::Add,
+                    FloatOp::Sub,
+                    FloatOp::Mul,
+                    FloatOp::Div,
+                    FloatOp::Sqrt,
+                ] {
+                    self.float(op, p, a, b, "");
+                }
+                for &to in ROUNDINGS {
+                    self.float(FloatOp::Round(to), p, a, b, rounding(to));
+                }
+                self.name(&["MulAdd", precision(p)]);
+                self.emit(Instruction::MulAdd(p, a, b, Xmm::Xmm5));
+                self.name(&["Ucomis", precision(p)]);
+                self.emit(Instruction::Ucomis(p, a, b));
+                self.name(&["FloatToFloat", precision(p)]);
+                self.emit(Instruction::FloatToFloat(p, a, b));
+            }
+        }
+        for address in ADDRESSES {
+            self.name(&["LoadWide"]);
+            self.emit(Instruction::LoadWide(address));
+            self.name(&["StoreWide"]);
+            self.emit(Instruction::StoreWide(address));
+            self.name(&["EqualWide"]);
+            self.emit(Instruction::EqualWide(address));
+        }
+        self.name(&["SignsWide"]);
+        self.emit(Instruction::SignsWide(Rax));
+        self.emit(Instruction::SignsWide(R15));
+        self.name(&["SpreadWide"]);
+        self.emit(Instruction::SpreadWide(Xmm::Xmm0));
+        self.emit(Instruction::SpreadWide(Xmm::Xmm7));
+        self.name(&["ClearHighHalves"]);
+        self.emit(Instruction::ClearHighHalves);
+    }
+
+    fn float(&mut self, op: FloatOp, p: Precision, a: Xmm, b: Xmm, how: &str) {
+        self.see(float_op_name(&op));
+        self.name(&["Float", float_op_name(&op), how, precision(p)]);
+        self.emit(Instruction::Float(op, p, a, b));
+    }
+
+    fn relative(&mut self, op: RelativeOp, how: &str, distances: &[u32]) {
+        self.see(relative_name(&op));
+        self.name(&["Relative", relative_name(&op), how]);
+        for &distance in distances {
+            self.emit(Instruction::Relative(op, distance));
+        }
+    }
+
+    fn control(&mut self) {
+        let distances = [0x120, 0x0u32.wrapping_sub(0x140)];
+        self.relative(RelativeOp::Jump, "", &distances);
+        for &c in CONDITIONS {
+            self.relative(RelativeOp::JumpIf(c), condition(c), &distances);
+        }
+        self.relative(RelativeOp::Call, "", &distances);
+        self.relative(RelativeOp::LoadAddress(Rax), "", &distances);
+        self.relative(RelativeOp::LoadAddress(R15), "", &distances);
+        self.name(&["CallIndirect"]);
+        self.emit(Instruction::CallIndirect(R14));
+        self.name(&["JumpIndirect"]);
+        self.emit(Instruction::JumpIndirect(R14));
+        self.name(&["Ret"]);
+        self.emit(Instruction::Ret);
+        self.name(&["Ud2"]);
+        self.emit(Instruction::Ud2);
+        self.name(&["Pause"]);
+        self.emit(Instruction::Pause);
+        self.name(&["Syscall"]);
+        self.forms
+            .skip("it enters the kernel, whose work is no part of the processor's");
+        self.emit(Instruction::Syscall);
+    }
+}
+
+/// The lines, with the name of every variant that they have.
+pub fn forms() -> (String, Vec<&'static str>) {
+    let mut it = Baseline {
+        forms: Forms::new(),
+        seen: Vec::new(),
+    };
+    it.integers();
+    it.floats();
+    it.control();
+    (it.forms.finish(), it.seen)
+}
+
+/// The variants that `forms` has to have seen.
+pub const TYPES: &[&[&str]] = &[INSTRUCTIONS, SOURCES, FLOAT_OPS, RELATIVE_OPS];

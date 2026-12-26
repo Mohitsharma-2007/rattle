@@ -8,7 +8,9 @@
 //! the function's slot of the import address table. Which functions may be imported is a closed list
 //! (`KNOWN_IMPORTS`, generated from the standard library's Windows interface), and only the functions that the
 //! program's code reaches, and the 13 that the runtime itself calls, go into the table. The executable's import
-//! directory (`pe::mapped`) holds exactly these names, so foreign code is exactly the functions named here.
+//! directory (`pe::mapped`) holds exactly these names, so the program names only these functions. One of them,
+//! `GetProcAddress`, can reach others: it gives a program the address of any function of a DLL, by its name, and
+//! nothing here sees which. A program that doesn't import it runs no foreign code but the functions of its table.
 //!
 //! The table is the runtime's 13 functions first (three of `api-ms-win-core-synch-l1-2-0.dll`, then ten of
 //! `kernel32.dll`), because the runtime's routines find them by number. The program's other functions follow, the
@@ -17,7 +19,6 @@
 //!
 //! No theorem covers this module: this crate is not proved (see `lib.rt`).
 
-use crate::known_imports::KNOWN_IMPORTS;
 use crate::routines;
 use assembler::Instruction::{JumpIndirect, Mov};
 use assembler::Register::Rax;
@@ -25,6 +26,7 @@ use assembler::RelativeOp::LoadAddress;
 use assembler::Source::Mem;
 use assembler::{Address, Assembler};
 use base::{ItemId, Name};
+use foreign::windows::{KNOWN_IMPORTS, library_of};
 use foreign::{Abi, Crossing, Role};
 use object::{Code, Contents, Declaration, Definition, Marker, Object, Symbol};
 use std::collections::HashSet;
@@ -235,7 +237,7 @@ pub fn c_imports(objects: &[Object]) -> HashSet<String> {
 pub fn is_windows_name(name: &str) -> bool {
     routines::IMPORTS.contains(&name)
         || routines::SYNCH_IMPORTS.contains(&name)
-        || KNOWN_IMPORTS.iter().any(|(_, function)| *function == name)
+        || library_of(name).is_some()
 }
 
 /// The DLLs of Windows that a program can import from: the runtime's and those of the closed list. A DLL of
@@ -273,7 +275,7 @@ pub fn slots(lists: &Lists) -> usize {
 /// The table for a program that imports these functions. A name that is not in the closed list is the error.
 pub fn plan(used: &[Name]) -> Result<Lists, Name> {
     for name in used {
-        if !KNOWN_IMPORTS.iter().any(|(_, function)| *function == name.as_str()) {
+        if library_of(name.as_str()).is_none() {
             return Err(name.clone());
         }
     }

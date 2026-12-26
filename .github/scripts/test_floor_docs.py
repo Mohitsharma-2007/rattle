@@ -81,6 +81,26 @@ class FloorDocs(unittest.TestCase):
         self.assertEqual(self.scripts_tree(["gate.py", "build.sh", "gone.py"]),
                          ["DEVELOPMENT-CHECKS.yaml: gone.py is listed but is not in .github/scripts"])
 
+    def documents_tree(self, listed, files=("A.yaml", "B.md", "LICENSE")):
+        d = tree(GOOD)
+        for n in files:
+            (d / n).write_text("")
+        rows = "".join(f"    {n}: Words.\n" for n in listed)
+        (d / "DOCUMENTATION.yaml").write_text(f"document: DOCUMENTATION\nbody:\n  ownership:\n{rows}  other:\n    X.yaml: not a row\n")
+        return floor_docs.check(d, required=())
+
+    def test_every_root_document_listed_once_passes(self):
+        self.assertEqual(self.documents_tree(["A.yaml", "B.md", "CICD.yaml", "DOCUMENTATION.yaml", "LICENSE"]), [])
+
+    def test_a_root_document_missing_from_the_list_is_refused(self):
+        self.assertEqual(self.documents_tree(["A.yaml", "CICD.yaml", "DOCUMENTATION.yaml"]),
+                         ["DOCUMENTATION.yaml: the root document B.md is not listed"])
+
+    def test_a_document_listed_twice_or_gone_is_refused(self):
+        self.assertEqual(self.documents_tree(["A.yaml", "A.yaml", "B.md", "CICD.yaml", "DOCUMENTATION.yaml", "gone/"]),
+                         ["DOCUMENTATION.yaml: A.yaml is listed twice",
+                          "DOCUMENTATION.yaml: gone/ is listed but does not exist"])
+
 
 if __name__ == "__main__":
     unittest.main()

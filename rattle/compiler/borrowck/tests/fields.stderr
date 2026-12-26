@@ -1,16 +1,16 @@
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> fields.rt:12:18
    |
 12 |     let Holder { held } = it;
    |                  ^^^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> fields.rt:17:74
    |
 17 | fn bad_get<'a, T: Source<Out = &'a u8>>(it: &Holder<T>) -> &'static u8 { it.held }
    |                                                                          ^^^^^^^
 
-error: a borrowed value doesn't live long enough
+error[short-lived-value]: a borrowed value doesn't live long enough
   --> fields.rt:20:88
    |
 20 | fn bad_put<'a, T: Source<Out = &'a u8>>(it: &mut Holder<T>) { let x = 1; it.held = &x; }
@@ -20,7 +20,7 @@ note: the borrow is at fields.rt:20:84
 20 | fn bad_put<'a, T: Source<Out = &'a u8>>(it: &mut Holder<T>) { let x = 1; it.held = &x; }
    |                                                                                    ^^
 
-error: a borrowed value doesn't live long enough
+error[short-lived-value]: a borrowed value doesn't live long enough
   --> fields.rt:23:88
    |
 23 | fn bad_make<'a, T: Source<Out = &'a u8>>() -> Either<T> { let x = 1; Either::Right(&x) }

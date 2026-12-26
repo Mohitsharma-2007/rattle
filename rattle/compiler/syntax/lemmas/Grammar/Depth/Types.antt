@@ -166,7 +166,7 @@ access = at_pin ⇒ keep >> (after Const absent ∣ optional_token Mut) ∣ abse
 
 pub borrow_access : Tame Start.waits M.borrow_access
 unfolding M.borrow_access
-borrow_access = at_pin and non (second_is Const) and non (second_is Mut) ⇒ fail ∣ access
+borrow_access = at_pin and (second_is Const or second_is Mut) ⇒ access ∣ absent >> optional_token Mut
 
 pub reference_type : Tame Start.reads M.reference_type
 unfolding M.reference_type

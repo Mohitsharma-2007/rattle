@@ -15,7 +15,7 @@ ghost {
     enum_item, extern_crate, extern_item, file, function, ghost_item, ghost_use, impl_item,
     impl_types, import, imports_up_to, item, item_list, item_list_end, item_or_broken, items_up_to,
     modifiers, module_item, plain_function, skip_head, skip_item, skip_to_item, static_item,
-    struct_item, trait_item, type_alias, typed_value, use_item, visibility
+    struct_item, trait_item, type_alias, typed_value, union_item, use_item, visibility
 };
 ghost {
   from Rattle.syntax.specs.Internal.State use
@@ -25,7 +25,7 @@ ghost { from Rattle.syntax.specs.Internal.Tasks use rank };
 ghost {
   from Rattle.syntax.specs.Internal.Tests use
     at_asm, at_extern_crate, at_ghost_use, at_global_import, at_impl_generics, at_item,
-    at_macro_item, at_modifier_word, at_restriction
+    at_macro_item, at_modifier_word, at_restriction, at_union
 };
 
 use crate::error::Error;
@@ -196,7 +196,8 @@ pub(super) fn at_item(parser: &Parser<'_>) -> bool
 {
     parser.at(Pound)
         || parser.at(Pub)
-        || (parser.at(Async) && (parser.second_is(Fn) || parser.second_is(Unsafe)))
+        || (parser.at(Async)
+            && (parser.second_is(Fn) || parser.second_is(Unsafe) || parser.second_is(Extern)))
         || (parser.at(Const) && !super::blocks::at_const_block(parser))
         || parser.at(Final)
         || (parser.at(Unsafe) && !parser.second_is(OpenBrace) && !parser.second_is(OpenBlock))
@@ -212,7 +213,15 @@ pub(super) fn at_item(parser: &Parser<'_>) -> bool
         || parser.at(Use)
         || parser.at(Extern)
         || at_macro_rules(parser)
-        || at_asm(parser)
+        || at_modifier_word(parser)
+        || at_union(parser)
+}
+
+/// `union` is a name everywhere else.
+fn at_union(parser: &Parser<'_>) -> bool
+    ensures { result ≡ passes at_union parser.now }
+{
+    parser.at_word("union") && parser.second_is(Identifier)
 }
 
 #[inline(always)]
@@ -243,7 +252,10 @@ fn item<'src>(parser: &mut Parser<'src>, tasks: &mut Pending<ItemTask<'src>>)
 fn at_macro_item(parser: &Parser<'_>) -> bool
     ensures { result ≡ passes at_macro_item parser.now }
 {
-    (at_plain_path(parser) && !at_modifier_word(parser) && !at_macro_rules(parser))
+    (at_plain_path(parser)
+        && !at_modifier_word(parser)
+        && !at_macro_rules(parser)
+        && !at_union(parser))
         || (parser.at(Pound) && at_hinted_call(parser))
 }
 
@@ -394,6 +406,8 @@ fn declaration<'src>(parser: &mut Parser<'src>, tasks: &mut Pending<ItemTask<'sr
         extern_item(parser, tasks);
     } else if at_macro_rules(parser) {
         macro_rules(parser);
+    } else if at_union(parser) {
+        union_item(parser);
     } else {
         parser.fail(Error::ExpectedItem);
     }
@@ -449,6 +463,19 @@ fn struct_item(parser: &mut Parser<'_>)
         parser.expect(Semicolon);
     }
     parser.close(start, Form::Struct);
+}
+
+/// A later pass refuses a union with no braces.
+fn union_item(parser: &mut Parser<'_>)
+    ensures { Parses union_item parser.old parser.new }
+{
+    let start = parser.mark();
+    parser.skip();
+    parser.token(Identifier);
+    generic_list(parser);
+    where_clause(parser);
+    fields(parser);
+    parser.close(start, Form::Union);
 }
 
 fn enum_item(parser: &mut Parser<'_>)

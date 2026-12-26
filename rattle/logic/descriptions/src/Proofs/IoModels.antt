@@ -4,14 +4,15 @@
 -- Lemmas that a definition of this library is built from. They aren't trusted.
 
 use Prim.Native.Char as Chars
-from Prim.Native.Nat use ℕ
 use Prim.Native.Nat as Nat
+from Prim.Native.Nat use ℕ
 use Prim.Native.String as Text
 from RattleDenotation.Platform use Exchange
 from RattleDescriptions.Io.Codec use Codec
 from RattleDescriptions.Io.Sessions use Log, Step, a_step, no_calls, then_call
 from RattleIntegers.Integer use negsuc, pos, ℤ
-from RattleOwnership.Model use Model, left_of, nil, number, number_of, pair, right_of
+from RattleOwnership.Model use
+    Model, end_of, left_of, mark_end, nil, number, number_of, pair, right_of
 from native.Bool use eqb
 from std.Bool use cond
 from std.List use List, [], ◌∷◌
@@ -166,3 +167,23 @@ step_codec =
 
 pub strings_codec : Codec (List (List ℕ))
 strings_codec = list_codec (list_codec number_codec)
+
+list_unmarked : {A : Type 0} (a : Codec A) (all : List A) → end_of ((list_codec a).to_model all) ≡ 0
+unfolding list_codec
+list_unmarked _ [] = refl
+list_unmarked a (_ ∷ rest) = list_unmarked a rest
+
+list_from_marked : {A : Type 0} (a : Codec A) (m : Model)
+    → (list_codec a).from_model (mark_end m) ≡ (list_codec a).from_model m
+unfolding list_codec
+list_from_marked _ (number _) = refl
+list_from_marked a (pair first rest) = λ i. a.from_model first ∷ list_from_marked a rest i
+
+pub strings_unmarked : (all : List (List ℕ)) → end_of (strings_codec.to_model all) ≡ 0
+unfolding strings_codec
+strings_unmarked = list_unmarked (list_codec number_codec)
+
+pub strings_from_marked :
+    (m : Model) → strings_codec.from_model (mark_end m) ≡ strings_codec.from_model m
+unfolding strings_codec
+strings_from_marked = list_from_marked (list_codec number_codec)

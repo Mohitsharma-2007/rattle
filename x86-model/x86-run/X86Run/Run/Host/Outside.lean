@@ -245,7 +245,10 @@ def submit (line : Line) (q : Request) (rows := Signature.external) (forced : Op
     putBytes line 6 ((old ()).getD 2 [])
   if args.any fun x =>
       x matches (_, .fault) && !x matches (.inCounted _, _) | (.outReceived _, _) then
-    return some { line, number, args, forced := negErrno EFAULT }
+    let refused := call.refusals words given
+    let errno :=
+      if refused.any (·.1 == EINVAL) && !refused.any (·.1 == EFAULT) then EINVAL else EFAULT
+    return some { line, number, args, forced := negErrno errno }
   if let .returns _ (.opened k) _ := call.fds then
     let flags := if let some (.input how) := given[k]? then u64At how 0 else words.getD k 0
     unless [O_RDONLY, O_WRONLY, O_RDWR, O_PATH].contains (accessOf flags) do return none

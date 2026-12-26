@@ -9,7 +9,7 @@ MISTAKES.yaml has two maps keyed by the same lesson key:
 A ref is one of
   gate:PATH        a script or hook that exists in the tree
   lint:PATH        same
-  workflow:PATH    a workflow file that exists
+  workflow:PATH::NAME  a workflow file that exists and has a step or a job named NAME
   test:PATH::NAME  a test file that exists and contains NAME
   RT-..., OPT-...  a Redtest or Optimize id, kept as written
 
@@ -54,6 +54,7 @@ TRAILER = re.compile(r"^Mistake:\s*([a-z0-9][a-z0-9-]*)\s*$", re.M)
 KEY = re.compile(r"^  ([a-z0-9][a-z0-9-]*):\s*$")
 FIELD = re.compile(r"^    ([a-z_]+):\s*(.*)$")
 ITEM = re.compile(r"^  - (.+)$")
+STEP = re.compile(r"^(?: {4}| {6}- | {8})name: (.+)$", re.M)  # of a job, of a step
 
 
 SINGLE = re.compile(r"'(?:[^']|'')*'")
@@ -265,8 +266,18 @@ def resolve(ref: str, root: Path) -> str | None:
     if re.match(r"^(RT|OPT)-[A-Z0-9-]+$", ref):
         return None
     kind, _, rest = ref.partition(":")
-    if kind in ("gate", "lint", "workflow"):
+    if kind in ("gate", "lint"):
         return None if (root / rest).is_file() else f"{ref}: no such file"
+    if kind == "workflow":
+        # The file alone says nothing: the step that is the guard can go and the file stay.
+        path, _, name = rest.partition("::")
+        if not name:
+            return f"{ref}: a workflow ref is workflow:PATH::NAME, the name of the step or job that is the guard"
+        f = root / path
+        if not f.is_file():
+            return f"{ref}: no such file"
+        named = {unquote(n.strip()) for n in STEP.findall(f.read_text(encoding="utf-8"))}
+        return None if name in named else f"{ref}: {path} has no step or job named {name!r}"
     if kind == "test":
         path, sep, name = rest.partition("::")
         if not sep or not name:

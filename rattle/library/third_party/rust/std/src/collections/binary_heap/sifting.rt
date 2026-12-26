@@ -86,6 +86,7 @@ pub(crate) fn lower_root<T, O: Order<T>>(elements: &mut [T], order: &mut O) -> u
 /// Moves an element down until neither of its children is greater, if there is such an element.
 pub(crate) fn sink<T, O: Order<T>>(elements: &mut [T], place: usize, order: &mut O)
     requires { specs.sorting.ServesAny O-Order.serving order.old }
+    ensures { specs.cmp.Perm elements.new elements.old }
 {
     if place < elements.len() {
         sift_down(elements, place, order);

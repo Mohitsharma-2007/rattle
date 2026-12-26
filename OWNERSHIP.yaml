@@ -10,8 +10,8 @@ enforcement:
   - gate:.github/scripts/trusted_base.py
   - test:.github/scripts/test_trusted_base.py::test_core_and_open_paths_are_the_core_maintainers_to_merge
   - test:.github/scripts/test_trusted_base.py::test_missing_empty_or_comment_only_does_not
-  - workflow:.github/workflows/trusted-base.yml
-  build-ci-and-tools-stay-the-leads:
+  - workflow:.github/workflows/trusted-base.yml::A change to the trusted base says why it is sound
+  ci-tools-and-front-pages-stay-the-leads:
   - test:.github/scripts/test_trusted_base.py::test_the_owners_paths_stay_the_owners
   - test:.github/scripts/test_automerge_gate.py::test_tools_are_held
   - test:.github/scripts/test_automerge_gate.py::test_workflow_edit_is_held
@@ -19,14 +19,14 @@ enforcement:
   - gate:.github/scripts/automerge_gate.py
   - test:.github/scripts/test_automerge_gate.py::test_unlisted_path_is_held
   - test:.github/scripts/test_automerge_gate.py::test_trusted_crate_inside_an_open_folder_is_held
-  - workflow:.github/workflows/automerge.yml
+  - workflow:.github/workflows/automerge.yml::Merge what the gate passes
 body:
   codeowners-come-from-maintainers: The owned lines of .github/CODEOWNERS match MAINTAINERS; drift fails CI.
   trusted-base-needs-a-maintainer-and-a-soundness-section: A pull request touching the trusted base needs the lead or a core maintainer, and a "## Soundness" section saying why the change is sound.
-  build-ci-and-tools-stay-the-leads: Build files, toolchain pins, vendored code, CI, tools/ and CODEOWNERS itself are the lead's alone.
+  ci-tools-and-front-pages-stay-the-leads: CI and CODEOWNERS itself (.github/, bar the templates), tools/, MAINTAINERS, README.md and site/ are the lead's alone; build files, toolchain pins and vendored code are the core team's too (MAINTAINERS, "Core maintainers").
   the-merge-bot-takes-only-open-paths: The merge bot merges a pull request only when every path it touches is on an ownerless CODEOWNERS line and the gate finds nothing.
 roles:
-  lead: Owns the organization, CI, the site and the trusted base.
-  core-maintainers: The GitHub team @openrattleorg/core-maintainers; a second code owner on the proof core.
+  lead: Owns the organization, CI, tools/, MAINTAINERS, README.md and the site; a code owner on everything else.
+  core-maintainers: The GitHub team @openrattleorg/core-maintainers; a second code owner on everything outside the lead's paths.
   maintainers: Named per area in MAINTAINERS (M:), reviewers under R:.
   contributors: Anyone; open paths merge through the bot once CI is green.

@@ -25,7 +25,8 @@ FOUND = "[...document.querySelectorAll('#results a')].map((a) => a.textContent).
 
 
 def main():
-    with tempfile.TemporaryDirectory() as tmp:
+    # Chrome's children may still write to its profile for a moment after it was killed.
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         tmp = Path(tmp).resolve()
         out = tmp / "out"
         subprocess.run([str(HERE.parent / "test.sh"), "docs"], check=True, stdout=subprocess.DEVNULL,

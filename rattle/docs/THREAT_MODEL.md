@@ -44,9 +44,17 @@ The model is known to miss some rare executions, and our theorems say nothing ab
 
 Each foreign function's contract becomes an axiom, and one false axiom voids every guarantee, including memory safety. Verifying a program prints these axioms and writes them to `NAME.verdict.axioms`, which is where to look after an up-to-date rebuild. You should read them carefully since [a clause can assume more than it appears to](THREAT_MODEL_DETAILS.md#with-foreign-code). These programs are only verified down to MIR, so we also trust the backend's handling of them, the linker, libc and everything else in the executable.
 
+## With GPU kernels
+
+The guarantees don't reach a GPU. The program that writes PTX, `emit_ptx`, has no theorem, and its output is not MIR, which proofs are about. A program that launches a kernel trusts it, NVIDIA's compiler (`ptxas` or the driver's), the driver, the firmware and the GPU. It reaches them through foreign code, whose contracts are axioms (above). Even a proved kernel is proved for one thread that runs alone, so nothing is known of threads that use the same memory.
+
 ## With axioms in proofs
 
 A crate can opt into axioms such as excluded middle and choice, and verifying a program prints all of them. We expect AnTT to be consistent with those two, but this has not been proven. Our logic, standard library and compiler don't opt into any.
+
+## As a WebAssembly module
+
+No theorem covers a module, even if its program is verified for Linux. We trust [the backend that writes it](../compiler/backend/README.md#webassembly) and the browser that runs it. The module says so itself, in its section `rattle`. Its memory is as safe as a program's that's built without proofs.
 
 ## Known holes
 

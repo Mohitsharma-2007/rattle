@@ -71,18 +71,26 @@ impl<'a, T, D: DynDrop> FromSized<&'a Mutex<T>> for RefMutex<'a, D> {
 impl<'a, D> RefMutex<'a, D> {
     #[partial]
     #[inline]
-    pub fn lock(self) -> LockResult<MutexGuardDyn<'a, D>> {
+    pub fn lock(self) -> LockResult<MutexGuardDyn<'a, D>>
+        ensures never_fails { elim result [ Ok _ ↦ ⊤ | Err _ ↦ ⊥ ] }
+    {
         Ok(MutexGuardDyn(self.0.lock()))
     }
 
-    pub fn try_lock(self) -> TryLockResult<MutexGuardDyn<'a, D>> {
+    pub fn try_lock(self) -> TryLockResult<MutexGuardDyn<'a, D>>
+        ensures only_busy {
+            elim result [ Ok _ ↦ ⊤ | Err error ↦ error ≡ types.lang-rust-sync-errors-TryLockError.WouldBlock ]
+        }
+    {
         match self.0.try_lock() {
             Ok(held) => Ok(MutexGuardDyn(held)),
             Err(_) => Err(TryLockError::WouldBlock),
         }
     }
 
-    pub fn is_poisoned(self) -> bool {
+    pub fn is_poisoned(self) -> bool
+        ensures { result ≡ false }
+    {
         false
     }
 

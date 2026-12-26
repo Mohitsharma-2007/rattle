@@ -13,7 +13,7 @@ use crate::token::{
 };
 use crate::trace::Home;
 use crate::transcribe::takes_mark;
-use crate::{Error, docs, writers};
+use crate::{Error, docs, older_text, writers};
 use base::ItemId;
 use syntax::TokenKind::{
     self, Colon, ColonColon, Crate, FatArrow, Identifier, OpenParen, Plus, Question, Semicolon,
@@ -52,6 +52,8 @@ pub(crate) struct Rule {
 pub(crate) struct Variable {
     pub(crate) name: usize,
     pub(crate) fragment: Fragment,
+    /// If so, it is an expression that starts with neither `_` nor `const`.
+    pub(crate) is_narrow: bool,
 }
 
 /// A `$( .. ),*` or the like.
@@ -65,17 +67,28 @@ pub(crate) struct Repetition<'a> {
 
 impl Macro {
     /// `rules` is with its brackets, and `root` is that of the crate that defines it. If it `is_rooted`,
-    /// a macro that it calls by a name alone is looked for there.
-    pub fn new(root: ItemId, rules: Input<'_>, is_rooted: bool) -> Result<Macro, Error> {
+    /// a macro that it calls by a name alone is looked for there. `edition` is the year of its file's.
+    pub fn new(
+        root: ItemId,
+        rules: Input<'_>,
+        is_rooted: bool,
+        edition: u16,
+    ) -> Result<Macro, Error> {
         let (written, texts) = read_around_antt(rules)?;
-        let written = docs::in_rules(rules.as_str(), written)?;
+        let written = older_text::in_rules(edition, docs::in_rules(rules.as_str(), written)?)?;
+        let written = with_older_fragments(edition, written);
         let list = with_root(is_rooted.then_some(root), with_crates(root, written));
         Macro::compile(list, texts, is_source(rules))
     }
 
     /// One that is this far into the item that calls it, and so sees the variables before it.
-    pub fn local(root: ItemId, rules: Input<'_>, offset: u32) -> Result<Macro, Error> {
-        let mut it = Macro::new(root, rules, false)?;
+    pub fn local(
+        root: ItemId,
+        rules: Input<'_>,
+        offset: u32,
+        edition: u16,
+    ) -> Result<Macro, Error> {
+        let mut it = Macro::new(root, rules, false, edition)?;
         it.defined_at = Some(offset);
         Ok(it)
     }
@@ -254,6 +267,49 @@ pub(crate) fn one_group(list: Vec<Placed>) -> Result<Tokens, Error> {
     Ok(tokens)
 }
 
+/// Gives each fragment in the matchers the name that it has had since its meaning changed, so that the rules mean the
+/// same in a crate of any edition.
+fn with_older_fragments(edition: u16, written: Vec<Placed>) -> Vec<Placed> {
+    if edition >= 2024 {
+        return written;
+    }
+    let mut list = Vec::with_capacity(written.len());
+    // The rules' own bracket is the first.
+    let (mut depth, mut is_in_body) = (0usize, false);
+    // How much of a `$name:` comes just before.
+    let mut follows = 0u8;
+    for (start, token) in written {
+        let (kind, is_joint) = (token.kind(), token.is_joint());
+        if is_closer(kind) {
+            depth = depth.saturating_sub(1);
+        } else if closer_of(kind).is_some() {
+            depth = depth.saturating_add(1);
+        } else if depth == 1 && kind == Kind::Plain(FatArrow) {
+            is_in_body = true;
+        } else if depth == 1 && kind == Kind::Plain(Semicolon) {
+            is_in_body = false;
+        }
+
+        let renamed = match token.spelling() {
+            _ if is_in_body || follows != 3 => None,
+            "expr" => Token::first("expr_2021"),
+            "pat" if edition < 2021 => Token::first("pat_param"),
+            _ => None,
+        };
+        follows = match (follows, kind) {
+            _ if token.spelling() == "$" => 1,
+            (1, _) if closer_of(kind).is_none() => 2,
+            (2, Kind::Plain(Colon)) => 3,
+            _ => 0,
+        };
+        list.push(match renamed {
+            Some(older) => (start, older.with(token.origin(), is_joint)),
+            None => (start, token),
+        });
+    }
+    list
+}
+
 /// Makes one token of each `$crate`.
 fn with_crates(root: ItemId, written: Vec<Placed>) -> Vec<Placed> {
     let (mut list, mut follows_dollar) = (Vec::with_capacity(written.len()), false);
@@ -350,6 +406,7 @@ impl Rule {
                 let variable = Variable {
                     name: index + 1,
                     fragment: fragment_named(tokens.spelling(index + 3))?,
+                    is_narrow: tokens.spelling(index + 3) == "expr_2021",
                 };
                 self.program.push(Step::Variable(variable));
                 self.variables.push(variable);

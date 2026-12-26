@@ -2,7 +2,7 @@
 
 use crate::algorithm::{Curve, PublicKey};
 use crate::oid;
-use crate::trust::{check_handshake_signature, RootVerifier, Roots, RootsError, MAX_ROOTS, SCHEMES};
+use crate::trust::{check_handshake_signature, RootVerifier, Roots, RootsError, CERTIFICATE_SCHEMES, MAX_ROOTS, SCHEMES};
 use crate::verify::VerifyError;
 use super::*;
 use crypto::p256::SigningKey;
@@ -106,6 +106,14 @@ fn the_schemes_offered_are_the_four_that_are_checked_and_no_pkcs1_and_no_sha1() 
 }
 
 #[test]
+fn the_schemes_for_certificates_are_those_that_the_chain_check_knows() {
+    let v = good(&pki());
+    assert_eq!(v.certificate_schemes(), &CERTIFICATE_SCHEMES[..]);
+    // ecdsa_secp256r1_sha256, ecdsa_secp384r1_sha384, rsa_pkcs1_sha256, rsa_pkcs1_sha384, rsa_pkcs1_sha512
+    assert_eq!(CERTIFICATE_SCHEMES, [0x0403, 0x0503, 0x0401, 0x0501, 0x0601]);
+}
+
+#[test]
 fn a_certificate_for_another_name_is_not_for_the_name() {
     let p = pki();
     let v = good(&p);
@@ -133,6 +141,35 @@ fn the_time_is_checked_to_the_second_at_both_ends() {
     assert_eq!(run(&at(NOT_AFTER)), Ok(()));
     assert_eq!(run(&at(NOT_BEFORE - 1)), Err(CertError::Expired));
     assert_eq!(run(&at(NOT_AFTER + 1)), Err(CertError::Expired));
+}
+
+/// What `verify_again` says of a chain: the question before a session is resumed.
+fn again(verifier: &RootVerifier, chain: &[Vec<u8>], name: &ServerName) -> Result<(), CertError> {
+    let refs: Vec<&[u8]> = chain.iter().map(|c| c.as_slice()).collect();
+    verifier.verify_again(&refs, name)
+}
+
+#[test]
+fn a_chain_is_judged_again_for_a_resumption_by_time_name_and_roots_and_without_a_signature() {
+    let p = pki();
+    let at = |now| RootVerifier::at(roots(&[&p.root]), now);
+    let name = dns_name("example.com");
+    assert_eq!(again(&at(NOW), &p.chain, &name), Ok(()));
+    assert_eq!(again(&at(NOW), &p.chain, &ServerName::Ip("192.0.2.7".parse().unwrap())), Ok(()));
+    // a session does not outlive its certificate, to the second
+    assert_eq!(again(&at(NOT_AFTER), &p.chain, &name), Ok(()));
+    assert_eq!(again(&at(NOT_AFTER + 1), &p.chain, &name), Err(CertError::Expired));
+    assert_eq!(again(&at(NOT_BEFORE - 1), &p.chain, &name), Err(CertError::Expired));
+    // nor is it good for another name, for roots that changed, or for a chain that is not the one that was judged
+    assert_eq!(again(&at(NOW), &p.chain, &dns_name("example.org")), Err(CertError::NotForName));
+    assert_eq!(again(&at(NOW), &p.chain, &dns_name("exa mple.com")), Err(CertError::Bad));
+    assert_eq!(again(&RootVerifier::at(Arc::new(Roots::new()), NOW), &p.chain, &name), Err(CertError::UnknownIssuer));
+    assert_eq!(again(&at(NOW), &p.chain[..1], &name), Err(CertError::UnknownIssuer));
+    assert_eq!(again(&at(NOW), &[], &name), Err(CertError::Bad));
+    let mut changed = p.chain.clone();
+    let last = changed[0].len() - 1;
+    changed[0][last] ^= 1;
+    assert_eq!(again(&at(NOW), &changed, &name), Err(CertError::Bad));
 }
 
 #[test]

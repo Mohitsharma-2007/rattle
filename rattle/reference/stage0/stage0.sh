@@ -62,7 +62,7 @@ with_strings() {
 step() {
   evaluate "$@"
   [ -e "src/$1.antt" ] || sed 's/ {s = [^{}]*}//g' "$1" |
-    if [[ $2 =~ ^(Parsed|Part|Named)$ ]]; then with_strings; else cat; fi | define "$1" "$2"
+    if [[ $2 =~ ^(Parsed|Part|Round|Named)$ ]]; then with_strings; else cat; fi | define "$1" "$2"
 }
 
 bytes() { echo "joined [ $(od -An -v -tu1 -w64 | sed -E 's/ +/, /g; s/^,(.*)/[\1 ],/') ]"; }
@@ -133,7 +133,16 @@ while read -r name root dependencies || [ "$name" ]; do
   if (($(cat "pieces/$name".* | wc -c) < 400000)); then
     echo "name_crate $crate ($(list $parts))" | step "Crate_$name" Named $syntax $parts "${crates[@]}"
   else
-    echo "import_crate $crate ($(list $parts))" | step "Imported_$name" Named $syntax $parts "${crates[@]}"
+    # Resolving all the rounds of a large crate's imports in one process may take too much memory.
+    rounds=
+    for ((round = 1; ; round++)); do
+      echo "import_round $crate ($(list $parts)) ($(list $rounds))" |
+        step "Round${round}_$name" Round $syntax $parts $rounds "${crates[@]}"
+      rounds+=" Round${round}_$name"
+      grep -q '^record {failures = \[\]; more = true' "Round${round}_$name" || break
+    done
+    echo "import_crate $crate ($(list $parts)) ($(list $rounds))" |
+      step "Imported_$name" Named $syntax $parts $rounds "${crates[@]}"
     echo "finish_crate $items Imported_$name" | step "Crate_$name" Named "Imported_$name" "${crates[@]}"
   fi
 

@@ -415,7 +415,7 @@ impl Shelf {
             let hash = *hashes.get(at).ok_or_else(unlike)?;
             let told = index.marks(its.start + at) & !(SHOWN | UNFOLDS);
             let name = index.text(Of::Names, index.name_of(its.start + at), 0);
-            match (marks_of(row), &*it.name) == (told, name) {
+            match (marks_of(row)?, &*it.name) == (told, name) {
                 true => Ok((entry, it, hash)),
                 false => Err(unlike()),
             }

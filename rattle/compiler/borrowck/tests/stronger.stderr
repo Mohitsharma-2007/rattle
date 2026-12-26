@@ -1,4 +1,4 @@
-error: a borrowed value doesn't live long enough
+error[short-lived-value]: a borrowed value doesn't live long enough
   --> stronger.rt:15:43
    |
 15 | fn bad_local() { let x = 1; apply(|_| &x) }
@@ -8,19 +8,19 @@ note: the borrow is at stronger.rt:15:35
 15 | fn bad_local() { let x = 1; apply(|_| &x) }
    |                                   ^^^^^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> stronger.rt:16:34
    |
 16 | fn bad_parameter(x: &u8) { apply(|_| x) }
    |                                  ^^^^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> stronger.rt:17:30
    |
 17 | fn bad_outer_parameter() { (|x: &u8| apply(|_| x))(&1) }
    |                              ^
 
-error: a borrowed value doesn't live long enough
+error[short-lived-value]: a borrowed value doesn't live long enough
   --> stronger.rt:18:102
    |
 18 | fn bad_replaced_capture() { let (x, mut next) = (1, &0); apply(|_| std::mem::replace(&mut next, &x)) }
@@ -30,37 +30,37 @@ note: the borrow is at stronger.rt:18:64
 18 | fn bad_replaced_capture() { let (x, mut next) = (1, &0); apply(|_| std::mem::replace(&mut next, &x)) }
    |                                                                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> stronger.rt:19:62
    |
 19 | fn bad_pointer<'x>() -> for<'r> fn(&'r u8, &'x u8) -> &'r u8 { |_, x| x }
    |                                                              ^^^^^^^^^^^^
 
-error: a generic type may not live long enough
+error[short-lifetime]: a generic type may not live long enough
   --> stronger.rt:32:66
    |
 32 | fn bad_unbounded<'a, G: Graph<u8>>(g: G, out: &mut Shown<'a>) { (|| *out = Box::new(g.make()))() }
    |                                                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-error: a generic type may not live long enough
+error[short-lifetime]: a generic type may not live long enough
   --> stronger.rt:33:72
    |
 33 | fn bad_argument<'a, T, G: Graph<T> + 'a>(g: G, out: &mut Shown<'a>) { (|| *out = Box::new(g.make()))() }
    |                                                                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> stronger.rt:34:85
    |
 34 | fn bad_clause<'a, 'b, G: Graph<u8>>(g: G, out: &mut Shown<'a>) where G::Node: 'b { (|| *out = Box::new(g.make()))() }
    |                                                                                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-error: a generic type may not live long enough
+error[short-lifetime]: a generic type may not live long enough
   --> stronger.rt:34:85
    |
 34 | fn bad_clause<'a, 'b, G: Graph<u8>>(g: G, out: &mut Shown<'a>) where G::Node: 'b { (|| *out = Box::new(g.make()))() }
    |                                                                                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-error: a borrowed value doesn't live long enough
+error[short-lived-value]: a borrowed value doesn't live long enough
   --> stronger.rt:45:62
    |
 45 | fn bad_unreachable() { return; let _get = || { let x = 1; &x }; }

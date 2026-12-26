@@ -6,6 +6,7 @@
 
 pub mod cublas;
 pub mod cuda_driver;
+pub mod cudnn;
 pub mod launch;
 pub mod ptx;
 

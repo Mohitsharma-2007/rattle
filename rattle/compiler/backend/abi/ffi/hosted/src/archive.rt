@@ -1,0 +1,173 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! A library that the system's linker takes as it is, with no image to join.
+//!
+//! It is an archive of one object. That has the import table and then the program, in one section, so
+//! the program stays as our linker laid it out. The system's linker only fills in the imports' jumps.
+
+use crate::image;
+use crate::program::Program;
+use crate::table::{self, Entry, Writer};
+use crate::{Boundary, Error, elf};
+use object::{Object, Rope};
+
+const MAGIC: &str = "!<arch>\n";
+
+/// The size of what comes before each member.
+const MEMBER_BYTES: usize = 60;
+
+/// A linker can't bring code in one section closer than this to what it calls in another. The file
+/// also holds the program's zeros.
+pub const MAX_ARCHIVED_BYTES: u64 = 1 << 30;
+
+/// The library of a crate that exports functions and has no `main`.
+#[derive(Drop)]
+pub struct Archive {
+    writer: Writer,
+    entries: Vec<Entry>,
+    /// What the table's address is a multiple of, and the program's.
+    align: u64,
+}
+
+impl Archive {
+    /// The program's tables get `room` bytes, which the file doesn't hold.
+    pub fn new(boundary: &Boundary, room: u64) -> Result<Archive, Error> {
+        if !boundary.is_library() {
+            return Err(Error::NoLibrary);
+        }
+        let writer = table::with_entries(boundary, Some(room));
+        let first = table::archive_code().len() as u64;
+        let entries = table::read_entries(&writer.table, first).ok_or(Error::Malformed)?;
+        Ok(Archive {
+            writer,
+            entries,
+            align: elf::PAGE_BYTES,
+        })
+    }
+
+    /// See [`Image::stubs`](crate::Image::stubs).
+    pub fn stubs(&mut self, boundary: &Boundary, objects: &[Object]) -> Result<Object, Error> {
+        self.align = image::largest_alignment(objects);
+        let to_program = self.distance_to_program().ok_or(Error::Malformed)?;
+        image::stubs(&self.entries, to_program, boundary, objects).ok_or(Error::Malformed)
+    }
+
+    /// `file` is what our linker made with these stubs. Returns the archive.
+    pub fn finish(mut self, file: &Rope) -> Result<Vec<u8>, Error> {
+        let program = Program::read(file).ok_or(Error::Malformed)?;
+        let start = self.distance_to_program().ok_or(Error::Malformed)?;
+        let size = program.size().ok_or(Error::Malformed)?;
+        if start.saturating_add(size) > MAX_ARCHIVED_BYTES {
+            return Err(Error::TooLargeToArchive);
+        }
+
+        self.aim_jumps(&program, start).ok_or(Error::Malformed)?;
+        self.add_program(&program, file, start, size).ok_or(Error::Malformed)?;
+        let Archive {
+            writer,
+            entries,
+            align,
+        } = self;
+        archive_of(writer.finish(align), &entries).ok_or(Error::TooLargeToArchive)
+    }
+
+    /// It counts from the start of the table, which comes right before the program.
+    fn distance_to_program(&self) -> Option<u64> {
+        (self.writer.table.len() as u64).checked_next_multiple_of(self.align)
+    }
+
+    /// Fills in the words of the table's first code, and the exports' jumps.
+    fn aim_jumps(&mut self, program: &Program, start: u64) -> Option<()> {
+        let words = table::archive_words();
+        let mprotect = self.entries.iter().find(|it| it.name.as_str() == "mprotect")?.start;
+        let (data, data_size) = program.data()?;
+
+        self.aim(words.checked_add(table::DATA_WORD)?, start.checked_add(data)?)?;
+        self.put(words.checked_add(table::DATA_SIZE_WORD)?, data_size)?;
+        self.aim(words.checked_add(table::MPROTECT_WORD)?, mprotect)?;
+        self.aim(words.checked_add(table::ENTRY_WORD)?, start.checked_add(program.entry)?)?;
+
+        let jumps = image::export_jumps(&self.entries, program)?;
+        for &(end, target) in &jumps {
+            self.aim(end.checked_sub(8)?, start.checked_add(target)?)?;
+        }
+        Some(())
+    }
+
+    /// Both the word and its target are offsets in the section.
+    fn aim(&mut self, word: u64, target: u64) -> Option<()> {
+        self.put(word, target.checked_sub(word)?)
+    }
+
+    fn put(&mut self, word: u64, value: u64) -> Option<()> {
+        let (at, bytes) = (usize::try_from(word).ok()?, value.to_le_bytes());
+        if at.checked_add(bytes.len())? > self.writer.table.len() {
+            return None;
+        }
+        elf::overwrite(&mut self.writer.table, at, &bytes);
+        Some(())
+    }
+
+    fn add_program(&mut self, program: &Program, file: &Rope, start: u64, size: u64) -> Option<()> {
+        let mut loaded = program.loaded(file, usize::try_from(size).ok()?)?;
+        self.writer.table.resize(usize::try_from(start).ok()?, 0);
+        self.writer.table.append(&mut loaded);
+        Some(())
+    }
+}
+
+/// An archive's first member lists the symbols that make a linker take the others. It counts them, and
+/// says where the second member starts, in 32 bits.
+fn archive_of(object: Vec<u8>, entries: &[Entry]) -> Option<Vec<u8>> {
+    let (mut names, mut count) = (Vec::new(), 0usize);
+    for entry in entries {
+        if entry.is_export {
+            elf::push_string(&mut names, entry.name.as_str().as_bytes());
+            count = count.saturating_add(1);
+        }
+    }
+
+    let index_bytes = count.saturating_mul(4).saturating_add(names.len()).saturating_add(4);
+    let object_at = (MAGIC.len() + MEMBER_BYTES)
+        .saturating_add(index_bytes)
+        .saturating_add(index_bytes % 2);
+    if count > u32::MAX as usize || object_at > u32::MAX as usize {
+        return None;
+    }
+    let mut index = (count as u32).to_be_bytes().to_vec();
+    for entry in entries {
+        if entry.is_export {
+            index.extend_from_slice(&(object_at as u32).to_be_bytes());
+        }
+    }
+    index.append(&mut names);
+
+    let mut file = MAGIC.as_bytes().to_vec();
+    push_member(&mut file, "/", index);
+    push_member(&mut file, "rattle.o/", object);
+    Some(file)
+}
+
+/// It has no date and no owner, so that the same program gives the same archive.
+fn push_member(file: &mut Vec<u8>, name: &str, mut contents: Vec<u8>) {
+    let size = contents.len();
+    push_field(file, name, 16);
+    push_field(file, "0", 12);
+    push_field(file, "0", 6);
+    push_field(file, "0", 6);
+    push_field(file, "644", 8);
+    push_field(file, &format!("{size}"), 10);
+    file.extend_from_slice(b"`\n");
+
+    file.append(&mut contents);
+    if size % 2 == 1 {
+        file.push(b'\n');
+    }
+}
+
+fn push_field(file: &mut Vec<u8>, text: &str, width: usize) {
+    let mut field = text.as_bytes().to_vec();
+    field.resize(width, b' ');
+    file.append(&mut field);
+}

@@ -1,0 +1,341 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! What `rattle --explain` says of the errors that have a code.
+//!
+//! tests/unproved/explained.sh compiles both examples of each, so they stay true.
+
+/// Each code with its text.
+pub const EXPLANATIONS: &[(&str, &str)] = &[
+    (
+        "unassigned-variable",
+        "\
+A variable that is declared with no value needs one on every path to where it is read.
+
+This gives the error:
+
+    fn pick(first: bool) -> u8 {
+        let it: u8;
+        if first {
+            it = 1;
+        }
+        it
+    }
+
+This doesn't:
+
+    fn pick(first: bool) -> u8 {
+        let it: u8;
+        if first {
+            it = 1;
+        } else {
+            it = 2;
+        }
+        it
+    }
+",
+    ),
+    (
+        "moved-value",
+        "\
+A value has one owner. Once it is passed on or assigned to another variable, the first
+variable no longer has it. Lend it with `&` if it is needed again, or derive `Copy` for a
+small type.
+
+This gives the error:
+
+    #[derive(Drop)]
+    struct Name(u8);
+
+    fn greet(_it: Name) {}
+
+    fn greet_twice(it: Name) {
+        greet(it);
+        greet(it);
+    }
+
+This doesn't:
+
+    #[derive(Drop)]
+    struct Name(u8);
+
+    fn greet(_it: &Name) {}
+
+    fn greet_twice(it: Name) {
+        greet(&it);
+        greet(&it);
+    }
+",
+    ),
+    (
+        "assigned-twice",
+        "\
+Only a variable that is declared with `mut` can change after it has a value.
+
+This gives the error:
+
+    fn count(more: bool) -> u8 {
+        let it = 1;
+        if more {
+            it = 2;
+        }
+        it
+    }
+
+This doesn't:
+
+    fn count(more: bool) -> u8 {
+        let mut it = 1;
+        if more {
+            it = 2;
+        }
+        it
+    }
+",
+    ),
+    (
+        "lost-value",
+        "\
+Unlike in Rust, a value isn't dropped at the end of its scope unless its type implements
+`Drop`. Any other value has to be passed on, returned or taken apart on every path, so that
+none is forgotten. A generic parameter needs the bound `T: Drop` for the same reason.
+
+This gives the error:
+
+    struct Ticket(u8);
+
+    fn ignore(_it: Ticket) {}
+
+This doesn't:
+
+    #[derive(Drop)]
+    struct Ticket(u8);
+
+    fn ignore(_it: Ticket) {}
+",
+    ),
+    (
+        "pinned-value",
+        "\
+Once a value has been borrowed as `&pin mut` it has to stay where it is, unless its type is
+`Unpin`. So it can't be moved then, nor borrowed as `&mut`, through which it could be.
+
+This gives the error:
+
+    #[derive(Drop)]
+    struct Fixed(u8);
+
+    impl !Unpin for Fixed {}
+
+    fn start(_it: &pin mut Fixed) {}
+
+    fn run(mut it: Fixed) -> Fixed {
+        start(&pin mut it);
+        it
+    }
+
+This doesn't:
+
+    #[derive(Drop)]
+    struct Fixed(u8);
+
+    impl !Unpin for Fixed {}
+
+    fn start(_it: &pin mut Fixed) {}
+
+    fn run(mut it: Fixed) {
+        start(&pin mut it);
+        start(&pin mut it);
+    }
+",
+    ),
+    (
+        "immutable-place",
+        "\
+Something can change only through its owner, if that is a `mut` variable, or through `&mut`.
+What is behind a `&` stays as it is while that lasts.
+
+This gives the error:
+
+    fn reset(it: &u8) {
+        *it = 0;
+    }
+
+This doesn't:
+
+    fn reset(it: &mut u8) {
+        *it = 0;
+    }
+",
+    ),
+    (
+        "guard-changes",
+        "\
+A `match` has looked at its value before a guard runs, and an index has checked its place
+before it is used. So neither can change that value. Do it in the arm or in an earlier line.
+
+This gives the error:
+
+    fn is_set(mut it: Option<u8>) -> bool {
+        match it {
+            None if { it = None; false } => true,
+            _ => false,
+        }
+    }
+
+This doesn't:
+
+    fn is_set(mut it: Option<u8>) -> bool {
+        match it {
+            None => false,
+            _ => {
+                it = None;
+                true
+            }
+        }
+    }
+",
+    ),
+    (
+        "borrow-conflict",
+        "\
+While a `&` to something is still used later, nothing may change or move that. While a `&mut`
+is, nothing else may even read it. Let the last use of the borrow come first, or copy what
+is needed out of it.
+
+This gives the error:
+
+    fn next(mut it: u8) -> u8 {
+        let old = &it;
+        it = 0;
+        *old
+    }
+
+This doesn't:
+
+    fn next(mut it: u8) -> (u8, u8) {
+        let old = it;
+        it = 0;
+        (old, it)
+    }
+",
+    ),
+    (
+        "short-lived-value",
+        "\
+The borrow is used after what it points to is gone. Return or keep the value itself, or
+declare it before what borrows it.
+
+This gives the error:
+
+    fn one() -> &'static u8 {
+        let it: u8 = 1;
+        let borrowed = &it;
+        borrowed
+    }
+
+This doesn't:
+
+    fn one() -> u8 {
+        let it: u8 = 1;
+        it
+    }
+",
+    ),
+    (
+        "short-lifetime",
+        "\
+A reference is given where one that lasts longer is promised. Give both the same lifetime, or
+say that one outlasts the other, as in `'a: 'b`. For a generic type, that is `T: 'a`.
+
+This gives the error:
+
+    fn first<'a, 'b>(it: &'a u8, _other: &'b u8) -> &'b u8 {
+        it
+    }
+
+This doesn't:
+
+    fn first<'a, 'b>(it: &'a u8, _other: &'b u8) -> &'a u8 {
+        it
+    }
+",
+    ),
+    (
+        "not-every-lifetime",
+        "\
+A `for<'a>`, or a `fn` type that takes a reference, promises to work for each lifetime that a
+caller may pick. This works for only some, such as `'static`.
+
+This gives the error:
+
+    fn widen(it: fn(&'static u8) -> u8) -> for<'a> fn(&'a u8) -> u8 {
+        it
+    }
+
+This doesn't:
+
+    fn widen(it: for<'a> fn(&'a u8) -> u8) -> for<'a> fn(&'a u8) -> u8 {
+        it
+    }
+",
+    ),
+    (
+        "missing-lifetime-clause",
+        "\
+Each use of this generic associated type in its trait gives it a lifetime that `Self` outlasts.
+The declaration has to say so, as an impl may need that to hold what it borrows from `Self`.
+
+This gives the error:
+
+    trait Lend {
+        type Item<'a>;
+
+        fn lend<'a>(&'a mut self) -> Self::Item<'a>;
+    }
+
+This doesn't:
+
+    trait Lend {
+        type Item<'a>
+        where
+            Self: 'a;
+
+        fn lend<'a>(&'a mut self) -> Self::Item<'a>;
+    }
+",
+    ),
+    (
+        "extra-lifetime-clause",
+        "\
+The impl's associated type exists for fewer lifetimes than its trait says. Put the clause in
+the trait too, in words that fit each impl, such as `Self: 'a`.
+
+This gives the error:
+
+    struct Wrap<T>(T);
+
+    trait Lend {
+        type Item<'a>;
+    }
+
+    impl<T> Lend for Wrap<T> {
+        type Item<'a> = &'a T where T: 'a;
+    }
+
+This doesn't:
+
+    struct Wrap<T>(T);
+
+    trait Lend {
+        type Item<'a>
+        where
+            Self: 'a;
+    }
+
+    impl<T> Lend for Wrap<T> {
+        type Item<'a> = &'a T where Self: 'a;
+    }
+",
+    ),
+];

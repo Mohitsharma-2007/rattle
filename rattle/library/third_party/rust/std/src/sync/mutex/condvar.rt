@@ -2,6 +2,9 @@
 
 //! Sleeping until a mutex's value may have changed.
 
+mod timed;
+
+pub use timed::WaitTimeoutResult;
 use core::marker::Unconditional;
 use core::sync::atomic::{AtomicU32, Ordering};
 use crate::fmt::{self, Debug, Formatter};

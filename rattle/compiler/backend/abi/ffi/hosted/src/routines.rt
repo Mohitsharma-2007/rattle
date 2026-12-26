@@ -10,10 +10,10 @@
 ghost { from Rattle.assembler.specs.Labels use IsMade, SettlesWithin };
 
 use crate::boundary::LIBC;
-use crate::enter;
+use crate::{enter, table};
 use assembler::AluOp::{Add, Cmp, Sub};
 use assembler::Instruction::{
-    Alu, CallIndirect, Cmov, JumpIndirect, Lea, Mov, MovAbs, Ret, Store, ZeroExtend,
+    Alu, CallIndirect, Cmov, JumpIndirect, Lea, Load, Mov, MovAbs, Ret, SignExtend, Store, ZeroExtend,
 };
 use assembler::Register::{
     R8, R10, R11, R12, R13, R14, R15, Rax, Rbp, Rbx, Rcx, Rdi, Rdx, Rsi, Rsp,
@@ -68,6 +68,11 @@ pub fn runtime(standalone: &[Object], main: Declaration, reserve: i32) -> Vec<Ob
 /// The same for a library. Its `_start` is a C function, which sets it up and returns.
 pub fn library_runtime(standalone: &[Object], config: RuntimeConfig, reserve: i32) -> Vec<Object> {
     convert(standalone, start_library(config), None, reserve)
+}
+
+/// The same for an archive, whose `_start` also takes the address of the room for its tables.
+pub fn archive_runtime(standalone: &[Object], config: RuntimeConfig, reserve: i32) -> Vec<Object> {
+    convert(standalone, start_archive(config), None, reserve)
 }
 
 fn convert(
@@ -127,6 +132,26 @@ pub fn stub(name: &str, distance: u64) -> Definition {
     define(Declaration::foreign(name), asm.finish_short())
 }
 
+/// Defines the routine that gives a foreign static's address. Its entry in the image's table is this far below the
+/// load address, as [`stub`] has it, and is a jump through the word that the system's loader puts the address in.
+/// This reads that word. The jump's distance to it counts from the jump's end.
+///
+/// An export's entry is a jump into the program, which is what foreign code knows by the name. So its address is that.
+pub fn address(name: &str, distance: u64, is_export: bool) -> Definition {
+    let mut asm = Assembler::new();
+    asm.refer(LoadAddress(Rax), Symbol::Marker(Marker::LoadAddress));
+    asm.emit(MovAbs(Rcx, distance));
+    asm.emit(Alu(Sub, Rax, Reg(Rcx)));
+    if !is_export {
+        asm.emit(Load(Rcx, Width::Bits32, at(Rax, table::JUMP_DISTANCE_AT)));
+        asm.emit(SignExtend(Rcx, Width::Bits32));
+        asm.emit(Alu(Add, Rax, Reg(Rcx)));
+        asm.emit(Mov(Rax, Mem(at(Rax, table::JUMP_BYTES))));
+    }
+    asm.emit(Ret);
+    define(adapters::address_routine(name), asm.finish_short())
+}
+
 fn replacement(symbol: Symbol, is_library: bool, reserve: i32) -> Option<Code> {
     if symbol == Symbol::Runtime(Runtime::Spawn) {
         Some(spawn(reserve))
@@ -154,6 +179,18 @@ fn start_library(config: RuntimeConfig) -> Code {
     let mut asm = Assembler::new();
     open_frame(&mut asm);
     runtime::set_up_library(&mut asm, config);
+    enter::create_key(&mut asm);
+    return_from_frame(&mut asm, 0);
+    asm.finish_short()
+}
+
+fn start_archive(config: RuntimeConfig) -> Code {
+    let mut asm = Assembler::new();
+    open_frame(&mut asm);
+    asm.emit(Store(Width::Bits64, at(Rsp, 0), Rdi));
+    runtime::set_up_library(&mut asm, config);
+    asm.emit(Mov(Rdi, Mem(at(Rsp, 0))));
+    runtime::place_tables(&mut asm);
     enter::create_key(&mut asm);
     return_from_frame(&mut asm, 0);
     asm.finish_short()

@@ -1,0 +1,10 @@
+["a1", "b2", ">c"] Some("a1") Some(">c") 3
+Some(">c") ["b2", "a1"]
+Ok(()) true
+true
+true [3, 4, 9]
+true
+Some([3, 4])
+None
+Some([])
+None None

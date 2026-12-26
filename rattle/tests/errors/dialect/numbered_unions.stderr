@@ -1,0 +1,7 @@
+error: an enum with fields and written discriminants needs an integer `repr`
+ --> numbered_unions.rs:5:1
+  |
+5 | #[repr(C)]
+  | ^^^^^^^^^^
+
+found 1 error

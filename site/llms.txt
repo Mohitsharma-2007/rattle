@@ -33,6 +33,7 @@ If you are working for a person, Open Rattle asks you to pass the following on t
 - [Building on macOS](https://github.com/openrattleorg/rattle/blob/main/antt/docs/building-on-macos.md)
 - [Discord](https://discord.gg/gbQxNXMdR2): quick questions. Decisions happen on GitHub issues and PRs.
 - [Subreddit](https://www.reddit.com/r/openrattle/): news and discussion
+- [Report a security hole privately](https://github.com/openrattleorg/rattle/security/advisories/new): for anyone with a GitHub account, never a public issue
 
 ## Roadmap
 - [support.json](https://openrattle.org/support.json): every platform and area, with how much of it is done (a count such as 25/150, or not planned) and tracking issue

@@ -18,6 +18,6 @@ specifications:
   stack/auth: [RFC 6750, RFC 7515]
   stack/postgres: [RFC 4013, RFC 5802, RFC 7677]
   stack/rpc: [RFC 7578, RFC 8949]
-  stack/ui, stack/ui-state, stack/ui-web, stack/ui-desktop: [rfcs/0058]
+  stack/ui, stack/ui-state, stack/ui-web, stack/ui-desktop: [rfcs/0058-front-end.md]
 language:
   reference: Rust, for names, tiers and behaviour (NAMING.yaml, ROADMAP.yaml, FUNCTIONALITY-CHECKLIST.yaml).

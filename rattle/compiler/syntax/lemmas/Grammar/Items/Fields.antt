@@ -157,6 +157,10 @@ struct_item = marked λ start.
           >> (at OpenBrace ⇒ fields ∣ fields >> expect Semicolon)
           >> close start Form.Struct)
 
+abbrev pub union_item : Rule
+union_item =
+    node Form.Union (skip >> token Identifier >> generic_list >> where_clause >> fields)
+
 abbrev variant_steps : Rule
 variant_steps = node Form.Variant (attribute_list >> token Identifier >> fields >> initializer)
 

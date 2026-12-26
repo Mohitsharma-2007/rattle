@@ -194,7 +194,7 @@ fn accept_all(server: &Server, streams: Vec<TcpStream>, last: &dyn Fn(&Shared)) 
             io::Error::other("the script is done")
         })
     };
-    let spawn = |job: Box<dyn FnOnce() + Send>| {
+    let spawn = |job: Box<dyn FnOnce() + Send + 'static>| {
         std::thread::spawn(job);
         Ok(())
     };

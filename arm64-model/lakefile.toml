@@ -14,3 +14,9 @@ globs = ["A64.*"]
 name = "A64Test"
 srcDir = "test"
 globs = ["A64Test.+"]
+
+# Compares a recording by test/hardware/record.c with the model.
+[[lean_exe]]
+name = "a64-compare"
+srcDir = "test"
+root = "A64Compare"

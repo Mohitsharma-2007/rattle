@@ -29,15 +29,18 @@ pub(super) struct Local {
 pub(super) struct Locals {
     root: ItemId,
     origin: u32,
+    /// The year of the file's.
+    edition: u16,
     pub(super) all: Vec<Local>,
     pub(super) imports: Vec<BlockImport>,
 }
 
 impl Locals {
-    pub(super) fn new(root: ItemId, origin: u32) -> Self {
+    pub(super) fn new(root: ItemId, origin: u32, edition: u16) -> Self {
         Locals {
             root,
             origin,
+            edition,
             all: Vec::new(),
             imports: Vec::new(),
         }
@@ -82,7 +85,7 @@ impl Locals {
             return Ok(());
         };
         if let ItemKind::Use(import) = item.kind() {
-            add_block_imports(import, block, &mut self.imports);
+            add_block_imports(self.edition, import, block, &mut self.imports);
         } else if let ItemKind::ExternCrate { name, alias } = item.kind() {
             add_block_crate(name, alias.unwrap_or(name), block, &mut self.imports);
         } else if let ItemKind::MacroRules { name, rules } = item.kind() {
@@ -90,6 +93,7 @@ impl Locals {
                 self.root,
                 rules.input(),
                 start.saturating_sub(self.origin),
+                self.edition,
             );
             self.all.push(Local {
                 name: Name::new(name.as_str()),

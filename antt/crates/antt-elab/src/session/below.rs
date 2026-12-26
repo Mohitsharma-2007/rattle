@@ -777,10 +777,16 @@ fn beside_the_parts(dir: &std::path::Path, which: &str) -> std::path::PathBuf {
 
 /// Takes the folder of parts out of `dir` by one rename, so that its sum never lies over only some of its files.
 pub(crate) fn remove_the_parts(dir: &std::path::Path) -> std::io::Result<()> {
-    let old = beside_the_parts(dir, "old");
-    match std::fs::rename(dir.join(CARRIED), &old) {
+    use std::io::ErrorKind::{NotADirectory, NotFound};
+    let (folder, old) = (dir.join(CARRIED), beside_the_parts(dir, "old"));
+    let absent = || {
+        let missing = |e: std::io::Error| matches!(e.kind(), NotFound | NotADirectory);
+        std::fs::symlink_metadata(&folder).is_err_and(missing)
+    };
+    match std::fs::rename(&folder, &old) {
         Ok(()) => std::fs::remove_dir_all(old),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) if e.kind() == NotFound => Ok(()),
+        Err(e) if e.kind() == NotADirectory && absent() => Ok(()),
         Err(e) => Err(e),
     }
 }
@@ -1381,6 +1387,58 @@ mod tests {
         link(&two, &folder).expect("a link again");
         assert!(!lower.folders_have_stayed(true) && !lower.folders_have_stayed(false));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Removing old parts succeeds when none exist (including beneath a regular file) and fails
+    /// when existing parts cannot be moved away or deleted.
+    #[test]
+    fn remove_the_parts_refuses_unremovable_parts_and_ignores_missing_dirs() {
+        let root = std::env::temp_dir().join(format!("antt-remove-parts-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).expect("a directory");
+
+        assert!(super::remove_the_parts(&root.join("missing")).is_ok());
+        let blocker = root.join("blocker");
+        std::fs::write(&blocker, "not a directory").expect("written");
+        assert!(super::remove_the_parts(&blocker).is_ok());
+        assert!(super::remove_the_parts(&blocker.join("cache")).is_ok());
+
+        let normal = root.join("normal");
+        std::fs::create_dir_all(normal.join(super::CARRIED)).expect("a folder");
+        std::fs::write(normal.join(super::CARRIED).join("sum"), "old").expect("written");
+        assert!(super::remove_the_parts(&normal).is_ok());
+        assert!(!normal.join(super::CARRIED).exists());
+
+        let bad = root.join("bad");
+        std::fs::create_dir_all(&bad).expect("a directory");
+        std::fs::write(bad.join(super::CARRIED), "not a folder").expect("written");
+        assert!(super::remove_the_parts(&bad).is_err());
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let ro = std::fs::Permissions::from_mode(0o555);
+            let rw = std::fs::Permissions::from_mode(0o755);
+            let probe = root.join("probe");
+            std::fs::create_dir_all(&probe).expect("a directory");
+            std::fs::write(probe.join("a"), "").expect("written");
+            std::fs::set_permissions(&probe, ro.clone()).expect("chmod");
+            let enforced = std::fs::rename(probe.join("a"), probe.join("b")).is_err();
+            std::fs::set_permissions(&probe, rw.clone()).expect("chmod");
+            if enforced {
+                let locked = root.join("locked");
+                let parts = locked.join(super::CARRIED);
+                std::fs::create_dir_all(&parts).expect("a folder");
+                std::fs::write(parts.join("sum"), "old").expect("written");
+                std::fs::set_permissions(&locked, ro).expect("chmod");
+                let removed = super::remove_the_parts(&locked);
+                std::fs::set_permissions(&locked, rw).expect("chmod");
+                assert!(removed.is_err());
+                assert!(parts.exists());
+            }
+        }
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// The index gives what a look at each directory gives, in the order asked for.

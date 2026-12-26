@@ -1,6 +1,6 @@
 # User programs on the x86 model
 
-A small-step semantics for a process under Linux 6.18, in Lean (`lean/`) and antt (`antt/`, the same files and names except as `antt/README.md` lists).
+A small-step semantics for a process under Linux 6.18, in Lean (`lean/`) and antt (`antt/`, the same files and names except as `antt/README.md` lists). Linux 6.18 is the kernel behavior modeled here; it is separate from the Linux 7.0 kernel that `../x86-examples` boots and from the host running Linux 6.7 or later that `../x86-run` needs for processes.
 
 A process is a set of threads that run the instruction trees of `../x86` on its memory system. Two things are replaced: an address space answers translations, and a specification of the kernel takes over at a system call, fault, interrupt or signal. `Machine/Step` lists every step, for any kernel. It is not the `Step` of `../x86`: no theorem here relates the two, and those of `../x86` about runs do not cover processes.
 

@@ -1,0 +1,19 @@
+# Copyright 2026 Open Rattle contributors
+# SPDX-License-Identifier: Apache-2.0
+
+load("@rules_cc//cc:cc_library.bzl", "cc_library")
+load("//tests:defs.bzl", "program_test")
+
+cc_library(
+    name = "values",
+    srcs = ["values.c"],
+)
+
+program_test(
+    name = "statics",
+    cc_deps = [":values"],
+    interpret = False,
+    optimize_too = True,
+    proved = False,
+    deps = ["//library/std"],
+)

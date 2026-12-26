@@ -122,6 +122,25 @@ Occupied K V = MutValue (Raw K V) × ℕ
 abbrev pub Vacant : (K V : Type 0) → Type 0
 Vacant K V = MutValue (Raw K V) × K × ℕ
 
+-- What holds of a map whatever its keys' comparison and hash do. Which key counts as equal is left open.
+mod _ {K V : Type 0} where
+  abbrev pub Has : Raw K V → K × V → Type 0
+  Has raw entry = (index : ℕ) × HasAt (entries raw) index entry
+
+  abbrev pub Reorders : (old new : Raw K V) → Type 0
+  Reorders old new = Permᴰ (entries old) (entries new)
+
+  -- One entry gives way to another.
+  abbrev pub Replaces : (before after : K × V) (old new : Raw K V) → Type 0
+  Replaces before after old new =
+      (index : ℕ) × HasAt (entries old) index before × (entries new ≡ set (entries old) index after)
+
+  abbrev pub Adds : K × V → (old new : Raw K V) → Type 0
+  Adds entry old new = Permᴰ (entry ∷ entries old) (entries new)
+
+  abbrev pub Loses : K × V → (old new : Raw K V) → Type 0
+  Loses entry old new = Permᴰ (entries old) (entry ∷ entries new)
+
 mod _ {κ} {K V : Type 0} (gives : RefValue K → Bool → Type κ) where
   abbrev pub Finds : Raw K V → (slot : ℕ) → K × V → Type κ
   Finds raw slot entry = HasEntry raw slot entry × gives (record { now = entry.0 }) true

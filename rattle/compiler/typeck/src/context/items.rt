@@ -80,6 +80,21 @@ impl<'src> Context<'src> {
         }
     }
 
+    /// Which of them an `AsyncFn` trait is for. It has the same parameters.
+    pub(crate) fn kind_of_async_call(&self, id: ItemId) -> Option<LangItem>
+        ensures { IsSome result → (3 ≤ parameters_at self.now.items id) }
+    {
+        if self.is_call_trait(id, LangItem::AsyncFn) {
+            Some(LangItem::Fn)
+        } else if self.is_call_trait(id, LangItem::AsyncFnMut) {
+            Some(LangItem::FnMut)
+        } else if self.is_call_trait(id, LangItem::AsyncFnOnce) {
+            Some(LangItem::FnOnce)
+        } else {
+            None
+        }
+    }
+
     #[inline]
     fn is_call_trait(&self, id: ItemId, lang: LangItem) -> bool
         requires { parameters_of_lang lang ≡ Some 3 }

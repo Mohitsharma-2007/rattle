@@ -32,10 +32,12 @@ const UNROLL_GROWTH: u32 = 16000;
 /// The most words that constants add to the pool, since finding one takes linear time.
 const MOST_POOLED: usize = 256;
 
-/// Leaves the result in `middle.spare`, and gives the constant pool that it loads from.
+/// Leaves the result in `middle.spare`, and gives the constant pool that it loads from. `set` has the
+/// operations on lanes that the target can do.
 pub fn optimize<level l>(
     function: &mut Func,
     options: Options,
+    set: LaneSet,
     middle: &mut Middle,
     equations: &mut Equations,
 ) -> Result<Vec<u64>, Pass>
@@ -50,13 +52,12 @@ where
           λ pool. IsExpandedFrom (graph function.old) pool (graph middle.new.spare.old)
     }
 {
-    let set = x64_select::lane_set();
     compose_lanes(function, middle.spare, &set);
     middle.simplify.seek_tables(true);
     simplify_function(function, options, middle, equations, set);
-    let columns = look_up_twice(function, options, middle, equations);
+    let columns = look_up_twice(function, options, set, middle, equations);
     let constants = load_constants(function, middle.spare, middle.simplify, columns);
-    let expanded = expand::expand(function, middle.spare, &set);
+    let expanded = expand::expand(function, middle.spare, &set, options.keeps_moves);
     middle.last = expanded;
     check(Pass::Expand, expanded)?;
     Ok(constants)
@@ -102,6 +103,7 @@ where
 fn look_up_twice<level l>(
     function: &mut Func,
     options: Options,
+    set: LaneSet,
     middle: &mut Middle,
     equations: &mut Equations,
 ) -> Vec<u64>
@@ -113,17 +115,18 @@ where
     ensures loads { LoadsFrom result (graph function.old) (graph function.new) }
 {
     let has_stopped = middle.simplify.found_tables();
-    let early = look_up(function, options, middle, equations, Vec::new());
+    let early = look_up(function, options, set, middle, equations, Vec::new());
     if !has_stopped {
         return early;
     }
-    look_up(function, options, middle, equations, early)
+    look_up(function, options, set, middle, equations, early)
 }
 
 /// Turns switches into loads, and simplifies what that or an early stop leaves.
 fn look_up<level l>(
     function: &mut Func,
     options: Options,
+    set: LaneSet,
     middle: &mut Middle,
     equations: &mut Equations,
     pool: Vec<u64>,
@@ -145,7 +148,7 @@ where
     if (function.nblocks == blocks || has_halves(function)) && !has_stopped {
         return words;
     }
-    simplify_function(function, options, middle, equations, x64_select::lane_set());
+    simplify_function(function, options, middle, equations, set);
     words
 }
 

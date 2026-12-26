@@ -1,0 +1,22 @@
+-- expect: reject [BoundaryMismatch] g
+-- code: match-face-not-met g
+-- Copyright 2026 Open Rattle contributors
+-- SPDX-License-Identifier: Apache-2.0
+-- The last clause has the two calls the wrong way round (matches §14.4 (a), §14.5).
+data ℕ : Type 0 where
+  zero : ℕ
+  suc : ℕ → ℕ
+
+data Tr : Type 0 where
+  inc : ℕ → Tr
+  squash : (x y : Tr) (i : 𝕀) → Tr [ i = 0 ↦ x | i = 1 ↦ y ]
+
+data W (t : Tr) : Type 0 where
+  w0 : W t
+  w1 : ℕ → W t
+
+g : (t : Tr) → W t → Tr
+g (inc a) w0 = inc a
+g (inc a) (w1 n) = inc n
+g (squash x y i) w0 = squash (g x w0) (g y w0) i
+g (squash x y i) (w1 n) = squash (g y (w1 n)) (g x (w1 n)) i

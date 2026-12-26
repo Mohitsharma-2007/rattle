@@ -362,6 +362,25 @@ pub fn limb_taken_twice(f: &mut Func) {
     give(f, entry, reg(both));
 }
 
+/// The second limb of a long difference: `(x - y) - bit` and its borrow, where a test made the bit.
+/// It takes away the number, if there is one, and not `y`.
+pub fn limb_borrowed(f: &mut Func, number: Option<u64>) {
+    let entry = open(f, 1);
+    let (x, y, _, bit) = limb_words(f);
+    let taken = match number {
+        Some(n) => imm(n),
+        None => reg(y),
+    };
+    let (first, second, borrow, both) = (local(f), local(f), local(f), local(f));
+    bin(f, BinOp::Sub, first, reg(x), taken);
+    let borrowed = below(f, x, taken);
+    bin(f, BinOp::Sub, second, reg(first), reg(bit));
+    let again = below(f, first, reg(bit));
+    bin(f, BinOp::Or, borrow, reg(borrowed), reg(again));
+    bin(f, BinOp::Xor, both, reg(second), reg(borrow));
+    give(f, entry, reg(both));
+}
+
 /// The carries of `x + y` and of that sum and one more, a flag or, if not `is_bit`, a word.
 pub fn adds_on(f: &mut Func, is_bit: bool) {
     let entry = open(f, 1);

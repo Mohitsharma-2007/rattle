@@ -1,0 +1,13 @@
+# Copyright 2026 Open Rattle contributors
+# SPDX-License-Identifier: Apache-2.0
+
+load("//tests:defs.bzl", "program_test")
+
+# `rustc` prints the expected output too. Don't regenerate it with the compiler that it tests.
+program_test(
+    name = "unions",
+    output = "expected.txt",
+    # It has forms that proofs don't support yet.
+    proved = False,
+    deps = ["//library/std"],
+)

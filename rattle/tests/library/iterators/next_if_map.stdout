@@ -1,0 +1,11 @@
+then Some(' ')
+then None
+125 0
+Some("one")
+Some(3)
+None Some("two!")
+Some('!')
+Some("three") None
+Some(1)
+None None Cell { value: 2 }
+None Some(2) Cell { value: 3 }

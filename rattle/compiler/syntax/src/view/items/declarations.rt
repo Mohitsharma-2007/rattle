@@ -27,6 +27,7 @@ impl<'a> ItemKind<'a> {
             Form::Function => ItemKind::Function(Function::of(node)),
             Form::Struct => ItemKind::Struct(Struct::of(node)),
             Form::TupleStruct => ItemKind::Struct(Struct::of_tuple(node)),
+            Form::Union => ItemKind::Union(Struct::of_union(node)),
             Form::Enum => ItemKind::Enum(Enum::of(node)),
             Form::Trait => ItemKind::Trait(Trait::of(node)),
             Form::Impl => ItemKind::Impl(Impl::of(node)),
@@ -104,7 +105,7 @@ impl<'a> Function<'a> {
 }
 
 impl<'a> Struct<'a> {
-    ghost { from Rattle.syntax.specs.Views use struct_of };
+    ghost { from Rattle.syntax.specs.Views use struct_of, union_of };
 
     #[inline(always)]
     fn of(node: Subtree<'a>) -> Self
@@ -129,6 +130,19 @@ impl<'a> Struct<'a> {
             generics: node.get(1),
             predicates: node.get(3),
             fields: node.get(2),
+        }
+    }
+
+    #[inline(always)]
+    fn of_union(node: Subtree<'a>) -> Self
+        requires { IsPlaced node × (are_parts Form.Union (children_of node) ≡ true) }
+        ensures { union_of result ≡ read_as Form.Union Sort.declaration node }
+    {
+        Struct {
+            name: node.get(0),
+            generics: node.get(1),
+            predicates: node.get(2),
+            fields: node.get(3),
         }
     }
 }

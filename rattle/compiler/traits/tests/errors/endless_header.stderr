@@ -10,7 +10,7 @@ error: this impl applies to some of the same types as `app::impl-Endless-for-X`
 9 | impl<X: Endless> Endless for X {}
   | ^
 
-error: this type has a bound on a lifetime that its trait's declaration lacks
+error[extra-lifetime-clause]: this type has a bound on a lifetime that its trait's declaration lacks
   --> endless_header.rt:20:5
    |
 20 |     type Of<'a> = Wrap<X> where X: 'a;

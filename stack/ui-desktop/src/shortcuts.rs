@@ -1,6 +1,6 @@
 //! Shortcuts that work while another program is in front.
 //!
-//! Owns `register`, `unregister`, `press` and `Refusal`. Pure: `windows` knows whose each shortcut is, and `macos`
+//! Owns `register`, `unregister`, `press` and `Refusal`. Pure: `windows` knows whose each shortcut is, and `system`
 //! hands them to the system. Never absorbs a shortcut of a menu item, which is `menu`, or of one page, which is
 //! `ui_state::shortcuts`.
 

@@ -139,12 +139,14 @@ fn widget_roles_are_named_and_tabs_say_which_is_selected() {
                 vec![
                     el("button", &[("role", "tab"), ("aria-selected", "true")], vec![text("General")]),
                     el("button", &[("role", "tab"), ("aria-selected", "false")], vec![text("About")]),
+                    el("button", &[("role", "tab")], vec![text("Help")]),
                 ],
             ),
             el("div", &[("role", "tabpanel"), ("aria-label", "General")], vec![]),
             el("div", &[("role", "tooltip")], vec![text("Ctrl+S")]),
             el("div", &[("role", "status")], vec![]),
             el("div", &[("role", "alert")], vec![]),
+            el("div", &[("role", "progressbar"), ("aria-label", "Upload")], vec![]),
         ],
     );
     let root = tree(&page);
@@ -158,10 +160,12 @@ fn widget_roles_are_named_and_tabs_say_which_is_selected() {
             (Role::TabList, "Settings", None),
             (Role::Tab, "General", Some(true)),
             (Role::Tab, "About", Some(false)),
+            (Role::Tab, "Help", Some(false)),
             (Role::TabPanel, "General", None),
             (Role::Tooltip, "Ctrl+S", None),
             (Role::Status, "", None),
             (Role::Alert, "", None),
+            (Role::ProgressBar, "Upload", None),
         ]
     );
     let unnamed = el("div", &[], vec![el("li", &[("role", "menuitem")], vec![]), el("b", &[("role", "tab")], vec![])]);
@@ -222,4 +226,12 @@ fn an_unparseable_tabindex_keeps_default_focusability() {
     let order = focus_order(&root);
     assert_eq!(order, [vec![4], vec![0], vec![1], vec![6]]);
     assert_eq!(next_focus(&order, Some(&vec![4]), false), Some(vec![0]));
+}
+
+#[test]
+fn any_role_with_aria_selected_says_so() {
+    let cell = |attrs: &[(&str, &str)]| tree(&el("div", attrs, vec![text("29")])).states.selected;
+    assert_eq!(cell(&[("role", "gridcell"), ("aria-selected", "true")]), Some(true));
+    assert_eq!(cell(&[("role", "gridcell"), ("aria-selected", "false")]), Some(false));
+    assert_eq!(cell(&[("role", "gridcell")]), None, "not one to select");
 }

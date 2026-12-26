@@ -1,40 +1,40 @@
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> values_of_impls.rt:21:48
    |
 21 | fn bad_result<'a>(x: &'a u8) -> Far<'static> { x }
    |                                                ^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> values_of_impls.rt:22:46
    |
 22 | fn bad_read<'a>(x: Far<'a>) -> &'static u8 { x }
    |                                              ^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> values_of_impls.rt:23:56
    |
 23 | fn bad_inside<'a>(x: &'a u8) -> Option<Far<'static>> { Some(x) }
    |                                                        ^^^^^^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> values_of_impls.rt:24:70
    |
 24 | fn bad_assigned<'a>(mut x: Far<'static>, y: &'a u8) -> &'static u8 { x = y; x }
    |                                                                      ^^^^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> values_of_impls.rt:25:47
    |
 25 | async fn bad_output(x: &u8) -> Far<'static> { x }
    |                                               ^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> values_of_impls.rt:29:80
    |
 29 | impl Gives for G { type Out = Far<'static>; fn bad_give(x: &u8) -> Self::Out { x } }
    |                                                                                ^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> values_of_impls.rt:37:56
    |
 37 | fn bad_forever(x: &u8) -> <Keeps<Plain> as K>::Value { x }

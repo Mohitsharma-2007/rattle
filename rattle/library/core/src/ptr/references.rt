@@ -20,6 +20,16 @@ macro_rules! either_pointer {
             {
                 if addr(self) == 0 { None } else { Some(unsafe { retype(self) }) }
             }
+
+            #[inline]
+            pub unsafe fn as_ref_unchecked<'a>(self) -> &'a T
+                ghost model: { specs.Model }
+                requires* { specs.fact (0 < self.address) }
+                requires* { specs.references.shared_at lifetime-a T-name self model }
+                ensures* { specs.fact (result-model ≡ model) }
+            {
+                unsafe { retype(self) }
+            }
         }
     )*};
 }
@@ -34,6 +44,16 @@ impl<T> *mut T {
         ensures* { specs.fact (result-model ≡ specs.references.model_unless_null self model) }
     {
         if addr(self) == 0 { None } else { Some(unsafe { retype(self) }) }
+    }
+
+    #[inline]
+    pub unsafe fn as_mut_unchecked<'a>(self) -> &'a mut T
+        ghost model: { specs.Model }
+        requires* { specs.fact (0 < self.address) }
+        requires* { specs.references.borrowed_at lifetime-a T-name self model }
+        ensures* { specs.fact (result-model ≡ model) }
+    {
+        unsafe { retype(self) }
     }
 }
 

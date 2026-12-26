@@ -1,0 +1,23 @@
+# Copyright 2026 Open Rattle contributors
+# SPDX-License-Identifier: Apache-2.0
+
+load("//bazel:rules.bzl", "rattle_library")
+
+# Nothing in this crate is proved, and no proved crate or program may use it (see src/lib.rt).
+rattle_library(
+    name = "ptx",
+    proved = False,
+    deps = [
+        "//compiler/backend/abi/ffi/foreign",
+        "//compiler/backend/abi/layout",
+        "//compiler/backend/bodies:mir_library",
+        "//compiler/backend/object",
+        "//compiler/backend/passes/optimize:mir_optimizer",
+        "//compiler/backend/passes/optimize/rewrite",
+        "//compiler/base",
+        "//compiler/limits",
+        "//compiler/mir",
+        "//compiler/pool",
+        "//library/std",
+    ],
+)

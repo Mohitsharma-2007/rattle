@@ -53,6 +53,8 @@ let text = registry.render();          // the current Prometheus text as a Strin
 // Use CONTENT_TYPE as the Content-Type header for the /metrics response.
 ```
 
+For a sender that writes another format, `registry.snapshot()` gives the same metrics as values; [`telemetry`](../telemetry/README.md) uses it.
+
 `render()` returns the current Prometheus text (format version 0.0.4) as a `String`. `CONTENT_TYPE` is `"text/plain; version=0.0.4; charset=utf-8"`, the value to use in the `Content-Type` header of the `/metrics` response. As described above, a scrape is not one instant: each series is read on its own, but a histogram is always consistent with itself.
 
 | Rule | |

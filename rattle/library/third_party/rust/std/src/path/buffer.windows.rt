@@ -1,6 +1,7 @@
 // Modified by Anthropic, 2026-12-14
 // Modified by the Open Rattle contributors, 2026.
 
+use core::alloc::AllocError;
 use core::cmp::Ordering;
 use core::convert::Infallible;
 use core::hash::{Hash, Hasher};
@@ -9,6 +10,7 @@ use core::option::ToTarget;
 use core::slice::words::find_byte;
 use core::str::FromStr;
 use crate::borrow::CowStr;
+use crate::boxed::Box;
 use crate::ffi::{AsOsStr, OsString, RefOsStr};
 use crate::fmt::{self, Debug, Formatter};
 use crate::path::key::{are_equal, hash, order};
@@ -51,6 +53,15 @@ impl PathBuf {
     pub fn into_os_string(self) -> OsString
     {
         OsString::from_vec(self.bytes)
+    }
+
+    /// It comes back if it isn't UTF-8.
+    pub fn into_string(self) -> Result<String, PathBuf>
+    {
+        match self.into_os_string().into_string() {
+            Ok(text) => Ok(text),
+            Err(text) => Err(PathBuf { bytes: text.into_vec() }),
+        }
     }
 
     /// The rules of Rust's `PathBuf::push` for Windows (1.94.1, `path.rs`, `_push`): an absolute path, or one with
@@ -197,9 +208,36 @@ impl PathBuf {
         self.bytes.reserve(additional);
     }
 
+    pub fn try_reserve(&mut self, additional: usize) -> Result<(), AllocError>
+    {
+        self.bytes.try_reserve(additional)
+    }
+
+    pub fn reserve_exact(&mut self, additional: usize)
+    {
+        self.bytes.reserve_exact(additional);
+    }
+
+    pub fn try_reserve_exact(&mut self, additional: usize) -> Result<(), AllocError>
+    {
+        self.bytes.try_reserve_exact(additional)
+    }
+
     pub fn shrink_to_fit(&mut self)
     {
         self.bytes.shrink_to_fit();
+    }
+
+    pub fn shrink_to(&mut self, capacity: usize)
+    {
+        self.bytes.shrink_to(capacity);
+    }
+
+    /// Nothing frees the path, so it can last as long as is needed.
+    pub fn leak<'a>(self) -> RefPath<'a>
+    {
+        let leaked: &'a PathBuf = Box::leak(Box::new(self));
+        leaked.as_path()
     }
 }
 

@@ -1,8 +1,9 @@
 // Copyright 2026 Open Rattle contributors
 // SPDX-License-Identifier: Apache-2.0
 
-//! `build --target x86_64-windows` is done only by a `rattle` that runs on Windows, with `--unproved` and `--baseline`.
-//! Every other program refuses it, and names `link_windows` (which links) and `object` (which compiles a crate).
+//! `build --target x86_64-windows` is done only by a `rattle` that runs on Windows, with `--unproved` and either
+//! `--baseline` or `-O3`. Every other program refuses it, and names `link_windows` (which links) and `object`
+//! (which compiles a crate).
 
 use cli::arguments::Arguments;
 
@@ -14,7 +15,7 @@ fn words(all: &[&str]) -> Vec<String> {
 /// that parses is one that runs on Windows.
 fn is_windows(all: &[String], links_windows: bool) -> Result<bool, String> {
     match Arguments::parse_on(all, links_windows) {
-        Ok(arguments) => Ok(arguments.is_windows),
+        Ok(arguments) => Ok(arguments.platform.is_windows()),
         Err(message) => Err(message),
     }
 }
@@ -47,23 +48,19 @@ fn a_program_that_runs_on_linux_refuses_the_windows_target_and_says_who_does_it(
 }
 
 #[test]
-fn a_rattle_that_runs_on_windows_takes_it_with_baseline() {
-    let mut options = WINDOWS.to_vec();
-    options.push("--baseline");
-    assert_eq!(is_windows(&build_with(&options), true), Ok(true));
+fn a_rattle_that_runs_on_windows_takes_it_with_baseline_or_o3() {
+    for level in ["--baseline", "-O3"] {
+        let mut options = WINDOWS.to_vec();
+        options.push(level);
+        assert_eq!(is_windows(&build_with(&options), true), Ok(true), "{level}");
+    }
 }
 
 #[test]
-fn it_takes_nothing_but_baseline_and_no_incremental_build() {
-    for (level, wanted) in [("", "takes `--baseline`"), ("-O3", "takes `--baseline`")] {
-        let mut options = WINDOWS.to_vec();
-        if !level.is_empty() {
-            options.push(level);
-        }
-        match is_windows(&build_with(&options), true) {
-            Err(message) => assert!(message.contains(wanted), "{level}: {message}"),
-            Ok(_) => panic!("took the Windows target with {level:?}"),
-        }
+fn it_takes_no_dev_build_and_no_incremental_build() {
+    match is_windows(&build_with(&WINDOWS), true) {
+        Err(message) => assert!(message.contains("takes `--baseline` or `-O3`"), "{message}"),
+        Ok(_) => panic!("took the Windows target with no level"),
     }
     for flag in ["--incremental", "--watch"] {
         let mut options = WINDOWS.to_vec();

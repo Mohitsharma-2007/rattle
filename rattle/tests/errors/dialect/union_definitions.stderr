@@ -1,0 +1,13 @@
+error: not supported yet: a union with no fields, a ghost or pinned field, or fields of different types whose sizes aren't all known here
+ --> union_definitions.rs:6:7
+  |
+6 | union Generic<T: Copy> {
+  |       ^^^^^^^
+
+error: not supported yet: a union with no fields, a ghost or pinned field, or fields of different types whose sizes aren't all known here
+  --> union_definitions.rs:11:7
+   |
+11 | union Text {
+   |       ^^^^
+
+found 2 errors

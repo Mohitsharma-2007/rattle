@@ -1,22 +1,22 @@
-error: this has to work for every lifetime, and doesn't
+error[not-every-lifetime]: this has to work for every lifetime, and doesn't
   --> late.rt:28:16
    |
 28 |     let call = move || it;
    |                ^^^^^^^^^^
 
-error: this has to work for every lifetime, and doesn't
+error[not-every-lifetime]: this has to work for every lifetime, and doesn't
   --> late.rt:28:16
    |
 28 |     let call = move || it;
    |                ^^^^^^^^^^
 
-error: this has to work for every lifetime, and doesn't
+error[not-every-lifetime]: this has to work for every lifetime, and doesn't
   --> late.rt:29:5
    |
 29 |     call()
    |     ^^^^^^
 
-error: this has to work for every lifetime, and doesn't
+error[not-every-lifetime]: this has to work for every lifetime, and doesn't
   --> late.rt:29:5
    |
 29 |     call()

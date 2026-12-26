@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """The package index: its record format, the record builder and rules V1 to V6 of the validator.
 
-This is steps 1 and 3 of rfcs/0000-package-index.md (section 2, "What the validator does"). `check` reads two folders, the
+This is steps 1 and 3 of rfcs/0554-package-index.md (section 2, "What the validator does"). `check` reads two folders, the
 index as it is on `main` (OLD) and the index with a pull request applied (NEW), and says whether the change may merge
 (V1 to V3). It never touches the network, never runs a subprocess, and reads only the folders it is given (and never
 follows a symbolic link). `archive` is V4 to V6, for the archive of one record: `check_archive` reads a zip from its bytes

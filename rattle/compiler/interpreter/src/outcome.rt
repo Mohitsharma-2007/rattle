@@ -93,6 +93,28 @@ pub enum Fault {
     MissingReturn,
 }
 
+impl Outcome {
+    /// Whether the program ended itself, with any result. Otherwise something stopped it: a panic, a
+    /// fault, a deadlock, a limit, or a part of the program that the interpreter can't run.
+    #[total]
+    pub fn is_finished(self) -> bool {
+        match self {
+            Outcome::Returned(_) | Outcome::ReturnedNonScalar | Outcome::Exited(_) => true,
+            Outcome::Aborted(_)
+            | Outcome::Faulted(_)
+            | Outcome::Deadlocked
+            | Outcome::OutOfSteps
+            | Outcome::Undeclared(_)
+            | Outcome::LacksSystemCall
+            | Outcome::NoRoomForStatic(_)
+            | Outcome::NoRoomForArray
+            | Outcome::TooComplex
+            | Outcome::Reached(_)
+            | Outcome::ReadCell => false,
+        }
+    }
+}
+
 impl From<Fault> for Outcome {
     fn from(fault: Fault) -> Outcome {
         Outcome::Faulted(fault)

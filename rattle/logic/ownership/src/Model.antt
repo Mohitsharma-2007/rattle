@@ -22,6 +22,16 @@ abbrev pub right_of : Model → Model
 right_of (pair a b) = b
 right_of _ = nil
 
+-- What a list's model ends with. `nil` ends one that nothing marks.
+abbrev pub end_of : Model → ℕ
+end_of (number n) = n
+end_of (pair _ rest) = end_of rest
+
+-- The same list, ended with a mark, which `unlisted` can't see.
+abbrev pub mark_end : Model → Model
+mark_end (number _) = number 1
+mark_end (pair first rest) = pair first (mark_end rest)
+
 abbrev pub number_of : Model → ℕ
 number_of (number n) = n
 number_of _ = 0

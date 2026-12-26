@@ -7,9 +7,18 @@ from Prim.Native.Nat use ◌-◌, ◌≤◌
 use Rattle.goal_lemmas.specs.Loops as loops
 use Rattle.typeck.crate.given {𝓁} as goal
 from Rattle.typeck.specs.Ids use Grows, HasExpr, HasField, HasSubpattern, HasTy, HasTys
+from Rattle.types.specs.Table use Has
 from RattleLemmas.Quantifiers use All
 from native.List use length
 from std.Path use ◌≡◌
+
+abbrev pub checker-calls-function_values-impl-Checker-as_earlier_forwarder :
+    goal.checker-calls-function_values-impl-Checker-as_earlier_forwarder-given {0}
+checker-calls-function_values-impl-Checker-as_earlier_forwarder = record {
+  loop-index = λ now.
+      loops.Ranged now.index-initial (λ at. now.index-initial ≤ now.index-end → at ≤ now.index-end)
+        now.index λ index-at. Grows now.self-initial.old.cx now.self.old.cx;
+}
 
 abbrev pub checker-calls-function_values-impl-Checker-by_value :
     goal.checker-calls-function_values-impl-Checker-by_value-given {0}
@@ -32,6 +41,14 @@ checker-calls-function_values-impl-Checker-constructor_as_closure = record {
       loops.Ranged now.position-initial
         (λ at. now.position-initial ≤ now.position-end → at ≤ now.position-end) now.position
         λ position-2-at. All (HasField now.self.old.cx) now.fields;
+}
+
+abbrev pub checker-calls-function_values-impl-Checker-is_fixed_by :
+    goal.checker-calls-function_values-impl-Checker-is_fixed_by-given {0}
+checker-calls-function_values-impl-Checker-is_fixed_by = record {
+  loop-pairs = λ now.
+      All (λ it. Has now.table.now it.0) now.pairs
+      × All (λ it. HasTy now.self.now.cx it.1) now.pairs;
 }
 
 abbrev pub checker-calls-function_values-impl-Checker-leads_to_binder :

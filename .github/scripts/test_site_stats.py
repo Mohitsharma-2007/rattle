@@ -363,7 +363,7 @@ class Files(unittest.TestCase):
         self.assertTrue(os.access(JOB / "publish.sh", os.X_OK))
         self.assertIn("set -euo pipefail", text)
         self.assertIn('node "$here/src/main.mjs" "$data/stats.json"', text)
-        self.assertIn("for file in stats.json README.md forks.svg forks-dark.svg; do", text)  # these and nothing else
+        self.assertIn("for file in stats.json README.md forks.svg forks-dark.svg sponsors.json sponsors.svg sponsors-dark.svg; do", text)  # these and nothing else
         self.assertNotRegex(text, r"git add (-A|\.|--all)|--force|push -f|set -x")
         self.assertIn("then git add tables; fi", text)
         self.assertIn("if git push -q; then exit 0; fi", text)
@@ -392,6 +392,11 @@ class Files(unittest.TestCase):
             'import { appendFileSync, writeFileSync } from "node:fs";\n'
             'appendFileSync(new URL("rounds", import.meta.url), "x");\n'
             'writeFileSync(process.argv[2], JSON.stringify({ forks: { complete: !!process.env.WHOLE } }, null, 1) + "\\n");\n',
+            encoding="utf-8")
+        (job / "src/sponsors.mjs").write_text(
+            'import { writeFileSync } from "node:fs";\n'
+            'if (process.env.NO_SPONSORS) process.exit(1);\n'
+            'for (const f of ["sponsors.json", "sponsors.svg", "sponsors-dark.svg"]) writeFileSync(process.argv[2] + "/" + f, "s\\n");\n',
             encoding="utf-8")
         (code / ".github/scripts").mkdir(parents=True)
         (code / ".github/scripts/support_matrix.py").write_text(
@@ -450,6 +455,8 @@ class Files(unittest.TestCase):
             git("commit", "-q", "-m", "tables", cwd=tmp / "data")
             git("push", "-q", cwd=tmp / "data")
 
+        sponsors = ["sponsors-dark.svg", "sponsors.json", "sponsors.svg"]
+
         def files(tmp):
             return subprocess.run(["git", "ls-tree", "-r", "--name-only", "main"], cwd=Path(tmp) / "bare.git", check=True,
                                   capture_output=True, text=True).stdout.split()
@@ -457,13 +464,20 @@ class Files(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             done, _, author = self.publish(tmp, old_table)
             self.assertEqual((done.returncode, author), (0, "github-actions[bot]"), done.stderr)
-            self.assertEqual(files(tmp), ["stats.json", "tables/new.svg"])  # a table that is gone goes away
+            self.assertEqual(files(tmp), [*sponsors, "stats.json", "tables/new.svg"])  # a table that is gone goes away
         self.extra = {"NO_TABLES": "1"}
         with tempfile.TemporaryDirectory() as tmp:
             done, _, author = self.publish(tmp, old_table)
             self.assertEqual((done.returncode, author), (1, "github-actions[bot]"))  # the numbers are out, and the run is red
             self.assertIn("the support tables were not made", done.stderr)
-            self.assertEqual(files(tmp), ["stats.json", "tables/gone.svg"])
+            self.assertEqual(files(tmp), [*sponsors, "stats.json", "tables/gone.svg"])
+        self.extra = {"NO_SPONSORS": "1"}  # the sponsor list has the same rule
+        with tempfile.TemporaryDirectory() as tmp:
+            done, _, author = self.publish(tmp, old_table)
+            self.assertEqual((done.returncode, author), (1, "github-actions[bot]"))
+            self.assertIn("the sponsor list was not made", done.stderr)
+            self.assertNotIn("the support tables were not made", done.stderr)
+            self.assertEqual(files(tmp), ["stats.json", "tables/new.svg"])
 
     def test_nobodys_computer_writes_the_numbers(self):
         self.assertFalse((JOB / "desktop.py").exists())

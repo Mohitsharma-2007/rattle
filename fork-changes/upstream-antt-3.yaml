@@ -1,0 +1,11 @@
+# Copyright 2026 Open Rattle contributors
+# SPDX-License-Identifier: Apache-2.0
+
+files:
+  - {"path": "antt/crates/antt-text/src/wire.rs", "change": "edited", "why": "antt-text: keep shared wire values alive while writing (anthropics/rattle#1460)"}
+  - {"path": "antt/crates/antt-values/src/globals/load.rs", "change": "edited", "why": "antt-values: refuse a char literal whose bytes are not one char (anthropics/rattle#1631)"}
+  - {"path": "antt/crates/antt-elab/src/session/below.rs", "change": "edited", "why": "antt-elab: refuse check when old carried parts cannot be removed (C125) (anthropics/rattle#1440)"}
+  - {"path": "antt/crates/antt-elab/src/session/prelude.rs", "change": "edited", "why": "antt-elab: refuse check when old carried parts cannot be removed (C125) (anthropics/rattle#1440)"}
+  - {"path": "antt/crates/antt-elab/src/tests/carried/linked.rs", "change": "edited", "why": "antt-elab: refuse check when old carried parts cannot be removed (C125) (anthropics/rattle#1440)"}
+  - {"path": "antt/docs/overview.md", "change": "edited", "why": "antt-elab: refuse check when old carried parts cannot be removed (C125) (anthropics/rattle#1440)"}
+  - {"path": "antt/docs/soundness-record.md", "change": "edited", "why": "antt-elab: refuse check when old carried parts cannot be removed (C125) (anthropics/rattle#1440)"}

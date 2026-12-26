@@ -1,0 +1,61 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+// What `#[link(..)]` may say, and where. The first three blocks are right.
+
+#[link(name = "kernel32")]
+unsafe extern "win64" {
+    fn CloseHandle(handle: usize) -> i32;
+}
+
+#[link(name = "bcryptprimitives", kind = "raw-dylib")]
+unsafe extern "win64" {
+    #[link_name = "ProcessPrng"]
+    fn random(data: *mut u8, bytes: usize) -> i32;
+}
+
+#[link(kind = "dylib", name = "ws2_32")]
+unsafe extern "win64" {}
+
+// Another library has the first function, and the list has no second one.
+#[link(name = "kernel32")]
+unsafe extern "win64" {
+    fn WSAStartup(version: u16, data: *mut u8) -> i32;
+    fn NotInTheList();
+}
+
+#[link(name = "kernel32.dll")]
+unsafe extern "win64" {}
+
+// It would have to be put into the program.
+#[link(name = "kernel32", kind = "static")]
+unsafe extern "win64" {}
+
+#[link(name = "kernel32", modifiers = "+verbatim")]
+unsafe extern "win64" {}
+
+#[link(name = "kernel32", name = "ws2_32")]
+unsafe extern "win64" {}
+
+// No library.
+#[link(kind = "dylib")]
+unsafe extern "win64" {}
+
+#[link = "kernel32"]
+unsafe extern "win64" {}
+
+#[link(kernel32)]
+unsafe extern "win64" {}
+
+// These functions are in the image. For Linux, `"system"` is `"C"`.
+#[link(name = "c")]
+unsafe extern "C" {}
+
+#[link(name = "kernel32")]
+unsafe extern "system" {}
+
+#[link(name = "kernel32")]
+unsafe extern "Rattle" {}
+
+#[link(name = "kernel32")]
+fn not_a_block() {}

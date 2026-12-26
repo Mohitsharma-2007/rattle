@@ -102,6 +102,17 @@ impl Duration {
         Duration { secs: nanos / 1_000_000_000, nanos: (nanos % 1_000_000_000) as u32 }
     }
 
+    pub const fn from_nanos_u128(nanos: u128) -> Duration
+        ensures { specs.duration.nanos result ≡ nanos }
+        panics_only_if { 2 ^ 64 * 10 ^ 9 ≤ nanos }
+    {
+        let secs = nanos / 1_000_000_000;
+        if secs > u64::MAX as u128 {
+            crate::panicking::abort("overflow in a Duration");
+        }
+        Duration { secs: secs as u64, nanos: (nanos % 1_000_000_000) as u32 }
+    }
+
     // ---- As a count of one unit, rounded down
 
     #[inline]

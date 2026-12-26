@@ -1,4 +1,4 @@
-error: this is assigned while it is borrowed
+error[borrow-conflict]: this is assigned while it is borrowed
  --> operands.rt:6:52
   |
 6 | fn bad_changed_later(mut n: u8) -> u8 { &n + { n = 5; n } }
@@ -8,13 +8,13 @@ note: the borrow is at operands.rt:6:41
 6 | fn bad_changed_later(mut n: u8) -> u8 { &n + { n = 5; n } }
   |                                         ^^
 
-error: this is assigned while it is borrowed
+error[borrow-conflict]: this is assigned while it is borrowed
  --> operands.rt:7:37
   |
 7 | fn bad_added_to_itself(mut n: u8) { n += &n; }
   |                                     ^^^^^^^
 
-error: this variable may not have been assigned
+error[unassigned-variable]: this variable may not have been assigned
  --> operands.rt:9:51
   |
 9 | fn bad_assigned_later() -> (u8, ()) { let n: u8; (n, n = 5) }

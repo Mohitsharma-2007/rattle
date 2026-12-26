@@ -63,7 +63,7 @@ impl DateTime {
     pub fn new(date: Date, hour: u32, minute: u32, second: u32, nanos: u32, offset: Offset) -> Option<DateTime> {
         let fits = hour < 24 && minute < 60 && second < 60 && nanos < 1_000_000_000;
         let in_range = (FIRST_DAY..=LAST_DAY).contains(&date.days());
-        (fits && in_range).then_some(DateTime { date, seconds: hour * 3600 + minute * 60 + second, nanos, offset })
+        (fits && in_range).then(|| DateTime { date, seconds: hour * 3600 + minute * 60 + second, nanos, offset })
     }
 
     /// Seconds since the epoch.

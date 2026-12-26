@@ -78,6 +78,13 @@ by_module (first ∷ rest) = change (first ∷◌) (by_module rest) first.1.0.in
 abbrev pub Resolved : Type 0
 Resolved = Items × List (List NameBinding) × Result Unit
 
+-- The items once each import has brought these names.
+abbrev with_brought : (declared : Items) → List (Import × List NameBinding) → Items
+with_brought declared imported =
+    each
+      (λ old (it : Import × List NameBinding). put old (with_imported [ it ] (item old it.0.into)))
+      imported declared
+
 -- Each round looks paths up among the names of the round before, until a whole round changes nothing.
 -- The rounds in between take only the imports that have brought nothing yet. Only a glob sees what it
 -- brought itself.
@@ -87,11 +94,7 @@ abbrev repeat_rounds : (rounds : ℕ) (is_whole : Bool) (declared : Items)
 repeat_rounds zero _ _ _ _ = invalid "imports depend on each other"
 repeat_rounds (suc rounds) is_whole declared imports before =
     let imported = zip imports before in
-    let items =
-      each
-        (λ old (it : Import × List NameBinding).
-          put old (with_imported [ it ] (item old it.0.into)))
-        imported declared in
+    let items = with_brought declared imported in
     let grouped = by_module (numbered imported) in
     let seen_by : ℕ → Import → Items = λ index import. elim import.kind [
       | glob_import ↦ items
@@ -112,6 +115,15 @@ repeat_rounds (suc rounds) is_whole declared imports before =
       | true ↦ pure (items, before, for_each imported (check_import items))
       | false ↦ repeat_rounds rounds is_same declared imports after
     ]
+
+-- What `resolve_imports` gives, for a process that is told what each import brought in the end.
+-- No round is run, so `brought` has to be what `resolve_imports` gave for these imports.
+abbrev pub resolved_as :
+    (declared : Items) → List Import → (brought : List (List NameBinding)) → Resolved
+resolved_as declared imports brought =
+    let imported = zip imports brought in
+    let items = with_brought declared imported in
+    (items, brought, for_each imported (check_import items))
 
 -- It starts from what the first imports brought before more macros were expanded.
 abbrev pub resolve_imports :

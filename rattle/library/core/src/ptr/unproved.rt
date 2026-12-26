@@ -1,0 +1,106 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Volatile accesses, which have no contract yet. A program that reaches one gets no verdict.
+//!
+//! No semantics says what a device does, so each is an ordinary relaxed atomic access, which no pass removes,
+//! repeats or merges with another. A type of up to 8 bytes that is aligned to its size takes one instruction.
+//! Any other takes one for each part, from the first byte to the last.
+
+use crate::intrinsics::{self, MaybeUninit};
+use crate::ptr::NonNull;
+
+/// Reads it once, even if nothing uses the result.
+#[inline]
+pub unsafe fn read_volatile<T>(source: *const T) -> T {
+    unsafe {
+        let mut room: MaybeUninit<T> = intrinsics::uninit();
+        let (target, bytes) = (&raw mut room as *mut u8, source as *const u8);
+        let size = intrinsics::size_of::<T>();
+        match intrinsics::align_of::<T>() {
+            1 => read_u8(target, bytes, size),
+            2 => read_u16(target, bytes, size),
+            4 => read_u32(target, bytes, size),
+            _ => read_u64(target, bytes, size),
+        }
+        intrinsics::load(&raw const room as *const T)
+    }
+}
+
+/// Writes it once, without dropping what was there.
+#[inline]
+pub unsafe fn write_volatile<T>(target: *mut T, value: T) {
+    unsafe {
+        let mut room: MaybeUninit<T> = intrinsics::uninit();
+        intrinsics::store(&raw mut room as *mut T, value);
+        let (bytes, source) = (target as *mut u8, &raw const room as *const u8);
+        let size = intrinsics::size_of::<T>();
+        match intrinsics::align_of::<T>() {
+            1 => write_u8(bytes, source, size),
+            2 => write_u16(bytes, source, size),
+            4 => write_u32(bytes, source, size),
+            _ => write_u64(bytes, source, size),
+        }
+    }
+}
+
+macro_rules! by_parts {
+    ($($read:ident $write:ident $Part:ty),*) => {$(
+        #[inline]
+        unsafe fn $read(target: *mut u8, source: *const u8, size: usize) {
+            let mut done = 0;
+            while done < size {
+                unsafe {
+                    let part = intrinsics::atomic_load(source.add(done) as *const $Part);
+                    intrinsics::store(target.add(done) as *mut $Part, part);
+                }
+                done += intrinsics::size_of::<$Part>();
+            }
+        }
+
+        #[inline]
+        unsafe fn $write(target: *mut u8, source: *const u8, size: usize) {
+            let mut done = 0;
+            while done < size {
+                unsafe {
+                    let part = intrinsics::load(source.add(done) as *const $Part);
+                    intrinsics::atomic_store(target.add(done) as *mut $Part, part);
+                }
+                done += intrinsics::size_of::<$Part>();
+            }
+        }
+    )*};
+}
+
+by_parts!(read_u8 write_u8 u8, read_u16 write_u16 u16, read_u32 write_u32 u32, read_u64 write_u64 u64);
+
+impl<T> *const T {
+    #[inline]
+    pub unsafe fn read_volatile(self) -> T {
+        unsafe { read_volatile(self) }
+    }
+}
+
+impl<T> *mut T {
+    #[inline]
+    pub unsafe fn read_volatile(self) -> T {
+        unsafe { read_volatile(self) }
+    }
+
+    #[inline]
+    pub unsafe fn write_volatile(self, value: T) {
+        unsafe { write_volatile(self, value) }
+    }
+}
+
+impl<T> NonNull<T> {
+    #[inline]
+    pub unsafe fn read_volatile(self) -> T {
+        unsafe { read_volatile(self.as_ptr()) }
+    }
+
+    #[inline]
+    pub unsafe fn write_volatile(self, value: T) {
+        unsafe { write_volatile(self.as_ptr(), value) }
+    }
+}

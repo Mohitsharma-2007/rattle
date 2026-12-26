@@ -22,11 +22,12 @@
 //!
 //! The files: this one has 9.3 (`Π Ξ`, `λ Ξ`, the application to Ξ) and 9.5's join of levels;
 //! [`carry`] has 9.2; `steps` the terms of sections 7 and 8.2; `nodes` those of 5.1, 8.1, 9.7, 11.6,
-//! 11.7, 11.9.6 and 15.4.
+//! 11.7, 11.9.6 and 15.4; [`behind`] 14.4 (a)'s.
 
-use crate::sem::{Ask, Bound, Hint, Lv, Sem, SortOf, Tm, Types, V, Var};
+use crate::sem::{Ask, Bound, Hint, Lv, Rho, Sem, SortOf, Tm, Types, V, Var};
 use crate::state::{Entry, Face};
 
+pub mod behind;
 pub mod carry;
 mod family;
 mod nodes;
@@ -75,11 +76,23 @@ pub(crate) fn pi_over<S: Sem>(
     xi: &[Entry<S::T>],
     goal: V<S>,
 ) -> Ask<Tm<S>> {
+    pi_over_with(s, puts, xi, goal, |_, _, rho| Ok(rho))
+}
+
+/// [`pi_over`], where `more` can put values that name the new binders: it is called with how many entries have been bound anew, none and all among them.
+pub(crate) fn pi_over_with<S: Sem>(
+    s: &mut S,
+    puts: Vec<(Var<S>, V<S>)>,
+    xi: &[Entry<S::T>],
+    goal: V<S>,
+    more: impl Fn(&mut S, usize, Rho<S::T>) -> Ask<Rho<S::T>>,
+) -> Ask<Tm<S>> {
     s.scope(|s| {
         let mut made: Vec<Rebound<S::T>> = Vec::with_capacity(xi.len());
         // (one substitution, which grows: [`crate::sem::Rho::and`])
         let mut rho = s.bind(&puts);
         for entry in xi {
+            rho = more(s, made.len(), rho)?;
             match entry {
                 Entry::Variable(v) => {
                     let ty = s.under_type(v.bound.ty, &rho)?;
@@ -101,6 +114,7 @@ pub(crate) fn pi_over<S: Sem>(
                 }
             }
         }
+        rho = more(s, made.len(), rho)?;
         let goal = s.under_type(goal, &rho)?;
         let mut ty = s.quote_type(goal)?;
         for i in (0..made.len()).rev() {
@@ -135,6 +149,39 @@ pub(crate) fn pi_over<S: Sem>(
             };
         }
         Ok(ty)
+    })
+}
+
+/// `λ Ξ[puts]. value[puts]`, over new binders, as [`pi_over`] makes the type of it.
+pub(crate) fn value_over<S: Sem>(
+    s: &mut S,
+    puts: &[(Var<S>, V<S>)],
+    xi: &[Entry<S::T>],
+    value: V<S>,
+) -> Ask<Tm<S>> {
+    s.scope(|s| {
+        let (mut rho, mut anew) = (s.bind(puts), xi.to_vec());
+        for entry in &mut anew {
+            match entry {
+                Entry::Variable(v) => {
+                    let was = v.bound.var;
+                    let ty = s.under_type(v.bound.ty, &rho)?;
+                    v.bound = Bound::fresh(s, ty, Hint::Like(was));
+                    rho = rho.and(was, v.bound.value);
+                }
+                Entry::Cube(c) => {
+                    let hints: Vec<Hint<S::T>> = c.dims.iter().map(|d| Hint::Like(d.0)).collect();
+                    let dims = s.fresh_dims(&hints);
+                    for (was, new) in c.dims.iter().zip(&dims) {
+                        rho = rho.and(was.0, new.1);
+                    }
+                    c.dims = dims;
+                }
+            }
+        }
+        let value = s.under(value, &rho)?;
+        let value = s.quote(value)?;
+        Ok(lam_over(s, &anew, value))
     })
 }
 

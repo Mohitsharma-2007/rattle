@@ -24,7 +24,7 @@ Build using Lean, installed through [elan](https://github.com/leanprover/elan). 
 export ANTT_HOME=/path/to/antt-checkout
 ```
 
-The `env.sh` script puts AnTT on `PATH` and links its libraries. Use `./env.sh ./build_all.sh` to build all Lean and AnTT components, or `lake build` for the Lean ones alone. `x86-run` needs x86-64 Linux and a C compiler, and Linux 6.7 or later to run processes. Both builds leave it out on other systems.
+The `env.sh` script puts AnTT on `PATH` and links its libraries. Use `./env.sh ./build_all.sh` to build all Lean and AnTT components, or `lake build` for the Lean ones alone. `x86-run` needs x86-64 Linux and a C compiler, and Linux 6.7 or later on the host to run processes. Both builds leave it out on other systems.
 
 ## Demo
 

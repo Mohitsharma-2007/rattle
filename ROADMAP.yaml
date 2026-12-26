@@ -35,7 +35,7 @@ body:
       promise: Every PR runs the full gate on it; a red result blocks the merge
       today: None yet. Linux x86-64 becomes Tier 1 when its gate is green three runs in a row ([#1194](https://github.com/openrattleorg/rattle/issues/1194))
     - tier: '2'
-      promise: Every PR builds it; tests may lag
+      promise: Main builds it on every push, and a PR builds it when it touches a path of that platform; tests may lag
       today: macOS arm64 (AnTT release build), Linux ARM64 (AnTT build)
     - tier: '3'
       promise: Someone is working on it; CI may not build it

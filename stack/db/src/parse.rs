@@ -31,7 +31,9 @@ pub const MAX_DEPTH: usize = 64;
 #[derive(Clone, Debug, PartialEq)]
 enum Token {
     Word(String),
-    Int(i64),
+    /// The digits of an integer literal, without a sign; the parser reads
+    /// them with the sign in front so that `i64::MIN` can be written.
+    Int(String),
     Text(String),
     Param,
     Symbol(&'static str),
@@ -66,7 +68,7 @@ fn lex(sql: &str) -> Result<Vec<Token>, String> {
                 i += 1;
             }
             let text: String = chars[start..i].iter().collect();
-            out.push(Token::Int(text.parse().map_err(|_| format!("{text} is too large for an integer"))?));
+            out.push(Token::Int(text));
         } else if c == '\'' {
             let mut text = String::new();
             i += 1;
@@ -160,7 +162,6 @@ pub struct ColumnDef {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Pick {
     All,
-    Count,
     Expr(Expr, String),
 }
 
@@ -410,6 +411,13 @@ impl Parser {
 
     fn unary(&mut self) -> Result<Expr, String> {
         if self.eat("-") {
+            // A sign directly before digits is part of the literal, so the
+            // smallest integer can be written even though its digits alone
+            // are one past `i64::MAX`.
+            if let Some(Token::Int(text)) = self.peek().cloned() {
+                self.at += 1;
+                return int_expr(&text, true);
+            }
             self.depth += 1;
             if self.depth > MAX_DEPTH {
                 return Err(format!("an expression nests deeper than {MAX_DEPTH}"));
@@ -419,7 +427,7 @@ impl Parser {
             return Ok(Expr::Neg(Box::new(inner?)));
         }
         match self.next() {
-            Some(Token::Int(n)) => Ok(Expr::Value(Value::Int(n))),
+            Some(Token::Int(text)) => int_expr(&text, false),
             Some(Token::Text(t)) => Ok(Expr::Value(Value::Text(t))),
             Some(Token::Param) => {
                 self.params += 1;
@@ -543,27 +551,13 @@ impl Parser {
                     if p.eat("*") {
                         return Ok(Pick::All);
                     }
-                    if p.is_word("count") && p.tokens.get(p.at + 1) == Some(&Token::Symbol("(")) {
-                        // `count(*)` picked on its own is `Pick::Count`; next to
-                        // an operator it is an ordinary aggregate expression.
-                        let alone = match p.tokens.get(p.at + 4) {
-                            Some(Token::Symbol(",")) => true,
-                            Some(Token::Word(w)) => w == "from",
-                            _ => false,
-                        };
-                        if alone
-                            && p.tokens.get(p.at + 2) == Some(&Token::Symbol("*"))
-                            && p.tokens.get(p.at + 3) == Some(&Token::Symbol(")"))
-                        {
-                            p.at += 4;
-                            return Ok(Pick::Count);
-                        }
-                    }
                     let expr = p.agg_expr()?;
                     let label = if p.eat_word("as") {
                         p.name()?
                     } else if let Expr::Column(name) = &expr {
                         name.rsplit('.').next().unwrap_or(name).to_string()
+                    } else if expr == Expr::Count(None) {
+                        "count".into()
                     } else {
                         format!("column{index}")
                     };
@@ -637,6 +631,13 @@ impl Parser {
             other => Err(format!("unknown statement {}", other.to_ascii_uppercase())),
         }
     }
+}
+
+/// One integer literal, with `negative` set when a `-` preceded its digits.
+fn int_expr(text: &str, negative: bool) -> Result<Expr, String> {
+    let literal = if negative { format!("-{text}") } else { text.to_string() };
+    let n: i64 = literal.parse().map_err(|_| format!("{literal} is too large for an integer"))?;
+    Ok(Expr::Value(Value::Int(n)))
 }
 
 /// The depth of an expression tree: a leaf is 1 deep, and each constructor

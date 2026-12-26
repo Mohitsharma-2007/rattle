@@ -1,4 +1,4 @@
-error: this is read while it is mutably borrowed
+error[borrow-conflict]: this is read while it is mutably borrowed
   --> refused.rs:42:17
    |
 42 |         None => number += 1,
@@ -8,7 +8,7 @@ note: the borrow is at refused.rs:40:16
 40 |     match lock(&mut number) {
    |                ^^^^^^^^^^^
 
-error: this is read while it is mutably borrowed
+error[borrow-conflict]: this is read while it is mutably borrowed
   --> refused.rs:50:13
    |
 50 |             number += 1;
@@ -18,7 +18,7 @@ note: the borrow is at refused.rs:47:16
 47 |     match lock(&mut number) {
    |                ^^^^^^^^^^^
 
-error: this is read while it is mutably borrowed
+error[borrow-conflict]: this is read while it is mutably borrowed
   --> refused.rs:59:17
    |
 59 |         None => number += 1,
@@ -28,7 +28,7 @@ note: the borrow is at refused.rs:57:17
 57 |     match boxed(&mut number) {
    |                 ^^^^^^^^^^^
 
-error: this is read while it is mutably borrowed
+error[borrow-conflict]: this is read while it is mutably borrowed
   --> refused.rs:66:17
    |
 66 |         None => number += 1,
@@ -38,7 +38,7 @@ note: the borrow is at refused.rs:64:18
 64 |     match hidden(&mut number) {
    |                  ^^^^^^^^^^^
 
-error: this is read while it is mutably borrowed
+error[borrow-conflict]: this is read while it is mutably borrowed
   --> refused.rs:73:17
    |
 73 |         None => number += 1,
@@ -48,13 +48,13 @@ note: the borrow is at refused.rs:71:19
 71 |     match T::lend(&mut number) {
    |                   ^^^^^^^^^^^
 
-error: this is read while it is mutably borrowed
+error[borrow-conflict]: this is read while it is mutably borrowed
   --> refused.rs:88:8
    |
 88 |     Ok(try_lock(&mut number)? + number)
    |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-error: this value may have been moved
+error[moved-value]: this value may have been moved
   --> refused.rs:96:14
    |
 96 |         _ => drop(text),
@@ -70,7 +70,7 @@ error: this holds a value from `over_an_await`, but `Option<Rc<u8>>` doesn't imp
 116 |     is_send(over_an_await());
     |             ^^^^^^^^^^^^^^^
 
-error: this is read while it is mutably borrowed
+error[borrow-conflict]: this is read while it is mutably borrowed
    --> refused.rs:123:17
     |
 123 |         None => number += 1,
@@ -80,7 +80,7 @@ note: the borrow is at refused.rs:121:24
 121 |     match none.or(lock(&mut number)) {
     |                        ^^^^^^^^^^^
 
-error: this is read while it is mutably borrowed
+error[borrow-conflict]: this is read while it is mutably borrowed
    --> refused.rs:131:17
     |
 131 |         None => number += 1,

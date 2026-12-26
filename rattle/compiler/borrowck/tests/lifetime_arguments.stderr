@@ -1,4 +1,4 @@
-error: a borrowed value doesn't live long enough
+error[short-lived-value]: a borrowed value doesn't live long enough
   --> lifetime_arguments.rt:10:64
    |
 10 | fn bad_local<'a>(x: &'a u8) { let k = 1; take::<'a, u8>(&k, x) }
@@ -8,13 +8,13 @@ note: the borrow is at lifetime_arguments.rt:10:57
 10 | fn bad_local<'a>(x: &'a u8) { let k = 1; take::<'a, u8>(&k, x) }
    |                                                         ^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> lifetime_arguments.rt:11:41
    |
 11 | fn bad_pointer<'a>() -> fn(&'a u8, &u8) { take::<'static, u8> }
    |                                         ^^^^^^^^^^^^^^^^^^^^^^^
 
-error: a borrowed value doesn't live long enough
+error[short-lived-value]: a borrowed value doesn't live long enough
   --> lifetime_arguments.rt:19:68
    |
 19 | fn bad_method<'a>(x: &'a u8) { let k = 1; Holder(x).take::<'a>(&k) }
@@ -24,7 +24,7 @@ note: the borrow is at lifetime_arguments.rt:19:64
 19 | fn bad_method<'a>(x: &'a u8) { let k = 1; Holder(x).take::<'a>(&k) }
    |                                                                ^^
 
-error: a borrowed value doesn't live long enough
+error[short-lived-value]: a borrowed value doesn't live long enough
   --> lifetime_arguments.rt:20:81
    |
 20 | fn bad_type<'a>(x: &'a u8) { let k = 1; Holder::<'a>::take::<'_>(Holder(&k), x) }
@@ -34,7 +34,7 @@ note: the borrow is at lifetime_arguments.rt:20:73
 20 | fn bad_type<'a>(x: &'a u8) { let k = 1; Holder::<'a>::take::<'_>(Holder(&k), x) }
    |                                                                         ^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> lifetime_arguments.rt:25:58
    |
 25 | fn bad_traits<'a, 't, T: Takes<'t>>(it: &T, t: &'t u8) { it.take::<'a>(t, t) }

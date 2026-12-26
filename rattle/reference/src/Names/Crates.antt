@@ -13,7 +13,7 @@ from RattleReference.Names.Bindings use the_one
 from RattleReference.Names.Declarations use
     Files, Pending, a_call, an_allocator, an_import, call_to, declare_crate, declare_text, parsed
 from RattleReference.Names.Headers use with_header
-from RattleReference.Names.Imports use resolve_imports
+from RattleReference.Names.Imports use resolve_imports, resolved_as
 from RattleReference.Names.Items use
     Generic, Id, Item, Items, NameBinding, Parameter, a_data_type, a_function, an_impl, attribute,
     block_of, derived, each, highest, is_module_or_enum, is_trait, item, lang, maybe_named, members,
@@ -23,10 +23,11 @@ from RattleReference.Names.Queries use declaration_of, has_written_body, impls_f
 from RattleReference.Names.Scopes use item_of, lookup_here
 from RattleReference.Prelude use
     Action, Bool, List, Option, Result, String, Text, [], all, any, count_from, distinct, done,
-    expect, false, filter, filter_map, find, flat_map, for_each, get, get_or, invalid, is_empty,
-    is_some, last_or, length, lift, list_of, map, modify, no_fuel, none, not, only_if, pure, repeat,
-    require, same_text, skip, some, spells, starting_from, suc, text, true, try_flat_map, try_map,
-    unwrap_or, when, zero, zip, ℕ, if◌then◌else◌, ◌&&◌, ◌++◌, ◌+◌, ◌<◌, ◌==◌, ◌>>=◌, ◌>>◌, ◌||◌, ◌∷◌
+    expect, false, filter, filter_map, find, flat_map, for_each, get, get_or, internal_error,
+    invalid, is_empty, is_some, last_or, length, lift, list_of, map, modify, no_fuel, none, not,
+    only_if, pure, repeat, require, same_text, skip, some, spells, starting_from, suc, text, true,
+    try_flat_map, try_map, unwrap_or, when, zero, zip, ℕ, if◌then◌else◌, ◌&&◌, ◌++◌, ◌+◌, ◌<◌, ◌==◌,
+    ◌>>=◌, ◌>>◌, ◌||◌, ◌∷◌
 from RattleReference.Types use
     Bound, Ty, has_head, head, implements, leaf, of_named, of_parameter, part, parts, same, shape,
     substitute
@@ -182,13 +183,31 @@ default_allocator items root =
     then [ call_to "std" root "default_allocator" [] ]
     else []
 
+-- What a process asks of `resolve_from`: the items once every round is over, or only what the
+-- imports of one more round bring, and whether a round follows that one.
+pub data Progress : Type 0 where
+  whole : Items → Progress
+  a_round : (brought : List (List NameBinding)) (more : Bool) → Progress
+
 -- An import may name what a macro writes, and a call may need an import. So they take turns.
+-- `given` has what the imports of the first rounds brought, where earlier processes found that, and
+-- such a round resolves nothing again. With `one`, it stops at the first round that isn't given.
 abbrev resolve_from :
-    Files → (known : List (List NameBinding)) (fuel : ℕ) → List Pending × Items → Result Items
-resolve_from _ _ zero _ = no_fuel
-resolve_from files known (suc fuel) (pending, declared) = do
+    Files
+    → (known : List (List NameBinding)) (given : List (List (List NameBinding))) (one : Bool)
+      (fuel : ℕ)
+    → List Pending × Items
+    → Result Progress
+resolve_from _ _ _ _ zero _ = no_fuel
+resolve_from files known given one (suc fuel) (pending, declared) = do
   let imports = filter_map (elim [ an_import it ↦ some it | _ ↦ none ]) pending
-  (resolved, brought, checks) ← resolve_imports declared imports known
+  (resolved, brought, checks) ← elim given [
+    | [] ↦ resolve_imports declared imports known
+    | first ∷ _ ↦
+        if length first == length imports
+        then pure (resolved_as declared imports first)
+        else internal_error "a round is given for other imports"
+  ]
   let is_ready : Pending → Bool = elim [
     | a_call parent path _ ↦ is_some (macro_named resolved true parent path)
     | _ ↦ false
@@ -204,12 +223,15 @@ resolve_from files known (suc fuel) (pending, declared) = do
   let last =
       filter is_ready
         (flat_map (elim [ an_allocator root ↦ default_allocator resolved root | _ ↦ [] ]) pending)
-  if any is_ready pending
+  if one && is_empty given then pure (a_round brought (any is_ready pending || not (is_empty last)))
+      else if any is_ready pending
       then (starting_from declared expand_all >>= λ (later, items).
-          resolve_from files brought fuel (map an_import imports ++ later, items))
+          resolve_from files brought (skip 1 given) one fuel
+            (map an_import imports ++ later, items))
       else if any (elim [ a_call _ _ _ ↦ true | _ ↦ false ]) pending then invalid "no such macro"
-      else if is_empty last then checks >> pure resolved
-      else resolve_from files brought fuel (map an_import imports ++ last, declared)
+      else if is_empty last then checks >> pure (whole resolved)
+      else resolve_from files brought (skip 1 given) one fuel
+          (map an_import imports ++ last, declared)
 
 -- An extern type is a tier above the crates that its own depends on.
 abbrev with_tier : List Item → List Item
@@ -219,8 +241,30 @@ with_tier (root ∷ rest) =
       λ it. elim it.kind [ a_data_type _ _ ↦ it.is_extern | _ ↦ false ] in
     (if any is_extern_type rest then record root { tier = root.tier + 1 } else root) ∷ rest
 
+-- The same in several processes: each gets the rounds that those before it resolved.
+abbrev pub resolve_given :
+    Files
+    → (given : List (List (List NameBinding))) (fuel : ℕ) → List Pending × Items
+    → Result Items
+resolve_given files given fuel state = do
+  elim (← resolve_from files [] given false fuel state) [
+    | whole items ↦ pure items
+    | a_round _ _ ↦ internal_error "the rounds stopped early"
+  ]
+
+-- What the imports bring in the round after the given ones, and whether another follows it.
+abbrev pub resolve_round :
+    Files
+    → (given : List (List (List NameBinding))) (fuel : ℕ) → List Pending × Items
+    → Result (List (List NameBinding) × Bool)
+resolve_round files given fuel state = do
+  elim (← resolve_from files [] given true fuel state) [
+    | whole _ ↦ internal_error "more rounds are given than the imports take"
+    | a_round brought more ↦ pure (brought, more)
+  ]
+
 abbrev pub resolve_all : Files → (fuel : ℕ) → List Pending × Items → Result Items
-resolve_all files = resolve_from files []
+resolve_all files = resolve_given files []
 
 abbrev pub add_headers :
     (read : Items → Item → Result Item) (earlier : Items) (root : Id) (resolved : Items)

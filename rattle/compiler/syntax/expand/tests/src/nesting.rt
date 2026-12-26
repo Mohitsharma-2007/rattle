@@ -39,12 +39,12 @@ impl<'m> Scope<'m> for Only<'m> {
 
 /// The tokens that `m!` writes as items in a `.rs` file, with one space between them. A fragment's
 /// bracket is a `|`.
-fn expand(rules: &str, arguments: &str) -> Result<String, Error> {
+pub(crate) fn expand(rules: &str, arguments: &str) -> Result<String, Error> {
     expand_in(true, rules, arguments)
 }
 
 fn expand_in(is_rs: bool, rules: &str, arguments: &str) -> Result<String, Error> {
-    let rules = Macro::new(ItemId::root("test"), Input::source(rules), false)?;
+    let rules = Macro::new(ItemId::root("test"), Input::source(rules), false, 2024)?;
     let configuration = Configuration::without_features(Tests::Erased);
     let text = format!("m! {{ {arguments} }}");
     let file = syntax::parse_file(&text);
@@ -144,11 +144,12 @@ fn nothing_runs_on_after_a_statement() {
     for arguments in ["let a = b, (c)", "b, (c)"] {
         assert_eq!(expand(rules, arguments), Err(Error::UnsupportedInput));
     }
-    for arguments in [";, a", "union U { a: u8 }, a", "m! {} + 1, a"] {
+    for arguments in [";, a", "m! {} + 1, a"] {
         assert!(expand(rules, arguments).is_err());
     }
     assert!(expand(rules, "let a = b, ;").is_ok());
     assert!(expand(rules, "struct A {}, (c)").is_ok());
+    assert!(expand(rules, "union U { a: u8 }, (c)").is_ok());
 }
 
 #[test]

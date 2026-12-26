@@ -1,7 +1,0 @@
-{
-  "name": "mail",
-  "version": "0.1.0",
-  "crates": {
-    "mail": {"path": ".", "deps": ["std"]}
-  }
-}

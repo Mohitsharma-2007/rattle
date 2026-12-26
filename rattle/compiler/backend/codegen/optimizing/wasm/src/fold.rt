@@ -1,0 +1,201 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Which instructions are computed where their result is used, on WebAssembly's stack, instead of in a local.
+//!
+//! That needs a result that one instruction of the same block reads, once, and operands and memory that are the
+//! same at the place of the reader. Results that nothing reads are dropped, if the instruction does nothing else.
+
+use ids::Label;
+use mid::{Func, Inst, Operand, Reg};
+use mid_flow::graph::Graph;
+use mid_flow::live::Live;
+use mid_func::regs::{self, Regs};
+use o3_graph::{Callee, Target};
+
+/// No row.
+const NONE: u32 = u32::MAX;
+
+/// Rows are those of the function's instructions, and after them one for the end of each block.
+#[derive(Drop)]
+pub struct Folds {
+    /// For each row, the row that computes it, or itself.
+    root: Vec<u32>,
+    /// The first of the instructions that a row computes, and for each of those the next one.
+    first: Vec<u32>,
+    next: Vec<u32>,
+    dropped: Vec<bool>,
+}
+
+/// What the rows after the present one do with a register.
+#[derive(Clone, Copy)]
+struct Later {
+    /// The block that this is about. All else is unset in another.
+    block: u32,
+    /// How often its present value is read, and the last row found that does.
+    reads: u32,
+    reader: u32,
+    /// The next row that writes its local.
+    write: u32,
+}
+
+pub fn end_row(f: &Func, block: Label) -> u32 {
+    f.ninsts as u32 + block.id
+}
+
+/// The registers whose values an instruction needs on the stack. One that it needs twice is there twice.
+fn inputs(f: &Func, inst: &Inst, out: &mut Regs) {
+    // The value is known, so that nothing has to be read.
+    if let Inst::AssumeIs { .. } = inst {
+        out.len = 0;
+        return;
+    }
+    regs::reads(f, inst, out);
+}
+
+/// The descriptor of a call through one, which the call needs once more than `inputs` says: it is the last argument,
+/// and it holds the code. The lists of registers have no room for it beside the most arguments.
+fn descriptor(f: &Func, callees: &[Callee], inst: &Inst) -> Option<Reg> {
+    if let Inst::Call { callee, args, .. } = *inst
+        && let Target::Descriptor = callees[callee.id as usize].target
+        && args.len > 0
+        && let Operand::Reg { reg } = f.operands[(args.first + args.len - 1) as usize]
+    {
+        Some(reg)
+    } else {
+        None
+    }
+}
+
+/// Whether all that the instruction does is to give a result.
+fn is_pure(inst: &Inst) -> bool {
+    !regs::writes_memory(inst) && !matches!(inst, Inst::Nop | Inst::Havoc { .. })
+}
+
+impl Folds {
+    pub fn new(f: &Func, callees: &[Callee], graph: &Graph, live: &Live) -> Folds {
+        let rows = f.ninsts + f.nblocks;
+        let mut folds = Folds {
+            root: Vec::with_capacity(rows),
+            first: vec![NONE; rows],
+            next: vec![NONE; rows],
+            dropped: vec![false; rows],
+        };
+        for row in 0..rows {
+            folds.root.push(row as u32);
+        }
+        let unset = Later { block: NONE, reads: 0, reader: NONE, write: NONE };
+        let mut later = vec![unset; f.nregs];
+        let mut regs = Regs::new();
+        for at in 0..graph.norder {
+            folds.block(f, callees, graph, live, graph.order[at], &mut later, &mut regs);
+        }
+        folds
+    }
+
+    pub fn is_dropped(&self, row: u32) -> bool {
+        self.dropped[row as usize]
+    }
+
+    /// Whether another row computes this one.
+    pub fn is_folded(&self, row: u32) -> bool {
+        self.root[row as usize] != row
+    }
+
+    /// The row that computes a register for this reader, unless it is in its local.
+    #[partial]
+    pub fn source(&self, f: &Func, reader: u32, reg: Reg) -> Option<u32> {
+        let mut regs = Regs::new();
+        let mut row = self.first[reader as usize];
+        while row != NONE {
+            regs::writes(f, &f.insts[row as usize], &mut regs);
+            if regs.regs[0].id == reg.id {
+                return Some(row);
+            }
+            row = self.next[row as usize];
+        }
+        None
+    }
+
+    fn block(
+        &mut self,
+        f: &Func,
+        callees: &[Callee],
+        graph: &Graph,
+        live: &Live,
+        block: Label,
+        later: &mut Vec<Later>,
+        regs: &mut Regs,
+    ) {
+        let state = |later: &Vec<Later>, reg: Reg| -> Later {
+            let known = later[reg.id as usize];
+            if known.block == block.id {
+                return known;
+            }
+            // Two reads are as good as any number.
+            let reads: u32 = if live.at_exit(graph, block, reg) { 2 } else { 0 };
+            Later { block: block.id, reads, reader: NONE, write: NONE }
+        };
+        let term = &f.blocks[block.id as usize].term;
+        let end = end_row(f, block);
+        regs::term_reads(f, term, regs);
+        for at in 0..regs.len {
+            let reg = regs.regs[at];
+            let old = state(later, reg);
+            later[reg.id as usize] = Later { reads: old.reads + 1, reader: end, ..old };
+        }
+
+        // The next row that changes memory.
+        let mut change = NONE;
+        let run = f.blocks[block.id as usize].insts;
+        for back in 0..run.len {
+            let row = run.first + run.len - 1 - back;
+            let inst = &f.insts[row as usize];
+            regs::writes(f, inst, regs);
+            if is_pure(inst) {
+                let dst = regs.regs[0];
+                let result = state(later, dst);
+                if result.reads == 0 {
+                    self.dropped[row as usize] = true;
+                    continue;
+                }
+                inputs(f, inst, regs);
+                if result.reads == 1 && result.reader != NONE {
+                    let root = self.root[result.reader as usize];
+                    let mut stays = !matches!(inst, Inst::Load { .. }) || change >= root;
+                    for at in 0..regs.len {
+                        stays = stays && state(later, regs.regs[at]).write >= root;
+                    }
+                    if stays {
+                        self.root[row as usize] = root;
+                        self.next[row as usize] = self.first[result.reader as usize];
+                        self.first[result.reader as usize] = row;
+                    }
+                }
+                // A folded row leaves the local as it was.
+                let write = if self.is_folded(row) { result.write } else { row };
+                later[dst.id as usize] = Later { reads: 0, reader: NONE, write, ..result };
+            } else {
+                for at in 0..regs.len {
+                    let dst = regs.regs[at];
+                    let result = state(later, dst);
+                    later[dst.id as usize] = Later { reads: 0, reader: NONE, write: row, ..result };
+                }
+                if regs::writes_memory(inst) {
+                    change = row;
+                }
+                inputs(f, inst, regs);
+            }
+            let read = |later: &mut Vec<Later>, reg: Reg| {
+                let old = state(later, reg);
+                later[reg.id as usize] = Later { reads: old.reads + 1, reader: row, ..old };
+            };
+            for at in 0..regs.len {
+                read(later, regs.regs[at]);
+            }
+            if let Some(reg) = descriptor(f, callees, inst) {
+                read(later, reg);
+            }
+        }
+    }
+}

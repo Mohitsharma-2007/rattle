@@ -1,4 +1,4 @@
-error: a borrowed value doesn't live long enough
+error[short-lived-value]: a borrowed value doesn't live long enough
   --> lent.rt:12:5
    |
 12 |     };
@@ -8,13 +8,13 @@ note: the borrow is at lent.rt:11:14
 11 |         peek(&dial)
    |              ^^^^^
 
-error: this has to work for every lifetime, and doesn't
+error[not-every-lifetime]: this has to work for every lifetime, and doesn't
   --> lent.rt:20:5
    |
 20 |     schedule(async |dial: &u8| *dial);
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> lent.rt:25:16
    |
 25 |     let same = async |dial: &u8| dial;

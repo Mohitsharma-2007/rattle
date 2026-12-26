@@ -268,7 +268,13 @@ impl Header {
             out.extend_from_slice(token);
         }
         if self.kind() != Kind::OneRtt {
-            varint::write((number_len as u64).saturating_add(sealed_len as u64), &mut out)?;
+            let len = (number_len as u64).saturating_add(sealed_len as u64);
+            if len <= 0x3f {
+                // In two bytes, so that padding of one byte makes the packet one longer.
+                out.extend_from_slice(&[0x40, len as u8]);
+            } else {
+                varint::write(len, &mut out)?;
+            }
         }
         out.extend_from_slice(&number.to_be_bytes()[8 - number_len..]);
         Ok(out)

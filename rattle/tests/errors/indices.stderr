@@ -16,7 +16,7 @@ error: `&[u8]` can't lend this kind of reference
 31 |     let some = &mut bytes[1..];
    |                ^^^^^^^^^^^^^^^
 
-error: this place isn't mutable
+error[immutable-place]: this place isn't mutable
   --> indices.rt:35:5
    |
 35 |     bytes[0] = 1;
@@ -34,7 +34,7 @@ error: `RangeTo<u32>` doesn't implement `SliceIndex<&[u8]>`
 43 |     &bytes[..1u32]
    |      ^^^^^^^^^^^^^
 
-error: this is borrowed while it is mutably borrowed
+error[borrow-conflict]: this is borrowed while it is mutably borrowed
   --> indices.rt:47:18
    |
 47 |     &mut bytes[..bytes.len()]

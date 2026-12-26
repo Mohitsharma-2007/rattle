@@ -389,7 +389,7 @@ impl Expander {
             .arguments
             .start_in(call.written)
             .saturating_add(span.start() as usize);
-        let documented = docs::in_arguments(call.arguments, offset)?;
+        let documented = docs::in_arguments(call.arguments, offset, scope.conditions().edition())?;
         let arguments = Arguments::in_item(call.arguments, offset, documented.as_ref())?;
         let Some(written) = self.call_or_wait(scope, called, arguments, setting.trace)? else {
             return Ok(None);

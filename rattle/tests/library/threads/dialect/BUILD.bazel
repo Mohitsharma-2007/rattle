@@ -15,6 +15,7 @@ load("//tests:defs.bzl", "program_test")
     for name in [
         "channels",
         "downgrading",
+        "late",
         "locking",
         "nesting",
         "pointing",

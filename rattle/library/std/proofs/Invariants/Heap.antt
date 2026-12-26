@@ -74,6 +74,19 @@ collections-binary_heap-push_each g = record {
       length old ≤ length now.elements.old × (take (length old) now.elements.old ≡ old);
 }
 
+-- The Rust dialect's heap keeps its elements, whatever its order is.
+abbrev pub lang-rust-collections-binary_heap-make_heap :
+    (g : _) → asked_for.lang-rust-collections-binary_heap-make_heap-given g
+lang-rust-collections-binary_heap-make_heap g = record {
+  loop-place = λ now. Perm now.elements.old now.args.elements.old;
+}
+
+abbrev pub lang-rust-collections-binary_heap-impl-BinaryHeap-T-3-mend_from :
+    (g : _) → asked_for.lang-rust-collections-binary_heap-impl-BinaryHeap-T-3-mend_from-given g
+lang-rust-collections-binary_heap-impl-BinaryHeap-T-3-mend_from g = record {
+  loop-place = λ now. Perm now.elements.old now.args.self.old.field-0;
+}
+
 -- A list's length doesn't depend on how its elements are read.
 pub lang-rust-collections-binary_heap-Peeked-is_parametric :
     asked_for.lang-rust-collections-binary_heap-Peeked-is_parametric-goal

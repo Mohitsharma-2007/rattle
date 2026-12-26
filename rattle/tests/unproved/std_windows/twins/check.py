@@ -51,6 +51,7 @@ INTERFACE_DIFFERENCES = {
         ("    pub const DLL_SUFFIX: &str = \".so\";", "    pub const DLL_SUFFIX: &str = \".dll\";", "the constants of the target"),
         ("    pub const EXE_EXTENSION: &str = \"\";", "    pub const EXE_EXTENSION: &str = \"exe\";", "the constants of the target"),
         ("    pub const EXE_SUFFIX: &str = \"\";", "    pub const EXE_SUFFIX: &str = \".exe\";", "the constants of the target"),
+        ("const NAMES_HAVE_SIGNS: bool = true;", "const NAMES_HAVE_SIGNS: bool = false;", "a name ends at the first `=` after its first byte"),
         ("", "use crate::os::windows::env::{environment, inputs};", "the twin reads `inputs::ensure` and compares names"),
         ("fn after_name(mut name: &[u8], mut entry: &'static [u8]) -> Option<&'static [u8]>", "fn after_name(name: &[u8], entry: &'static [u8]) -> Option<&'static [u8]>", "private; the twin does not walk `name` and `entry` away"),
     ],
@@ -70,7 +71,6 @@ INTERFACE_DIFFERENCES = {
         ("fn index_of_name(name: &str) -> Option<u32>", "", "there is no /sys/class/net on Windows"),
     ],
     "strings": [
-        ("", "use crate::vec::Vec;", "temp_dir builds a buffer"),
         ("", "use crate::os::windows::env::buffers::next_size;", "temp_dir's buffer grows by `next_size`, which ends"),
         ("", "use crate::os::windows::kernel32::GetTempPathW;", "temp_dir calls GetTempPathW"),
         ("", "use crate::os::windows::wide::from_wide_lossy;", "temp_dir turns UTF-16 into UTF-8"),

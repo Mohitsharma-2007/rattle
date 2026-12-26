@@ -263,7 +263,14 @@ impl<'a> Scope<'a> {
         | SegmentArguments::LevelFn { inputs, output, .. } = segment.arguments()
             && matches!(
                 bound.item.lang(),
-                Some(LangItem::Fn | LangItem::FnMut | LangItem::FnOnce)
+                Some(
+                    LangItem::Fn
+                    | LangItem::FnMut
+                    | LangItem::FnOnce
+                    | LangItem::AsyncFn
+                    | LangItem::AsyncFnMut
+                    | LangItem::AsyncFnOnce
+                )
             )
         {
             let of = ArrowOf::Trait(bound, subject);

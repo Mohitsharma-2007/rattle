@@ -1,6 +1,7 @@
 //! The window that `test.py` runs: a script in the page uses it as a person would, then reports through the
 //! app, which prints the report and quits. `check --show` puts it on the screen.
 
+use json::Value;
 use std::rc::Rc;
 use ui::element::{Element, Node};
 use ui_desktop::menu::{self, Item, Menu, Tray};
@@ -9,6 +10,7 @@ use ui_state::events::data::Modifiers;
 use ui_state::events::{Control, Event};
 use ui_state::runtime::{App, Outbox};
 use ui_state::shortcuts::Shortcut;
+use ui_web::js::{self, CallError};
 
 struct Check;
 
@@ -24,6 +26,7 @@ struct State {
     heard: Vec<String>,
     chosen: Vec<String>,
     pressed: Vec<String>,
+    waited: String,
     _owned: Option<Owned>,
 }
 
@@ -44,13 +47,20 @@ fn node(tag: &str, attrs: &[(&str, &str)], children: Vec<Element>) -> Element {
 
 impl App for Check {
     type State = State;
-    type Msg = ();
+    /// What a future that waited for the page ended with.
+    type Msg = Result<Value, CallError>;
 
-    fn update(_: &mut State, _: (), _: &mut Outbox<()>) {}
+    fn update(state: &mut State, answer: Self::Msg, _: &mut Outbox<Self::Msg>) {
+        state.waited = format!("{answer:?}");
+    }
 
-    fn on_event(state: &mut State, name: &str, event: Event<'_>, control: &mut Control, _: &mut Outbox<()>) {
+    fn on_event(state: &mut State, name: &str, event: Event<'_>, control: &mut Control, send: &mut Outbox<Self::Msg>) {
         match (name, event) {
             ("add", _) => state.clicks += 1,
+            ("wait", _) => {
+                state.waited = "waiting".to_owned();
+                send.spawn(js::call_async("later", &[]));
+            }
             ("name", Event::Input { value }) => state.name = value.to_owned(),
             ("save", _) => {
                 control.prevent_default();
@@ -143,6 +153,8 @@ impl App for Check {
         node("main", &heard, vec![
             node("button", &[("id", "add"), ("data-on-click", "add")], vec![Element::text("Add")]),
             node("button", &[("id", "script"), ("data-on-click", "script")], vec![Element::text("Script")]),
+            node("button", &[("id", "wait"), ("data-on-click", "wait")], vec![Element::text("Wait")]),
+            node("p", &[("id", "waited")], vec![Element::text(&state.waited)]),
             node("button", &[("id", "second"), ("data-on-click", "second")], vec![Element::text("Second")]),
             node("button", &[("id", "open"), ("data-on-click", "open")], vec![Element::text("Open")]),
             node("p", &[("id", "heard")], vec![Element::text(&state.heard.join(" "))]),
@@ -159,7 +171,7 @@ impl App for Check {
         ])
     }
 
-    fn message(_: &str) -> Option<()> {
+    fn message(_: &str) -> Option<Self::Msg> {
         None
     }
 }
@@ -292,6 +304,18 @@ async function first() {
     check(location.href, "app://localhost/", "a cancelled submit stays on the page");
     $("script").click();
     await until(() => shown().endsWith('{"result":42}'), "a script the app runs answers it");
+    // A handler that waits for the page: the window goes on meanwhile, and shows the answer once it is there.
+    const waited = () => $("waited").textContent;
+    let answer;
+    globalThis.later = () => new Promise(done => answer = done);
+    $("wait").click();
+    check(waited(), "waiting", "what the handler changed is shown before it waits");
+    await until(() => answer, "the page is asked");
+    $("add").click();
+    check(shown().split(" ")[0] + waited(), "3waiting", "a click is handled during the wait");
+    answer("late");
+    await until(() => waited() !== "waiting", "the handler goes on with the page's answer");
+    check(waited(), 'Ok(String("late"))', "what the handler waited for");
     const asset = await fetch("/data.bin");
     check(asset.headers.get("Content-Type"), "application/octet-stream", "an asset's type");
     check(String(new Uint8Array(await asset.arrayBuffer())), "0,255,128", "an asset's bytes");
@@ -325,7 +349,7 @@ async function first() {
     await until(() => $("heard").textContent.includes("closed"), "the second window opens and closes");
     check($("heard").textContent, "up kept closed", "what the first window heard of the second");
     $("save").click();
-    check(shown().startsWith("2 東京 🦊 2 "), true, "the first window lives on");
+    check(shown().startsWith("3 東京 🦊 2 "), true, "the first window lives on");
     // The page in a frame does not take the app from the page around it.
     const inner = document.createElement("iframe");
     inner.src = "/";
@@ -333,9 +357,9 @@ async function first() {
         inner.onload = done;
         document.body.append(inner);
     });
-    check(shown().split(" ")[0], "2", "the page is still shown");
+    check(shown().split(" ")[0], "3", "the page is still shown");
     $("add").click();
-    check(shown().split(" ")[0], "3", "the app still answers the outer page");
+    check(shown().split(" ")[0], "4", "the app still answers the outer page");
     // Neither the page nor a frame in it can go to another site by itself.
     const frame = document.createElement("iframe");
     frame.src = "https://example.invalid/";
@@ -345,7 +369,7 @@ async function first() {
     check(location.href, "app://localhost/", "the page went nowhere");
     const start = performance.now();
     for (let i = 0; i < 100; i++) $("add").click();
-    check(shown().split(" ")[0], "103", "a hundred clicks more");
+    check(shown().split(" ")[0], "104", "a hundred clicks more");
     return ((performance.now() - start) / 100).toFixed(2) + " ms for a click";
 }
 // The script runs again on each page the window shows; the window's name says how far the test is.

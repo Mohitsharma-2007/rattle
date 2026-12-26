@@ -61,6 +61,8 @@ pub mod setting {
     pub const INITIAL_WINDOW_SIZE: u16 = 0x4;
     pub const MAX_FRAME_SIZE: u16 = 0x5;
     pub const MAX_HEADER_LIST_SIZE: u16 = 0x6;
+    /// RFC 8441 section 3: 1 says that a client may send a CONNECT with `:protocol`.
+    pub const ENABLE_CONNECT_PROTOCOL: u16 = 0x8;
 }
 
 /// Frame types (RFC 9113 section 6).

@@ -77,43 +77,41 @@ modules:
     check_ids: [antt-landing-gate]
   - id: antt-port
     check_ids: [antt-landing-gate]
+  - id: arm64-model
+    check_ids: [lean-models]
   - id: build-manifests
-    check_ids: []
-    gaps: [no check covers this module yet]
+    check_ids: [antt-landing-gate, rattle-names]
   - id: ci-automation
     check_ids: [ci-queue]
   - id: patched-vendored
     check_ids: [antt-landing-gate]
+  - id: ptx-model
+    check_ids: [lean-models]
   - id: rattle-antt
-    check_ids: []
-    gaps: [no check covers this module yet]
+    check_ids: [rattle-names]
   - id: rattle-bootstrap
-    check_ids: []
-    gaps: [no check covers this module yet]
+    check_ids: [rattle-bootstrap-weekly, rattle-names]
   - id: rattle-compiler
-    check_ids: []
-    gaps: [no check covers this module yet]
+    check_ids: [rattle-bootstrap-weekly, rattle-names]
   - id: rattle-examples
-    check_ids: []
-    gaps: [no check covers this module yet]
+    check_ids: [rattle-names]
   - id: rattle-library
-    check_ids: [antt-release-macos]
+    check_ids: [antt-release-macos, rattle-names]
   - id: rattle-logic
-    check_ids: []
-    gaps: [no check covers this module yet]
+    check_ids: [rattle-bootstrap-weekly, rattle-names]
   - id: rattle-reference
-    check_ids: []
-    gaps: [no check covers this module yet]
+    check_ids: [rattle-names, reference-types-copy]
   - id: stack
     check_ids: [stack-cloud, ui-library]
+  - id: win-model
+    check_ids: [lean-models, windows-model-functions]
   - id: x86-model
-    check_ids: []
-    gaps: [no check covers this module yet]
+    check_ids: [rattle-names, x86-run-host-tests]
 checks:
   - id: antt-landing-gate
     labels:
       en: "devloop --landing builds antt and runs every crate's tests and the fixture suites"
-    production_refs: [antt-crate-*, antt-kernels, antt-lib, antt-mathlib, antt-port, patched-vendored]
+    production_refs: [antt-crate-*, antt-kernels, antt-lib, antt-mathlib, antt-port, patched-vendored, build-manifests]
     automatic_entry: "antt/devloop.sh --landing (CI job: devloop --landing (Linux x86-64))"
     implementation: {product: implemented, test: implemented}
     execution: {state: not_run, evidence: null, blocked_reason: null}
@@ -123,9 +121,9 @@ checks:
     status: Not tested
   - id: antt-release-macos
     labels:
-      en: "release build on macOS arm64 checks the standard library, twice (cold and cached)"
+      en: "release build on Linux x86-64 and macOS arm64 checks the standard library, twice (cold and cached)"
     production_refs: [antt-crate-antt, antt-crate-antt-cli, rattle-library]
-    automatic_entry: "CI job: release build (macOS arm64)"
+    automatic_entry: "python3 .github/scripts/antt_std_check.py (CI jobs: release build (Linux x86-64), release build (macOS arm64))"
     implementation: {product: implemented, test: implemented}
     execution: {state: not_run, evidence: null, blocked_reason: null}
     environment: {minimum: host}
@@ -136,7 +134,7 @@ checks:
     labels:
       en: "the first-proof tutorial shows what antt really prints"
     production_refs: [antt-crate-antt-cli]
-    automatic_entry: "python3 .github/scripts/first_proof.py (CI job: release build (macOS arm64))"
+    automatic_entry: "python3 .github/scripts/first_proof.py (CI jobs: release build (Linux x86-64), release build (macOS arm64))"
     implementation: {product: implemented, test: implemented}
     execution: {state: not_run, evidence: null, blocked_reason: null}
     environment: {minimum: host}
@@ -187,18 +185,76 @@ checks:
     negative_control: {required: true, detection: null, note: "not yet"}
     freshness: {state: missing}
     status: Not tested
+  - id: rattle-names
+    labels:
+      en: "every link, mounted folder, Bazel label and module that Rattle's build files name is in the tree; it compiles and proves nothing"
+    production_refs: [rattle-compiler, rattle-library, rattle-logic, rattle-bootstrap, rattle-reference, rattle-examples, rattle-antt, x86-model, build-manifests]
+    automatic_entry: "python3 -B .github/scripts/rattle_refs.py (CI job: repo checks)"
+    implementation: {product: implemented, test: implemented}
+    execution: {state: not_run, evidence: null, blocked_reason: null}
+    environment: {minimum: host}
+    negative_control: {required: true, detection: null, note: "automatic: test_rattle_refs.py plants a wrong name in a small tree for each module and requires it to be named; .github/scripts/ci_controls.py plants bugs in the check itself (CI job: repo checks)"}
+    freshness: {state: missing}
+    status: Not tested
+  - id: rattle-bootstrap-weekly
+    labels:
+      en: "the compiler builds itself from source, once a week and never on a pull request"
+    production_refs: [rattle-compiler, rattle-bootstrap, rattle-logic]
+    automatic_entry: ".github/workflows/bootstrap.yml (CI workflow: weekly, Linux x86-64)"
+    implementation: {product: implemented, test: implemented}
+    execution: {state: not_run, evidence: null, blocked_reason: null}
+    environment: {minimum: linux_host}
+    negative_control: {required: true, detection: null, note: "not yet: no mutation has been run against the weekly build"}
+    freshness: {state: missing}
+    status: Not tested
+  - id: reference-types-copy
+    labels:
+      en: "the reference semantics' copy of the compiler's types is up to date; its rules are not run"
+    production_refs: [rattle-reference]
+    automatic_entry: "rattle/reference/mounts/generate.sh --check (CI job: repo checks)"
+    implementation: {product: implemented, test: implemented}
+    execution: {state: not_run, evidence: null, blocked_reason: null}
+    environment: {minimum: host}
+    negative_control: {required: true, detection: null, note: "automatic: test_reference_mounts.py adds a parser case without its copy and requires --check to refuse it (CI job: repo checks)"}
+    freshness: {state: missing}
+    status: Not tested
+  - id: x86-run-host-tests
+    labels:
+      en: "x86-run's C code: timers after a fork, races in confine, the timers table, socket addresses; not the Lean or AnTT model"
+    production_refs: [x86-model]
+    automatic_entry: ".github/workflows/x86-run.yml (CI workflow: x86-run, when those files change)"
+    implementation: {product: implemented, test: implemented}
+    execution: {state: not_run, evidence: null, blocked_reason: null}
+    environment: {minimum: linux_host}
+    negative_control: {required: true, detection: null, note: "automatic for the fork test alone: the same test without the reset must fail (CI workflow: x86-run)"}
+    freshness: {state: missing}
+    status: Not tested
+  - id: lean-models
+    labels:
+      en: "the Lean models of ARM64, PTX and Windows build with their proofs and tests; not their AnTT copies"
+    production_refs: [arm64-model, ptx-model, win-model]
+    automatic_entry: "python3 -B .github/scripts/model_checks.py (CI workflow: models, when a model changes)"
+    implementation: {product: implemented, test: implemented}
+    execution: {state: not_run, evidence: null, blocked_reason: null}
+    environment: {minimum: linux_host}
+    negative_control: {required: true, detection: null, note: "automatic: model_checks.py plants one wrong rule in each model and requires its build to fail in another file; win-model's plant.py changes recorded traces in 15 ways"}
+    freshness: {state: missing}
+    status: Not tested
+  - id: windows-model-functions
+    labels:
+      en: "the Windows model has every function that the compiler lets a program call, or says why not, and its Lean and AnTT tables agree"
+    production_refs: [win-model]
+    automatic_entry: "python3 -B win-model/win-user/docs/check_lists.py (CI job: repo checks)"
+    implementation: {product: implemented, test: implemented}
+    execution: {state: not_run, evidence: null, blocked_reason: null}
+    environment: {minimum: host}
+    negative_control: {required: true, detection: null, note: "not yet"}
+    freshness: {state: missing}
+    status: Not tested
 summary:
-  checks: 7
-  status: {pass: 0, fail: 0, not_coded: 0, not_tested: 7, needs_device: 0}
-  modules: 36
-  modules_without_a_check: 8
-  unmapped:
-    - build-manifests
-    - rattle-antt
-    - rattle-bootstrap
-    - rattle-compiler
-    - rattle-examples
-    - rattle-logic
-    - rattle-reference
-    - x86-model
+  checks: 13
+  status: {pass: 0, fail: 0, not_coded: 0, not_tested: 13, needs_device: 0}
+  modules: 39
+  modules_without_a_check: 0
+  unmapped: []
   limits: Mapped is not tested; a module with a check but no current receipt is untested.

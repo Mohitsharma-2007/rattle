@@ -2314,7 +2314,7 @@ impl Tree {
             let why = match child {
                 None => (self.meets_a_child(at, by, resolve).map(str::to_string))
                     .or_else(|| self.meets_a_name((at, by), &mut offered, resolve))?,
-                Some(child) => Self::meets_a_module(child, resolve)?.to_string(),
+                Some(child) => Self::meets_a_module(child, resolve)?,
             };
             Some(format!(
                 "library `{by}` has a library mounted at `{at}`, {why}"
@@ -2324,13 +2324,20 @@ impl Tree {
         let looked = (resolve.kept()).map_or_else(Default::default, |it| it.looked.clone());
         let mut unseen = self.lines.mods.sorted().filter(|it| it.1.is_err());
         refused.or_else(|| {
-            unseen.find_map(|(it, _)| {
-                let there = looked.a_file_of(it, resolve.project()?.0)?;
-                (there && !resolve.plugins().lack(it)).then_some(())?;
-                let why = text_of(it, resolve).err()?;
-                Some(format!(
-                    "antt cannot see whether a library is mounted on a name of module `{it}`: {why}"
-                ))
+            unseen.find_map(|(it, err)| {
+                let err = err.as_ref().err()?;
+                if resolve.plugins().lack(it) {
+                    return None;
+                }
+                match looked.a_file_of(it, resolve.project()?.0)? {
+                    Ok(true) => Some(format!(
+                        "antt cannot see whether a library is mounted on a name of module `{it}`: {err}"
+                    )),
+                    Err(why) => Some(format!(
+                        "antt cannot see whether a library is mounted on a name of module `{it}`: {why}"
+                    )),
+                    Ok(false) => None,
+                }
             })
         })
     }
@@ -2440,22 +2447,31 @@ impl Tree {
     }
 
     /// Of a mount that is the child `whole` in its library's own tree: that something else lies there. (Not of a library that is not at hand. One that no line declares leads nowhere, and harms nothing.)
-    fn meets_a_module(whole: &str, resolve: &mut Resolve<'_>) -> Option<&'static str> {
+    fn meets_a_module(whole: &str, resolve: &mut Resolve<'_>) -> Option<String> {
         if resolve.plugins().lack(whole) {
             return None;
         }
         let looked = (resolve.kept()).map_or_else(Default::default, |it| it.looked.clone());
         let has_a_file = |(project, _)| looked.a_file_of(whole, project);
-        let taken = resolve.project().and_then(has_a_file).unwrap_or_else(|| {
-            resolve.no_module(whole).is_none()
-                || resolve.wants_its_text(whole)
-                || resolve
-                    .children_given(whole)
-                    .is_some_and(|all| !all.is_empty())
-        });
-        taken.then_some(
-            "where a module lies too: a module comes from one place, so move one of the two",
-        )
+        let taken = match resolve.project().and_then(has_a_file) {
+            Some(Ok(yes)) => yes,
+            Some(Err(why)) => {
+                return Some(format!(
+                    "where antt cannot see whether a module lies too: {why}"
+                ));
+            }
+            None => {
+                resolve.no_module(whole).is_none()
+                    || resolve.wants_its_text(whole)
+                    || resolve
+                        .children_given(whole)
+                        .is_some_and(|all| !all.is_empty())
+            }
+        };
+        taken.then(|| {
+            "where a module lies too: a module comes from one place, so move one of the two"
+                .to_string()
+        })
     }
 
     /// [`Tree::find`] for `path`, whose first name nothing in the scope of `from` hides; with the path from a library's name on. A path that an author wrote goes by the mounts

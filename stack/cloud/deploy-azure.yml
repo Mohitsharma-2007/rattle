@@ -1,0 +1,124 @@
+# Build your app's image, push it to Azure's Container Registry, and run that
+# very image on Container Apps
+# (#1424). This is a workflow for your app's own repository, not for this one:
+# copy it to .github/workflows/deploy-azure.yml there, and set the variables below
+# in the repository's settings, in an environment named `production`. None is a
+# secret. README.md beside this file says what to set up in the cloud first.
+#
+# It changes an app that is there already, and nothing of it but the image of
+# one container. It fails when the app does not run the new image at the end.
+name: deploy to Azure
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+# One at a time, so that an older image never lands on top of a newer one.
+concurrency:
+  group: deploy-azure
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # The cloud trusts this environment only. Let only main deploy to it.
+    environment: production
+    permissions:
+      contents: read
+      # To ask GitHub for the identity token of this run.
+      id-token: write
+    env:
+      CONTAINERFILE: Containerfile
+      # The registry's name, and the image in it: notesregistry.azurecr.io/notes
+      REGISTRY: ${{ vars.AZURE_REGISTRY }}
+      REPOSITORY: ${{ vars.AZURE_REPOSITORY }}
+      # The ids of the directory, the subscription, and the app registration or
+      # managed identity that trusts this workflow.
+      TENANT: ${{ vars.AZURE_TENANT }}
+      SUBSCRIPTION: ${{ vars.AZURE_SUBSCRIPTION }}
+      CLIENT: ${{ vars.AZURE_CLIENT }}
+      GROUP: ${{ vars.AZURE_GROUP }}
+      APP: ${{ vars.AZURE_APP }}
+      # The name of the app's container in the container app.
+      CONTAINER: ${{ vars.AZURE_CONTAINER }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check the settings
+        run: |
+          for name in REGISTRY REPOSITORY TENANT SUBSCRIPTION CLIENT GROUP APP CONTAINER; do
+            if [ -z "${!name}" ]; then
+              echo "::error::$name is empty: set its variable in the environment named production"
+              exit 1
+            fi
+          done
+
+      # Your app's tests belong in the Containerfile, so that no image is made
+      # from failing code. This runs before the sign-in: a build can run
+      # anything, and it finds no key of the cloud here.
+      - name: Build
+        run: docker build --pull --file "$CONTAINERFILE" --tag app:built .
+
+      - name: Sign in
+        run: |
+          umask 077
+          # The short-lived identity token of this run. Nothing here is a stored key.
+          printf 'Authorization: Bearer %s\n' "$ACTIONS_ID_TOKEN_REQUEST_TOKEN" |
+            curl --silent --show-error --fail --retry 3 --max-time 20 --get --header @- \
+              --data-urlencode "audience=api://AzureADTokenExchange" "$ACTIONS_ID_TOKEN_REQUEST_URL" |
+            jq --exit-status --join-output .value > "$RUNNER_TEMP/identity"
+          az login --service-principal --username "$CLIENT" --tenant "$TENANT" \
+            --federated-token "$(cat "$RUNNER_TEMP/identity")" --output none
+          az account set --subscription "$SUBSCRIPTION"
+          az acr login --name "$REGISTRY"
+
+      # The tag is only a name for people. What is deployed is the digest that the
+      # registry gave, and nobody can move that to another image.
+      - name: Push
+        run: |
+          tag="$REPOSITORY:$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          docker tag app:built "$tag"
+          docker push --quiet "$tag"
+          image=$(docker image inspect --format '{{join .RepoDigests "\n"}}' "$tag")
+          digest=${image#"$REPOSITORY@sha256:"}
+          if [ "$digest" = "$image" ] || ! [[ $digest =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error::the registry gave no digest for $tag"
+            exit 1
+          fi
+          echo "IMAGE=$image" >> "$GITHUB_ENV"
+
+      - name: Deploy
+        run: |
+          az containerapp update --resource-group "$GROUP" --name "$APP" \
+            --container-name "$CONTAINER" --image "$IMAGE" --output none
+
+      - name: Check what runs
+        run: |
+          # The new revision takes a while to be ready. At most five minutes.
+          for _ in {1..30}; do
+            az containerapp show --resource-group "$GROUP" --name "$APP" --output json > "$RUNNER_TEMP/app.json"
+            ready=$(jq --raw-output '.properties.latestReadyRevisionName // ""' "$RUNNER_TEMP/app.json")
+            # An app that takes no requests from outside has no traffic to look at.
+            if [ -n "$ready" ] &&
+              jq --exit-status --arg ready "$ready" '.properties.configuration.ingress.traffic // []
+                | . == [] or any(.[]; .weight == 100 and (.latestRevision or .revisionName == $ready))' "$RUNNER_TEMP/app.json" &&
+              az containerapp revision show --resource-group "$GROUP" --name "$APP" --revision "$ready" --output json |
+              jq --exit-status --arg name "$CONTAINER" --arg image "$IMAGE" '
+                any(.properties.template.containers[]; .name == $name and .image == $image)'
+            then
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "::error::$APP does not send all its requests to $IMAGE"
+          exit 1

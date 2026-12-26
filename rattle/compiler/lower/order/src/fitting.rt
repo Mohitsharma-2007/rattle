@@ -1,0 +1,134 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Tells whether MIR's layout of a type is also the one that its `repr` asks for.
+//!
+//! MIR has no rule for `packed`, and none for C's struct of a tag and a union. It puts each field at
+//! the next offset that is aligned for it. That is the layout of a `packed` struct none of whose
+//! fields is aligned to more than the `packed` allows. In a tagged enum, MIR starts each variant's
+//! fields right after the tag, and C at the first offset after it that is aligned for every
+//! variant's fields. The two agree if each variant's first field is at that offset anyway.
+
+use crate::SimpleTypes;
+use crate::simple::{plain_definition, shows_all};
+use base::ItemId;
+use std::collections::HashSet;
+use types::{Definition, Head, IntTy, Item, ItemKind, Items};
+
+/// Why it may not be.
+#[derive(Clone, Copy, Debug)]
+pub enum Misfit {
+    /// The type isn't simple, or another crate doesn't show enough of one that it holds.
+    Unknown,
+    /// A field's alignment is more than the `packed` allows.
+    MovesField,
+    /// Rust refuses a type with a `repr(align)` inside a `packed` one.
+    HoldsAligned,
+    /// A variant's first field is aligned to less than the union.
+    MovesVariant,
+}
+
+/// Whether `packed(limit)` changes nothing about the struct.
+pub fn fits_packed(
+    items: &Items,
+    item: &Item,
+    limit: u32,
+    held: &mut SimpleTypes,
+) -> Result<(), Misfit> {
+    let Some(definition) = own_definition(item)? else {
+        return Ok(());
+    };
+    check_none_is_aligned(items, item, definition)?;
+    held.add_held(items, item, true);
+
+    for variant in definition.variants() {
+        for layout in held.layouts_of(item.table(), variant) {
+            if layout.ok_or(Misfit::Unknown)?.align() > limit as u64 {
+                return Err(Misfit::MovesField);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Whether the enum is laid out as C's struct of a tag and a union of structs.
+pub fn fits_union(items: &Items, item: &Item, held: &mut SimpleTypes) -> Result<(), Misfit> {
+    let Some(definition) = own_definition(item)? else {
+        return Ok(());
+    };
+    let tag = definition.tag().and_then(size_of).ok_or(Misfit::Unknown)?;
+    held.add_held(items, item, true);
+
+    let (mut firsts, mut greatest) = (Vec::new(), 1u64);
+    for variant in definition.variants() {
+        let mut first = None;
+        for layout in held.layouts_of(item.table(), variant) {
+            let align = layout.ok_or(Misfit::Unknown)?.align();
+            first = first.or(Some(align));
+            greatest = greatest.max(align);
+        }
+        firsts.push(first);
+    }
+
+    // Each is a power of two, so the first offset after the tag that is aligned is the larger one.
+    let start = greatest.max(tag);
+    if firsts.iter().any(|it| matches!(it, Some(align) if tag.max(*align) != start)) {
+        return Err(Misfit::MovesVariant);
+    }
+    Ok(())
+}
+
+/// None for an impl that the compiler adds to the type, which has the type's source.
+fn own_definition(item: &Item) -> Result<Option<&Definition>, Misfit> {
+    match item.kind() {
+        ItemKind::Type(_) => plain_definition(item).ok_or(Misfit::Unknown).map(Some),
+        _ => Ok(None),
+    }
+}
+
+fn size_of(tag: IntTy) -> Option<u64> {
+    match tag {
+        IntTy::U8 | IntTy::I8 => Some(1),
+        IntTy::U16 | IntTy::I16 => Some(2),
+        IntTy::U32 | IntTy::I32 => Some(4),
+        IntTy::U64 | IntTy::I64 | IntTy::Usize | IntTy::Isize => Some(8),
+        IntTy::U128 | IntTy::I128 => None,
+    }
+}
+
+/// Rust doesn't look for one inside an array either.
+fn check_none_is_aligned(
+    items: &Items,
+    item: &Item,
+    definition: &Definition,
+) -> Result<(), Misfit> {
+    let (mut left, mut seen) = (Vec::new(), HashSet::new());
+    push_named(item, definition, &mut left);
+    while let Some(id) = left.pop() {
+        if !seen.insert(id) {
+            continue;
+        }
+        let held = items.find(id).ok_or(Misfit::Unknown)?;
+        let inner = plain_definition(held).ok_or(Misfit::Unknown)?;
+        if inner.align() > 1 {
+            return Err(Misfit::HoldsAligned);
+        }
+        if held.krate() != item.krate() && !shows_all(inner) {
+            return Err(Misfit::Unknown);
+        }
+        push_named(held, inner, &mut left);
+    }
+    Ok(())
+}
+
+fn push_named(item: &Item, definition: &Definition, left: &mut Vec<ItemId>) {
+    for variant in definition.variants() {
+        for field in variant.fields() {
+            if item.table().has(field.ty())
+                && let Head::Named(id) = item.table().head_at(field.ty())
+            {
+                left.push(id);
+            }
+        }
+    }
+}

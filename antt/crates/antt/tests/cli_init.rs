@@ -1,7 +1,8 @@
 // Copyright 2026 Open Rattle contributors
 // SPDX-License-Identifier: Apache-2.0
 
-//! The project notes (TODO.yaml and the rest) are written by `antt init --project-notes` and by nothing else.
+//! The project notes (TODO.yaml and the rest) are mandatory: `antt check` of a project writes those its repository lacks, and
+//! `antt init --project-notes` writes them without a check.
 
 mod common;
 
@@ -66,21 +67,74 @@ impl Drop for Tree {
     }
 }
 
-/// A check, of the project and of a file, adds nothing to the repository and says nothing of notes.
+/// A check of the project writes the notes at the repository's root, over none that is there, and says which. The next check finds
+/// nothing to do and says nothing of them. Nothing in the environment turns it off.
 #[test]
-fn a_check_writes_no_project_notes() {
-    let tree = Tree::new("check", true);
-    for args in [
-        &["check", "."][..],
-        &["check", "antt-project.json"],
-        &["check", "src/Lib.antt"],
-        &["report", "."],
-    ] {
+fn a_check_of_a_project_writes_the_missing_notes() {
+    for (tag, what) in [("folder", "."), ("file", "antt-project.json")] {
+        let tree = Tree::new(tag, true);
+        std::fs::write(tree.0.join("TODO.yaml"), "mine\n").expect("a file");
+        let (code, out, err) = tree.antt(&["check", what]);
+        assert_eq!(code, Some(0), "{what}: {out}{err}");
+        let notes = tree.notes("");
+        assert!(notes.len() > 2, "{what}: {notes:?}");
+        assert!(notes.iter().any(|n| n == "MISTAKES.yaml"), "{notes:?}");
+        assert!(
+            err.contains(&format!("wrote the {} project notes", notes.len() - 1)),
+            "{what}: {err}"
+        );
+        assert!(!out.contains("project notes"), "{what}: {out}");
+        assert_eq!(
+            std::fs::read_to_string(tree.0.join("TODO.yaml")).expect("a file"),
+            "mine\n"
+        );
+        assert!(tree.notes("app").is_empty(), "{what}");
+        let (code, out, err) = tree.antt(&["check", what]);
+        assert_eq!(code, Some(0), "{what}: {out}{err}");
+        assert!(!err.contains("project notes"), "{what}: {err}");
+    }
+}
+
+/// A check of one file, or a report, writes none; nor does any check in Open Rattle's own repository, which keeps its own set.
+#[test]
+fn other_checks_write_no_notes() {
+    let tree = Tree::new("other", true);
+    for args in [&["check", "src/Lib.antt"][..], &["report", "."]] {
         let (code, out, err) = tree.antt(args);
         assert_eq!(code, Some(0), "{args:?}: {out}{err}");
-        assert!(!err.contains("project notes"), "{args:?}: {err}");
         assert!(tree.notes("").is_empty(), "{args:?}");
-        assert!(tree.notes("app").is_empty(), "{args:?}");
+    }
+    let source = tree.0.join("antt/crates/antt-cli/src");
+    std::fs::create_dir_all(&source).expect("a folder");
+    std::fs::write(source.join("project_yaml.rs"), "").expect("a file");
+    let (code, out, err) = tree.antt(&["check", "."]);
+    assert_eq!(code, Some(0), "{out}{err}");
+    assert!(!err.contains("project notes"), "{err}");
+    assert!(tree.notes("").is_empty());
+}
+
+/// Where the root cannot be written into, the check says so and still gives its own answer.
+#[test]
+#[cfg(unix)]
+fn a_check_says_which_notes_it_cannot_write() {
+    use std::os::unix::fs::PermissionsExt;
+    let tree = Tree::new("readonly", true);
+    std::fs::create_dir(tree.0.join("cache")).expect("a folder");
+    let mode = |bits| {
+        std::fs::set_permissions(&tree.0, std::fs::Permissions::from_mode(bits)).expect("a mode")
+    };
+    mode(0o555);
+    // (root writes into any folder)
+    let refused = std::fs::write(tree.0.join("probe"), "").is_err();
+    let (code, out, err) = tree.antt(&["check", "."]);
+    mode(0o755);
+    if refused {
+        assert_eq!(code, Some(0), "{out}{err}");
+        assert!(
+            err.contains("project notes are missing at") && err.contains("cannot be written"),
+            "{err}"
+        );
+        assert!(tree.notes("").is_empty());
     }
 }
 

@@ -173,8 +173,8 @@ mod _ (at : Placement) {this : Activation at.image} {aim : Aim this} {tree : Com
       → s.register Rbp ≡ frame_base this
       → (kept s).others ≡ (kept (entry_core this)).others
       → load 8 (frame_base this) s.bytes ≡ (entry_core this).register Rbp
-      → ((rsp rbp : ℕ)
-          → let t = set_register Rbp rbp (set_register Rsp rsp s) in
+      → ((low rbp rsp : ℕ)
+          → let t = set_register Rsp rsp (set_register Rbp rbp (set_register Rsp low s)) in
             map t.register (Rsp ∷ callee_saved)
               ≡ map (entry_core this).register (Rsp ∷ callee_saved)
             → At aim tree h to t)
@@ -182,15 +182,20 @@ mod _ (at : Placement) {this : Activation at.image} {aim : Aim this} {tree : Com
   run_close_frame _ _ s code is_hidden rbp others saved rest =
       let entry = entry_core this in
       let limits = rbp & bounds this in
-      let lifted = set_register Rsp (effective (above Rbp 8) s) s in
-      let is_back : effective (above Rbp 8) s ≡ entry.register Rsp = omega only limits in
+      let low = effective (above Rbp 0) s in
+      let lowered = set_register Rsp low s in
+      let restored = set_register Rbp (entry.register Rbp) lowered in
+      let is_low : low ≡ frame_base this = omega only limits in
+      let is_back : effective (above Rsp 8) restored ≡ entry.register Rsp =
+        omega only (limits, is_low) in
       go code.first tt tt refl (
-        run_load_known lifted (entry.register Rbp) code.rest
-          (reads_at this h lifted _ (frame_base this) _ (omega only limits)
+        run_load_known lowered (entry.register Rbp) code.rest.first
+          (reads_at this h lowered _ (frame_base this) _ (omega only (limits, is_low))
             (read_private this h _ 8 is_hidden) saved)
-          (rest _ _ λ i. [ is_back i, get_or (others i) 0 0, entry.register Rbp,
-            get_or (others i) 1 0, get_or (others i) 2 0, get_or (others i) 3 0,
-            get_or (others i) 4 0 ]))
+          (go code.rest.rest tt tt refl (
+            rest _ _ _ λ i. [ is_back i, get_or (others i) 0 0, entry.register Rbp,
+              get_or (others i) 1 0, get_or (others i) 2 0, get_or (others i) 3 0,
+              get_or (others i) 4 0 ])))
 
 mod _ (at : Placement) {this : Activation at.image} {it : Wrapper} {aim : Aim this}
     {tree : Computation} (serves : Serves this it) (same_frames : aim.frames ≡ this.start.frames)

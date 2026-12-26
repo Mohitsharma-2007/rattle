@@ -1,0 +1,495 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Finds where the crate uses something of its own that is `#[deprecated]`.
+//! It follows paths from the crate's modules and imports, and what comes after `self` and `Self`.
+
+use super::crate_items::{CrateItems, name_of};
+use super::imports::names_in;
+use super::levels::{Lint, after_attributes};
+use super::page::{Entry, Page, Place, end_of, start_of};
+use super::results::is_hidden;
+use super::tokens::{Tokens, bare, is_name};
+use super::{Finding, span_of};
+use base::{ItemId, Span};
+use cli::render;
+use std::collections::HashMap;
+use syntax::{Generic, ItemKind, List};
+
+#[derive(Clone, Copy)]
+struct Named<'a> {
+    what: &'static str,
+    name: &'a str,
+    /// It is empty if there is none.
+    note: &'a str,
+}
+
+/// Each map has `None` for a name that something else has too, or that isn't deprecated.
+#[derive(Drop)]
+pub struct Deprecated<'a> {
+    /// By the path from the crate's root.
+    items: HashMap<ItemId, Option<Named<'a>>>,
+    macros: HashMap<&'a str, Option<Named<'a>>>,
+    /// What a type's own `impl` or enum has, by the type's name and its own.
+    members: HashMap<ItemId, Option<Named<'a>>>,
+    /// The name of each struct, union and enum.
+    types: HashMap<ItemId, &'a str>,
+    modules: Vec<ItemId>,
+    is_empty: bool,
+}
+
+impl<'a> Deprecated<'a> {
+    #[never_panics]
+    pub fn new(pages: &[Page<'a>]) -> Self {
+        let mut all = Deprecated {
+            items: HashMap::new(),
+            macros: HashMap::new(),
+            members: HashMap::new(),
+            types: HashMap::new(),
+            modules: Vec::new(),
+            is_empty: pages.iter().all(|it| it.deprecated.is_empty()),
+        };
+        if all.is_empty {
+            return all;
+        }
+        for page in pages {
+            for &entry in &page.items {
+                all.add(page, entry);
+            }
+        }
+        all
+    }
+
+    #[never_panics]
+    fn add(&mut self, page: &Page<'a>, entry: Entry<'a>) {
+        let Entry { item, place, module, owner } = entry;
+        let (Some(what), Some(name)) = (what_is(item.kind()), name_of(item)) else {
+            return;
+        };
+        let name = name.bare();
+        let named = note_at(page, item.span()).map(|note| Named { what, name, note });
+        match (item.kind(), place, owner) {
+            (ItemKind::MacroRules { .. }, ..) => {
+                let all = self.macros.get(name).map_or(named, |_| None);
+                self.macros.insert(name, all);
+            }
+            (_, Place::Module, _) => {
+                let id = module.child(name);
+                put(&mut self.items, id, named);
+                match item.kind() {
+                    ItemKind::Struct(_) | ItemKind::Union(_) => drop(self.types.insert(id, name)),
+                    ItemKind::Enum(it) => {
+                        self.types.insert(id, name);
+                        let variants = it.variants();
+                        for index in 0..variants.len() {
+                            if let Some(variant) = variants.get(index) {
+                                let (written, own) = (variant.name(), variant.name().bare());
+                                let note = page.deprecated.get(&start_of(written.span()));
+                                let named =
+                                    note.map(|&note| Named { what: "variant", name: own, note });
+                                put(&mut self.members, member_id(name, own), named);
+                            }
+                        }
+                    }
+                    ItemKind::Module { .. } if named.is_some() => self.modules.push(id),
+                    _ => {}
+                }
+            }
+            (_, Place::Impl, Some(owner)) => {
+                put(&mut self.members, member_id(owner, name), named);
+            }
+            _ => {}
+        }
+    }
+
+    /// Two types with one name can't be told apart.
+    #[never_panics]
+    fn member(&self, items: &CrateItems<'a>, owner: &str, name: &str) -> Option<Named<'a>> {
+        let mut types = 0usize;
+        for it in items.named(owner) {
+            if matches!(it.kind(), ItemKind::Struct(_) | ItemKind::Union(_) | ItemKind::Enum(_)) {
+                types = types.saturating_add(1);
+            }
+        }
+        if types == 1 { self.members.get(&member_id(owner, name)).copied().flatten() } else { None }
+    }
+
+    /// What is deprecated in the path, each with the index of its name.
+    #[never_panics]
+    fn in_path(
+        &self,
+        items: &CrateItems<'a>,
+        module: ItemId,
+        path: &[&'a str],
+        own: Option<&'a str>,
+    ) -> Vec<(usize, Named<'a>)> {
+        let mut found = Vec::new();
+        for (index, &name) in path.iter().enumerate() {
+            let after = index.saturating_add(1);
+            let owner = if index == 0 && name == "Self" {
+                own
+            } else {
+                let Some(here) = path.get(..after) else {
+                    break;
+                };
+                let Some(id) = items.place_of(module, here, false) else {
+                    break;
+                };
+                if let Some(&Some(named)) = self.items.get(&id) {
+                    found.push((index, named));
+                }
+                self.types.get(&id).copied()
+            };
+            if let Some(owner) = owner {
+                if let Some(&next) = path.get(after)
+                    && let Some(named) = self.member(items, owner, next)
+                {
+                    found.push((after, named));
+                }
+                break;
+            }
+        }
+        found
+    }
+}
+
+#[never_panics]
+fn put<'a>(all: &mut HashMap<ItemId, Option<Named<'a>>>, id: ItemId, named: Option<Named<'a>>) {
+    let named = if all.contains_key(&id) { None } else { named };
+    all.insert(id, named);
+}
+
+#[never_panics]
+fn member_id(owner: &str, name: &str) -> ItemId {
+    ItemId::root(owner).child(name)
+}
+
+#[never_panics]
+fn note_at<'a>(page: &Page<'a>, span: Span) -> Option<&'a str> {
+    page.deprecated.get(&after_attributes(page.text, start_of(span))).copied()
+}
+
+#[never_panics]
+fn what_is(kind: ItemKind<'_>) -> Option<&'static str> {
+    match kind {
+        ItemKind::Function(_) => Some("function"),
+        ItemKind::Struct(_) => Some("struct"),
+        ItemKind::Union(_) => Some("union"),
+        ItemKind::Enum(_) => Some("enum"),
+        ItemKind::Trait(_) => Some("trait"),
+        ItemKind::TypeAlias { .. } => Some("type alias"),
+        ItemKind::Const { .. } => Some("constant"),
+        ItemKind::Static { .. } => Some("static"),
+        ItemKind::Module { .. } => Some("module"),
+        ItemKind::MacroRules { .. } => Some("macro"),
+        _ => None,
+    }
+}
+
+/// Something deprecated may use what is deprecated too.
+#[never_panics]
+pub fn add_deprecated_uses<'a>(
+    page: &Page<'a>,
+    items: &CrateItems<'a>,
+    deprecated: &Deprecated<'a>,
+    findings: &mut Vec<Finding>,
+) {
+    if deprecated.is_empty {
+        return;
+    }
+    let mut exempt = Vec::new();
+    for it in &page.items {
+        if note_at(page, it.item.span()).is_some() {
+            exempt.push(it.item.span());
+        }
+    }
+
+    for &entry in &page.items {
+        let (item, start) = (entry.item, start_of(entry.item.span()));
+        if exempt.iter().any(|&it| start_of(it) <= start && start < end_of(it))
+            || deprecated.modules.iter().any(|&it| items.is_within(entry.module, it))
+        {
+            continue;
+        }
+        match item.kind() {
+            ItemKind::Use(import) => {
+                let mut names = Vec::new();
+                for (path, _, span) in names_in(import) {
+                    for (_, named) in deprecated.in_path(items, entry.module, &path, None) {
+                        // The parts of a group share the path before it.
+                        if !names.contains(&named.name) {
+                            names.push(named.name);
+                            findings.push(found(named, span));
+                        }
+                    }
+                }
+            }
+            ItemKind::Function(_)
+            | ItemKind::Struct(_)
+            | ItemKind::Union(_)
+            | ItemKind::Enum(_)
+            | ItemKind::Trait(_)
+            | ItemKind::Impl(_)
+            | ItemKind::TypeAlias { .. }
+            | ItemKind::Const { .. }
+            | ItemKind::Static { .. }
+            | ItemKind::Macro { .. }
+                if !item.is_asm() =>
+            {
+                let source = page.module.source().as_str();
+                if let Some(tokens) = Tokens::within(source, start, end_of(item.span())) {
+                    let mut generics = Vec::new();
+                    for it in &page.items {
+                        let span = it.item.span();
+                        if start_of(span) <= start && start < end_of(span) {
+                            add_generics(it.item.kind(), &mut generics);
+                        }
+                    }
+                    let code = Code { entry, tokens: &tokens, generics };
+                    code.add_uses(items, deprecated, findings);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+#[never_panics]
+fn found(named: Named<'_>, span: Span) -> Finding {
+    let Named { what, name, note } = named;
+    let note = if note.is_empty() { String::new() } else { format!(": {}", render::printable(note)) };
+    Finding {
+        lint: Lint::Deprecated,
+        span,
+        message: format!("use of deprecated {what} `{name}`{note}"),
+    }
+}
+
+#[never_panics]
+fn add_generics<'a>(kind: ItemKind<'a>, names: &mut Vec<&'a str>) {
+    let generics: List<'a, Generic<'a>> = match kind {
+        ItemKind::Function(it) => it.generics(),
+        ItemKind::Struct(it) | ItemKind::Union(it) => it.generics(),
+        ItemKind::Enum(it) => it.generics(),
+        ItemKind::Trait(it) => it.generics(),
+        ItemKind::Impl(it) => it.generics(),
+        ItemKind::TypeAlias { generics, .. } => generics,
+        _ => return,
+    };
+    for index in 0..generics.len() {
+        names.extend(generics.get(index).map(|it| it.name().bare()));
+    }
+}
+
+/// An item's own tokens. Of a trait or an `impl` only those before its members count here.
+#[derive(Drop)]
+struct Code<'a, 'b> {
+    entry: Entry<'a>,
+    tokens: &'b Tokens<'a>,
+    /// The names of the parameters that it and what is around it have.
+    generics: Vec<&'a str>,
+}
+
+impl<'a> Code<'a, '_> {
+    #[never_panics]
+    fn add_uses(
+        &self,
+        items: &CrateItems<'a>,
+        deprecated: &Deprecated<'a>,
+        findings: &mut Vec<Finding>,
+    ) {
+        let (tokens, module) = (self.tokens, self.entry.module);
+        let is_header = matches!(self.entry.item.kind(), ItemKind::Trait(_) | ItemKind::Impl(_));
+        // An inner impl has another `Self`, and an inner import may give any name another meaning.
+        let own = if !is_header && self.has("impl") { None } else { self.entry.owner };
+        let (has_import, has_rules) = (self.has("use"), self.has("macro_rules"));
+
+        let mut index = 0usize;
+        while index < tokens.len() {
+            if is_header && tokens.text(index) == "{" {
+                break;
+            }
+            let start = index;
+            index = self.after_ignored(start);
+            if index > start {
+                continue;
+            }
+            index = start.saturating_add(1);
+            if !self.starts_path(start, is_header) || tokens.is_in_macro(start) {
+                continue;
+            }
+
+            let (mut path, mut places) = (vec![bare(tokens.text(start))], vec![start]);
+            while tokens.text(index) == "::" && is_name(tokens.text(index.saturating_add(1))) {
+                let place = index.saturating_add(1);
+                path.push(bare(tokens.text(place)));
+                places.push(place);
+                index = place.saturating_add(1);
+            }
+            let (first, next) = (tokens.text(start), tokens.text(index));
+
+            if next == "!" && matches!(tokens.text(index.saturating_add(1)), "(" | "[" | "{") {
+                if (path.len() == 1 || first == "crate")
+                    && !has_rules
+                    && let Some(&name) = path.last()
+                    && let Some(&Some(named)) = deprecated.macros.get(name)
+                    && let Some(&place) = places.last()
+                {
+                    self.report(place, named, findings);
+                }
+                continue;
+            }
+            if path == ["self"] && next == "." {
+                let place = index.saturating_add(1);
+                let name = tokens.text(place);
+                if is_name(name)
+                    && tokens.text(place.saturating_add(1)) == "("
+                    && let Some(owner) = own
+                    && let Some(named) = deprecated.member(items, owner, bare(name))
+                {
+                    self.report(place, named, findings);
+                }
+                continue;
+            }
+
+            let is_rooted = matches!(first, "crate" | "self" | "super" | "Self");
+            if !is_rooted && (has_import || self.is_own_name(first)) {
+                continue;
+            }
+            // A field, a parameter or an associated type is before one of these.
+            if path.len() == 1
+                && (matches!(next, ":" | "=")
+                    || (starts_small(first) && (next != "(" || is_hidden(tokens, first))))
+            {
+                continue;
+            }
+            for (at, named) in deprecated.in_path(items, module, &path, own) {
+                if let Some(&place) = places.get(at) {
+                    self.report(place, named, findings);
+                }
+            }
+        }
+    }
+
+    #[never_panics]
+    fn report(&self, index: usize, named: Named<'a>, findings: &mut Vec<Finding>) {
+        if let Some(token) = self.tokens.get(index) {
+            findings.push(found(named, span_of(token.start, token.text)));
+        }
+    }
+
+    #[never_panics]
+    fn has(&self, word: &str) -> bool {
+        (0..self.tokens.len()).any(|at| self.tokens.text(at) == word)
+    }
+
+    /// If an attribute, a contract or a proof starts there, the index after it, else that index.
+    #[never_panics]
+    fn after_ignored(&self, index: usize) -> usize {
+        let tokens = self.tokens;
+        let after = |open: usize| tokens.get(open).map_or(open, |it| it.close).saturating_add(1);
+        let next = index.saturating_add(1);
+        match tokens.text(index) {
+            "#" => {
+                let open = if tokens.text(next) == "!" { next.saturating_add(1) } else { next };
+                if tokens.text(open) == "[" { after(open) } else { index }
+            }
+            "{" if self.opens_proof(index) => after(index),
+            "ghost" => {
+                let mut at = next;
+                while at < tokens.len() {
+                    match tokens.text(at) {
+                        "{" => {
+                            at = after(at);
+                            if tokens.text(at) != "=" {
+                                return at;
+                            }
+                        }
+                        "(" | "[" => at = after(at),
+                        ";" => return at.saturating_add(1),
+                        ")" | "]" | "}" => return at,
+                        _ => at = at.saturating_add(1),
+                    }
+                }
+                at
+            }
+            _ => index,
+        }
+    }
+
+    #[never_panics]
+    fn opens_proof(&self, open: usize) -> bool {
+        let tokens = self.tokens;
+        // Of a function's outermost groups only the last is its body.
+        if matches!(self.entry.item.kind(), ItemKind::Function(_))
+            && let Some(it) = tokens.get(open)
+            && it.around.is_none()
+            && it.close.saturating_add(1) < tokens.len()
+        {
+            return true;
+        }
+        let (last, before) = (tokens.before(open, 1), tokens.before(open, 2));
+        last == ":"
+            || (last == "!" && before == "prove")
+            || (last.ends_with('"') && before == "for")
+            || (1..4).any(|by| is_clause(tokens.before(open, by)))
+    }
+
+    /// Whether a path that something may be used by starts there.
+    #[never_panics]
+    fn starts_path(&self, index: usize, is_header: bool) -> bool {
+        let tokens = self.tokens;
+        let last = tokens.before(index, 1);
+        if !is_name(tokens.text(index)) || matches!(last, "." | "::") || is_defining(last) {
+            return false;
+        }
+        // The name of an `impl`.
+        if is_header && last == "as" {
+            return false;
+        }
+        // The name of a variant.
+        let is_in_enum = matches!(self.entry.item.kind(), ItemKind::Enum(_))
+            && matches!(last, "{" | "," | "]")
+            && tokens
+                .get(index)
+                .and_then(|it| it.around)
+                .and_then(|it| tokens.get(it))
+                .is_some_and(|it| it.text == "{" && it.around.is_none());
+        !is_in_enum
+    }
+
+    /// Whether the name is a parameter's, or that of something defined inside.
+    #[never_panics]
+    fn is_own_name(&self, name: &str) -> bool {
+        if self.generics.contains(&bare(name)) {
+            return true;
+        }
+        let tokens = self.tokens;
+        let own = (0..tokens.len()).find(|&at| is_defining(tokens.before(at, 1)));
+        (0..tokens.len()).any(|at| {
+            tokens.text(at) == name && is_defining(tokens.before(at, 1)) && Some(at) != own
+        })
+    }
+}
+
+/// Whether the name of something new comes after the word.
+#[never_panics]
+fn is_defining(word: &str) -> bool {
+    matches!(
+        word,
+        "const" | "enum" | "fn" | "mod" | "static" | "struct" | "trait" | "type" | "union"
+    )
+}
+
+#[never_panics]
+fn is_clause(word: &str) -> bool {
+    matches!(
+        word,
+        "always" | "canceled" | "ensures" | "panics_only_if" | "requires" | "spec" | "total_if"
+    )
+}
+
+#[never_panics]
+fn starts_small(name: &str) -> bool {
+    matches!(bare(name).as_bytes().first(), Some(b'a'..=b'z' | b'_'))
+}

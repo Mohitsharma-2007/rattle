@@ -9,7 +9,7 @@
 schema: gc-v1
 document: GC
 purpose: "What the collector removes from GitHub Actions on its own, so no one clears the run queue by hand."
-enforced_by: "check_project_yaml.py (shape); test_ci_queue.GcYaml (each rule has a test, each limit is read, each removed kind has a rule)"
+enforced_by: "root_yaml.py (shape); test_ci_queue.GcYaml (each rule has a test, each limit is read, each removed kind has a rule)"
 row_shapes:
   rules: [id, removes, action, test]
   schedulers: [id, where, runs]
@@ -51,7 +51,7 @@ rules:
     action: cancel
     test: test_on_main_an_older_run_that_has_not_started_is_cancelled
   - id: orphan-branch-runs
-    removes: runs on a branch of this repository with no open pull request, past branch_grace_minutes
+    removes: runs on a branch of this repository with no open pull request, past branch_grace_minutes; of the dispatched ones only the gates antt.yml and trusted-base.yml
     action: cancel
     test: test_a_branch_without_an_open_pull_request_runs_nothing
   - id: code-scanning-default-runs
@@ -67,5 +67,6 @@ never:
   - a run on main that has started (the merge bot needs finished runs of main)
   - the newest run of each workflow on main, and a dispatched run on main
   - scheduled runs, runs started by another run, and runs for issues and comments
+  - any other dispatched run, such as check-branch.yml or bootstrap.yml on a branch without a pull request; whoever started it waits for it
   - the sweep's own run
   - a cache of main or of an open pull request

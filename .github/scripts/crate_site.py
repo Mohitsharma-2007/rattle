@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Copyright 2026 Open Rattle contributors
 # SPDX-License-Identifier: Apache-2.0
-"""Build the static package website (crates.openrattle.org) from an index folder (rfcs/0000-package-index.md, section 4 and step 8).
+"""Build the static package website (crates.openrattle.org) from an index folder (rfcs/0554-package-index.md, section 4 and step 8).
 
   crate_site.py INDEX OUT [--packages DIR] [--index-at DIR] [--site-url URL] [--add-by-name]
 
@@ -102,7 +102,7 @@ MOST_NAMES = 10  # names of one fact that are in sight; the others are behind a 
 
 SITE_URL = "https://crates.openrattle.org/"  # where the site is; --site-url says another (a path works too)
 INDEX_AT = "index"  # the folder of the site that holds the index files (the RFC's); --index-at says another
-RFC_URL = "https://github.com/openrattleorg/rattle/blob/main/rfcs/0000-package-index.md"
+RFC_URL = "https://github.com/openrattleorg/rattle/blob/main/rfcs/0554-package-index.md"
 MAIN_URL = "https://openrattle.org/"
 INDEX_REPO_URL = "https://github.com/openrattleorg/crates-index"  # true wherever the site is hosted
 CARGO_RATTLE_URL = "https://github.com/openrattleorg/rattle/tree/main/stack/cargo-rattle"

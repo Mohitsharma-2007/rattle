@@ -84,4 +84,4 @@ jobs:
         run: |
           set -o pipefail
           ./target/release/antt-core -j 4 --show std.Nat.add_comm "$ANTT_CACHE_DIR" | tee recheck.txt
-          tail -1 recheck.txt | grep -qx passed
+          tail -1 recheck.txt | grep -x passed > /dev/null

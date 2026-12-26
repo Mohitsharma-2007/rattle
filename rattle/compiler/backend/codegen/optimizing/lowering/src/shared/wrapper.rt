@@ -318,10 +318,11 @@ fn jump_when(asm: &mut Assembler, left: Register, test: Condition, right: Source
 
 fn close_frame(asm: &mut Assembler)
     ensures appends { Appends asm.old asm.new spec.CloseFrame }
-    ensures settles { SettlesWithin asm.old asm.new 32 }
+    ensures settles { SettlesWithin asm.old asm.new 64 }
 {
-    asm.emit(Lea(Rsp, at(Rbp, 8)));
-    asm.emit(Mov(Rbp, Mem(at(Rbp, 0))));
+    asm.emit(Lea(Rsp, at(Rbp, 0)));
+    asm.emit(Mov(Rbp, Mem(at(Rsp, 0))));
+    asm.emit(Lea(Rsp, at(Rsp, 8)));
 }
 
 fn list_size(it: &Wrapper) -> u32
@@ -337,8 +338,9 @@ fn open_list(asm: &mut Assembler, it: &Wrapper)
     ensures appends { Appends asm.old asm.new (spec.OpenList (wrapper_of it.now)) }
     ensures settles { SettlesWithin asm.old asm.new 256 }
 {
-    asm.emit(Store(Bits64, at(Rsp, -8), Rbp));
-    asm.emit(Lea(Rbp, at(Rsp, -8)));
+    asm.emit(Lea(Rsp, at(Rsp, -8)));
+    asm.emit(Store(Bits64, at(Rsp, 0), Rbp));
+    asm.emit(Lea(Rbp, at(Rsp, 0)));
     asm.emit(Lea(Rax, in_list(list_size(it))));
     lower_stack(asm, Rax);
 }

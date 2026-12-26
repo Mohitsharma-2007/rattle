@@ -1,4 +1,4 @@
-error: this is assigned while it is borrowed
+error[borrow-conflict]: this is assigned while it is borrowed
  --> guarded_rests.rt:8:29
   |
 8 |         [_, rest @ ..] if { array[1] = 7; rest[0] == 2 } => {}
@@ -8,7 +8,7 @@ note: the borrow is at guarded_rests.rt:8:13
 8 |         [_, rest @ ..] if { array[1] = 7; rest[0] == 2 } => {}
   |             ^^^^
 
-error: this is assigned while it is borrowed
+error[borrow-conflict]: this is assigned while it is borrowed
   --> guarded_rests.rt:15:55
    |
 15 |         [_, rest @ ..] if { let holds = rest[0] == 2; array[1] = 7; holds } => {}
@@ -18,7 +18,7 @@ note: the borrow is at guarded_rests.rt:15:13
 15 |         [_, rest @ ..] if { let holds = rest[0] == 2; array[1] = 7; holds } => {}
    |             ^^^^
 
-error: this is assigned while it is borrowed
+error[borrow-conflict]: this is assigned while it is borrowed
   --> guarded_rests.rt:22:57
    |
 22 |         [_, rest @ ..] if { let holds = rest[0].0 == 2; array[1].1 = 7; holds } => {}
@@ -28,13 +28,13 @@ note: the borrow is at guarded_rests.rt:22:13
 22 |         [_, rest @ ..] if { let holds = rest[0].0 == 2; array[1].1 = 7; holds } => {}
    |             ^^^^
 
-error: a guard or an index can't change what it applies to
+error[guard-changes]: a guard or an index can't change what it applies to
   --> guarded_rests.rt:29:55
    |
 29 |         [_, rest @ ..] if { let holds = rest[0] == 2; array = other; holds } => {}
    |                                                       ^^^^^^^^^^^^^
 
-error: this is assigned while it is borrowed
+error[borrow-conflict]: this is assigned while it is borrowed
   --> guarded_rests.rt:36:59
    |
 36 |         [_, ref rest @ ..] if { let holds = rest[0] == 2; array = [0; 3]; holds } => {}
@@ -44,7 +44,7 @@ note: the borrow is at guarded_rests.rt:36:17
 36 |         [_, ref rest @ ..] if { let holds = rest[0] == 2; array = [0; 3]; holds } => {}
    |                 ^^^^
 
-error: a guard or an index can't change what it applies to
+error[guard-changes]: a guard or an index can't change what it applies to
   --> guarded_rests.rt:36:59
    |
 36 |         [_, ref rest @ ..] if { let holds = rest[0] == 2; array = [0; 3]; holds } => {}

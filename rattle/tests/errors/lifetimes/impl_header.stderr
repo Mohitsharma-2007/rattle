@@ -1,4 +1,4 @@
-error: a generic type may not live long enough
+error[short-lifetime]: a generic type may not live long enough
   --> impl_header.rt:13:5
    |
 13 |     Borrows::assumes(value)

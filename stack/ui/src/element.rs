@@ -47,6 +47,8 @@ pub enum BuildError {
     DuplicateAttribute(String),
     DuplicateKey(String),
     ChildOfVoid(String),
+    /// An island (`island.rs`) that cannot run, and what to do instead.
+    Island(String),
 }
 
 impl Element {

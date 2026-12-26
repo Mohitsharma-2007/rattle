@@ -239,4 +239,6 @@ pub enum Form {
     ImportAs,
     /// imports...
     ImportGroup,
+    /// name, generics, predicates, fields?
+    Union,
 }

@@ -1,40 +1,40 @@
-error: this has to work for every lifetime, and doesn't
+error[not-every-lifetime]: this has to work for every lifetime, and doesn't
   --> markers.rt:16:1
    |
 16 | #[derive(Clone, Copy)]
    | ^
 
-error: this has to work for every lifetime, and doesn't
+error[not-every-lifetime]: this has to work for every lifetime, and doesn't
   --> markers.rt:21:1
    |
 21 | impl Copy for Written<'_> {}
    | ^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> markers.rt:29:1
    |
 29 | #[derive(Drop)]
    | ^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> markers.rt:32:27
    |
 32 | fn lose(token: Token<'_>) {}
    |                           ^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> markers.rt:47:5
    |
 47 |     send(sent);
    |     ^^^^^^^^^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> markers.rt:52:5
    |
 52 |     send(sendable);
    |     ^^^^^^^^^^^^^^
 
-error: this has to work for every lifetime, and doesn't
+error[not-every-lifetime]: this has to work for every lifetime, and doesn't
   --> markers.rt:73:1
    |
 73 | #[derive(Clone, Copy)]

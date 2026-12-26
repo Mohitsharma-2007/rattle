@@ -33,16 +33,16 @@ use crate::entry::{self, is_main};
 use crate::names::{Library, Named, list, logic, lowered, quote_bool, quote_id};
 use crate::opaque::{is_apart_from_impl, opaque_type_of};
 use crate::scope::{Shape, Value};
-use crate::stating::{Stated, Written};
+use crate::stating::{Stated, Weakness, Written, module_for_clauses};
 use crate::terms::{Binding, Selection, Terms};
 use crate::traits::default_bodies::{BY_DEFAULT, relied_defaults};
 use crate::traits::generic_methods::{check_generic_method, is_generic_method, own_arguments};
 use crate::{Error, Feature, Ghost, Summary, special};
-use antt::Term;
+use antt::{Module, Term};
 use base::Name;
 use role::{Role, role_of};
 pub(crate) use summarizing::{summarize, summarize_unwritten};
-use types::{FunctionRef, Head, OwnerRef};
+use types::{FunctionRef, Head, IntTy, OwnerRef, Scalar};
 
 /// Whether other crates can reach a function. The compiler may call a private lang item for them.
 pub(crate) fn is_exported(function: FunctionRef<'_>) -> bool {
@@ -245,6 +245,10 @@ impl<'w, 'a> Function<'w, 'a> {
         } else {
             self.define_triple_clause(stated, "requires")?;
             self.define_triple_clause(stated, "ensures")?;
+            if stated.asks_about_strength {
+                // A question that can't be stated is left out, so that the flag changes nothing that proves.
+                let _ = self.ask_about_strength(stated);
+            }
             self.define_ensures_by_default(stated)?;
             self.define_spec_beside(stated)?;
             self.define_guarantee(stated, "total_if")?;
@@ -405,6 +409,137 @@ impl<'w, 'a> Function<'w, 'a> {
         self.define_clause(stated, keyword, &format!("{keyword}-as-written"), whole)?;
         self.define_raised(stated, keyword, binders, values);
         Ok(())
+    }
+
+    /// For `--weak-contracts`: that no arguments meet `f-requires`, and that each `ensures` clause holds of any
+    /// result. Nothing cites these, so they can't change what the crate proves.
+    fn ask_about_strength(&mut self, stated: &mut Stated) -> Result<(), Error> {
+        let written = self.written;
+        let required = plain_clauses(written.syntax, "requires");
+        let ensured = plain_clauses(written.syntax, "ensures");
+        if !matches!(self.role, Role::Function)
+            || is_main(written.item.get())
+            || matches!(self.library.of_item(written.item), Library::Closures)
+            || self.returns_value()
+            || self.header.sheds_only_markers()
+            || self.header.get().is_async()
+            || !crate::opaque::opaque_types_under(written.summaries, written.item).is_empty()
+        {
+            return Ok(());
+        }
+        let has_requires =
+            !required.is_empty() && is_raised(written.summaries, self.header, "requires")?;
+        let has_ensures =
+            !ensured.is_empty() && is_raised(written.summaries, self.header, "ensures")?;
+
+        if let Some(first) = required.first()
+            && has_requires
+        {
+            let (binders, _) = self.question_binders(true, None)?;
+            let module = self.question_module(stated)?;
+            written.ask(
+                stated,
+                module,
+                "requires-never_met",
+                binders,
+                logic("⊥"),
+                written.location_of(first.text()),
+                Weakness::NeverMet,
+            );
+        }
+        if !has_ensures {
+            return Ok(());
+        }
+
+        let (result_type, _) = self
+            .terms
+            .split_signature(self.header, &self.terms.scope.own())?;
+        let names = field_names(written.syntax, "ensures");
+        for (index, clause) in ensured.iter().enumerate() {
+            // A lone clause with no name has no definition of its own.
+            let part = match names.get(index) {
+                Some(name) => format!("ensures-{}", name.as_str()),
+                None => String::from("ensures-as-written"),
+            };
+            let name = match clause.name() {
+                Some(it) => Some(Name::new(it.as_str())),
+                None => None,
+            };
+            let (binders, count) = self.question_binders(has_requires, Some(&result_type))?;
+            let mut claim = self.library.cite(written.item, &self.name_for(&part));
+            for variable in 0..=count {
+                claim = claim.apply(Term::Local(variable));
+            }
+            let module = self.question_module(stated)?;
+            written.ask(
+                stated,
+                module,
+                &format!("{part}-for_any_result"),
+                binders,
+                claim,
+                written.location_of(clause.text()),
+                Weakness::AnyResult(name),
+            );
+        }
+        Ok(())
+    }
+
+    /// A question's binders: those of `f-requires`, then `result` if it has one, then the facts of each value's
+    /// range that its type gives, and if `meeting`, that the arguments meet `f-requires`. With how many come
+    /// before `result`. grind_qf reads only the facts that come after every value.
+    fn question_binders(
+        &mut self,
+        meeting: bool,
+        result: Option<&Value<'a>>,
+    ) -> Result<(Named, usize), Error> {
+        let (binders, values, _) = self.clause_binders("requires")?;
+        let count = binders.len().saturating_add(values.len());
+        let mut all = binders.then(values);
+        if let Some(ty) = result {
+            all.push("result", self.terms.value_type(ty)?);
+        }
+        let (_, parameters) = self
+            .terms
+            .split_signature(self.header, &self.terms.scope.own())?;
+        for (index, parameter) in parameters.iter().enumerate() {
+            let name = parameter_name(self.written.syntax, self.header, index)?;
+            if let Some(fact) = range_of(self.written, name, parameter) {
+                all.push("_", fact);
+            }
+        }
+        if let Some(ty) = result
+            && let Some(fact) = range_of(self.written, "result", ty)
+        {
+            all.push("_", fact);
+        }
+        if meeting {
+            let mut claim = self
+                .library
+                .cite(self.written.item, &self.name_for("requires-as-written"));
+            for variable in 0..count {
+                claim = claim.apply(Term::Local(variable));
+            }
+            all.push("_", claim);
+        }
+        Ok((all, count))
+    }
+
+    /// The module of one question, which `rattle` checks at the crate's private contracts. A private
+    /// function's contract stays inside the theorem, so the module has a copy of it.
+    fn question_module(&mut self, stated: &Stated) -> Result<Module, Error> {
+        let krate = self.written.item.krate();
+        let mut module = module_for_clauses(krate);
+        module.use_module(Library::Contracts.path(krate));
+        if matches!(self.library, Library::PrivateContracts) {
+            let mut copy = stated.with_nothing();
+            self.define_ghosts(&mut copy)?;
+            self.define_triple_clause(&mut copy, "requires")?;
+            self.define_triple_clause(&mut copy, "ensures")?;
+            for definition in copy.private_contracts.take_definitions() {
+                module.add(definition);
+            }
+        }
+        Ok(module)
     }
 
     /// `f-ensures`, at the logic's level, from `f-ensures-as-written`.
@@ -756,4 +891,24 @@ impl<'w, 'a> Function<'w, 'a> {
             Selection::Plain,
         )
     }
+}
+
+/// That a value of an unsigned type of fixed width is below `2^width`, as its type says. Other types give no
+/// fact, which only leaves a question harder to prove.
+fn range_of(written: &Written<'_>, name: &str, ty: &Value<'_>) -> Option<Term> {
+    let Shape::Built(Head::Scalar(Scalar::Int(int))) = ty.shape() else {
+        return None;
+    };
+    let limit = match int {
+        IntTy::U8 => "256",
+        IntTy::U16 => "65536",
+        IntTy::U32 => "4294967296",
+        IntTy::U64 => "18446744073709551616",
+        IntTy::U128 => "340282366920938463463374607431768211456",
+        _ => return None,
+    };
+    if name == "_" {
+        return None;
+    }
+    Some(written.fact(&format!("{name} < {limit}")))
 }

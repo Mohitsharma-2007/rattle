@@ -50,6 +50,24 @@ impl<B, C> ControlFlow<B, C> {
         }
     }
 
+    pub fn break_ok(self) -> Result<B, C>
+        ensures { result ≡ elim self [ types.Continue value ↦ Err value | types.Break value ↦ Ok value ] }
+    {
+        match self {
+            Continue(value) => Err(value),
+            Break(value) => Ok(value),
+        }
+    }
+
+    pub fn continue_ok(self) -> Result<C, B>
+        ensures { result ≡ elim self [ types.Continue value ↦ Ok value | types.Break value ↦ Err value ] }
+    {
+        match self {
+            Continue(value) => Ok(value),
+            Break(value) => Err(value),
+        }
+    }
+
     pub fn map_break<T, F: FnOnce(B) -> T + Unconditional + Drop>(self, f: F) -> ControlFlow<T, C>
         ensures {
             elim self [

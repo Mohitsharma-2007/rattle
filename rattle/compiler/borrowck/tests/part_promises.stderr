@@ -1,16 +1,16 @@
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> part_promises.rt:11:1
    |
 11 | impl<'a> BadValue for Lent<'a> { type Part = &'a u8; }
    | ^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> part_promises.rt:18:1
    |
 18 | impl<'a> BadInTuple for Lent<'a> { type Part = &'a u8; }
    | ^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> part_promises.rt:23:1
    |
 23 | impl<'b> BadUnderABinder for Lent<'b> { type Part = &'b u8; }

@@ -5,13 +5,14 @@
 //! plain Rust, for the asset pipeline (`assets`). Issue #323.
 //!
 //! Owns: the pixels of a picture (`Image`, 8-bit RGBA), reading and writing
-//! PNG (`png`) and JPEG (`jpeg`), and resampling (`resize`). Never absorbs:
-//! which widths a site wants or what the files are called (`assets`), other
-//! formats (AVIF, WebP, GIF), colour management beyond carrying a picture's
-//! ICC profile from the file read to the file written.
+//! PNG (`png`) and JPEG (`jpeg`), resampling (`resize`), and turning colours
+//! into sRGB (`icc`). Never absorbs: which widths a site wants or what the
+//! files are called (`assets`), other formats (AVIF, WebP, GIF), colour
+//! management beyond carrying a picture's ICC profile from the file read to
+//! the file written, or into sRGB when a caller asks.
 //!
-//! The properties it keeps, tested in `tests.rs`, `png/tests.rs` and
-//! `jpeg/tests.rs`:
+//! The properties it keeps, tested in `tests.rs`, `png/tests.rs`,
+//! `jpeg/tests.rs` and `icc/tests.rs`:
 //! - a picture reads as other decoders read it, exactly: a JPEG as
 //!   libjpeg-turbo, a PNG as Pillow and ImageMagick, checked against fixed
 //!   files written by other encoders and, in `test.py`, against Pillow on
@@ -22,11 +23,14 @@
 //!   averages in linear light with the colour weighted by its alpha, so a
 //!   black and white checkerboard becomes the grey it looks like and a
 //!   transparent pixel gives no colour to its neighbours;
+//! - colours turn into sRGB as LittleCMS turns them, within one step, and
+//!   only when a caller asks;
 //! - a damaged, truncated or too large file is an error, never a panic, and
 //!   one that uses a part of the format that is not read here (a CMYK JPEG,
 //!   a PNG with a gamma other than sRGB's) is `Unsupported`, so a caller can
 //!   leave it as it is.
 
+pub mod icc;
 pub mod jpeg;
 pub mod png;
 pub mod resize;

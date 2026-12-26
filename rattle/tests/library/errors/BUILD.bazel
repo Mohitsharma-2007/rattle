@@ -28,3 +28,28 @@ program_test(
     root = "backtraces.rs",
     deps = ["//library/std"],
 )
+
+# What the variables of `Backtrace::capture` choose. A library's own variable counts first, and only `0` says no.
+[program_test(
+    name = "backtrace_variables_" + name,
+    srcs = ["backtrace_variables.rs"],
+    # The interpreter gives a program no variables.
+    interpret = False,
+    output = output,
+    proved = False,
+    root = "backtrace_variables.rs",
+    variables = variables,
+    deps = ["//library/std"],
+) for name, output, variables in [
+    ("on", "backtrace_unsupported.stdout", {"RUST_BACKTRACE": "1"}),
+    ("off", "backtrace_disabled.stdout", {"RUST_BACKTRACE": "0"}),
+    ("empty", "backtrace_unsupported.stdout", {"RUST_BACKTRACE": ""}),
+    ("library_on", "backtrace_unsupported.stdout", {
+        "RUST_BACKTRACE": "0",
+        "RUST_LIB_BACKTRACE": "1",
+    }),
+    ("library_off", "backtrace_disabled.stdout", {
+        "RUST_BACKTRACE": "1",
+        "RUST_LIB_BACKTRACE": "0",
+    }),
+]]

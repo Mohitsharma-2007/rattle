@@ -12,7 +12,7 @@ ghost { from RattleLemmas.Options use IfSome };
 
 use base::{ItemId, SmallVec};
 use types::proved::Inference;
-use types::{Access, FloatTy, Head, IntTy, ItemKind, Items, Parameter, Part, Scalar, Ty};
+use types::{Access, FloatTy, Head, IntTy, Item, ItemKind, Items, Parameter, Part, Scalar, Ty};
 
 /// `core` reads this byte as a hole for a type or an unsigned number.
 const HOLE: &str = "\x01";
@@ -74,10 +74,11 @@ impl Template {
     }
 }
 
-/// Gives what fills the holes, or `None` if the type has no template.
+/// Gives what fills the holes, or `None` if the type has no template. `owner` has the body, if any.
 pub(super) fn write(
     items: &Items,
     inference: &Inference,
+    owner: &Item,
     ty: Ty,
     out: &mut Template,
 ) -> Option<SmallVec<Ty>>
@@ -89,6 +90,7 @@ pub(super) fn write(
     match head {
         Head::Named(id) => write_named(items, inference, id, children, out, &mut arguments)?,
         Head::Dyn => write_dyn(items, inference, children, out, &mut arguments)?,
+        Head::Closure(number) => write_closure(items, inference, owner, number, out)?,
         _ => {
             write_built_in(head, children.len(), out)?;
             arguments = SmallVec::from_slice(children);
@@ -123,6 +125,32 @@ fn write_built_in(head: Head, child_count: usize, out: &mut Template) -> Option<
         out.add_hole(is_length.then_some(Scalar::Int(IntTy::Usize)));
     }
     out.add(after);
+    Some(())
+}
+
+/// MIR has a struct for each closure, so this has only to read well. A generic function's closure has
+/// none, since that struct takes the function's parameters, and the closure's type doesn't list them.
+fn write_closure(
+    items: &Items,
+    inference: &Inference,
+    owner: &Item,
+    number: u32,
+    out: &mut Template,
+) -> Option<()> {
+    if !owner.generics().parameters().is_empty() {
+        return None;
+    }
+    if let Some(id) = inference.function_named(number)
+        && let Some(function) = items.find(id)
+        && function.generics().parameters().is_empty()
+    {
+        out.add("fn ");
+        out.add(function.path().as_str());
+        return Some(());
+    }
+    // `elaborate` gives the struct this path.
+    let name = format!("closure-{}", number as u64 + 1);
+    out.add(owner.path().child(&name).as_str());
     Some(())
 }
 

@@ -1,0 +1,52 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+#![dialect(Rust)]
+
+use std::num::NonZero;
+
+const WRAPPED: i8 = i8::MIN.wrapping_div_euclid(-1);
+const WIDTH: NonZero<u32> = NonZero::<u8>::MAX.bit_width();
+
+macro_rules! show_each {
+    ($($T:ident: [$($a:expr),*] [$($b:expr),*];)*) => {$(
+        for a in [$($a),*] {
+            for b in [$($b),*] {
+                let (a, b): ($T, $T) = (a, b);
+                print!("{:?} {:?} ", a.wrapping_div_euclid(b), a.wrapping_rem_euclid(b));
+                print!("{:?} {:?} ", a.overflowing_div_euclid(b), a.overflowing_rem_euclid(b));
+                if a.checked_div_euclid(b).is_some() {
+                    print!("{:?} {:?}", a.strict_div_euclid(b), a.strict_rem_euclid(b));
+                }
+                print!("; ");
+            }
+            println!();
+        }
+    )*};
+}
+
+macro_rules! show_bits {
+    ($($T:ident)*) => {$(
+        for number in [1, 2, 6, 80, $T::MAX - 1, $T::MAX] {
+            let number = NonZero::<$T>::new(number).unwrap();
+            print!("{} {} ", number.highest_one(), number.lowest_one());
+            print!("{} {} ", number.isolate_highest_one(), number.isolate_lowest_one());
+            print!("{}; ", number.bit_width());
+        }
+        println!();
+    )*};
+}
+
+fn main() {
+    println!("{WRAPPED} {WIDTH}");
+    show_each! {
+        i8: [i8::MIN, -7, 0, 6, i8::MAX] [i8::MIN, -3, -1, 3, i8::MAX];
+        i32: [i32::MIN, -7, 0, 6, i32::MAX] [i32::MIN, -3, -1, 3, i32::MAX];
+        i64: [i64::MIN, -7, 0, 6, i64::MAX] [i64::MIN, -3, -1, 3, i64::MAX];
+        i128: [i128::MIN, -7, 0, 6, i128::MAX] [i128::MIN, -3, -1, 3, i128::MAX];
+        u8: [0, 6, u8::MAX] [1, 4, u8::MAX];
+        u64: [0, 6, u64::MAX] [1, 4, u64::MAX];
+        u128: [0, 6, u128::MAX] [1, 4, u128::MAX];
+    }
+    show_bits!(u8 u16 u32 u64 u128 usize);
+}

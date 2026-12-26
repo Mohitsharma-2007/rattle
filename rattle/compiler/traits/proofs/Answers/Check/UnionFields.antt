@@ -1,0 +1,20 @@
+-- Copyright 2026 Open Rattle contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod UnionFields {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ◌-◌
+from Rattle.goal_lemmas.specs.Bridge {𝓁} use usual
+use Rattle.goal_lemmas.specs.Loops as loops
+use Rattle.traits.crate.needs {𝓁} as goal
+from std.List use ◌∷◌
+from std.Path use ◌≡◌
+
+pub check-union_fields-check_union_fields-loop-field-preserved :
+    goal.check-union_fields-check_union_fields-loop-field-preserved-goal
+check-union_fields-check_union_fields-loop-field-preserved known =
+    let field-loop = known.loop-field.invariant in
+    let field-steps : known.loop-field.field-iterator ≡ known.in-Some-next.field-0.now
+          ∷ known.borrow-next.new =
+      rw known.in-Some-next.is at known.next.ensures.value.lower in
+    loops.counted_step field-loop field-steps (grind usual)

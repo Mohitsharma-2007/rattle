@@ -79,6 +79,21 @@ fn accept_parameters_must_match_the_offer() {
 }
 
 #[test]
+fn a_charset_matches_without_case_and_other_parameters_exactly() {
+    // RFC 9110 section 8.3.2: charset names are case-insensitive.
+    let accept = parse("application/json;charset=UTF-8");
+    assert_eq!(media_weight(&accept, "application/json;charset=utf-8"), w(1000));
+    assert_eq!(media_weight(&accept, "application/json;Charset=\"Utf-8\""), w(1000));
+    assert_eq!(media_weight(&accept, "application/json;charset=utf-16"), w(0));
+    let accept = parse("text/html;charset=UTF-8, */*;q=0.1");
+    assert_eq!(media_weight(&accept, "text/html;charset=utf-8"), w(1000));
+    // Section 8.3.1 leaves the case of any other value to its parameter.
+    let accept = parse("application/json;profile=\"A\"");
+    assert_eq!(media_weight(&accept, "application/json;profile=\"A\""), w(1000));
+    assert_eq!(media_weight(&accept, "application/json;profile=\"a\""), w(0));
+}
+
+#[test]
 fn the_rfc_accept_encoding_example_handles_identity_and_wildcard() {
     let accept = parse("gzip, identity;q=0.5, *;q=0");
     assert_eq!(encoding_weight(&accept, "gzip"), w(1000));
@@ -372,4 +387,23 @@ fn a_coding_the_client_names_beats_identity_it_did_not() {
     assert_eq!(choose_encoding(&parse("br, gzip;q=0.8"), &offers), Some("gzip"));
     assert_eq!(choose_encoding(&parse("br"), &offers), Some("identity"));
     assert_eq!(choose_encoding(&parse("identity, gzip;q=0.8"), &offers), Some("identity"));
+}
+
+#[test]
+fn a_listed_coding_beats_unlisted_identity_even_at_the_smallest_weight() {
+    for q in ["0.001", "0.002", "0.5"] {
+        for offers in [["identity", "gzip"], ["gzip", "identity"]] {
+            let accept = parse(&format!("gzip;q={q}"));
+            assert_eq!(choose_encoding(&accept, &offers), Some("gzip"), "{q} {offers:?}");
+        }
+    }
+    // Identity that the client lists ties with another listed coding by offer order.
+    let accept = parse("identity;q=0.001, gzip;q=0.001");
+    assert_eq!(choose_encoding(&accept, &["identity", "gzip"]), Some("identity"));
+    assert_eq!(choose_encoding(&accept, &["gzip", "identity"]), Some("gzip"));
+    // A wildcard also lists identity for equal weights.
+    let wildcard = parse("*;q=0.001");
+    assert_eq!(choose_encoding(&wildcard, &["identity", "gzip"]), Some("identity"));
+    // A refused coding leaves the acceptable identity.
+    assert_eq!(choose_encoding(&parse("gzip;q=0"), &["identity", "gzip"]), Some("identity"));
 }

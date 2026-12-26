@@ -39,6 +39,6 @@ git archive "$ref" site/support.json FUNCTIONALITY-CHECKLIST.yaml | tar -x -C "$
 as_of=$(TZ=UTC git log -1 --date=format-local:%Y-%m-%dT%H:%M:%SZ --format=%cd "$ref")
 python3 -B .github/scripts/support_matrix.py --page "$out/index.html" --source "$data" --as-of "$as_of"
 
-# Ranks every fork of upstream and fails if we are not first, so the
-# "most actively maintained fork" line is never published untrue.
+# Ranks every fork of upstream and fails if we are not first: the page's
+# own numbers are the first row's (fork_table.py).
 python3 -B .github/scripts/fork_table.py "$out/index.html"

@@ -1,52 +1,52 @@
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> projection_bounds.rt:18:16
    |
 18 |     let item = T::lend(short);
    |                ^^^^^^^^^^^^^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> projection_bounds.rt:26:5
    |
 26 |     T::lend(short);
    |     ^^^^^^^^^^^^^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> projection_bounds.rt:36:10
    |
 36 |     send(T::lend(short));
    |          ^^^^^^^^^^^^^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> projection_bounds.rt:43:5
    |
 43 |     T::lend(short).into()
    |     ^^^^^^^^^^^^^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> projection_bounds.rt:51:10
    |
 51 |     call(T::lend(short))
    |          ^^^^^^^^^^^^^^
 
-error: this has to work for every lifetime, and doesn't
+error[not-every-lifetime]: this has to work for every lifetime, and doesn't
   --> projection_bounds.rt:64:5
    |
 64 |     marked::<T>();
    |     ^^^^^^^^^^^^^
 
-error: this has to work for every lifetime, and doesn't
+error[not-every-lifetime]: this has to work for every lifetime, and doesn't
   --> projection_bounds.rt:80:5
    |
 80 |     marked::<Same>();
    |     ^^^^^^^^^^^^^^^^
 
-error: this has to work for every lifetime, and doesn't
+error[not-every-lifetime]: this has to work for every lifetime, and doesn't
   --> projection_bounds.rt:98:5
    |
 98 |     marked_through_impl::<Same>();
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-error: this has to work for every lifetime, and doesn't
+error[not-every-lifetime]: this has to work for every lifetime, and doesn't
    --> projection_bounds.rt:129:5
     |
 129 |     dialect::drops::<Once>(short);

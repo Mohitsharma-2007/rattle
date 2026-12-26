@@ -10,10 +10,10 @@ error: not supported yet: ABIs other than "C", "system", "win64", "Rattle" and "
 11 | unsafe extern "system-unwind" {
    |               ^^^^^^^^^^^^^^^
 
-error: not supported yet: statics in `extern` blocks
-  --> system_blocks.rt:16:12
+error: a static of an `extern` block can't have a value
+  --> system_blocks.rt:16:24
    |
-16 |     static NAME: u32;
-   |            ^^^^
+16 |     static NAME: u32 = 1;
+   |                        ^
 
 found 3 errors

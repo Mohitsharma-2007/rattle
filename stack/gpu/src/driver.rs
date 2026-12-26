@@ -38,7 +38,8 @@ mod platform {
     }
 }
 
-#[cfg(target_os = "linux")]
+// `target_env` is empty on Linux only under Rattle, whose programs are static and load no library.
+#[cfg(all(target_os = "linux", not(target_env = "")))]
 mod platform {
     use std::ffi::{c_char, c_int, c_void};
 
@@ -66,7 +67,7 @@ mod platform {
 }
 
 /// There is no CUDA driver for the other systems.
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(not(any(windows, all(target_os = "linux", not(target_env = "")))))]
 mod platform {
     use std::ffi::c_void;
 

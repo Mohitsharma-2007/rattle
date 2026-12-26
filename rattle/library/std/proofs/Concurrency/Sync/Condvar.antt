@@ -1,7 +1,7 @@
 -- Copyright 2026 Anthropic PBC
 -- SPDX-License-Identifier: Apache-2.0
 
--- Waiting with a mutex unlocked.
+-- Waiting with a mutex unlocked, with or without a timeout.
 from RattleGenerated.Prelude use ThisTarget
 mod Condvar {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, zero, ℕ
@@ -130,6 +130,110 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
                   [ first_value rest, first_value (other_values rest) ])
                 [ "arguments" ] "_" refl during (passed_on B t _ suits) (calls_down B 1)
                 (with_plain λ _. (tt, is_partial,
+                  covers_listed B.wanted permitted refl (λ it. it.lower) (λ _ _ it. it.lower), tt))
+          past_copies refl
+          have [ "included" ] [ "included", "longer" ] (included_twice _ _)
+          have [ "lock" ] [ "lock", "copy" ] (is_lock_twice l P)
+          let spec = acquires κ l P (callee_needs B).fold
+          let relock = os_contracts.lock-reacquire-contract
+          let rows = os_contracts.lock-reacquire-rows
+          let callee =
+              row_declared G relock rows partial_only (record {}) B.wanted
+                (callee_floor B 1) (callee_floor B 1)
+                (has (calls_rows partial_only relock rows) refl)
+                (not_total, same_floor (callee_floor B 1)) tt tt (to_acquire κ l P)
+          let me : small.Caller spec.contract = record {
+            picked = tt;
+            token = τ;
+            thread = t;
+            lasts = lasts;
+            suits =
+                may_acquire B.wanted (callee_floor B 1) t 0 offers (vacuous is_partial);
+          }
+          _ ←
+              calling (λ v. mean ((owing_spec spec).post me v))
+                [ "alive", "thread", "longer", "copy" ] "post" refl directly
+                (by_spec [ (raw_pointer_type, ptr l.pointer) ] callee me
+                  ⦃calm = frees (callee_needs B).fold t _ _
+                    (offers_enter (callee_needs B) t offers)⦄
+                  refl (calls_down B 1) (give refl))
+          have [ "post" ] [ "alive", "post" ] itself
+          hold ← obtain "post" itself
+          have [ "post" ] [ "thread", "value", "holding" ] itself
+          x ← obtain "value" itself
+          let numbers =
+              listed [ number 0, number (lock_field {𝓁} l 0).address, number hold.0, number hold.1 ]
+          have [ "included", "value", "lock", "holding" ] [ "guard" ] (
+              choosing _ (z.0, z.1, z.2, z.3, refl)
+                (mono itself (mono itself (choosing _ (y.0, refl) itself)))
+              ⨾ (is_guard defines κ T).packs (pair x numbers) (guard_value (guard_type T) z.2 z.3))
+          past_copies refl
+          returning refl
+          leaving [ "guard" ] refl
+              (choosing _ (pair x numbers) (with_clause λ _. refl))
+
+  -- The same, with a timeout: only the sleep differs.
+  pub sync-mutex-condvar-timed-impl-MutexGuard-T-wait_at_most-by_hand : goals.sync-mutex-condvar-timed-impl-MutexGuard-T-wait_at_most
+  sync-mutex-condvar-timed-impl-MutexGuard-T-wait_at_most-by_hand G B g uses met _ =
+      let all = goals.sync-mutex-condvar-timed-impl-MutexGuard-T-wait_at_most-uses in
+      let has = use_among G B.callees all uses in
+      let defines = has contracts.sync-mutex-MutexGuard-ownership refl in
+      let releases = os_contracts.lock-release-contract in
+      let release_rows = os_contracts.lock-release-rows in
+      let sleeps = private_contracts.sync-futex-wait_at_most-contract in
+      implementing_listed src.sync-mutex-condvar-timed-impl-MutexGuard-T-wait_at_most [ concrete_of g.T.name ]
+        private_contracts.sync-mutex-condvar-timed-impl-MutexGuard-T-wait_at_most-contract none B g
+        (known_by G B.callees all uses) refl refl
+        λ permitted (a, _) τ t during suits. do
+          let instance allocating = may_allocate B.wanted permitted refl
+          let instance calm = entered B t suits
+          let T = g.T.name
+          let κ = g.lifetime-0
+          let lasts =
+              ⊑_trans during (⊑_trans (meet_right (a.ghost.0 0) _) (fact_of met.0.satisfied))
+          let offers = passed_on B t (callee_floor B 1).measure suits
+          let m = left_of a.models
+          let held = held_in (right_of m)
+          let rest = other_values a.values
+          facts ← learn [ "pre" ] (second _ ⨾ observed_possible _)
+          let (is_unowed, is_partial, _, _) = facts.1
+          let not_total = never_true B.wanted.is_total (implies is_partial)
+          have [ "pre" ] [ "guard", "arguments" ] (first _)
+          z ← obtain "guard" ((is_guard defines κ T).unpacks m (first_value a.values))
+          rewriting 0 refl (sym z.4)
+          have [ "guard" ] [ "included", "value", "lock" ] itself
+          y ← obtain "lock" itself
+          let at_level = λ (mutex : ℕ). lock_at (raw_level mutex) z.0 z.2 y.0
+          let l = at_level 0
+          let P = guarded T z.0 z.1 z.3
+          have [ "lock" ] [ "lock", "holding" ] (
+              along (λ n. mean (is_lock (at_level n) P ⋆ holding (at_level n) P held.hold))
+                (has_no_level held is_unowed.lower))
+          have [ "value" ] [ "value" ] (choosing _ (left_of m) itself ⨾ same (mean P))
+          assigning refl
+          past_copies refl
+          have [ "included" ] [ "included", "longer" ] (included_twice _ _)
+          have [ "lock" ] [ "lock", "copy" ] (is_lock_twice l P)
+          _ ←
+              invoking τ t
+                (row_declared G releases release_rows partial_only (record {})
+                  B.wanted (callee_floor B 1) (callee_floor B 1)
+                  (has (calls_rows partial_only releases release_rows) refl)
+                  (not_total, same_floor (callee_floor B 1)) tt tt (to_drop κ l P))
+                held.hold [ "longer", "copy", "value", "holding" ] "_" refl lasts tt
+                (calls_down B 1) itself
+          past_copies refl
+          _ ←
+              invoking τ t
+                (the_partial G B B.witnesses.during sleeps (record {})
+                  (has (calls_partially sleeps) refl) (implies is_partial) (tt, tt))
+                (passing_in (a.ghost.0 0)
+                  [ left_of (right_of a.models), left_of (right_of (right_of a.models)),
+                    left_of (right_of (right_of (right_of a.models))) ]
+                  [ first_value rest, first_value (other_values rest),
+                    first_value (other_values (other_values rest)) ])
+                [ "arguments" ] "_" refl during (passed_on B t _ suits) (calls_down B 1)
+                (with_plain λ _. (tt, (λ _. tt),
                   covers_listed B.wanted permitted refl (λ it. it.lower) (λ _ _ it. it.lower), tt))
           past_copies refl
           have [ "included" ] [ "included", "longer" ] (included_twice _ _)

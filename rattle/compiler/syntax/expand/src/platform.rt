@@ -1,0 +1,68 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! What a crate is built for. It decides which files are read, and which conditions of `cfg` hold.
+
+#[derive(Clone, Copy)]
+pub enum Platform {
+    Linux,
+    Windows,
+    /// A WebAssembly module.
+    Web,
+}
+
+impl Platform {
+    pub fn is_windows(self) -> bool {
+        matches!(self, Platform::Windows)
+    }
+
+    /// The file `NAME.SUFFIX.rt` stands in for `NAME.rt`.
+    pub fn twin_suffix(self) -> Option<&'static str> {
+        match self {
+            Platform::Linux => None,
+            Platform::Windows => Some("windows"),
+            Platform::Web => Some("wasm"),
+        }
+    }
+
+    /// The one of `unix` and `windows` that holds, if either does.
+    pub(crate) fn family(self) -> Option<&'static str> {
+        match self {
+            Platform::Linux => Some("unix"),
+            Platform::Windows => Some("windows"),
+            Platform::Web => None,
+        }
+    }
+
+    /// Each name with a value that only the crates for this platform have.
+    pub(crate) fn values(self) -> &'static [(&'static str, &'static str)] {
+        match self {
+            Platform::Linux => LINUX_VALUES,
+            Platform::Windows => WINDOWS_VALUES,
+            Platform::Web => WEB_VALUES,
+        }
+    }
+}
+
+const LINUX_VALUES: &[(&str, &str)] = &[
+    ("target_arch", "x86_64"),
+    ("target_family", "unix"),
+    ("target_os", "linux"),
+    ("target_vendor", "unknown"),
+];
+
+/// `target_env` is empty here too: a program calls Windows itself, and no C library.
+const WINDOWS_VALUES: &[(&str, &str)] = &[
+    ("target_arch", "x86_64"),
+    ("target_family", "windows"),
+    ("target_os", "windows"),
+    ("target_vendor", "pc"),
+];
+
+/// `target_pointer_width` is 64 here too: a `usize` has 64 bits in the module's memory.
+const WEB_VALUES: &[(&str, &str)] = &[
+    ("target_arch", "wasm32"),
+    ("target_family", "wasm"),
+    ("target_os", "unknown"),
+    ("target_vendor", "unknown"),
+];

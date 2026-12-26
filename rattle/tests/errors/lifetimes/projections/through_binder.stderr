@@ -1,22 +1,22 @@
-error: this has to work for every lifetime, and doesn't
+error[not-every-lifetime]: this has to work for every lifetime, and doesn't
   --> through_binder.rt:26:44
    |
 26 | fn bad_by_lifetime(f: ByLifetime) -> Outer { f }
    |                                            ^^^^^
 
-error: this has to work for every lifetime, and doesn't
+error[not-every-lifetime]: this has to work for every lifetime, and doesn't
   --> through_binder.rt:27:36
    |
 27 | fn bad_by_type(f: ByType) -> Outer { f }
    |                                    ^^^^^
 
-error: this has to work for every lifetime, and doesn't
+error[not-every-lifetime]: this has to work for every lifetime, and doesn't
   --> through_binder.rt:28:36
    |
 28 | fn bad_by_call(f: ByCall) -> Outer { f }
    |                                    ^^^^^
 
-error: this has to work for every lifetime, and doesn't
+error[not-every-lifetime]: this has to work for every lifetime, and doesn't
   --> through_binder.rt:36:121
    |
 36 | fn bad_by_binding<T: Makes>(f: for<'c> fn(&'c u8) -> <T::Lender<'c> as Lends>::Item<'static>) -> fn(&u8) -> &'static u8 { f }

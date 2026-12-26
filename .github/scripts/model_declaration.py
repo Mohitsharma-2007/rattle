@@ -84,7 +84,8 @@ def commit_problems(sha, date, message):
 
 
 def commits(base, head, cwd=ROOT):
-    log = subprocess.run(["git", "log", "--no-merges", "--format=%H%x00%cs%x00%B%x01", f"{base}..{head}"],
+    # Merge commits too: an AI trailer written only while merging is still a disclosure.
+    log = subprocess.run(["git", "log", "--format=%H%x00%cs%x00%B%x01", f"{base}..{head}"],
                          cwd=cwd, check=True, capture_output=True, text=True).stdout
     for record in log.split("\x01"):
         if record.strip():

@@ -4,13 +4,14 @@
 -- UTF-16, as section 3.9 of the Unicode standard defines it.
 from Prim.Native.Nat use ℕ, ◌*◌, ◌%◌, ◌+◌, ◌-◌, ◌/◌
 from Rattle.core.specs.Text.Char use is_within
-from Rattle.core.specs.Traits.Iterator use Steps
+from Rattle.core.specs.Numbers.Bits use of_big_endian, of_little_endian
+from Rattle.core.specs.Traits.Iterator use Steps, listed
 from Rattle.core.specs.Text.Spelling use Spelling, Spells
-from Rattle.core.specs.Text.Utf8 use IsFirst, Takes
+from Rattle.core.specs.Text.Utf8 use IsFirst, Takes, encode as encode_utf8
 from RattleGenerated.Prelude use Err, Ok, Result
 from native.Bool use ltb
 from std.Bool use Bool, cond, false, true, ◌&&◌
-from std.List use List, [], ◌∷◌
+from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use ◌⊎◌
 from std.Option use Option, none, some
 from std.Path use ◌≡◌
@@ -43,9 +44,36 @@ decode (first ∷ second ∷ rest) =
     cond (is_high first && is_low second) (Ok (joined first second) ∷ decode rest)
       (alone first ∷ decode (second ∷ rest))
 
+-- The text in UTF-8, if nothing lacks its partner.
+abbrev pub prefixed : (before : List ℕ) → Option (List ℕ) → Option (List ℕ)
+prefixed before (some text) = some (before ++ text)
+prefixed _ none = none
+
+abbrev pub paired : List (Result ℕ ℕ) → Option (List ℕ)
+paired [] = some []
+paired (Ok c ∷ rest) = prefixed (encode_utf8 c) (paired rest)
+paired (Err _ ∷ _) = none
+
+-- The same, with U+FFFD for each surrogate that lacks its partner.
+abbrev pub replaced : List (Result ℕ ℕ) → List ℕ
+replaced [] = []
+replaced (Ok c ∷ rest) = encode_utf8 c ++ replaced rest
+replaced (Err _ ∷ rest) = encode_utf8 0xfffd ++ replaced rest
+
+-- The units that each two bytes make. A byte left over counts as a high surrogate, which has no partner at the end.
+abbrev pub units_in : (is_big_endian : Bool) (bytes : List ℕ) → List ℕ
+units_in _ [] = []
+units_in _ (_ ∷ []) = [ 0xd800 ]
+units_in is_big_endian (first ∷ second ∷ rest) =
+    cond is_big_endian (of_big_endian [ first, second ]) (of_little_endian [ first, second ])
+    ∷ units_in is_big_endian rest
+
 pub record Decoding (S : Type 0) : Type 0 where
   pub unread : Option ℕ
   pub source : S
+
+abbrev pub undecoded : Decoding (List ℕ) → List ℕ
+undecoded it = listed it.unread ++ it.source
 
 mod _ {ℓ} {S : Type 0} (steps : Steps {ℓ} S ℕ) where
   abbrev pub IsNext : Decoding S → Option ℕ → (rest : S) → Type ℓ

@@ -379,6 +379,9 @@ as_declaration Form.TupleStruct kind text children =
 as_declaration Form.Struct kind text children =
     Ast.struct_item (read (child children 0) Shape.text) (many_in (child children 1) Sort.generic)
       (many_in (child children 2) Sort.predicate) (ast_in (child children 3) Sort.fields)
+as_declaration Form.Union kind text children =
+    Ast.union_item (read (child children 0) Shape.text) (many_in (child children 1) Sort.generic)
+      (many_in (child children 2) Sort.predicate) (ast_in (child children 3) Sort.fields)
 as_declaration Form.Enum kind text children =
     Ast.enum_item (read (child children 0) Shape.text) (many_in (child children 1) Sort.generic)
       (many_in (child children 2) Sort.predicate) (many_in (child children 3) Sort.variant)

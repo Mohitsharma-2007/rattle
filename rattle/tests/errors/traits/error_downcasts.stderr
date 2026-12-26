@@ -10,7 +10,7 @@ error: `T` doesn't implement `NotGeneric`
 14 |     error.is::<T>()
    |           ^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> error_downcasts.rs:18:5
    |
 18 |     error.is::<fmt::Error>()

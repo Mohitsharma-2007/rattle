@@ -115,7 +115,7 @@ key_at [] _ = refl
 key_at (_ ∷ _) zero = refl
 key_at (_ ∷ rest) (suc i) = key_at rest i
 
-last_key : {K V : Type 0} (list : List (K × V))
+pub last_key : {K V : Type 0} (list : List (K × V))
     → get_elem? (keys list) (length (keys list) - 1) ≡ key_of (get_elem? list (length list - 1))
 last_key list = rw (length-map list _) (key_at list (length list - 1))
 

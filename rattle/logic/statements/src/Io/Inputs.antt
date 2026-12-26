@@ -5,15 +5,15 @@
 
 mod Inputs {𝓁} where
 from Prim.Native.Nat use suc, ℕ, ◌+◌
-from RattleAssertions.Assertion {𝓁} use Resources, emp, ◌∗◌
+from RattleAssertions.Assertion {𝓁} use Resources, emp, ◌∗◌, ◌⊢◌
 from RattleAssertions.Derived {𝓁} use never
-from RattleAssertions.Quantifiers use exists
+from RattleAssertions.Quantifiers use exists, truth
 from RattleAssertions.Shares use Share
 from RattleDescriptions.Io.Inputs {𝓁} use
     AreStrings, InputBounds, bounds_type, bounds_value, bytes_type, bytes_value, finputs,
     inputs_type, offsets_from, pointers_type, pointers_value
 from RattleDescriptions.Io.Launched use started_in
-from RattleDescriptions.Io.Started use started_with
+from RattleDescriptions.Io.Started use started_by, started_with
 from RattleLanguage.Syntax use Ty
 from RattleLanguage.Types use scalar
 from RattleLanguage.Value use Pointer
@@ -37,17 +37,19 @@ from RattleSep.Places.Typing use place_non_null
 from RattleSep.Script {𝓁} use both_twice, ◌▸◌
 from RattleSpecs.Ambient {𝓁} use fstatic
 from RattleSpecs.Contract {𝓁} use the_logic
-from RattleSpecs.Proofs.SepAssertion {𝓁} use itself, mono, second, ◌⨾◌
+from RattleSpecs.Proofs.SepAssertion {𝓁} use add_emp, itself, mono, second, ◌⨾◌
 from RattleSpecs.Proofs.SepObtaining use obtain
-from RattleSpecs.Proofs.SepQuantifiers use choosing, for_each
+from RattleSpecs.Proofs.SepQuantifiers use choosing, for_each, give
 from RattleSpecs.Proofs.SepScript {𝓁} use begin, by, entailed, finish, have, update, ◌>>=◌, ◌>>◌
-from RattleTriples.Memory {𝓁} use static_at
+from RattleTriples.Memory {𝓁} use Granted, static_at
+from RattleTriples.Permissions use usual_permissions
 from RattleTypes.Builtin.Frozen {𝓁} use alive_forever, forever, readable_for_good
 from RattleTypes.Builtin.Shared {𝓁} use borrow_peek, read_open, some_twice
 from RattleTypes.Observing use observed_twice
 from RattleTypes.Rules.Borrows {𝓁} use fractured_twice
 from RattleTypes.Rules.Ownership {𝓁} use look, pack_shared_unit, unpack
 from native.List use length
+from std.Bool use Bool, false
 from std.List use List, [], ◌∷◌
 from std.Path use ap, refl, ◌≡◌
 
@@ -58,15 +60,20 @@ length-offsets_from offset (string ∷ rest) =
     ap suc (length-offsets_from (offset + length string + 1) rest)
 
 mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ (is_defined : Defines input_bounds_id inputs_type) where
-  pub inputs_start : (inputs : Inputs) (p start list : Pointer) (q r t : Share)
+  truth_twice : (fact : Type 𝓁) → truth fact ⊢ truth fact ∗ truth fact
+  truth_twice _ = for_each λ h. add_emp ⨾ mono (give h) (give h)
+
+  pub inputs_start : (inputs : Inputs) (is_confined : Bool) (p start list : Pointer) (q r t : Share)
       → AreStrings inputs
-      → observed (λ π. started_in π ≡ started_with inputs)
+      → (Granted usual_permissions → is_confined ≡ false)
+      → observed (λ π. started_in π ≡ started_by is_confined (started_with inputs))
           ∗ (static_at input_bounds_id p ∗ points bounds_type q p (bounds_value inputs start list))
           ∗ points (bytes_type inputs) r start (bytes_value inputs)
           ∗ points (pointers_type inputs) t list (pointers_value inputs start)
         ⇛ mean (fstatic input_bounds_id InputBounds nil)
-  inputs_start inputs p start list q r t are_strings = by do
+  inputs_start inputs is_confined p start list q r t are_strings if_granted = by do
     begin [ "seen", "bounds", "bytes", "pointers" ]
+    have [] [ "granted" ] (give if_granted)
     have [ "bounds" ] [ "at", "bounds" ] itself
     facts ← learn [ "bounds" ] (points_place bounds_type q p (bounds_value inputs start list))
     update [ "bounds" ] [ "bounds" ]
@@ -76,14 +83,16 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ (is_defined : Defines input_bounds_i
     update [ "pointers" ] [ "pointers" ] (
         readable_for_good (λ s. fpoints (pointers_type inputs) s list (pointers_value inputs start))
           t)
-    update [ "seen", "bounds", "bytes", "pointers" ] [ "shared" ] (
-        entailed (choosing _ (inputs, start, list, are_strings) itself)
+    update [ "seen", "granted", "bounds", "bytes", "pointers" ] [ "shared" ] (
+        entailed (choosing _ (inputs, start, list, are_strings, is_confined) itself)
         ▸ pack_shared_unit emp is_defined nothing [] nil p)
     finish [ "at", "shared" ] (choosing _ (p, place_non_null facts) itself)
 
-  pub record InputShares : Type 0 where
+  pub record InputShares : Type 𝓁 where
     pub inputs : Inputs
     pub are_strings : AreStrings inputs
+    pub is_confined : Bool
+    pub if_granted : Granted usual_permissions → is_confined ≡ false
     pub start : Pointer
     pub list : Pointer
     pub of_bounds : Share
@@ -94,7 +103,7 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ (is_defined : Defines input_bounds_i
   pub inputs_points : (p : Pointer)
       → shared InputBounds [] nil p
         ⇛ exists λ (it : InputShares).
-          observed (λ π. started_in π ≡ started_with it.inputs)
+          observed (λ π. started_in π ≡ started_by it.is_confined (started_with it.inputs))
           ∗ points bounds_type it.of_bounds p (bounds_value it.inputs it.start it.list)
           ∗ points (bytes_type it.inputs) it.of_bytes it.start (bytes_value it.inputs)
           ∗ points
@@ -118,12 +127,14 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ (is_defined : Defines input_bounds_i
               absurd clash;
             begins_pinned = tt;
             twice = some_twice λ _. both_twice (observed_twice _) (
-                both_twice (fractured_twice _ _)
-                  (both_twice (fractured_twice _ _) (fractured_twice _ _)));
+                both_twice (truth_twice _) (
+                  both_twice (fractured_twice _ _)
+                    (both_twice (fractured_twice _ _) (fractured_twice _ _))));
             shortens = second _;
           })
     z ← obtain "lent" itself
-    have [ "lent" ] [ "seen", "bounds", "bytes", "pointers" ] itself
+    have [ "lent" ] [ "seen", "granted", "bounds", "bytes", "pointers" ] itself
+    if_granted ← learn [ "granted" ] itself
     update [ "bounds", "alive" ] [ "bounds" ]
         (read_open emp forever bounds_type p (bounds_value z.0 z.1 z.2) ⊑_static)
     q ← obtain "bounds" itself
@@ -138,6 +149,8 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ (is_defined : Defines input_bounds_i
     let it : InputShares = record {
       inputs = z.0;
       are_strings = z.3;
+      is_confined = z.4;
+      if_granted = if_granted;
       start = z.1;
       list = z.2;
       of_bounds = q;

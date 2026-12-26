@@ -1,22 +1,22 @@
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
  --> derived_supertraits.rt:9:1
   |
 9 | #[derive(Clone, Copy, Eq)]
   | ^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> derived_supertraits.rt:19:1
    |
 19 | #[derive(Clone, Copy, PartialOrd)]
    | ^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> derived_supertraits.rt:29:1
    |
 29 | #[derive(Clone, Copy, PartialEq, Eq, Ord)]
    | ^
 
-error: a generic type may not live long enough
+error[short-lifetime]: a generic type may not live long enough
   --> derived_supertraits.rt:39:1
    |
 39 | #[derive(Clone, Copy, Eq)]

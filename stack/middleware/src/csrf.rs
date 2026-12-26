@@ -191,8 +191,14 @@ impl Csrf {
         }
         let sites = values(request, "sec-fetch-site");
         let origins = values(request, "origin");
+        // Two `Origin` headers cannot come from a browser, and a proxy that adds one must not
+        // decide which counts: refuse them even when `Sec-Fetch-Site` says the app's own.
+        // An exempt path is never refused.
         match sites.as_slice() {
             [] | [""] => {}
+            ["same-origin"] | ["none"] if origins.len() > 1 && !self.exempt(request, &origins) => {
+                return Err(Refusal::OriginMismatch)
+            }
             ["same-origin"] | ["none"] => return Ok(()),
             _ => return if self.exempt(request, &origins) { Ok(()) } else { Err(Refusal::CrossSite) },
         }

@@ -1,16 +1,16 @@
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> counted.rs:11:5
    |
 11 |     object
    |     ^^^^^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> counted.rs:19:5
    |
 19 |     object.get()
    |     ^^^^^^^^^^^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> counted.rs:29:5
    |
 29 |     object.keep()

@@ -1,4 +1,4 @@
-error: a value that can't be dropped is lost here; pass it on, or give its type `Drop` by a derive or a bound
+error[lost-value]: a value that can't be dropped is lost here; pass it on, or give its type `Drop` by a derive or a bound
  --> drop_over_copy.rt:7:1
   |
 7 | #[derive(Drop)]

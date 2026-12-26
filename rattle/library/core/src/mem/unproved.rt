@@ -8,6 +8,7 @@
 use crate::intrinsics;
 use crate::mem::{ManuallyDrop, MaybeUninit};
 use crate::ptr;
+use crate::slice::{self, MutSlice, RefSlice};
 
 impl<T> MaybeUninit<T> {
     #[inline]
@@ -20,6 +21,79 @@ impl<T> MaybeUninit<T> {
     #[inline]
     pub const unsafe fn assume_init_read(&self) -> T {
         unsafe { intrinsics::load(self.as_ptr()) }
+    }
+}
+
+/// These see a slice of rooms as a slice of what is in them.
+impl<'a, T> RefSlice<'a, MaybeUninit<T>> {
+    #[inline]
+    pub unsafe fn assume_init_ref(self) -> &'a [T] {
+        let len = self.len();
+        unsafe { slice::from_raw_parts(self.as_ptr() as *const T, len) }
+    }
+}
+
+impl<'a, T> MutSlice<'a, MaybeUninit<T>> {
+    #[inline]
+    pub unsafe fn assume_init_mut(self) -> &'a mut [T] {
+        let len = self.len();
+        unsafe { slice::from_raw_parts_mut(self.as_mut_ptr() as *mut T, len) }
+    }
+
+    pub unsafe fn assume_init_drop(self)
+    where
+        T: Drop,
+    {
+        let len = self.len();
+        let start = self.as_mut_ptr() as *mut T;
+        let mut index = 0;
+        while index < len {
+            unsafe { intrinsics::drop_in_place(start.wrapping_add(index)) };
+            index += 1;
+        }
+    }
+
+    /// What was in the rooms isn't dropped. It panics unless the lengths are the same.
+    #[track_caller]
+    pub fn write_copy_of_slice(self, source: &[T]) -> &'a mut [T]
+    where
+        T: Copy,
+    {
+        let len = self.len();
+        let start = self.as_mut_ptr() as *mut T;
+        let filled = unsafe { slice::from_raw_parts_mut(start, len) };
+        filled.copy_from_slice(source);
+        unsafe { slice::from_raw_parts_mut(start, len) }
+    }
+
+    /// If a `clone` panics, the clones before it leak.
+    #[track_caller]
+    pub fn write_clone_of_slice(self, source: &[T]) -> &'a mut [T]
+    where
+        T: Clone,
+    {
+        let len = self.len();
+        if source.len() != len {
+            crate::panicking::abort("destination and source slices have different lengths");
+        }
+        let start = self.as_mut_ptr() as *mut T;
+        let mut index = 0;
+        while index < len {
+            unsafe { ptr::write(start.wrapping_add(index), T::clone(&source[index])) };
+            index += 1;
+        }
+        unsafe { slice::from_raw_parts_mut(start, len) }
+    }
+}
+
+/// `U { k: value }`, for a union `U` with a field of type `K`. Its other bytes stay uninitialized.
+#[lang = "union_from"]
+#[inline]
+pub const unsafe fn union_from<U, K>(value: K) -> U {
+    let mut room = MaybeUninit::<U>::uninit();
+    unsafe {
+        ptr::write(room.as_mut_ptr() as *mut K, value);
+        room.assume_init()
     }
 }
 

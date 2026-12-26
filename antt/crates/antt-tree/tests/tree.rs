@@ -106,6 +106,16 @@ fn parts_come_first_whatever_their_numbers() {
 }
 
 #[test]
+fn a_bool_is_only_zero_or_one() {
+    assert_eq!(bool::take(&mut &[0u8][..]), Some(false));
+    assert_eq!(bool::take(&mut &[1u8][..]), Some(true));
+    for byte in 2..=u8::MAX {
+        assert_eq!(bool::take(&mut &[byte][..]), None, "{byte}");
+    }
+    assert_eq!(<Option<u8> as Bytes>::take(&mut &[2u8, 0][..]), None);
+}
+
+#[test]
 fn values_come_back_and_bytes_that_end_early_are_none() {
     for n in [0, 127, 128, u64::from(u32::MAX), u64::MAX] {
         assert_eq!(u64::take(&mut &bytes(&n)[..]), Some(n));

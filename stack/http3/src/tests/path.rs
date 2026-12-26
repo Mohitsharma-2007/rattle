@@ -107,6 +107,19 @@ fn a_check_without_an_answer_fails() {
 }
 
 #[test]
+fn a_check_that_nobody_needs_ends_without_a_result() {
+    let mut it = Path::new(true);
+    it.start(10, 0);
+    it.challenge(data(1), FULL_DATAGRAM, 10).unwrap();
+    // It is asked again before it fails.
+    assert_eq!(it.end(), Some(10 + 3 * SLOW));
+    assert!(it.timer() < it.end());
+    it.stop();
+    assert_eq!((it.timer(), it.end(), it.is_checking()), (None, None, false));
+    assert!(!it.on_timeout(u64::MAX) && it.is_validated());
+}
+
+#[test]
 fn each_challenge_gets_one_answer() {
     let mut it = Path::new(true);
     assert_eq!(it.next_response(100), None);

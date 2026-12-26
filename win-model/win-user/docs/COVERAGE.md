@@ -32,9 +32,13 @@ The answer is `undefined` for these, so nothing is claimed after them.
 
 ## Not here
 
-- Exceptions, `SEH`, the loader, DLLs' start code and thread-local storage (`TlsAlloc`, `TlsGetValue`, `TlsSetValue`).
+- Exceptions, `SEH`, the loader (`LoadLibraryExW`, `GetProcAddress`), DLLs' start code and thread-local storage (`TlsAlloc`, `TlsGetValue`, `TlsSetValue`).
 - Callbacks: `EnumSystemLocalesEx` calls a program function inside the call, and `SetConsoleCtrlHandler` registers one that
   Windows runs on a thread it starts. The model has no callback, and threads that Windows itself starts are not in it.
+- Copying a file in one call: `CopyFileExW` can also call a program function as it goes. `std` passes none.
+- Another standard stream: `SetStdHandle` changes what `GetStdHandle` gives, and in the model that answer stays the same.
+- A second handle for a socket: `WSADuplicateSocketW` describes a socket and `WSASocketW` opens it again. The model does not
+  tie the two calls.
 - Console control events: `GenerateConsoleCtrlEvent` sends one, and the model does not cover them.
 - A thread's exit code: `GetExitCodeThread` gives one, and the model does not keep exit codes.
 - Stacks: their size, their guard page and what happens at their end.

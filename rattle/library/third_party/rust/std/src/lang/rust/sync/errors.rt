@@ -11,19 +11,27 @@ pub type TryLockResult<T> = Result<T, TryLockError<T>>;
 pub struct PoisonError<T>(T);
 
 impl<T> PoisonError<T> {
-    pub fn new(guard: T) -> PoisonError<T> {
+    pub fn new(guard: T) -> PoisonError<T>
+        ensures { result.field-0 ≡ guard }
+    {
         PoisonError(guard)
     }
 
-    pub fn into_inner(self) -> T {
+    pub fn into_inner(self) -> T
+        ensures { result ≡ self.field-0 }
+    {
         self.0
     }
 
-    pub fn get_ref(&self) -> &T {
+    pub fn get_ref(&self) -> &T
+        ensures { result.now ≡ self.now.field-0 }
+    {
         &self.0
     }
 
-    pub fn get_mut(&mut self) -> &mut T {
+    pub fn get_mut(&mut self) -> &mut T
+        ensures { (result.old ≡ self.old.field-0) × (self.new.field-0 ≡ result.new) }
+    {
         &mut self.0
     }
 }

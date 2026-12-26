@@ -1,4 +1,4 @@
-error: this is mutably borrowed while it is already borrowed
+error[borrow-conflict]: this is mutably borrowed while it is already borrowed
   --> format_borrows.rs:12:35
    |
 12 |     write!(text, "{} {}", x, bump(&mut x)).unwrap();

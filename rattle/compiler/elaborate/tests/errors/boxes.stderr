@@ -10,7 +10,7 @@ error: can't move only part of a box's value
 17 |         pair = next(pair.1);
    |         ^^^^^^^^^^^^^^^^^^^
 
-error: a borrowed value doesn't live long enough
+error[short-lived-value]: a borrowed value doesn't live long enough
   --> boxes.rt:24:5
    |
 24 |     pair = other;
@@ -20,7 +20,7 @@ note: the borrow is at boxes.rt:23:16
 23 |     let rest = &pair.1;
    |                ^^^^^^^
 
-error: this value may have been moved
+error[moved-value]: this value may have been moved
   --> boxes.rt:36:13
    |
 36 |     let _ = boxes[0];

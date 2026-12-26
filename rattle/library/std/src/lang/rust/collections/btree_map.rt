@@ -27,12 +27,15 @@ pub struct BTreeMap<K, V>(RawMap<K, V>);
 impl<K, V> BTreeMap<K, V> {
     pub const fn new() -> Self
         ensures { result.field-0.len ≡ 0 }
+        ensures empty { result.field-0.entries ≡ [] }
     {
         BTreeMap(RawMap::new())
     }
 
     pub fn len(&self) -> usize
         ensures { result ≡ self.now.field-0.len }
+        ensures none { result ≡ 0 → self.now.field-0.entries ≡ [] }
+        ensures fits { length self.now.field-0.entries < 2 ^ 63 }
     {
         self.0.len()
     }
@@ -43,39 +46,92 @@ impl<K, V> BTreeMap<K, V> {
         self.0.is_empty()
     }
 
-    pub fn iter(&self) -> Iter<'_, K, V> {
+    pub fn iter(&self) -> Iter<'_, K, V>
+        ensures all {
+            result ≡ record { left = self.now.field-0.entries; len = self.now.field-0.len }
+        }
+        ensures fits { result.len < 2 ^ 64 }
+    {
         self.0.iter()
     }
 
-    pub fn iter_mut(&mut self) -> IterMut<'_, K, V> {
+    pub fn iter_mut(&mut self) -> IterMut<'_, K, V>
+        ensures lends {
+            result.rest ≡ record { old = self.old.field-0.entries; new = self.new.field-0.entries }
+        }
+        ensures counts { result.len ≡ self.old.field-0.len }
+        ensures keys {
+            specs.btree.keys self.new.field-0.entries ≡ specs.btree.keys self.old.field-0.entries
+        }
+        ensures fits { result.len < 2 ^ 64 }
+    {
         self.0.iter_mut()
     }
 
-    pub fn keys(&self) -> Keys<'_, K, V> {
+    pub fn keys(&self) -> Keys<'_, K, V>
+        ensures all {
+            result
+              ≡ record { left = specs.btree.keys self.now.field-0.entries;
+                         len = self.now.field-0.len }
+        }
+        ensures fits { result.len < 2 ^ 64 }
+    {
         self.0.keys()
     }
 
-    pub fn values(&self) -> Values<'_, K, V> {
+    pub fn values(&self) -> Values<'_, K, V>
+        ensures all {
+            result
+              ≡ record { left = specs.btree.values self.now.field-0.entries;
+                         len = self.now.field-0.len }
+        }
+        ensures fits { result.len < 2 ^ 64 }
+    {
         self.0.values()
     }
 
-    pub fn values_mut(&mut self) -> ValuesMut<'_, K, V> {
+    pub fn values_mut(&mut self) -> ValuesMut<'_, K, V>
+        ensures lends {
+            result.rest ≡ record { old = self.old.field-0.entries; new = self.new.field-0.entries }
+        }
+        ensures counts { result.len ≡ self.old.field-0.len }
+        ensures keys {
+            specs.btree.keys self.new.field-0.entries ≡ specs.btree.keys self.old.field-0.entries
+        }
+        ensures fits { result.len < 2 ^ 64 }
+    {
         self.0.values_mut()
     }
 
-    pub fn into_keys(self) -> IntoKeys<K, V> {
+    pub fn into_keys(self) -> IntoKeys<K, V>
+        ensures all { (result.left ≡ self.field-0.entries) × (result.len ≡ self.field-0.len) }
+        ensures fits { result.len < 2 ^ 64 }
+    {
         self.into_raw().into_keys()
     }
 
-    pub fn into_values(self) -> IntoValues<K, V> {
+    pub fn into_values(self) -> IntoValues<K, V>
+        ensures all { (result.left ≡ self.field-0.entries) × (result.len ≡ self.field-0.len) }
+        ensures fits { result.len < 2 ^ 64 }
+    {
         self.into_raw().into_values()
     }
 
-    pub fn first_key_value(&self) -> Option<(&K, &V)> {
+    pub fn first_key_value(&self) -> Option<(&K, &V)>
+        ensures {
+            elim result [ Some it ↦ Some (it.0.now, it.1.now) | None ↦ None ]
+            ≡ specs.btree.get_elem? self.now.field-0.entries 0
+        }
+    {
         self.0.first_key_value()
     }
 
-    pub fn last_key_value(&self) -> Option<(&K, &V)> {
+    pub fn last_key_value(&self) -> Option<(&K, &V)>
+        ensures {
+            elim result [ Some it ↦ Some (it.0.now, it.1.now) | None ↦ None ]
+            ≡ specs.btree.get_elem? self.now.field-0.entries (length self.now.field-0.entries - 1)
+        }
+    {
         self.0.last_key_value()
     }
 
@@ -201,24 +257,40 @@ impl<K: LooseOrd, V> BTreeMap<K, V> {
 }
 
 impl<K: Drop, V: Drop> BTreeMap<K, V> {
-    pub fn clear(&mut self) {
+    pub fn clear(&mut self)
+        ensures { (self.new.field-0.entries ≡ []) × (self.new.field-0.len ≡ 0) }
+        ensures drops {
+            specs.dropping.AllEntries self.old.field-0.entries K-Drop.dropped V-Drop.dropped
+        }
+    {
         self.0.clear();
     }
 
     #[partial]
     #[inline]
-    pub fn pop_first(&mut self) -> Option<(K, V)> {
+    pub fn pop_first(&mut self) -> Option<(K, V)>
+        ensures { specs.iter.YieldsFirst self.old.field-0.entries result self.new.field-0.entries }
+    {
         self.0.pop_first()
     }
 
     #[partial]
     #[inline]
-    pub fn pop_last(&mut self) -> Option<(K, V)> {
+    pub fn pop_last(&mut self) -> Option<(K, V)>
+        ensures { specs.iter.YieldsLast self.old.field-0.entries result self.new.field-0.entries }
+    {
         self.0.pop_last()
     }
 
     #[partial]
-    pub fn retain<F: FnMut(&K, &mut V) -> bool + Unconditional + Drop>(&mut self, keep: F) {
+    pub fn retain<F: FnMut(&K, &mut V) -> bool + Unconditional + Drop>(&mut self, keep: F)
+        ensures {
+            (after : F)
+            × specs.sifting.Sifts F-FnMut.post keep
+              self.old.field-0.entries self.new.field-0.entries after
+            × F-Drop.dropped after
+        }
+    {
         self.0.keep_if(keep);
     }
 }
@@ -301,12 +373,19 @@ impl<K: LooseOrd + Drop, V: Drop> BTreeMap<K, V> {
     }
 
     #[partial]
-    pub fn append(&mut self, other: &mut Self) {
+    pub fn append(&mut self, other: &mut Self)
+        ensures empties { other.new.field-0.entries ≡ [] }
+    {
         self.0.append_by(&mut other.0, ByLooseOrd);
     }
 
     #[partial]
-    pub fn split_off<Q: LooseComparable<K>>(&mut self, key: Q) -> Self {
+    pub fn split_off<Q: LooseComparable<K>>(&mut self, key: Q) -> Self
+        ensures {
+            (kept : ℕ) × (self.new.field-0.entries ≡ take kept self.old.field-0.entries)
+            × (result.field-0.entries ≡ drop kept self.old.field-0.entries)
+        }
+    {
         let gap = self
             .0
             .boundary_by(key, false, &|key: Q, stored: &K| key.compare(stored));
@@ -316,29 +395,39 @@ impl<K: LooseOrd + Drop, V: Drop> BTreeMap<K, V> {
 
 impl<K, V> BTreeMap<K, V> {
     #[inline]
-    pub(super) fn from_raw(raw: RawMap<K, V>) -> Self {
+    pub(super) fn from_raw(raw: RawMap<K, V>) -> Self
+        ensures { result.field-0 ≡ raw }
+    {
         BTreeMap(raw)
     }
 
     #[inline(always)]
-    pub(super) fn raw(&self) -> &RawMap<K, V> {
+    pub(super) fn raw(&self) -> &RawMap<K, V>
+        ensures { result.now ≡ self.now.field-0 }
+    {
         &self.0
     }
 
-    pub(super) fn into_raw(self) -> RawMap<K, V> {
+    pub(super) fn into_raw(self) -> RawMap<K, V>
+        ensures { result ≡ self.field-0 }
+    {
         let BTreeMap(raw) = self;
         raw
     }
 }
 
 impl<K: Ord, V> BTreeMap<K, V> {
-    pub fn from_native(lawful: lawful::BTreeMap<K, V>) -> Self {
+    pub fn from_native(lawful: lawful::BTreeMap<K, V>) -> Self
+        ensures { result.field-0.entries ≡ specs.btree.entries lawful }
+    {
         BTreeMap(lawful.into_raw())
     }
 
     /// Checks the order, and panics if it is wrong.
     #[partial]
-    pub fn into_native(self) -> lawful::BTreeMap<K, V> {
+    pub fn into_native(self) -> lawful::BTreeMap<K, V>
+        ensures { specs.btree.entries result ≡ self.field-0.entries }
+    {
         lawful::BTreeMap::from_raw(self.into_raw())
     }
 }
@@ -416,6 +505,11 @@ impl<K: Drop, V: Drop> IntoIterator for BTreeMap<K, V> {
     type Item = (K, V);
     type IntoIter = IntoIter<K, V>;
 
+    ghost into_iter_gives = {
+        λ map made.
+          (made.left ≡ map.field-0.entries) × (made.len ≡ map.field-0.len) × made.len < 2 ^ 64
+    };
+
     fn into_iter(self) -> IntoIter<K, V> {
         self.into_raw().into_iter()
     }
@@ -424,6 +518,12 @@ impl<K: Drop, V: Drop> IntoIterator for BTreeMap<K, V> {
 impl<'a, K, V> IntoIterator for &'a BTreeMap<K, V> {
     type Item = (&'a K, &'a V);
     type IntoIter = Iter<'a, K, V>;
+
+    ghost into_iter_gives = {
+        λ map made.
+          (made ≡ record { left = map.now.field-0.entries; len = map.now.field-0.len })
+            × made.len < 2 ^ 64
+    };
 
     fn into_iter(self) -> Iter<'a, K, V> {
         self.iter()

@@ -42,6 +42,7 @@ mod wanted;
 
 use assembler::{Address, Assembler, Instruction, Register, Source, Width};
 use base::{ItemId, Name};
+pub use calls::CALLS;
 pub use config::RuntimeConfig;
 pub use fills::{Fills, Hole};
 pub use launch::MAX_STACK_BYTES;
@@ -50,7 +51,7 @@ use object::{Code, Contents, Declaration, Definition, Object, Runtime, Symbol};
 pub use pages::map_stack;
 pub use thread::{
     enter_region, fill_in_pointers, find_region_size, find_stack_end, find_thread_pointer, load_locals_size,
-    load_stack_size, record_settings,
+    load_stack_size, place_tables, record_settings,
 };
 pub use wanted::Calls;
 

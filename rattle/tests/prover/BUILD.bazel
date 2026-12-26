@@ -23,6 +23,7 @@ _CORE = ["//library/core:core_files"]
         ("assembly", "large", []),
         ("claims", "large", _CORE),
         ("collisions", "medium", _CORE),
+        ("contract_strength", "medium", []),
         ("cutoff", "large", []),
         ("doubled", "large", []),
         ("facts", "large", []),

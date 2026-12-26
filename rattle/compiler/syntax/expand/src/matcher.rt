@@ -3,11 +3,13 @@
 
 //! Matches a call against a rule. It follows every way through the rule at once, and never backtracks.
 
-ghost { from Rattle.expansion.specs.Arguments use AreRead };
+ghost { from Rattle.expansion.specs.Arguments use AreRead, CanCut, HasToken };
+ghost { from RattleLemmas.Options use IfSome };
+ghost { from RattleLemmas.Results use IfOk };
 
 use crate::arguments::Arguments;
 use crate::bindings::{Event, Matched};
-use crate::fragment::{fragment_end, take};
+use crate::fragment::{End, fragment_end, take};
 use crate::program::{Place, Step};
 use crate::rules::{Macro, Rule, Variable};
 use crate::token::{Cursor, Tokens};
@@ -107,8 +109,7 @@ pub(crate) fn match_rule<'a>(
                     }
                 }
                 Step::Variable(variable) => {
-                    let fragment = called.fragment_of(variable);
-                    if let Some(end) = fragment_end(fragment, arguments, token, fuel)? {
+                    if let Some(end) = variable_end(called, variable, arguments, token, fuel)? {
                         claims.push((way, Claim::Take(variable, end)));
                     }
                 }
@@ -131,6 +132,25 @@ pub(crate) fn match_rule<'a>(
             }
         }
     }
+}
+
+/// Where the value of the variable would end that starts at this token.
+fn variable_end(
+    called: &Macro,
+    variable: Variable,
+    arguments: &Arguments<'_>,
+    token: Cursor,
+    fuel: &mut Fuel,
+) -> End
+    requires { AreRead arguments.now × HasToken arguments.now token }
+    ensures { IfOk result (λ end. IfSome end (CanCut arguments.now)) }
+{
+    if variable.is_narrow
+        && matches!(token.kind, Kind::Plain(TokenKind::Const | TokenKind::Underscore))
+    {
+        return Ok(None);
+    }
+    fragment_end(called.fragment_of(variable), arguments, token, fuel)
 }
 
 /// Marks don't count here, but a `$crate` isn't a `crate`.

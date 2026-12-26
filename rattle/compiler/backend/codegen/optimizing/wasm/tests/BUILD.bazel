@@ -1,0 +1,24 @@
+# Copyright 2026 Open Rattle contributors
+# SPDX-License-Identifier: Apache-2.0
+
+load("//compiler/test-harness:defs.bzl", "printing_test")
+
+# Not proved, since it makes its tables out of zeroed bytes. Run it only in a sandbox.
+printing_test(
+    name = "wasm_refusals",
+    const_eval = True,
+    in_source = True,
+    proved = False,
+    deps = [
+        "//compiler/backend/codegen/common/graph:o3_graph",
+        "//compiler/backend/codegen/optimizing/ir/ids",
+        "//compiler/backend/codegen/optimizing/ir/mid",
+        "//compiler/backend/codegen/optimizing/ir/mid_flow",
+        "//compiler/backend/codegen/optimizing/ir/mid_func",
+        "//compiler/backend/codegen/optimizing/pages:fresh_pages",
+        "//compiler/backend/codegen/optimizing/support",
+        "//compiler/backend/codegen/optimizing/wasm:mid_wasm",
+        "//compiler/backend/x86/machine",
+        "//library/std",
+    ],
+)

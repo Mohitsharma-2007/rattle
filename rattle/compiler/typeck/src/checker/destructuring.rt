@@ -133,6 +133,7 @@ impl<'src> Checker<'src> {
         ensures { Continues self.old.cx self.new.cx result }
     {
         let place = self.as_place(leaf);
+        self.use_uniquely(place);
         let value = self.coerce(variable, self.cx.ty(place));
         let assignment = self.assign_after_value(span, place, value);
         let statements = self
@@ -273,6 +274,7 @@ impl<'src> Checker<'src> {
         ensures { Grows self.old.cx self.new.cx }
     {
         let error = match self.variant(ty, index) {
+            Some((_, variant)) if variant.is_union() => Error::UnionPattern,
             Some((_, variant)) if !self.can_see_fields(variant) => Error::PrivateField,
             Some((_, variant)) if variant.form() == Form::Tuple => {
                 return Some(variant.fields().len());
@@ -408,6 +410,12 @@ impl<'src> Checker<'src> {
         }
     {
         let (span, mut parts) = (self.at(whole.source.span()), SmallVec::new());
+        if let Some((_, variant)) = self.variant(whole.ty, whole.variant)
+            && variant.is_union()
+        {
+            self.report(span, Error::UnionPattern);
+            return None;
+        }
         if !has_rest
             && let Some((_, variant)) = self.variant(whole.ty, whole.variant)
             && (variant.has_hidden_fields() || written.len() < variant.fields().len())

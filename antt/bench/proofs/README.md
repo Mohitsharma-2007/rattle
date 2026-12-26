@@ -1,6 +1,6 @@
 # Proof benchmark
 
-The exercises and the report reader of the [agent tools RFC](../../../rfcs/0000-antt-agent-tools.md) (#128).
+The exercises and the report reader of the [agent tools RFC](../../../rfcs/0186-antt-agent-tools.md) (#128).
 
 - `exercises/`: five projects of one declaration each, whose body is the hole `?answer`. `answers.json` has a solution and an ill-typed term for each.
 - `exercise.py` copies an exercise into an empty folder, with `?answer` filled in or not. `verdict.py` checks a report against the four outcomes that the RFC expects.

@@ -175,7 +175,7 @@ pub(crate) fn is_literal(kind: Kind) -> bool {
 }
 
 /// `None` if no such fragment can start with the token.
-type End = Result<Option<usize>, Error>;
+pub(crate) type End = Result<Option<usize>, Error>;
 
 pub(crate) fn fragment_end(
     fragment: Fragment,
@@ -204,7 +204,7 @@ fn let_end(arguments: &Arguments<'_>, keyword: Cursor, fuel: &mut Fuel) -> Resul
     ensures { IfOk result (CanCut arguments.now) }
 {
     let mut token = keyword;
-    let mut end = take_after(PatParam, arguments, &mut token, fuel)?;
+    let mut end = take_pattern_after(arguments, &mut token, fuel)?;
     if token.kind == Plain(TokenKind::Colon) {
         end = take_after(Ty, arguments, &mut token, fuel)?;
     }
@@ -231,6 +231,31 @@ fn take_after(
 {
     *token = arguments.after_tree(*token);
     let Some(end) = other_end(fragment, arguments, *token, fuel)? else {
+        return Err(Error::UnsupportedInput);
+    };
+    take(Tt, arguments, end, token);
+    Ok(end)
+}
+
+/// Moves past `let` and its pattern. A `$p:pat_param` can't start with `..=`, but the pattern of
+/// a `let` can, as in `let ..=1 = 2`.
+fn take_pattern_after(
+    arguments: &Arguments<'_>,
+    token: &mut Cursor,
+    fuel: &mut Fuel,
+) -> Result<usize, Error>
+    requires { AreRead arguments.now × HasToken arguments.now token.old }
+    ensures moves { HasToken arguments.now token.new }
+    ensures ends { IfOk result (CanCut arguments.now) }
+{
+    *token = arguments.after_tree(*token);
+    let end = if token.kind == Plain(TokenKind::DotDotEq) {
+        parsed_end(Nonterminal::Alternative, arguments, *token, fuel)?
+            .filter(|&end| !may_go_on(Nonterminal::Alternative, arguments.input, end))
+    } else {
+        other_end(PatParam, arguments, *token, fuel)?
+    };
+    let Some(end) = end else {
         return Err(Error::UnsupportedInput);
     };
     take(Tt, arguments, end, token);

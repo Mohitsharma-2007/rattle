@@ -1,10 +1,10 @@
-error: this place can't be borrowed as mutable
+error[immutable-place]: this place can't be borrowed as mutable
   --> guards.rt:40:6
    |
 40 |     *guard.slot() = 0;
    |      ^^^^^
 
-error: this is borrowed while it is mutably borrowed
+error[borrow-conflict]: this is borrowed while it is mutably borrowed
   --> guards.rt:45:13
    |
 45 |     *slot = guard.get();
@@ -14,7 +14,7 @@ note: the borrow is at guards.rt:44:16
 44 |     let slot = guard.slot();
    |                ^^^^^
 
-error: this place can't be borrowed as mutable
+error[immutable-place]: this place can't be borrowed as mutable
   --> guards.rt:49:5
    |
 49 |     guard();

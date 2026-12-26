@@ -1,0 +1,22 @@
+# The one ledger for /optimize rulings (see skills/optimize). Each finding gets
+# exactly one final status: implemented, kept or rejected.
+schema: optimize
+document: OPTIMIZE
+enforced_by: "check_project_yaml.py (shape); every finding has one final status"
+row_shapes:
+  rulings: [id, reviewer, repo_commit_read, findings]
+about: >-
+  /optimize rulings for this project. A finding is implemented only when its
+  change is merged with its test passing.
+rulings: []
+# Ruling shape:
+# - id: area-YYYY-MM-DD
+#   reviewer: the model that ruled
+#   repo_commit_read: the commit the reviewer read
+#   findings:
+#     - id: OPT-XX-001
+#       ruling: change | keep | reject
+#       status: implemented | kept | rejected
+#       summary: what and why, with file references
+#       enforced_by: the test or gate, or "judgment"
+#       revisit_when: the change that would reopen it

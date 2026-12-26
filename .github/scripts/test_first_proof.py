@@ -1,4 +1,4 @@
-"""Tests for first_proof.py's matching; the antt runs themselves are in the macOS job."""
+"""Tests for first_proof.py's matching; the antt runs themselves are in antt.yml and macos-build.yml."""
 import unittest
 
 import first_proof as F

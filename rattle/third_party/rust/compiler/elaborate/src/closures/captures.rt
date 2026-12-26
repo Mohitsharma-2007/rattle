@@ -2,7 +2,7 @@
 
 //! What a closure captures, read off what its draft does with each outer variable.
 //!
-//! It captures only the parts that it uses.
+//! It captures only the parts that it uses, unless its file's edition is older than that rule.
 
 ghost { from Rattle.elaborate.specs.Internal.Bound use bound };
 ghost { from Rattle.elaborate.specs.Internal.Ends use Holds, place_end, ty_end };
@@ -211,6 +211,7 @@ pub(crate) fn find_captures(
     draft: &Draft,
     is_move: bool,
     takes_arguments: bool,
+    is_whole: bool,
 ) -> (Need, Vec<Capture>)
     requires known { Fits cx.old.types draft.now }
     ensures has { bound result.1 (λ it. place_end it.inside) ≤ draft.now.places }
@@ -222,7 +223,7 @@ pub(crate) fn find_captures(
     for &it in draft.captured() {
         need = need.max(usage(cx, places, it.place));
         let is_taken = is_move || (takes_arguments && is_argument(it));
-        collect_captures(cx, places, it, is_taken, &mut found);
+        collect_captures(cx, places, it, is_taken, is_whole, &mut found);
     }
     (need, found)
 }
@@ -232,12 +233,13 @@ pub(crate) fn is_argument(it: Captured) -> bool {
     it.local.name.len() == 0
 }
 
-/// Adds the smallest parts of a variable that cover what the closure does with it.
+/// Adds the smallest parts of a variable that cover what the closure does with it, or else all of it.
 fn collect_captures(
     cx: &mut Context<'_>,
     places: &Places,
     of: Captured,
     is_move: bool,
+    is_whole: bool,
     found: &mut Vec<Capture>,
 )
     requires places { Holds places.now of.place }
@@ -250,11 +252,21 @@ fn collect_captures(
         Extends cx.old.types cx.new.types × All (HasCapture cx.new.types) found.new
     }
 {
+    // A variable with no `mut` can't be lent to be written behind, but its parts can. Loans drop nothing, so an
+    // older edition does the same with them.
+    let is_whole = is_whole
+        && (is_move || of.local.is_mutable || usage(cx, places, of.place) != Need::Write);
+
     // Each part waits with the length of the path to its parent.
     let (mut place, mut path, mut waiting) = (of.place, Vec::new(), Preorder::empty());
     loop {
-        let is_needed = is_reached(places, place);
-        if is_needed && !places.is_used(place) && can_capture_parts(cx, places, place, is_move) {
+        // An older edition captures even a variable that is only mentioned.
+        let is_needed = is_reached(places, place) || is_whole;
+        if is_needed
+            && !is_whole
+            && !places.is_used(place)
+            && can_capture_parts(cx, places, place, is_move)
+        {
             waiting.enter_with(&parts_in_order(cx, places, place), path.len());
         } else if is_needed {
             let mode = match mode_for(cx, places, place, is_move) {

@@ -60,7 +60,7 @@ mod tests {
     fn a_second_hello_is_judged_like_a_first_when_the_two_agree() {
         // Two equal hellos that this server cannot serve: the second is refused for the reason of a first.
         let mut h = Hello::tls13();
-        h.suites = vec![0x13, 0x01];
+        h.suites = vec![0x13, 0x02];
         h.set(types::KEY_SHARE, shares(&[(X25519, 32, 0x44)]));
         assert_eq!(second_of(&h.message(), &h.message()), Err(A::HandshakeFailure));
         let mut h = Hello::tls13();

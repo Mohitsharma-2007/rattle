@@ -15,6 +15,8 @@ Calendar dates, UTC offsets, time zones, RFC 3339 and HTTP dates in plain Rust, 
 
 The zone database is not bundled. Read the system's copy, for example `/usr/share/zoneinfo/Europe/Paris`, and pass its bytes to `Zone::tzif`. A zone file lists its changes up to some year; after the last one the rule in its footer gives the offset, so a file stays right for years after it was written. Before the first change the first local time type applies, as `zic` intends.
 
+A rule names each of its two days in one of three ways: `Mm.w.d` (weekday `d`, 0 for Sunday, in week `w` of month `m`; week 5 is the last), `Jn` (day 1 to 365, never counting 29 February, so `J60` is always 1 March) or `n` (day 0 to 365, counting it, so `59` is 29 February in a leap year and 1 March otherwise). POSIX does not say what day `365` is in a year of 365 days; here it is 1 January of the next year. Each may be followed by `/time`, from `-167` to `167` hours, with minutes and seconds if wanted. A day or time out of range, or written any other way, is `ZoneError::BadRule`; a number has at most three digits.
+
 A rule may put daylight time across the new year (the southern hemisphere), give names in angle brackets (`<+0330>-3:30`), and leave out the daylight offset (one hour ahead) or the change time (02:00).
 
 ## RFC 3339
@@ -101,8 +103,7 @@ in an `i64`.
 - **Leap seconds.** A zone file that lists them is refused, as with Unix time.
 - **Years before 0000 or after 9999** in `DateTime`: RFC 3339 has four digits for the year. `Date` itself has no limit.
 - **Month and weekday names in other languages** (only English names are known).
-- **Julian-day rules** (`Jn` and `n` in a POSIX rule): `zic` writes `Mm.w.d` for every zone in the database.
 
 ## Tests
 
-`stack/test.sh datetime`. They check every day from 0000-01-01 to 9999-12-31 against a count and the weekday, RFC 3339 against fixed instants, malformed text, and a round trip across the calendar and offsets, a hand-built zone file to the second around each change and under its rule, northern and southern rules, half-hour and quoted offsets, the system's New York file when there is one, and that zone files that are wrong anywhere (magic, length, indices, order, offsets, leap seconds, footer) are refused. The patterns are checked in `pattern/tests.rs` against the RFC 3339 examples, the field limits, malformed patterns and text, and a round trip over the calendar. The duration tests check the standard's examples, malformed text and the overflow limit, round trips, and adding to a date with the month's end clamped and huge year and month counts refused.
+`stack/test.sh datetime`. They check every day from 0000-01-01 to 9999-12-31 against a count and the weekday, RFC 3339 against fixed instants, malformed text, and a round trip across the calendar and offsets, a hand-built zone file to the second around each change and under its rule, northern and southern rules, `Jn` and `n` days against a count of every day of a leap year and another, half-hour and quoted offsets, the system's New York file when there is one, and that zone files that are wrong anywhere (magic, length, indices, order, offsets, leap seconds, footer) are refused. The patterns are checked in `pattern/tests.rs` against the RFC 3339 examples, the field limits, malformed patterns and text, and a round trip over the calendar. The duration tests check the standard's examples, malformed text and the overflow limit, round trips, and adding to a date with the month's end clamped and huge year and month counts refused.

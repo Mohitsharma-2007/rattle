@@ -1,0 +1,41 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Two threads remove a file each. A closure has no `io` clauses, so each has a session for paths.
+
+#![never_panics]
+
+use std::fs::{self, PathSession};
+use std::thread;
+
+fn remove_one(mut paths: PathSession, name: &str)
+    requires claim { specs.IsClaim PathSession-ghosts.allows }
+    requires is_new { specs.IsToRemove paths name.now }
+    ensures { specs.Removed paths name.now }
+{
+    let _ = paths.remove(name);
+}
+
+#[never_panics]
+fn main() -> u8
+    always io { specs.Kept specs.EachItsOwn io.log }
+    ensures io { specs.BothAreDone io.log }
+{
+    let one = fs::path_session();
+    let other = fs::path_session();
+    thread::join(
+        move ||
+            requires { specs.IsClaim PathSession-ghosts.allows × specs.IsToRemove one [ 97 ] }
+            ensures { specs.Removed one [ 97 ] }
+        {
+            remove_one(one, "a")
+        },
+        move ||
+            requires { specs.IsClaim PathSession-ghosts.allows × specs.IsToRemove other [ 98 ] }
+            ensures { specs.Removed other [ 98 ] }
+        {
+            remove_one(other, "b")
+        },
+    );
+    0
+}

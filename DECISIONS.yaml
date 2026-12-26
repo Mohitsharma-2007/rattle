@@ -1,5 +1,7 @@
 schema: decisions
 document: DECISIONS
+row_shapes:
+  decisions: [decision, where]
 # Settled project decisions. Reverse one only by a pull request that names the new evidence.
 decisions:
   - decision: The tools (the Rattle compiler and the AnTT checker) run on desktop computers only (Linux, macOS, Windows). Programs they build may target iOS, Android and the web, but no tool runs there.
@@ -20,3 +22,5 @@ decisions:
     where: CONTRIBUTING.yaml
   - decision: Outside pull requests that pass the gate merge without waiting on the lead.
     where: AGENTS.md, automerge.yml
+  - decision: The project YAML files (TODO, MISTAKES, REDTEST-CHECKLIST and the rest of docs/templates/project-yaml) are mandatory in every project written in Rattle or AnTT; antt check writes the missing ones, with nothing to turn it off (owner, 24 Dec 2026; takes back the opt-in of 22 Dec 2026).
+    where: antt/crates/antt-cli/src/project_yaml.rs, docs/templates/project-yaml/README.md

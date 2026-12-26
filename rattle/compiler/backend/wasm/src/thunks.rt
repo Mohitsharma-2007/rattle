@@ -1,0 +1,94 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! What a pointer to a function calls. Its caller doesn't know how large the arguments are, so it gives one word
+//! for each: a number as it is, and the address of anything else. The function itself wants small values in words.
+
+use crate::source::Source;
+use base::ItemId;
+use layout::{Kind as Form, Layouts};
+use mid_wasm::code::{Code, Kind, Name, Signature, Written, ADD, OR, SHL};
+use mid_wasm::helpers::Helper;
+use mir::{IntTy, Ty};
+use object::Symbol;
+use x64_backend::Passing;
+
+const W: Kind = Kind::I64;
+
+/// How many words a function gives.
+fn result_words(result: Passing) -> usize {
+    match result {
+        Passing::Nothing | Passing::Address => 0,
+        Passing::Word | Passing::Float => 1,
+        Passing::TwoWords => 2,
+        Passing::ManyWords(count) => count as usize,
+    }
+}
+
+/// Writes the thunk of a function. After the arguments come the address for a large result and the pointer that was
+/// called, which nothing here needs.
+pub fn write(source: &Source<'_>, id: ItemId) -> Result<Written, String> {
+    let missing = || String::from("a pointer to a function that can't be found, or one of whose types can't");
+    let function = source.function(id).ok_or_else(missing)?;
+    let layouts = source.layouts(&function.generics).ok_or_else(missing)?;
+    let result = source.signature(&function).ok_or_else(missing)?.result();
+    let mut code = Code::new();
+    let mut words: u32 = 0;
+    for ty in function.parameters.clone() {
+        add_argument(&mut code, &layouts, ty, words).ok_or_else(missing)?;
+        words += 1;
+    }
+    if let Passing::Address = result {
+        code.get(words);
+        words += 1;
+    }
+    code.call(Name::Item(Symbol::Function(id)));
+    let signature = Signature::of_words(words as usize + 1, result_words(result));
+    Ok(Written { signature, locals: Vec::new(), code })
+}
+
+/// Puts the words of an argument on the stack.
+fn add_argument(code: &mut Code, layouts: &Layouts<'_>, ty: Ty, local: u32) -> Option<()> {
+    let shape = layouts.shape(ty)?;
+    let size = layouts.layout(shape).size();
+    let is_number = match layouts.kind(shape) {
+        Form::Scalar(Ty::Int(IntTy::U128 | IntTy::I128)) => false,
+        Form::Scalar(_) => true,
+        _ => false,
+    };
+    if size == 0 {
+        return Some(());
+    }
+    if is_number || size > 16 {
+        code.get(local);
+        return Some(());
+    }
+    add_word(code, local, 0, size.min(8) as u32);
+    if size > 8 {
+        add_word(code, local, 8, (size - 8) as u32);
+    }
+    Some(())
+}
+
+/// Reads up to 8 bytes as one word. It reads no byte after them, since they may be the last of the memory.
+fn add_word(code: &mut Code, address: u32, offset: u32, size: u32) {
+    let mut done: u32 = 0;
+    for part in [8u32, 4, 2, 1] {
+        if size & part == 0 {
+            continue;
+        }
+        code.get(address);
+        if offset + done > 0 {
+            code.i64((offset + done) as u64);
+            code.math(W, ADD);
+        }
+        code.help(Helper::Narrow);
+        code.load(8 * part, W, 0);
+        if done > 0 {
+            code.i64(8 * done as u64);
+            code.math(W, SHL);
+            code.math(W, OR);
+        }
+        done += part;
+    }
+}

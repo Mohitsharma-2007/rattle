@@ -12,9 +12,9 @@ use super::{Pick, Probe, Search, is_of_trait};
 use crate::checker::Checker;
 use crate::checker::coercions::lent_as;
 use crate::{Expr, ExprKind};
-use base::Span;
+use base::{ItemId, Span};
 use resolve::Method;
-use types::{Access, LangItem, Receiver, Ty};
+use types::{Access, Head, LangItem, Receiver, Ty};
 
 impl<'src> Checker<'src> {
     /// A search whose pick is called, unless the body has an error.
@@ -93,6 +93,7 @@ impl<'src> Checker<'src> {
                 inherent.as_slice(),
                 in_scope,
             )?
+            && !self.lends_items(ty, method)
         {
             let receiver = self.pass(place);
             return Ok(Some(Pick {
@@ -103,6 +104,23 @@ impl<'src> Checker<'src> {
         }
 
         self.search_by_reference(place, ty, name, inherent.as_slice(), in_scope)
+    }
+
+    /// Whether this is the `into_iter` that takes an array or a boxed slice, in an edition where a call gets that
+    /// of a reference instead.
+    fn lends_items(&self, ty: Ty, method: Method<'src>) -> bool
+        requires { HasTy self.now.cx ty }
+    {
+        let settings = self.cx.settings();
+        if !settings.boxed_slices_lend_items
+            || !is_of_trait(&self.cx, method, LangItem::IntoIterator)
+        {
+            false
+        } else if self.cx.as_array(ty).is_some() {
+            settings.arrays_lend_items
+        } else {
+            matches!(self.cx.head(ty), Head::Named(id) if is_boxed_slice(id))
+        }
     }
 
     fn search_by_reference(
@@ -363,4 +381,12 @@ impl<'src> Checker<'src> {
             None => self.cx.as_wide(ty),
         }
     }
+}
+
+/// `Box<[T]>`, which isn't a lang item.
+fn is_boxed_slice(id: ItemId) -> bool {
+    id == ItemId::root("alloc")
+        .child("boxed")
+        .child("slice")
+        .child("BoxSlice")
 }

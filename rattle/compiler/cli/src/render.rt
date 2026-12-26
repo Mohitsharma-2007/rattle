@@ -18,10 +18,11 @@ pub fn errors(session: &Session, errors: &[Diagnostic]) -> String {
 
 /// An error in what a macro wrote is shown there, and then at each call that led to it.
 fn error(session: &Session, found: &Diagnostic) -> String {
-    let mut text = format!(
-        "error: {}\n",
-        messages::error_about(found.error(), found.name())
-    );
+    let message = messages::error_about(found.error(), found.name());
+    let mut text = match found.error().code() {
+        Some(code) => format!("error[{code}]: {message}\n"),
+        None => format!("error: {message}\n"),
+    };
     let mut note = None;
     for &(module, span) in found.in_macros() {
         text.push_str(&excerpt_in(session, module, span, note));
@@ -75,6 +76,15 @@ pub fn with_count(report: &str, count: usize) -> String {
 
 /// An empty span at an item's start stands for that item, which its header shows best.
 pub fn diagnostic(path: &str, source: &SourceFile, span: Span, message: &str) -> String {
+    headed("error", path, source, span, message)
+}
+
+/// The same, for what doesn't stop the step.
+pub fn warning(path: &str, source: &SourceFile, span: Span, message: &str) -> String {
+    headed("warning", path, source, span, message)
+}
+
+fn headed(heading: &str, path: &str, source: &SourceFile, span: Span, message: &str) -> String {
     let shown = match source.as_str().as_bytes().get(span.start() as usize..) {
         Some(item) if span.len() == 0 => Span::new(
             span.start()
@@ -83,7 +93,7 @@ pub fn diagnostic(path: &str, source: &SourceFile, span: Span, message: &str) ->
         ),
         _ => span,
     };
-    format!("error: {message}\n{}\n", excerpt(path, source, shown, None))
+    format!("{heading}: {message}\n{}\n", excerpt(path, source, shown, None))
 }
 
 /// The length of the attributes that the text starts with, up to the next token.
@@ -109,7 +119,7 @@ fn attributes_len(text: &[u8]) -> usize {
 }
 
 /// Where a span is, and its first line, underlined. Only an error's own place has an arrow.
-fn excerpt(path: &str, source: &SourceFile, span: Span, note: Option<&str>) -> String {
+pub fn excerpt(path: &str, source: &SourceFile, span: Span, note: Option<&str>) -> String {
     let line = source.line(0, span);
     let column = source.column(0, span);
     let text = printable(

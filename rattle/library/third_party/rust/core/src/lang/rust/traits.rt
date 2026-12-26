@@ -75,6 +75,7 @@ pub trait LooseOrd: LooseEq + LoosePartialOrd {
     final fn min(self, other: Self) -> Self
     where
         Self: Drop,
+        ensures { (result ≡ self) ⊎ (result ≡ other) }
     {
         min(self, other)
     }
@@ -82,6 +83,7 @@ pub trait LooseOrd: LooseEq + LoosePartialOrd {
     final fn max(self, other: Self) -> Self
     where
         Self: Drop,
+        ensures { (result ≡ self) ⊎ (result ≡ other) }
     {
         max(self, other)
     }
@@ -90,6 +92,7 @@ pub trait LooseOrd: LooseEq + LoosePartialOrd {
     final fn clamp(self, least: Self, greatest: Self) -> Self
     where
         Self: Drop,
+        ensures { (result ≡ self) ⊎ (result ≡ least) ⊎ (result ≡ greatest) }
     {
         if !least.le(&greatest) {
             crate::panicking::abort("min > max");
@@ -141,12 +144,16 @@ pub trait LooseBuildHasher: BuildHasher {
 impl<S: BuildHasher> LooseBuildHasher for S {}
 
 /// Gives the first if they are equal.
-pub fn min<T: LooseOrd + Drop>(first: T, second: T) -> T {
+pub fn min<T: LooseOrd + Drop>(first: T, second: T) -> T
+    ensures { (result ≡ first) ⊎ (result ≡ second) }
+{
     if second.lt(&first) { second } else { first }
 }
 
 /// Gives the second if they are equal.
-pub fn max<T: LooseOrd + Drop>(first: T, second: T) -> T {
+pub fn max<T: LooseOrd + Drop>(first: T, second: T) -> T
+    ensures { (result ≡ first) ⊎ (result ≡ second) }
+{
     if second.lt(&first) { first } else { second }
 }
 

@@ -38,15 +38,32 @@ pub fn from_ref<T>(item: &T) -> &[T; 1]
 }
 
 #[inline]
-pub fn from_mut<T>(item: &mut T) -> &mut [T; 1] {
+pub fn from_mut<T>(item: &mut T) -> &mut [T; 1]
+    ensures before { result.old ≡ [ item.old ] }
+    ensures after { length result.new ≡ 1 → result.new ≡ [ item.new ] }
+{
     crate::slice::array_of_one(item)
 }
 
 /// The last element is the value itself.
-#[partial]
-pub fn repeat<T: Clone + Drop, const N: usize>(value: T) -> [T; N] {
+pub fn repeat<T: Clone + Drop, const N: usize>(value: T) -> [T; N]
+    ensures elements {
+        specs.clone.AreClones (specs.clone.or_itself T-Clone.is_clone) (specs.slice.replicate N value) result
+    }
+    ensures last { 0 < N → specs.slice.HasAt result (N - 1) value }
+{
     let mut value = Some(value);
-    from_fn(|index| if index == N.wrapping_sub(1) { value.take().unwrap() } else { value.clone().unwrap() })
+    from_fn(|index: usize| -> T
+        requires { (index < N) × (value.old ≢ None) }
+        ensures last { index + 1 ≡ N → value.old ≡ Some result }
+        ensures others {
+            index + 1 < N
+            → (after.value.old ≡ value.old)
+              × ((it : T) → value.old ≡ Some it → T-Clone.is_clone it result)
+        }
+    {
+        if index == N.wrapping_sub(1) { value.take().unwrap() } else { value.clone().unwrap() }
+    })
 }
 
 struct Counting<'a, F, const N: usize> {

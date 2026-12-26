@@ -37,7 +37,7 @@ from RattleDescriptions.Io.Inputs {𝓁} use
     bytes_value, each_value, input_offsets, input_uses, inputs_type, pointers_type, pointers_value,
     string_pointer
 from RattleDescriptions.Io.Launched use started_in
-from RattleDescriptions.Io.Started use started_with
+from RattleDescriptions.Io.Started use started_by, started_with
 from RattleDescriptions.Use {𝓁} use Basics, Use, UsesHold, a_static, ownership
 from RattleIntegers.Integer use pos, ◌-ℤ◌
 from RattleLanguage.Operators use exact
@@ -221,7 +221,7 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
       some (a_usize (cancels i))
 
   mod _ (G : Basics) where
-    inputs_used : (callees : ℕ) (used : List Use)
+    pub inputs_used : (callees : ℕ) (used : List Use)
         → UsesHold G callees used
         → map (λ one. find_use (key_of_use one) used) input_uses
           ≡ map (λ (one : Use). some one) input_uses
@@ -236,9 +236,9 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
                   (nth 1)).found;
           })
 
-    gives_size : (inputs : Inputs) (size : ℕ) (wanted : Run → ℕ)
-        → ((π : Run) → started_in π ≡ started_with inputs → size ≡ wanted π)
-        → observed (λ π. started_in π ≡ started_with inputs)
+    gives_size : (started : Model) (size : ℕ) (wanted : Run → ℕ)
+        → ((π : Run) → started_in π ≡ started → size ≡ wanted π)
+        → observed (λ π. started_in π ≡ started)
           ⊢ exists λ (m : Model).
             own (Scalar (Ty.int (unsigned_word S.declarations.target))) m (a_usize size)
             ∗ observed λ π. Lift {0, 𝓁} (number_of m ≡ wanted π)
@@ -248,10 +248,10 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
             (to_clause λ π e. is_wanted π e))
 
   gives_slice :
-      {v w : Value} (T : Name) (inputs : Inputs) (model : Model) (Holds : Run → Model → Type 0)
-      → ((π : Run) → started_in π ≡ started_with inputs → Holds π model)
+      {v w : Value} (T : Name) (started : Model) (model : Model) (Holds : Run → Model → Type 0)
+      → ((π : Run) → started_in π ≡ started → Holds π model)
       → v ≡ w
-      → own T model v ∗ observed (λ π. started_in π ≡ started_with inputs)
+      → own T model v ∗ observed (λ π. started_in π ≡ started)
         ⊢ exists λ (m : Model). own T m w ∗ observed λ π. Lift {0, 𝓁} (Holds π m)
   gives_slice T _ model _ holds is_slice =
       choosing _ model
@@ -326,8 +326,10 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
           computing refl (how_far it.start.address size (omega only (inside, adds)))
           returning refl
           leaving [ "started" ] refl (
-              gives_size G it.inputs size arguments_size λ π e.
-                ap (λ strings. length (terminated strings)) (sym (are_the_inputs it.inputs π e).0))
+              gives_size G (started_by it.is_confined (started_with it.inputs)) size arguments_size
+                λ π e.
+                  ap (λ strings. length (terminated strings))
+                    (sym (are_the_inputs it.is_confined it.inputs π e).0))
 
   pub env-argv_size-by_hand : goals.env-argv_size
   env-argv_size-by_hand G B g uses _ _ =
@@ -364,8 +366,9 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
           computing refl (how_far it.list.address size (is_low (offset_by it.list size) typed))
           returning refl
           leaving [ "started" ] refl (
-              gives_size G it.inputs size (λ π. 8 * (length (arguments π) + 1))
-                λ π e. omega only (ap length (are_the_inputs it.inputs π e).0,
+              gives_size G (started_by it.is_confined (started_with it.inputs)) size
+                (λ π. 8 * (length (arguments π) + 1))
+                λ π e. omega only (ap length (are_the_inputs it.is_confined it.inputs π e).0,
                   length-offsets_from 0 it.inputs.arguments))
 
   pub env-block-by_hand : goals.env-block
@@ -454,8 +457,9 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
               gives_slice
                 (RefSlice (instance_of core.slice-RefSlice-head.id (to_args [ scalar (Ty.int u8) ]))
                   [] U8)
-                it.inputs o.0 (λ π m. IsBlock π (map number_of (unlisted m)))
-                (λ π e. are_bytes ∙ is_the_block it.inputs π e) is_slice)
+                (started_by it.is_confined (started_with it.inputs)) o.0
+                (λ π m. IsBlock π (map number_of (unlisted m)))
+                (λ π e. are_bytes ∙ is_the_block it.is_confined it.inputs π e) is_slice)
 
   pub env-pointers-by_hand : goals.env-pointers
   env-pointers-by_hand G B g uses _ _ =
@@ -556,10 +560,11 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
                 (RefSlice
                   (instance_of core.slice-RefSlice-head.id (to_args [ scalar Ty.raw_pointer ])) []
                   (Scalar Ty.raw_pointer))
-                it.inputs o.0 (λ π m. ArePointers π (map pointer_from (unlisted m)))
+                (started_by it.is_confined (started_with it.inputs)) o.0
+                (λ π m. ArePointers π (map pointer_from (unlisted m)))
                 (λ π e.
                   subst (ArePointers π) (sym are_pointers)
-                    (are_the_pointers it.inputs π e (pointer_from (pointer_model it.start))))
+                    (are_the_pointers it.is_confined it.inputs π e (pointer_from (pointer_model it.start))))
                 is_slice)
 
   same_address : (G : Basics) (m : Model) (v : Value)

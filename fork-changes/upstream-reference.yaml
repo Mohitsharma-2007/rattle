@@ -1,0 +1,11 @@
+# Copyright 2026 Open Rattle contributors
+# SPDX-License-Identifier: Apache-2.0
+
+files:
+  - {"path": "rattle/reference/src/Elaboration/Calls.antt", "change": "edited", "why": "stage0: expand core::mem::discriminant calls (anthropics/rattle#328)"}
+  - {"path": "rattle/reference/src/Names/Crates.antt", "change": "edited", "why": "stage0: resolve a large crate's imports one round per process, and say what the bootstrap's memory was measured to be (anthropics/rattle#1605)"}
+  - {"path": "rattle/reference/src/Names/Imports.antt", "change": "edited", "why": "stage0: resolve a large crate's imports one round per process, and say what the bootstrap's memory was measured to be (anthropics/rattle#1605)"}
+  - {"path": "rattle/reference/stage0/README.md", "change": "edited", "why": "stage0: resolve a large crate's imports one round per process, and say what the bootstrap's memory was measured to be (anthropics/rattle#1605)"}
+  - {"path": "rattle/reference/stage0/imports", "change": "edited", "why": "stage0: resolve a large crate's imports one round per process, and say what the bootstrap's memory was measured to be (anthropics/rattle#1605)"}
+  - {"path": "rattle/reference/stage0/src/Lib.antt", "change": "edited", "why": "stage0: resolve a large crate's imports one round per process, and say what the bootstrap's memory was measured to be (anthropics/rattle#1605)"}
+  - {"path": "rattle/reference/stage0/stage0.sh", "change": "edited", "why": "stage0: resolve a large crate's imports one round per process, and say what the bootstrap's memory was measured to be (anthropics/rattle#1605)"}

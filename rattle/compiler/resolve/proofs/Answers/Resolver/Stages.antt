@@ -12,7 +12,7 @@ from Rattle.resolve.crate.needs {𝓁} use
     resolver-stages-impl-Resolver-s-derive_future_drops-add_all-requires-clause-made-goal,
     resolver-stages-impl-Resolver-s-note_impl-returns-goal,
     resolver-stages-impl-Resolver-s-report_endless-loop-entry-preserved-goal,
-    resolver-stages-impl-Resolver-s-resolve_fields-add_all-requires-clause-made-goal,
+    resolver-stages-impl-Resolver-s-resolve_fields_once-add_all-requires-clause-made-goal,
     resolver-stages-impl-Resolver-s-resolve_functions-add_all-requires-clause-made-goal,
     resolver-stages-impl-Resolver-s-resolve_members-add_all-requires-clause-made-goal
 from Rattle.resolve.specs.Lemmas.Tasks use of_each
@@ -74,9 +74,9 @@ resolver-stages-impl-Resolver-s-report_endless-loop-entry-preserved known =
       first_of (grind_qf, grind usual, search bounds, grind (usual, common_steps),
         grind (usual, elements)))
 
-pub resolver-stages-impl-Resolver-s-resolve_fields-add_all-requires-clause-made :
-    resolver-stages-impl-Resolver-s-resolve_fields-add_all-requires-clause-made-goal
-resolver-stages-impl-Resolver-s-resolve_fields-add_all-requires-clause-made known =
+pub resolver-stages-impl-Resolver-s-resolve_fields_once-add_all-requires-clause-made :
+    resolver-stages-impl-Resolver-s-resolve_fields_once-add_all-requires-clause-made-goal
+resolver-stages-impl-Resolver-s-resolve_fields_once-add_all-requires-clause-made known =
     of_each (λ it. AreMade known.args.self.old.definitions.items it.made) _ known.map-batches.result
       known.map-batches.ensures.value λ _ _ it. it.lower
 

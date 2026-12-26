@@ -1,0 +1,854 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Every instruction that the optimizing backend's encoder spells.
+
+use crate::list::{DATA, Forms};
+use machine::{Float, FloatUn, Reg, Scale, Size, Vreg, Width};
+use x64::{
+    AluOp, BitOp, BitsOp, Coding, Cond, FloatLaneOp, FloatOp, Imm, Inst, Lane, LaneOp, Long, Mem, Mix,
+    Narrow, Op, PackedOp, R8, R9, R11, R12, R13, R14, R15, RAX, RBX, RCX, RDI, RDX, RSI, Rel, Rm,
+    ShiftOp, SyncOp, ThreeOp, UnaryOp, Whole, WideOp, Xm,
+};
+
+every!(WIDTHS, width: Width { W8, W16, W32, W64 });
+every!(SIZES, size: Size { S32, S64 });
+every!(FLOATS, float: Float { F32, F64 });
+every!(FLOAT_UNS, float_un: FloatUn { Sqrt, Trunc, Floor, Ceil, Round, RoundEven });
+every!(NARROWS, narrow: Narrow { N8, N16 });
+every!(CONDS, cond: Cond { O, No, B, Ae, E, Ne, Be, A, S, Ns, P, Np, L, Ge, Le, G });
+every!(ALU_OPS, alu: AluOp { Add, Or, And, Sub, Xor, Cmp, Adc, Sbb });
+every!(UNARY_OPS, unary: UnaryOp { Not, Neg, Swap, Inc, Dec });
+every!(SHIFT_OPS, shift: ShiftOp { Rol, Shl, Shr, Sar });
+every!(BIT_OPS, bit: BitOp { Test, Set, Flip });
+every!(WIDE_OPS, wide: WideOp { Mul, Div, Idiv, Imul });
+every!(SYNC_OPS, sync: SyncOp { Load, Swap, Add, CompareSwap });
+every!(BITS_OPS, bits: BitsOp { Popcnt, Lzcnt, Tzcnt, Blsi, Blsr });
+every!(THREE_OPS, three: ThreeOp { Andn, Pdep, Pext, Shlx, Shrx, Sarx });
+every!(MIXES, mix: Mix { Singles, Doubles, Tops });
+every!(LANE_OPS, lane_op: LaneOp {
+    Add, Sub, Mul, Eq, Gt, MinSigned, MaxSigned, MinUnsigned, MaxUnsigned, UnpackLow, UnpackHigh,
+    AddClamped, SubClamped, AddClampedSigned, SubClampedSigned, Magnitude, Extend,
+});
+every!(PACKED_OPS, packed: PackedOp {
+    Andps, Andnps, Orps, Xorps, Packsswb, Packssdw, Packuswb, Packusdw, Pshufb, Pmulhuw, Pmuludq,
+    Pmaddwd, Psadbw, Cvtdq2ps, Pmulhw, Cvttps2dq, Cvtps2pd, Cvtpd2ps, Cvtdq2pd, Cvttpd2dq, Pmaddubsw,
+    Pmuldq,
+});
+
+// Of the types whose variants have fields, the names alone.
+variants!(INSTS, inst_name: Inst {
+    Op, Jmp, Jcc, JmpTo, Call, CallTo, Ret, LeaRip, Ud2, Vzeroupper, Pause, Sync, Push, Pop,
+});
+variants!(OPS, op_name: Op {
+    Mov, Const, Store, StoreImm, Movzx, Movsx, Movsxd, Lea, Alu, AluTo, AluImm, Test, Unary, Shift,
+    ShiftCl, Imul, ImulImm, Wide, Cdq, Set, Cmov, FloatLoad, FloatStore, Movaps, VecLoad, VecStore,
+    ToXmm, FromXmm, FloatArith, Fma, Ucomis, IntToFloat, FloatToInt, FloatToFloat, Vector, ShiftLanes,
+    Pshufd, Signs, Bits, Three, Rorx, Mulx, TestImm, Bit, Long, MixLanes, Prefetch,
+});
+variants!(LONGS, long_name: Long {
+    Vector, Load, Store, Move, Shift, Pshufd, Insert, Extract, Signs, Vpermq, WidenFloats, Widen,
+    Broadcast, Grow, Mix,
+});
+variants!(WHOLES, whole_name: Whole { Lanes, Floats, Packed, Align, ShiftBy, ShiftAll, Spread });
+variants!(FLOAT_OPS, float_op_name: FloatOp { Add, Mul, Sub, Div, Of });
+variants!(FLOAT_LANE_OPS, float_lane_op_name: FloatLaneOp {
+    Add, Mul, Sub, Div, Eq, Lt, Le, Ne, Of, Min, Max,
+});
+variants!(MEMS, mem_name: Mem { Base, Indexed, Scaled });
+variants!(IMMS, imm_name: Imm { I8, I16, I32, I64 });
+
+fn vreg(n: u32) -> Vreg {
+    Vreg { n }
+}
+
+/// The addresses, each inside the memory that the recorder fills.
+fn mem(turn: usize) -> Mem {
+    match turn % 4 {
+        0 => Mem::Base { base: RBX, disp: 0 },
+        1 => Mem::Base {
+            base: R12,
+            disp: -11,
+        },
+        2 => Mem::Indexed {
+            base: R13,
+            index: R9,
+            scale: Scale::X8,
+            disp: 0x90,
+        },
+        _ => Mem::Scaled {
+            index: R9,
+            scale: Scale::X4,
+            disp: DATA + 32,
+        },
+    }
+}
+
+/// Collects the forms of one instruction, and what it has seen of each type.
+pub struct Optimizing {
+    forms: Forms,
+    turn: usize,
+    seen: Vec<&'static str>,
+}
+
+impl Optimizing {
+    fn next_mem(&mut self) -> Mem {
+        self.turn += 1;
+        let mem = mem(self.turn);
+        self.see(mem_name(&mem));
+        mem
+    }
+
+    fn see(&mut self, name: &'static str) {
+        if !self.seen.contains(&name) {
+            self.seen.push(name);
+        }
+    }
+
+    fn inst(&mut self, inst: Inst) {
+        let mut out = [0u8; 16];
+        if let Some(end) = x64_encode::try_encode(&inst, &mut out, 0) {
+            self.see(inst_name(&inst));
+            if let Inst::Op { op, .. } = &inst {
+                self.see(op_name(op));
+            }
+            self.forms.add(&out[..end]);
+        }
+    }
+
+    fn op(&mut self, op: Op) {
+        self.inst(Inst::Op {
+            coding: Coding::Plain,
+            op,
+        });
+        self.inst(Inst::Op {
+            coding: Coding::Vex,
+            op,
+        });
+    }
+
+    fn name(&mut self, parts: &[&str]) {
+        self.forms.name("optimizing", parts);
+    }
+
+    /// A register and an operand: low registers, high ones, one register twice, and two addresses.
+    fn rms(&mut self) -> [(Reg, Rm); 5] {
+        [
+            (RAX, Rm::Reg { reg: RSI }),
+            (R8, Rm::Reg { reg: R15 }),
+            (RDI, Rm::Reg { reg: RDI }),
+            (
+                RDX,
+                Rm::Mem {
+                    mem: self.next_mem(),
+                },
+            ),
+            (
+                R11,
+                Rm::Mem {
+                    mem: self.next_mem(),
+                },
+            ),
+        ]
+    }
+
+    /// Three vector registers. Without VEX the first two have to be the same.
+    fn xms(&mut self) -> [(Vreg, Vreg, Xm); 6] {
+        [
+            (vreg(1), vreg(1), Xm::Xmm { xmm: vreg(2) }),
+            (vreg(9), vreg(9), Xm::Xmm { xmm: vreg(12) }),
+            (vreg(3), vreg(4), Xm::Xmm { xmm: vreg(5) }),
+            (vreg(11), vreg(14), Xm::Xmm { xmm: vreg(10) }),
+            (
+                vreg(6),
+                vreg(6),
+                Xm::Mem {
+                    mem: self.next_mem(),
+                },
+            ),
+            (
+                vreg(13),
+                vreg(7),
+                Xm::Mem {
+                    mem: self.next_mem(),
+                },
+            ),
+        ]
+    }
+
+    fn moves(&mut self) {
+        for &s in SIZES {
+            self.name(&["Mov", size(s)]);
+            for (dst, src) in self.rms() {
+                self.op(Op::Mov { s, dst, src });
+            }
+            self.name(&["Lea", size(s)]);
+            for turn in 0..4 {
+                let src = mem(turn);
+                self.op(Op::Lea { s, dst: R8, src });
+            }
+        }
+        self.name(&["Const"]);
+        for value in [0, 1, 0x7fff_ffff, 0xffff_ffff, 0xffff_ffff_8000_0000, 0x0123_4567_89ab_cdef] {
+            self.op(Op::Const { dst: RAX, value });
+            self.op(Op::Const { dst: R15, value });
+        }
+        for &w in WIDTHS {
+            self.name(&["Store", width(w)]);
+            for src in [RAX, RSI, R8, R15] {
+                let dst = self.next_mem();
+                self.op(Op::Store { w, dst, src });
+            }
+        }
+        for imm in [
+            Imm::I8 { bits: 0x9c },
+            Imm::I16 { bits: 0x8123 },
+            Imm::I32 { bits: 0x89ab_cdef },
+            Imm::I64 { value: -0x0123_4567 },
+        ] {
+            self.see(imm_name(&imm));
+            self.name(&["StoreImm", imm_name(&imm)]);
+            for _ in 0..2 {
+                let dst = self.next_mem();
+                self.op(Op::StoreImm { dst, imm });
+            }
+        }
+        for &from in NARROWS {
+            self.name(&["Movzx", narrow(from)]);
+            for (dst, src) in self.rms() {
+                self.op(Op::Movzx { from, dst, src });
+            }
+            for &to in SIZES {
+                self.name(&["Movsx", narrow(from), size(to)]);
+                for (dst, src) in self.rms() {
+                    self.op(Op::Movsx { from, to, dst, src });
+                }
+            }
+        }
+        self.name(&["Movsxd"]);
+        for (dst, src) in self.rms() {
+            self.op(Op::Movsxd { dst, src });
+        }
+    }
+
+    fn arithmetic(&mut self) {
+        for &op in ALU_OPS {
+            for &w in WIDTHS {
+                self.name(&["Alu", alu(op), width(w)]);
+                for (dst, src) in self.rms() {
+                    self.op(Op::Alu { op, w, dst, src });
+                }
+                self.name(&["AluTo", alu(op), width(w)]);
+                for (src, dst) in self.rms() {
+                    self.op(Op::AluTo { op, w, dst, src });
+                }
+            }
+            for imm in [
+                Imm::I8 { bits: 0x85 },
+                Imm::I16 { bits: 0x7f01 },
+                Imm::I16 { bits: 0xfffe },
+                Imm::I32 { bits: 0x8000_0001 },
+                Imm::I32 { bits: 3 },
+                Imm::I64 { value: -2 },
+                Imm::I64 { value: 0x7654_3210 },
+            ] {
+                self.name(&["AluImm", alu(op), imm_name(&imm)]);
+                for (_, dst) in self.rms() {
+                    self.op(Op::AluImm { op, dst, imm });
+                }
+                self.op(Op::AluImm {
+                    op,
+                    dst: Rm::Reg { reg: RAX },
+                    imm,
+                });
+            }
+        }
+        for &w in WIDTHS {
+            self.name(&["Test", width(w)]);
+            for (b, a) in self.rms() {
+                self.op(Op::Test { w, a, b });
+            }
+            for &op in UNARY_OPS {
+                self.name(&["Unary", unary(op), width(w)]);
+                for (_, dst) in self.rms() {
+                    self.op(Op::Unary { op, w, dst });
+                }
+            }
+        }
+        for imm in [
+            Imm::I8 { bits: 0x90 },
+            Imm::I16 { bits: 0x8001 },
+            Imm::I32 { bits: 0x8000_00ff },
+            Imm::I64 { value: -0x100 },
+        ] {
+            self.name(&["TestImm", imm_name(&imm)]);
+            for (_, a) in self.rms() {
+                self.op(Op::TestImm { a, imm });
+            }
+            self.op(Op::TestImm {
+                a: Rm::Reg { reg: RAX },
+                imm,
+            });
+        }
+        for &s in SIZES {
+            for &op in SHIFT_OPS {
+                self.name(&["Shift", shift(op), size(s)]);
+                for count in [0, 1, 7, 31, 63] {
+                    for (_, dst) in self.rms() {
+                        self.op(Op::Shift { op, s, dst, count });
+                    }
+                }
+                self.name(&["ShiftCl", shift(op), size(s)]);
+                for (_, dst) in self.rms() {
+                    self.op(Op::ShiftCl { op, s, dst });
+                }
+            }
+            self.name(&["Imul", size(s)]);
+            for (dst, src) in self.rms() {
+                self.op(Op::Imul { s, dst, src });
+            }
+            self.name(&["ImulImm", size(s)]);
+            for imm in [-3, 0x1234_5678] {
+                for (dst, src) in self.rms() {
+                    self.op(Op::ImulImm { s, dst, src, imm });
+                }
+            }
+            for &op in WIDE_OPS {
+                self.name(&["Wide", wide(op), size(s)]);
+                for (_, src) in self.rms() {
+                    self.op(Op::Wide { op, s, src });
+                }
+            }
+            self.name(&["Cdq", size(s)]);
+            self.op(Op::Cdq { s });
+            self.name(&["Rorx", size(s)]);
+            for count in [1, 13, 31] {
+                for (dst, src) in self.rms() {
+                    self.op(Op::Rorx { s, dst, src, count });
+                }
+            }
+            self.name(&["Mulx", size(s)]);
+            for (high, src) in self.rms() {
+                self.op(Op::Mulx {
+                    s,
+                    high,
+                    low: RCX,
+                    src,
+                });
+                self.op(Op::Mulx {
+                    s,
+                    high,
+                    low: high,
+                    src,
+                });
+            }
+            for &op in BITS_OPS {
+                self.name(&["Bits", bits(op), size(s)]);
+                for (dst, src) in self.rms() {
+                    self.op(Op::Bits { op, s, dst, src });
+                }
+            }
+            for &op in THREE_OPS {
+                self.name(&["Three", three(op), size(s)]);
+                for (dst, src) in self.rms() {
+                    self.op(Op::Three {
+                        op,
+                        s,
+                        dst,
+                        src,
+                        by: RCX,
+                    });
+                }
+            }
+            for &op in BIT_OPS {
+                self.name(&["Bit", bit(op), size(s)]);
+                self.op(Op::Bit {
+                    op,
+                    s,
+                    dst: RAX,
+                    at: RCX,
+                });
+                self.op(Op::Bit {
+                    op,
+                    s,
+                    dst: R15,
+                    at: R8,
+                });
+            }
+        }
+        for &c in CONDS {
+            self.name(&["Set", cond(c)]);
+            for (_, dst) in self.rms() {
+                self.op(Op::Set { cond: c, dst });
+            }
+            for &s in SIZES {
+                self.name(&["Cmov", cond(c), size(s)]);
+                for (dst, src) in self.rms() {
+                    self.op(Op::Cmov {
+                        cond: c,
+                        s,
+                        dst,
+                        src,
+                    });
+                }
+            }
+        }
+    }
+
+    fn floats(&mut self) {
+        let ops = [FloatOp::Add, FloatOp::Mul, FloatOp::Sub, FloatOp::Div];
+        for &f in FLOATS {
+            self.name(&["FloatLoad", float(f)]);
+            for n in [1, 9] {
+                let src = self.next_mem();
+                self.op(Op::FloatLoad {
+                    f,
+                    dst: vreg(n),
+                    src,
+                });
+            }
+            self.name(&["FloatStore", float(f)]);
+            for n in [1, 9] {
+                let dst = self.next_mem();
+                self.op(Op::FloatStore {
+                    f,
+                    dst,
+                    src: vreg(n),
+                });
+            }
+            for op in ops {
+                self.name(&["FloatArith", float_op_name(&op), float(f)]);
+                self.float_arith(op, f);
+            }
+            for &un in FLOAT_UNS {
+                self.name(&["FloatArith", float_un(un), float(f)]);
+                self.float_arith(FloatOp::Of { op: un }, f);
+            }
+            self.name(&["Fma", float(f)]);
+            for (dst, first, src) in self.xms() {
+                self.op(Op::Fma { f, dst, first, src });
+            }
+            self.name(&["Ucomis", float(f)]);
+            for (a, _, b) in self.xms() {
+                self.op(Op::Ucomis { f, a, b });
+            }
+            self.name(&["FloatToFloat", float(f)]);
+            for (dst, first, src) in self.xms() {
+                self.op(Op::FloatToFloat {
+                    to: f,
+                    dst,
+                    first,
+                    src,
+                });
+            }
+            for &s in SIZES {
+                self.name(&["IntToFloat", float(f), size(s)]);
+                for (_, src) in self.rms() {
+                    self.op(Op::IntToFloat {
+                        f,
+                        s,
+                        dst: vreg(1),
+                        first: vreg(1),
+                        src,
+                    });
+                    self.op(Op::IntToFloat {
+                        f,
+                        s,
+                        dst: vreg(10),
+                        first: vreg(3),
+                        src,
+                    });
+                }
+                self.name(&["FloatToInt", float(f), size(s)]);
+                for (_, _, src) in self.xms() {
+                    self.op(Op::FloatToInt {
+                        f,
+                        s,
+                        dst: RDX,
+                        src,
+                    });
+                    self.op(Op::FloatToInt {
+                        f,
+                        s,
+                        dst: R11,
+                        src,
+                    });
+                }
+            }
+        }
+        self.vector_moves();
+        for &s in SIZES {
+            self.name(&["ToXmm", size(s)]);
+            for (n, src) in [(1, RAX), (12, R15)] {
+                self.op(Op::ToXmm {
+                    s,
+                    dst: vreg(n),
+                    src,
+                });
+            }
+            self.name(&["FromXmm", size(s)]);
+            for (n, dst) in [(1, RAX), (12, R15)] {
+                self.op(Op::FromXmm {
+                    s,
+                    dst,
+                    src: vreg(n),
+                });
+            }
+        }
+    }
+
+    fn float_arith(&mut self, op: FloatOp, f: Float) {
+        self.see(float_op_name(&op));
+        for (dst, first, src) in self.xms() {
+            self.op(Op::FloatArith {
+                op,
+                f,
+                dst,
+                first,
+                src,
+            });
+        }
+    }
+
+    fn vector_moves(&mut self) {
+        self.name(&["Movaps"]);
+        for (dst, src) in [(1, 2), (9, 12), (3, 11)] {
+            self.op(Op::Movaps {
+                dst: vreg(dst),
+                src: vreg(src),
+            });
+        }
+        self.name(&["VecLoad"]);
+        for n in [1, 9] {
+            let src = self.next_mem();
+            self.op(Op::VecLoad { dst: vreg(n), src });
+        }
+        self.name(&["VecStore"]);
+        for n in [1, 9] {
+            let dst = self.next_mem();
+            self.op(Op::VecStore { dst, src: vreg(n) });
+        }
+    }
+
+    /// The operation on 128 bits, and on both halves of 256.
+    fn whole(&mut self, by: Whole, parts: &[&str]) {
+        let mut names = vec!["Vector", whole_name(&by)];
+        names.extend_from_slice(parts);
+        self.see(whole_name(&by));
+        if let Whole::Floats { op, .. } = &by {
+            self.see(float_lane_op_name(op));
+        }
+        self.name(&names);
+        for (dst, first, src) in self.xms() {
+            self.op(Op::Vector {
+                by,
+                dst,
+                first,
+                src,
+            });
+        }
+        names[0] = "Long.Vector";
+        self.name(&names);
+        for (dst, first, src) in self.xms() {
+            self.long(Long::Vector {
+                by,
+                dst,
+                first,
+                src,
+            });
+        }
+    }
+
+    fn long(&mut self, op: Long) {
+        self.see(long_name(&op));
+        self.op(Op::Long { op });
+    }
+
+    fn lanes(&mut self) {
+        for &w in WIDTHS {
+            for &op in LANE_OPS {
+                self.whole(Whole::Lanes { op, w }, &[lane_op(op), width(w)]);
+            }
+            for &op in SHIFT_OPS {
+                self.whole(Whole::ShiftBy { op, w }, &[shift(op), width(w)]);
+                self.whole(Whole::ShiftAll { op, w }, &[shift(op), width(w)]);
+                let counts = [0, 1, 13, 40];
+                self.name(&["ShiftLanes", shift(op), width(w)]);
+                for count in counts {
+                    for (dst, src) in [(1, 1), (9, 9), (3, 12)] {
+                        self.op(Op::ShiftLanes {
+                            op,
+                            w,
+                            dst: vreg(dst),
+                            src: vreg(src),
+                            count,
+                        });
+                    }
+                }
+                self.name(&["Long.Shift", shift(op), width(w)]);
+                for count in counts {
+                    for (dst, src) in [(1, 1), (3, 12)] {
+                        self.long(Long::Shift {
+                            op,
+                            w,
+                            dst: vreg(dst),
+                            src: vreg(src),
+                            count,
+                        });
+                    }
+                }
+            }
+            self.whole(Whole::Spread { w }, &[width(w)]);
+        }
+        for &f in FLOATS {
+            for op in [
+                FloatLaneOp::Add,
+                FloatLaneOp::Mul,
+                FloatLaneOp::Sub,
+                FloatLaneOp::Div,
+                FloatLaneOp::Eq,
+                FloatLaneOp::Lt,
+                FloatLaneOp::Le,
+                FloatLaneOp::Ne,
+                FloatLaneOp::Min,
+                FloatLaneOp::Max,
+            ] {
+                self.whole(
+                    Whole::Floats { op, f },
+                    &[float_lane_op_name(&op), float(f)],
+                );
+            }
+            for &un in FLOAT_UNS {
+                let op = FloatLaneOp::Of { op: un };
+                self.whole(Whole::Floats { op, f }, &[float_un(un), float(f)]);
+            }
+        }
+        for &op in PACKED_OPS {
+            self.whole(Whole::Packed { op }, &[packed(op)]);
+        }
+        for skip in [0, 5, 16, 21, 32] {
+            self.whole(Whole::Align { skip }, &[]);
+        }
+        for order in [0x00, 0x1b, 0xe4, 0xd8] {
+            self.name(&["Pshufd"]);
+            self.op(Op::Pshufd {
+                dst: vreg(1),
+                src: vreg(2),
+                order,
+            });
+            self.op(Op::Pshufd {
+                dst: vreg(9),
+                src: vreg(12),
+                order,
+            });
+            self.name(&["Long.Pshufd"]);
+            self.long(Long::Pshufd {
+                dst: vreg(9),
+                src: vreg(2),
+                order,
+            });
+            self.name(&["Long.Vpermq"]);
+            self.long(Long::Vpermq {
+                dst: vreg(1),
+                src: vreg(12),
+                order,
+            });
+        }
+        for &w in WIDTHS {
+            self.name(&["Signs", width(w)]);
+            for (dst, n) in [(RAX, 2), (R15, 12)] {
+                self.op(Op::Signs {
+                    w,
+                    dst,
+                    src: vreg(n),
+                });
+            }
+            self.name(&["Long.Signs", width(w)]);
+            for (dst, n) in [(RAX, 2), (R15, 12)] {
+                self.long(Long::Signs {
+                    w,
+                    dst,
+                    src: vreg(n),
+                });
+            }
+        }
+        for &f in MIXES {
+            self.name(&["MixLanes", mix(f)]);
+            for (dst, first, src) in self.xms() {
+                self.op(Op::MixLanes { f, dst, first, src });
+            }
+            self.name(&["Long.Mix", mix(f)]);
+            for (dst, first, src) in self.xms() {
+                self.long(Long::Mix { f, dst, first, src });
+            }
+        }
+        // the older spelling of the blend takes its mask from here
+        self.name(&["MixLanes", "Tops", "xmm0"]);
+        for first in [1, 9] {
+            self.op(Op::MixLanes {
+                f: Mix::Tops,
+                dst: x64::XMM0,
+                first: vreg(first),
+                src: Xm::Xmm { xmm: vreg(2) },
+            });
+        }
+    }
+
+    fn longs(&mut self) {
+        self.name(&["Long.Load"]);
+        for n in [1, 9] {
+            let src = self.next_mem();
+            self.long(Long::Load { dst: vreg(n), src });
+        }
+        self.name(&["Long.Store"]);
+        for n in [1, 9] {
+            let dst = self.next_mem();
+            self.long(Long::Store { dst, src: vreg(n) });
+        }
+        for (dst, src) in [(1, 2), (9, 12)] {
+            let (dst, src) = (vreg(dst), vreg(src));
+            self.name(&["Long.Move"]);
+            self.long(Long::Move { dst, src });
+            self.name(&["Long.Extract"]);
+            self.long(Long::Extract { dst, src });
+            self.name(&["Long.Insert"]);
+            for high in [false, true] {
+                self.long(Long::Insert {
+                    dst,
+                    first: vreg(4),
+                    src,
+                    high,
+                });
+            }
+        }
+        for ints in [false, true] {
+            self.name(&["Long.WidenFloats", if ints { "ints" } else { "floats" }]);
+            for (dst, _, src) in self.xms() {
+                self.long(Long::WidenFloats { ints, dst, src });
+            }
+        }
+        for &from in WIDTHS {
+            for signed in [false, true] {
+                let sign = if signed { "signed" } else { "unsigned" };
+                self.name(&["Long.Widen", sign, width(from)]);
+                for (dst, _, src) in self.xms() {
+                    self.long(Long::Widen {
+                        signed,
+                        from,
+                        dst,
+                        src,
+                    });
+                }
+                for &to in WIDTHS {
+                    self.name(&["Long.Grow", sign, width(from), width(to)]);
+                    for (dst, src) in [(1, 2), (9, 12)] {
+                        self.long(Long::Grow {
+                            signed,
+                            from,
+                            to,
+                            dst: vreg(dst),
+                            src: vreg(src),
+                        });
+                    }
+                }
+            }
+            self.name(&["Long.Broadcast", width(from)]);
+            for src in [
+                Lane::Xmm { xmm: vreg(2) },
+                Lane::Xmm { xmm: vreg(12) },
+                Lane::Mem {
+                    mem: self.next_mem(),
+                },
+            ] {
+                self.long(Long::Broadcast {
+                    w: from,
+                    dst: vreg(9),
+                    src,
+                });
+            }
+        }
+    }
+
+    fn control(&mut self) {
+        let distances = [
+            Rel::Short { by: 0x20 },
+            Rel::Short { by: -0x40 },
+            Rel::Near { by: 0x120 },
+        ];
+        self.name(&["Jmp"]);
+        for to in distances {
+            self.inst(Inst::Jmp { to });
+        }
+        for &c in CONDS {
+            self.name(&["Jcc", cond(c)]);
+            for to in distances {
+                self.inst(Inst::Jcc { cond: c, to });
+            }
+        }
+        self.name(&["JmpTo"]);
+        self.inst(Inst::JmpTo { target: R14 });
+        self.name(&["Call"]);
+        self.inst(Inst::Call { by: -0x150 });
+        self.name(&["CallTo"]);
+        self.inst(Inst::CallTo { target: R14 });
+        self.name(&["Ret"]);
+        self.inst(Inst::Ret);
+        self.name(&["LeaRip"]);
+        self.inst(Inst::LeaRip {
+            dst: R8,
+            disp: -0x123,
+        });
+        self.name(&["Ud2"]);
+        self.inst(Inst::Ud2);
+        self.name(&["Vzeroupper"]);
+        self.inst(Inst::Vzeroupper);
+        self.name(&["Pause"]);
+        self.inst(Inst::Pause);
+        self.name(&["Push"]);
+        self.inst(Inst::Push { src: RAX });
+        self.inst(Inst::Push { src: R15 });
+        self.name(&["Pop"]);
+        self.inst(Inst::Pop { dst: RAX });
+        self.inst(Inst::Pop { dst: R15 });
+        self.name(&["Prefetch"]);
+        let at = self.next_mem();
+        self.op(Op::Prefetch { at });
+        for &op in SYNC_OPS {
+            for &w in WIDTHS {
+                self.name(&["Sync", sync(op), width(w)]);
+                for reg in [RCX, RSI, R8, R15] {
+                    let mem = self.next_mem();
+                    self.inst(Inst::Sync { op, w, mem, reg });
+                }
+            }
+        }
+    }
+}
+
+/// The lines, with the name of every variant that has bytes.
+pub fn forms() -> (String, Vec<&'static str>) {
+    let mut it = Optimizing {
+        forms: Forms::new(),
+        turn: 0,
+        seen: Vec::new(),
+    };
+    it.moves();
+    it.arithmetic();
+    it.floats();
+    it.lanes();
+    it.longs();
+    it.control();
+    (it.forms.finish(), it.seen)
+}
+
+/// The variants that `forms` has to have seen.
+pub const TYPES: &[&[&str]] = &[
+    INSTS,
+    OPS,
+    LONGS,
+    WHOLES,
+    FLOAT_OPS,
+    FLOAT_LANE_OPS,
+    MEMS,
+    IMMS,
+];

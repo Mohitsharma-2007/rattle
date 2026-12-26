@@ -22,13 +22,13 @@ error: the field `0` of `ByProjectionWithToken` doesn't implement `Copy`
 64 | impl<'a, T: Base + Other> Copy for ByProjectionWithToken<'a, T, T::Else> {}
    | ^
 
-error: this has to work for every lifetime, and doesn't
+error[not-every-lifetime]: this has to work for every lifetime, and doesn't
   --> copy_projection.rt:70:1
    |
 70 | impl<'a, T: Base> Copy for AnyToken<'a, T, T::Out> where T::Out: Copy {}
    | ^
 
-error: this has to work for every lifetime, and doesn't
+error[not-every-lifetime]: this has to work for every lifetime, and doesn't
   --> copy_projection.rt:74:1
    |
 74 | impl<'a> Copy for AnyOut<'a> {}

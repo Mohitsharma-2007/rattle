@@ -1,0 +1,12 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+// The library that a block of Windows functions names is the one that has them, in a `"system"` block too.
+#[link(name = "ws2_32")]
+unsafe extern "system" {
+    safe fn GetCurrentProcessId() -> u32;
+}
+
+fn main() -> u8 {
+    if GetCurrentProcessId() == 0 { 1 } else { 0 }
+}

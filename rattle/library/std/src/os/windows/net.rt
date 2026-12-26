@@ -58,7 +58,7 @@ mod start;
 mod stream;
 mod vector;
 
-pub use descriptor::is_socket;
+pub use descriptor::{is_socket, socket_of};
 pub use options::{
     getsockopt_broadcast, getsockopt_error, getsockopt_ip_multicast_loop, getsockopt_ip_multicast_ttl,
     getsockopt_ip_ttl, getsockopt_ipv6_multicast_hops, getsockopt_ipv6_multicast_loop, getsockopt_ipv6_unicast_hops,

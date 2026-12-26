@@ -291,6 +291,15 @@ impl Frame {
         side == Side::Server || !matches!(self, Frame::NewToken { .. } | Frame::HandshakeDone)
     }
 
+    /// Whether the peer may try another address with this frame, without moving there
+    /// (section 9.1).
+    pub fn is_probing(&self) -> bool {
+        matches!(
+            self,
+            Frame::PathChallenge(_) | Frame::PathResponse(_) | Frame::NewConnectionId { .. } | Frame::Padding(_)
+        )
+    }
+
     /// Whether the peer has to acknowledge a packet with this frame (RFC 9000
     /// section 13.2).
     pub fn is_ack_eliciting(&self) -> bool {

@@ -1,0 +1,59 @@
+// Copyright 2026 The Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Before 2021, a `c"a"` in a macro's rules or arguments was a name and a string.
+
+use crate::Error;
+use crate::token::Placed;
+use syntax::TokenKind::Quoted;
+use syntax::{Kind, Token};
+
+/// Whether a file of this edition may have such a token in `text`. It can give `true` if there is none.
+pub(crate) fn may_have_any(edition: u16, text: &str) -> bool {
+    edition < 2021 && (text.contains("c\"") || text.contains("cr\"") || text.contains("cr#"))
+}
+
+pub(crate) fn is_c_string(token: &Token) -> bool {
+    token.kind() == Kind::Plain(Quoted) && token.spelling().starts_with("c")
+}
+
+/// The tokens of a macro's rules, as the edition of their file reads them.
+pub(crate) fn in_rules(edition: u16, written: Vec<Placed>) -> Result<Vec<Placed>, Error> {
+    if edition >= 2021 || !written.iter().any(|it| is_c_string(&it.1)) {
+        return Ok(written);
+    }
+    let mut list = Vec::with_capacity(written.len());
+    for placed in written {
+        if is_c_string(&placed.1) {
+            add_parts(&placed, &mut list)?;
+        } else {
+            list.push(placed);
+        }
+    }
+    Ok(list)
+}
+
+/// Adds the tokens that the edition before C strings reads in one, such as `cr`, `#`, `"a"` and `#`.
+pub(crate) fn add_parts(placed: &Placed, list: &mut Vec<Placed>) -> Result<(), Error> {
+    let (start, whole) = placed;
+    let text = whole.spelling();
+    let prefix = if text.starts_with("cr") { "cr" } else { "c" };
+
+    let (mut position, mut next) = (0usize, Token::first(prefix));
+    loop {
+        let part = next.ok_or(Error::UnsupportedInput)?;
+        let end = position.saturating_add(part.spelling().len());
+        let is_joint = end < text.len() || whole.is_joint();
+        list.push((
+            start.saturating_add(position),
+            part.with(whole.origin(), is_joint)
+                .with_trace(whole.trace()),
+        ));
+
+        let rest = text.get(end..).ok_or(Error::UnsupportedInput)?;
+        if rest.is_empty() {
+            return Ok(());
+        }
+        (position, next) = (end, Token::first(rest));
+    }
+}

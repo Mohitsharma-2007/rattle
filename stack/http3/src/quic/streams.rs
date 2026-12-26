@@ -628,6 +628,12 @@ impl Streams {
             || self.outgoing.blocked_at != Some(self.outgoing.limit) && self.is_blocked()
     }
 
+    /// Whether the peer has everything that was written so far. Then a program that
+    /// has no more to say can close the connection and cuts nothing.
+    pub fn has_arrived(&self) -> bool {
+        self.streams.values().filter_map(|it| it.sender.as_ref()).all(Sender::has_arrived)
+    }
+
     /// The packet with this frame was acknowledged.
     pub fn on_acked(&mut self, frame: &SentFrame) {
         match *frame {

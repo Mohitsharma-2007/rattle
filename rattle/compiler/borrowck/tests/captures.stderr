@@ -1,16 +1,16 @@
-error: a generic type may not live long enough
+error[short-lifetime]: a generic type may not live long enough
   --> captures.rt:18:41
    |
 18 | fn bad_captures_a_parameter<T>(it: T) { keep(move || it) }
    |                                         ^^^^^^^^^^^^^^^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> captures.rt:19:85
    |
 19 | fn bad_captures_a_borrow<'a>(y: &'a u8) -> Box<dyn Fn(&'a u8) -> &'a u8> { Box::new(move |_| y) }
    |                                                                                     ^^^^^^^^^^
 
-error: a borrowed value doesn't live long enough
+error[short-lived-value]: a borrowed value doesn't live long enough
   --> captures.rt:20:58
    |
 20 | fn bad_captures_a_local<T>(_: T) { let x = 1; keep(|| x) }
@@ -20,49 +20,49 @@ note: the borrow is at captures.rt:20:52
 20 | fn bad_captures_a_local<T>(_: T) { let x = 1; keep(|| x) }
    |                                                    ^^^^
 
-error: a generic type may not live long enough
+error[short-lifetime]: a generic type may not live long enough
   --> captures.rt:21:37
    |
 21 | fn bad_beside_a_closure<T>(it: T) { keep((|| {}, it)) }
    |                                     ^^^^^^^^^^^^^^^^^
 
-error: a generic type may not live long enough
+error[short-lifetime]: a generic type may not live long enough
   --> captures.rt:22:57
    |
 22 | fn bad_in_a_closure<T>(it: T) { let inner = move || it; keep(move || inner()) }
    |                                                         ^^^^^^^^^^^^^^^^^^^^^
 
-error: a generic type may not live long enough
+error[short-lifetime]: a generic type may not live long enough
   --> captures.rt:28:45
    |
 28 | fn bad_returned<T>(it: T) -> impl Command { Run(move || { let _lent = &it; }) }
    |                                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> captures.rt:34:79
    |
 34 | fn bad_returns_the_inner<'a>(f: impl Fn(&'a u8) + Copy, x: &u8) { let outer = move || move || f(x); once(outer); }
    |                                                                               ^^^^^^^^^^^^^^^^^^^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> captures.rt:41:75
    |
 41 | fn bad_other_lifetime<'a, T: Reads<'a>>(it: Reader<'a, T>, x: &u8) { once(move || { Reader(x, it.1, it.2); }) }
    |                                                                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> captures.rt:50:56
    |
 50 | fn bad_keeps_the_outer_lifetime(mut out: &u8) { lends(|key| { out = once(|| key); key }) }
    |                                                        ^^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> captures.rt:51:50
    |
 51 | fn bad_gives_its_own_lifetime() { by_key(&true, |row| row) }
    |                                                  ^^^
 
-error: this is assigned while it is borrowed
+error[borrow-conflict]: this is assigned while it is borrowed
   --> captures.rt:72:71
    |
 72 | fn bad_writes_meanwhile(all: &mut [u8]) -> u8 { let read = || all[0]; all[0] = 1; read() }
@@ -72,7 +72,7 @@ note: the borrow is at captures.rt:72:60
 72 | fn bad_writes_meanwhile(all: &mut [u8]) -> u8 { let read = || all[0]; all[0] = 1; read() }
    |                                                            ^^^^^^^^^
 
-error: this is mutably borrowed while it is already borrowed
+error[borrow-conflict]: this is mutably borrowed while it is already borrowed
   --> captures.rt:73:79
    |
 73 | fn bad_resets_meanwhile(it: &mut dyn Counter) -> u8 { let read = || it.get(); it.reset(); read() }
@@ -82,7 +82,7 @@ note: the borrow is at captures.rt:73:66
 73 | fn bad_resets_meanwhile(it: &mut dyn Counter) -> u8 { let read = || it.get(); it.reset(); read() }
    |                                                                  ^^^^^^^^^^^
 
-error: a borrowed value doesn't live long enough
+error[short-lived-value]: a borrowed value doesn't live long enough
   --> captures.rt:74:86
    |
 74 | fn bad_reads_a_local() -> impl Fn() -> u8 { let all: &mut [u8] = &mut [1]; || all[0] }
@@ -92,19 +92,19 @@ note: the borrow is at captures.rt:74:66
 74 | fn bad_reads_a_local() -> impl Fn() -> u8 { let all: &mut [u8] = &mut [1]; || all[0] }
    |                                                                  ^^^^^^^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> captures.rt:75:101
    |
 75 | fn bad_outlasts_the_outer<'a>(pair: &mut (&'a mut [u8], u8)) -> Box<dyn Fn() -> u8 + 'a> { Box::new(|| pair.0[0]) }
    |                                                                                                     ^^^^^^^^^^^^
 
-error: this place can't be borrowed as mutable
+error[immutable-place]: this place can't be borrowed as mutable
   --> captures.rt:82:46
    |
 82 | fn bad_lends_the_pointer(it: &mut u8) { once(|| { *it = 1; show(&&mut it) }); }
    |                                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-error: this is borrowed while it is mutably borrowed
+error[borrow-conflict]: this is borrowed while it is mutably borrowed
   --> captures.rt:83:83
    |
 83 | fn bad_shows_meanwhile(it: &mut u8) { let write = || { *it = 1; show(&it) }; show(&it); once(write); }
@@ -114,7 +114,7 @@ note: the borrow is at captures.rt:83:51
 83 | fn bad_shows_meanwhile(it: &mut u8) { let write = || { *it = 1; show(&it) }; show(&it); once(write); }
    |                                                   ^^^^^^^^^^^^^^^^^^^^^^^^^
 
-error: this is assigned while it is borrowed
+error[borrow-conflict]: this is assigned while it is borrowed
   --> captures.rt:84:69
    |
 84 | fn bad_writes_while_shown(it: &mut u8) { once(|| { let shown = &it; *it = 1; show(shown) }); }

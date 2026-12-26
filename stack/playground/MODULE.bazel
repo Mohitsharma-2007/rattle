@@ -1,0 +1,10 @@
+# Copyright 2026 Open Rattle contributors
+# SPDX-License-Identifier: Apache-2.0
+
+"""The programs of the Try it page, built with the compiler and the library of this repository."""
+
+bazel_dep(name = "rattle")
+local_path_override(
+    module_name = "rattle",
+    path = "../../rattle",
+)

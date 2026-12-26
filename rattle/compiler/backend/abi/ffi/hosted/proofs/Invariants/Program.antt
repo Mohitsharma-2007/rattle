@@ -24,3 +24,9 @@ program-impl-Program-sections_in_rest = record {
   loop-section =
       λ now. loops.Counted now.section-iterator-initial now.section-iterator λ section-index. Unit;
 }
+
+abbrev pub program-impl-Program-size : goal.program-impl-Program-size-given {0}
+program-impl-Program-size = record {
+  loop-segment =
+      λ now. loops.Counted now.segment-iterator-initial now.segment-iterator λ segment-index. Unit;
+}

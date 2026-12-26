@@ -1,0 +1,75 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! The program as MIR: its functions, its declarations and the copies that the optimizer made.
+
+use base::ItemId;
+use codegen::{Declarations, Named, Unit};
+use layout::{ItemMap, Layouts};
+use limits::CompilationConfig;
+use mir::{Function, Generics, PackedDeclaration, PackedFunction};
+use pool::Pool;
+use std::collections::HashMap;
+use x64_backend::Signature;
+
+#[derive(Drop)]
+pub struct Source<'a> {
+    functions: HashMap<ItemId, &'a Named<PackedFunction>>,
+    /// The optimizer's copies of generic functions for one set of arguments.
+    pub copies: &'a [Named<PackedFunction>],
+    pub declarations: Declarations,
+    /// The same declarations, for the types that are worked out one by one.
+    pub items: ItemMap,
+}
+
+impl<'a> Source<'a> {
+    pub fn new(units: &'a [Unit], copies: &'a [Named<PackedFunction>], limits: CompilationConfig) -> Source<'a> {
+        let mut functions: HashMap<ItemId, &'a Named<PackedFunction>> = HashMap::new();
+        let mut all: Vec<&'a Named<PackedDeclaration>> = Vec::new();
+        let mut items = ItemMap::new(limits);
+        for unit in units {
+            for it in unit.functions() {
+                functions.insert(it.id(), it);
+            }
+            for it in unit.declarations() {
+                all.push(it);
+                items.insert(it.id(), &it.item().get());
+            }
+        }
+        // One thread is enough for the declarations of a program.
+        let declarations = Declarations::new(&all, limits, &Pool::new(1));
+        Source { functions, copies, declarations, items }
+    }
+
+    pub fn function(&self, id: ItemId) -> Option<Function<'a>> {
+        Some(self.functions.get(&id)?.item().get())
+    }
+
+    pub fn has(&self, id: ItemId) -> bool {
+        self.functions.get(&id).is_some()
+    }
+
+    /// The name of a function or a declaration, for messages.
+    pub fn name(&self, id: ItemId) -> String {
+        match self.functions.get(&id) {
+            Some(it) => String::from(it.name().as_str()),
+            None => format!("the item with the number {}", id.to_bits()),
+        }
+    }
+
+    /// The layouts of what these generics name.
+    pub fn layouts<'b>(&'b self, generics: &Generics<'_>) -> Option<Layouts<'b>> {
+        let mut layouts = Layouts::with_capacity(0);
+        let mut items = &self.declarations;
+        match layouts.load(generics, &mut items) {
+            Ok(()) => Some(layouts),
+            Err(_) => None,
+        }
+    }
+
+    /// In how many words a function takes and gives its values.
+    pub fn signature(&self, function: &Function<'_>) -> Option<Signature> {
+        let layouts = self.layouts(&function.generics)?;
+        Some(Signature::new(function.parameters.clone(), function.result, &layouts))
+    }
+}

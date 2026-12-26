@@ -1,0 +1,16 @@
+# How to send a change: the steps, the checks a change must pass, and the
+# review it gets.
+# Enforced by: check_project_yaml.py (shape); the pull request template links
+# here
+schema: contributing-v1
+document: CONTRIBUTING
+purpose: "How to send a change: the steps, the checks a change must pass, and the review it gets."
+enforced_by: "check_project_yaml.py (shape); the pull request template links here"
+row_shapes:
+  steps: [id, do]
+# license: the license contributions are made under
+license: null
+steps: []
+# steps row:
+# - id: kebab-case id
+#   do: what the contributor does

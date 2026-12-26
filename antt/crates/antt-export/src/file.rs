@@ -9,6 +9,7 @@ use crate::message;
 use crate::stream::Bytes;
 use antt_terms::Globals;
 use antt_terms::globals::ItemRef;
+use std::sync::Arc;
 
 /// What the caller says of the session. The writer holds none of it to the kernel.
 pub struct Header<'a> {
@@ -19,26 +20,29 @@ pub struct Header<'a> {
     pub made_by: &'a str,
 }
 
-/// The messages under `item`'s digests, in the digests' order.
-pub fn messages<M: Bytes + Default>(g: &Globals, item: ItemRef) -> Vec<M> {
+/// The messages under `item`'s digests, in the digests' order. `Err`: the name of a definition
+/// whose body the session was not given.
+pub fn messages<M: Bytes + Default>(g: &Globals, item: ItemRef) -> Result<Vec<M>, Arc<str>> {
     let held = "the lister lists what the session holds";
     match item {
         ItemRef::Def(d) => {
             let d = g.def(d).expect(held);
-            vec![message::def_interface(g, d), message::def_body(g, d)]
+            let body = message::def_body(g, d).ok_or_else(|| Arc::clone(&d.name))?;
+            Ok(vec![message::def_interface(g, d), body])
         }
-        ItemRef::Data(x) => vec![message::data(g, g.data(x).expect(held))],
-        ItemRef::Record(r) => vec![message::record(g, g.record(r).expect(held))],
+        ItemRef::Data(x) => Ok(vec![message::data(g, g.data(x).expect(held))]),
+        ItemRef::Record(r) => Ok(vec![message::record(g, g.record(r).expect(held))]),
     }
 }
 
-/// The whole session.
-pub fn write(g: &Globals, header: &Header<'_>) -> Vec<u8> {
+/// The whole session. `Err`: the name of a definition whose body the session was not given.
+pub fn write(g: &Globals, header: &Header<'_>) -> Result<Vec<u8>, Arc<str>> {
     write_under::<Globals>(g, header)
 }
 
-/// The same of a session that is clean if a `K` checked it.
-pub fn write_under<K: 'static>(g: &Globals, header: &Header<'_>) -> Vec<u8> {
+/// The same of a session that is clean if a `K` checked it. `Err`: the name of a definition whose
+/// body the session was not given.
+pub fn write_under<K: 'static>(g: &Globals, header: &Header<'_>) -> Result<Vec<u8>, Arc<str>> {
     let mut out = Vec::new();
     out.str("antt stored items 2");
     out.str(header.build);
@@ -54,7 +58,8 @@ pub fn write_under<K: 'static>(g: &Globals, header: &Header<'_>) -> Vec<u8> {
         out.str(&l.name);
         out.u32(places[&l.item]);
         out.u8(l.admission_byte());
-        for (digest, m) in l.digests.iter().zip(messages::<Vec<u8>>(g, l.item)) {
+        let ms = messages::<Vec<u8>>(g, l.item)?;
+        for (digest, m) in l.digests.iter().zip(ms) {
             out.extend_from_slice(&digest.0);
             out.bytes(&m);
         }
@@ -63,5 +68,5 @@ pub fn write_under<K: 'static>(g: &Globals, header: &Header<'_>) -> Vec<u8> {
         crate::beside::write(g, l.item, &mentions, &mut beside);
         out.bytes(&beside);
     }
-    out
+    Ok(out)
 }

@@ -1,4 +1,4 @@
-error: a borrowed value doesn't live long enough
+error[short-lived-value]: a borrowed value doesn't live long enough
   --> open_projection.rt:20:5
    |
 20 |     }
@@ -8,7 +8,7 @@ note: the borrow is at open_projection.rt:19:24
 19 |         item = T::lend(&byte);
    |                        ^^^^^
 
-error: a borrowed value doesn't live long enough
+error[short-lived-value]: a borrowed value doesn't live long enough
   --> open_projection.rt:29:5
    |
 29 |     }
@@ -18,7 +18,7 @@ note: the borrow is at open_projection.rt:28:28
 28 |         items.push(T::lend(&byte));
    |                            ^^^^^
 
-error: this is mutably borrowed while it is already borrowed
+error[borrow-conflict]: this is mutably borrowed while it is already borrowed
   --> open_projection.rt:38:12
    |
 38 |     change(list);
@@ -28,7 +28,7 @@ note: the borrow is at open_projection.rt:37:22
 37 |     let mut items = (&*list).into_iter();
    |                      ^^^^^^
 
-error: a value is dropped while it is borrowed
+error[short-lived-value]: a value is dropped while it is borrowed
   --> open_projection.rt:49:1
    |
 49 | }
@@ -38,7 +38,7 @@ note: the borrow is at open_projection.rt:48:14
 48 |     items = (&moved).into_iter();
    |              ^^^^^^
 
-error: this is moved while it is borrowed
+error[borrow-conflict]: this is moved while it is borrowed
   --> open_projection.rt:57:5
    |
 57 |     drop(rows);
@@ -48,37 +48,37 @@ note: the borrow is at open_projection.rt:56:16
 56 |     let row = (&rows).into_iter().next().unwrap().into_iter();
    |                ^^^^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> open_projection.rt:62:16
    |
 62 |     let item = T::lend(short);
    |                ^^^^^^^^^^^^^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> open_projection.rt:69:10
    |
 69 |     take(T::lend(short))
    |          ^^^^^^^^^^^^^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> open_projection.rt:77:18
    |
 77 |     take_at::<T>(T::lend(short))
    |                  ^^^^^^^^^^^^^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> open_projection.rt:83:10
    |
 83 |     Held(T::lend(short))
    |          ^^^^^^^^^^^^^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> open_projection.rt:89:10
    |
 89 |     keep(T::lend(short));
    |          ^^^^^^^^^^^^^^
 
-error: a borrowed value doesn't live long enough
+error[short-lived-value]: a borrowed value doesn't live long enough
    --> open_projection.rt:105:1
     |
 105 | }

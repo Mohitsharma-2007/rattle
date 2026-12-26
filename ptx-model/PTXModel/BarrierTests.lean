@@ -123,4 +123,76 @@ private def ctaTwoPow24 : Float32 := Float32.ofBits 0x4b800000 -- 16777216.0
   | some (ts', _, _, _, none) => getCtaU32 ts'.regs .tmp0 == some 0
   | _ => false
 
+-- Count the lanes that take the true branch. The last lanes exit before
+-- voting, and the vote overwrites its own input predicate.
+private def voteCount (mode : VoteMode) (threads live yes : UInt32) : Option UInt32 :=
+  let code : List CtaInstr :=
+    [ .movU32 .count live, .setpLtU32 .p .tid .count, .braIf .p 4, .ret
+    , .movU32 .count yes, .setpLtU32 .p .tid .count, .vote mode .p .p
+    , .braIf .p 9, .ret, .movU32 .tmp0 1, .atomAddU32 .cta .global .old .gAddr .tmp0, .ret ]
+  match runCtaPhased code threads [] [] [0] with
+  | .ok res => if res.phases == 1 then res.atomMem.head? else none
+  | .error _ => none
+
+#guard voteCount .all 4 3 3 == some 3
+#guard voteCount .all 4 3 2 == some 0
+#guard voteCount .any 4 3 1 == some 3
+#guard voteCount .any 4 3 0 == some 0
+-- The last partial warp must not see the first warp's votes.
+#guard voteCount .all 34 34 32 == some 32
+#guard voteCount .any 34 34 32 == some 32
+
+-- Only lane 0 had a true predicate, and it exited. The remaining lanes
+-- should see false and retain their original indices for the next shuffle.
+#guard match runCtaPhased
+    [ .movU32 .count 1, .setpLtU32 .p .tid .count, .braIf .p 7
+    , .vote .any .p .p, .braIf .p 7, .shfl .idx .tmp0 .tid 1 31
+    , .atomAddU32 .cta .global .old .gAddr .tmp0, .ret ] 3 [] [] [0] with
+  | .ok res => res.atomMem == [2] && res.phases == 1
+  | _ => false
+
+-- A true first vote cannot hide an invalid predicate in a later lane.
+#guard match runCtaPhased
+    [ .movU32 .count 1, .setpLtU32 .p .tid .count, .braIf .p 4
+    , .movU32 .p 0, .vote .any .p .p, .ret ] 2 [] [] [] with
+  | .error (.trap 1) => true
+  | _ => false
+
+-- The first warp waits at a CTA barrier while the second votes.
+#guard match runCtaPhased
+    [ .movU32 .count 32, .setpLtU32 .p .tid .count, .braIf .p 4
+    , .vote .any .p .p, .barSync 0, .ret ] 33 [] [] [] with
+  | .ok res => res.phases == 2
+  | _ => false
+
+-- Shuffle in place. Read the other lane's original word, then record it.
+#guard match runCtaPhased
+    [ .mulU32Imm .gAddr .tid 4, .shfl .bfly .tid .tid 1 31
+    , .atomAddU32 .cta .global .old .gAddr .tid, .barSync 0, .ret ]
+    4 [] [] [0, 0, 0, 0] with
+  | .ok res => res.atomMem == [1, 0, 3, 2] && res.phases == 2
+  | _ => false
+
+-- Two 16-lane segments. Crossing a segment boundary selects the caller.
+#guard shflSource .up 16 1 0x1000 == 16
+#guard shflSource .up 17 1 0x1000 == 16
+#guard shflSource .up 0 1 0 == 0
+#guard shflSource .down 14 1 0x100f == 15
+#guard shflSource .down 15 1 0x100f == 15
+#guard shflSource .idx 17 3 0x100f == 19
+
+-- Reading an exited lane is undefined in PTX, so the model rejects it.
+#guard match runCtaPhased
+    [ .movU32 .count 1, .setpGeU32 .p .tid .count, .braIf .p 4
+    , .shfl .idx .tmp0 .tid 1 31, .ret ] 2 [] [] [] with
+  | .error (.trap 0) => true
+  | _ => false
+
+-- Live lanes cannot rendezvous at different full-mask instructions.
+#guard match runCtaPhased
+    [ .movU32 .count 1, .setpGeU32 .p .tid .count, .braIf .p 4
+    , .vote .all .p .p, .vote .any .p .p, .ret ] 2 [] [] [] with
+  | .error (.trap 1) => true
+  | _ => false
+
 end PTXModel

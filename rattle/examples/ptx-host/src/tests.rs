@@ -5,6 +5,8 @@
 //! plus an opt-in hardware smoke test marked `#[ignore]`.
 
 use crate::cublas::{f16_bits_to_f32, f32_to_f16_bits};
+use crate::cuda_driver::CudaError;
+use crate::cudnn::{cudnn_status_name, Conv2dError, Conv2dShape};
 use crate::launch::{
     checked_byte_len, overflow_safe_blocks, validate_launch, validate_launch_unary,
     validate_launch_vec4, validate_launch_vec4_grid_stride, validate_matmul, validate_matmul_elem,
@@ -803,6 +805,271 @@ fn f32_f16_conversion_roundtrip() {
     let min_norm = 2.0_f32.powi(-14);
     assert_eq!(f32_to_f16_bits(min_norm), 0x0400);
     assert_eq!(f16_bits_to_f32(0x0400), min_norm);
+}
+
+fn conv_shape() -> Conv2dShape {
+    Conv2dShape {
+        n: 1,
+        c: 1,
+        h: 5,
+        w: 5,
+        k: 1,
+        fh: 3,
+        fw: 3,
+        pad_h: 0,
+        pad_w: 0,
+        stride_h: 1,
+        stride_w: 1,
+        dilation_h: 1,
+        dilation_w: 1,
+    }
+}
+
+#[test]
+fn cudnn_conv2d_output_dims() {
+    let dims = conv_shape().validate().expect("valid base shape");
+    assert_eq!((dims.out_h, dims.out_w), (3, 3));
+    assert_eq!(
+        (dims.input_elems, dims.filter_elems, dims.output_elems),
+        (25, 9, 9)
+    );
+
+    let mut padded = conv_shape();
+    padded.pad_h = 1;
+    padded.pad_w = 1;
+    let dims = padded.validate().expect("valid padded shape");
+    assert_eq!((dims.out_h, dims.out_w), (5, 5));
+    assert_eq!(dims.output_elems, 25);
+
+    let mut strided = conv_shape();
+    strided.stride_h = 2;
+    strided.stride_w = 2;
+    let dims = strided.validate().expect("valid strided shape");
+    assert_eq!((dims.out_h, dims.out_w), (2, 2));
+    assert_eq!(dims.output_elems, 4);
+
+    let dilated = Conv2dShape {
+        n: 1,
+        c: 2,
+        h: 10,
+        w: 12,
+        k: 3,
+        fh: 3,
+        fw: 3,
+        pad_h: 1,
+        pad_w: 2,
+        stride_h: 1,
+        stride_w: 1,
+        dilation_h: 2,
+        dilation_w: 2,
+    };
+    let dims = dilated.validate().expect("valid dilated shape");
+    assert_eq!((dims.out_h, dims.out_w), (8, 12));
+    assert_eq!(
+        (dims.input_elems, dims.filter_elems, dims.output_elems),
+        (240, 54, 288)
+    );
+
+    let asymmetric = Conv2dShape {
+        n: 2,
+        c: 3,
+        h: 9,
+        w: 7,
+        k: 4,
+        fh: 2,
+        fw: 5,
+        pad_h: 1,
+        pad_w: 2,
+        stride_h: 1,
+        stride_w: 1,
+        dilation_h: 1,
+        dilation_w: 1,
+    };
+    let dims = asymmetric.validate().expect("valid asymmetric shape");
+    assert_eq!((dims.out_h, dims.out_w), (10, 7));
+    assert_eq!(
+        (dims.input_elems, dims.filter_elems, dims.output_elems),
+        (378, 120, 560)
+    );
+}
+
+#[test]
+fn cudnn_conv2d_rejects_bad_shapes() {
+    for field in ["n", "c", "h", "w", "k", "fh", "fw"] {
+        let mut shape = conv_shape();
+        match field {
+            "n" => shape.n = 0,
+            "c" => shape.c = 0,
+            "h" => shape.h = 0,
+            "w" => shape.w = 0,
+            "k" => shape.k = 0,
+            "fh" => shape.fh = 0,
+            "fw" => shape.fw = 0,
+            _ => unreachable!(),
+        }
+        assert_eq!(shape.validate(), Err(Conv2dError::ZeroDimension { field }));
+    }
+
+    for field in ["stride_h", "stride_w", "dilation_h", "dilation_w"] {
+        let mut shape = conv_shape();
+        match field {
+            "stride_h" => shape.stride_h = 0,
+            "stride_w" => shape.stride_w = 0,
+            "dilation_h" => shape.dilation_h = 0,
+            "dilation_w" => shape.dilation_w = 0,
+            _ => unreachable!(),
+        }
+        assert_eq!(
+            shape.validate(),
+            Err(Conv2dError::ZeroStrideOrDilation { field })
+        );
+    }
+
+    let mut too_small = conv_shape();
+    too_small.h = 2;
+    assert_eq!(
+        too_small.validate(),
+        Err(Conv2dError::KernelLargerThanInput {
+            axis: "h",
+            padded: 2,
+            kernel: 3,
+        })
+    );
+    too_small.pad_h = 1;
+    assert!(too_small.validate().is_ok());
+
+    let mut too_big = conv_shape();
+    too_big.n = i32::MAX as u32 + 1;
+    assert_eq!(
+        too_big.validate(),
+        Err(Conv2dError::DimensionOutOfRange {
+            field: "n",
+            value: u64::from(i32::MAX as u32 + 1),
+        })
+    );
+
+    let mut pad_big = conv_shape();
+    pad_big.pad_w = i32::MAX as u32 + 1;
+    assert_eq!(
+        pad_big.validate(),
+        Err(Conv2dError::DimensionOutOfRange {
+            field: "pad_w",
+            value: u64::from(i32::MAX as u32 + 1),
+        })
+    );
+
+    let overflow = Conv2dShape {
+        n: i32::MAX as u32,
+        c: i32::MAX as u32,
+        h: i32::MAX as u32,
+        w: i32::MAX as u32,
+        k: 1,
+        fh: 1,
+        fw: 1,
+        pad_h: 0,
+        pad_w: 0,
+        stride_h: 1,
+        stride_w: 1,
+        dilation_h: 1,
+        dilation_w: 1,
+    };
+    assert_eq!(
+        overflow.validate(),
+        Err(Conv2dError::ElementCountOverflow { buffer: "input" })
+    );
+}
+
+#[test]
+fn cudnn_conv2d_rejects_output_dim_overflow() {
+    let shape = Conv2dShape {
+        n: 1,
+        c: 1,
+        h: 2,
+        w: 1,
+        k: 1,
+        fh: 1,
+        fw: 1,
+        pad_h: i32::MAX as u32,
+        pad_w: 0,
+        stride_h: 1,
+        stride_w: 1,
+        dilation_h: 1,
+        dilation_w: 1,
+    };
+    assert_eq!(
+        shape.validate(),
+        Err(Conv2dError::DimensionOutOfRange {
+            field: "h",
+            value: 4_294_967_296,
+        })
+    );
+}
+
+#[test]
+fn cudnn_conv2d_validates_buffer_lengths() {
+    let shape = conv_shape();
+    let dims = shape.validate_lengths(25, 9, 9).expect("matching lengths");
+    assert_eq!(dims.output_elems, 9);
+
+    assert_eq!(
+        shape.validate_lengths(24, 9, 9),
+        Err(Conv2dError::BufferLengthMismatch {
+            buffer: "input",
+            expected: 25,
+            actual: 24,
+        })
+    );
+    assert_eq!(
+        shape.validate_lengths(25, 8, 9),
+        Err(Conv2dError::BufferLengthMismatch {
+            buffer: "filter",
+            expected: 9,
+            actual: 8,
+        })
+    );
+    assert_eq!(
+        shape.validate_lengths(25, 9, 10),
+        Err(Conv2dError::BufferLengthMismatch {
+            buffer: "output",
+            expected: 9,
+            actual: 10,
+        })
+    );
+}
+
+#[test]
+fn cudnn_status_names_and_error_display() {
+    assert_eq!(cudnn_status_name(0), "CUDNN_STATUS_SUCCESS");
+    assert_eq!(cudnn_status_name(2000), "CUDNN_STATUS_BAD_PARAM");
+    assert_eq!(cudnn_status_name(5000), "CUDNN_STATUS_EXECUTION_FAILED");
+    assert_eq!(cudnn_status_name(12_345), "CUDNN_STATUS_UNKNOWN");
+
+    let err = CudaError::Conv2d(Conv2dError::ZeroDimension { field: "h" });
+    assert_eq!(
+        err.to_string(),
+        "2-D convolution validation failed: h must be non-zero"
+    );
+    let err = CudaError::Conv2d(Conv2dError::BufferLengthMismatch {
+        buffer: "input",
+        expected: 25,
+        actual: 24,
+    });
+    assert_eq!(
+        err.to_string(),
+        "2-D convolution validation failed: input buffer length 24 does not match expected 25"
+    );
+    let err = CudaError::DriverCall {
+        op: "cudnnConvolutionForward",
+        code: 2000,
+        name: Some(cudnn_status_name(2000).to_owned()),
+    };
+    assert_eq!(
+        err.to_string(),
+        "cudnnConvolutionForward failed with CUDA error CUDNN_STATUS_BAD_PARAM (2000)"
+    );
+    let err = CudaError::NullHandle("cudnnCreate");
+    assert_eq!(err.to_string(), "`cudnnCreate` returned a null handle");
+    assert!(!matches!(&err, CudaError::DriverUnavailable(_)));
 }
 
 #[test]

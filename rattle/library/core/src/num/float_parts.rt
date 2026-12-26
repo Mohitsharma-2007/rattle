@@ -19,17 +19,31 @@ pub enum FpCategory {
 }
 
 macro_rules! float_parts {
-    ($($T:ident $Bits:ident $bytes:literal $remainder:ident $bits_of:path, $of_bits:path);*) => {$(
+    ($($T:ident $Bits:ident $bytes:literal $remainder:ident $format:path, $bits_of:path, $of_bits:path);*) => {$(
         impl $T {
             // ---- Classes
 
             #[inline]
-            pub const fn is_normal(self) -> bool {
+            pub const fn is_normal(self) -> bool
+                ensures yes { result ≡ true → specs.floats.IsNormal ( $format ) self }
+                ensures no {
+                    result ≡ false
+                        → (specs.floats.is_nan self ≡ true) ⊎ specs.floats.IsInfinite self ⊎ specs.floats.IsZero self
+                            ⊎ specs.floats.IsSubnormal ( $format ) self
+                }
+            {
                 matches!(self.classify(), FpCategory::Normal)
             }
 
             #[inline]
-            pub const fn is_subnormal(self) -> bool {
+            pub const fn is_subnormal(self) -> bool
+                ensures yes { result ≡ true → specs.floats.IsSubnormal ( $format ) self }
+                ensures no {
+                    result ≡ false
+                        → (specs.floats.is_nan self ≡ true) ⊎ specs.floats.IsInfinite self ⊎ specs.floats.IsZero self
+                            ⊎ specs.floats.IsNormal ( $format ) self
+                }
+            {
                 matches!(self.classify(), FpCategory::Subnormal)
             }
 
@@ -92,34 +106,49 @@ macro_rules! float_parts {
 
             /// `self - other`, or 0 if that is negative.
             #[inline]
-            pub fn abs_sub(self, other: $T) -> $T {
+            pub fn abs_sub(self, other: $T) -> $T
+                ensures {
+                    cond (specs.cmp.is_le (specs.cmp.float_cmp self other)) (result ≡ specs.floats.zero)
+                        (specs.float_operators.IsDifference ( $format ) self other result)
+                }
+            {
                 if self <= other { 0.0 } else { self.sub(other) }
             }
 
             // ---- Arithmetic that may be reordered, though it never is
 
             #[inline]
-            pub const fn algebraic_add(self, other: $T) -> $T {
+            pub const fn algebraic_add(self, other: $T) -> $T
+                ensures { specs.float_operators.IsSum ( $format ) self other result }
+            {
                 choose_bits(rounding_cast::<_, MaybeNan<$T>>(self) + rounding_cast(other))
             }
 
             #[inline]
-            pub const fn algebraic_sub(self, other: $T) -> $T {
+            pub const fn algebraic_sub(self, other: $T) -> $T
+                ensures { specs.float_operators.IsDifference ( $format ) self other result }
+            {
                 choose_bits(rounding_cast::<_, MaybeNan<$T>>(self) - rounding_cast(other))
             }
 
             #[inline]
-            pub const fn algebraic_mul(self, other: $T) -> $T {
+            pub const fn algebraic_mul(self, other: $T) -> $T
+                ensures { specs.float_operators.IsProduct ( $format ) self other result }
+            {
                 choose_bits(rounding_cast::<_, MaybeNan<$T>>(self) * rounding_cast(other))
             }
 
             #[inline]
-            pub const fn algebraic_div(self, other: $T) -> $T {
+            pub const fn algebraic_div(self, other: $T) -> $T
+                ensures { specs.float_operators.IsQuotient ( $format ) self other result }
+            {
                 choose_bits(rounding_cast::<_, MaybeNan<$T>>(self) / rounding_cast(other))
             }
 
             #[inline]
-            pub const fn algebraic_rem(self, other: $T) -> $T {
+            pub const fn algebraic_rem(self, other: $T) -> $T
+                ensures { specs.float_operators.IsRemainder ( $format ) self other result }
+            {
                 $remainder(self, other)
             }
         }
@@ -127,6 +156,8 @@ macro_rules! float_parts {
 }
 
 float_parts! {
-    f32 u32 4 remainder_f32 specs::Numbers::Bits::of_f32, specs::Numbers::Bits::to_f32;
-    f64 u64 8 remainder_f64 specs::Numbers::F64::to_bits, specs::Numbers::F64::from_bits
+    f32 u32 4 remainder_f32 specs::Numbers::F64::Methods::binary32,
+        specs::Numbers::Bits::of_f32, specs::Numbers::Bits::to_f32;
+    f64 u64 8 remainder_f64 specs::Numbers::F64::Methods::binary64,
+        specs::Numbers::F64::to_bits, specs::Numbers::F64::from_bits
 }

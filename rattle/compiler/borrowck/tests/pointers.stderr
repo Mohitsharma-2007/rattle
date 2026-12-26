@@ -1,40 +1,40 @@
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> pointers.rt:12:74
    |
 12 | fn bad_free_static<'b>() -> fn(Kept<&'static ()>, &'b u8) -> &'static u8 { keep }
    |                                                                          ^^^^^^^^
 
-error: this has to work for every lifetime, and doesn't
+error[not-every-lifetime]: this has to work for every lifetime, and doesn't
   --> pointers.rt:13:80
    |
 13 | fn bad_bound_static() -> for<'b, 'c> fn(Kept<&'c ()>, &'b u8) -> &'static u8 { keep }
    |                                                                                ^^^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> pointers.rt:21:45
    |
 21 | fn bad_method<'b>() -> Shorten<'b, 'static> { Shortens::shorten }
    |                                             ^^^^^^^^^^^^^^^^^^^^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> pointers.rt:25:66
    |
 25 | fn bad_subtype<'b>(f: Shorten<'b, 'b>) -> Shorten<'b, 'static> { f }
    |                                                                  ^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> pointers.rt:26:69
    |
 26 | fn bad_behind_a_reference<'b>(f: fn(&&'b ())) -> fn(&&'static ()) { f }
    |                                                                     ^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> pointers.rt:30:57
    |
 30 | fn bad_in_a_field<'b>(f: Field<'b>) -> Field<'static> { f }
    |                                                         ^
 
-error: a borrowed value doesn't live long enough
+error[short-lived-value]: a borrowed value doesn't live long enough
   --> pointers.rt:33:98
    |
 33 | fn bad_in_a_parameter() -> u8 { let call = caller(); let r; { let x = 1; r = call(method(), &x); } *r }

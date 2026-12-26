@@ -9,7 +9,8 @@
 //! with the documented ID.
 //!
 //! The object operations are tested over loopback sockets against a
-//! scripted fake server, which also plays the servers that misbehave.
+//! scripted fake server, which also plays the servers that misbehave. The
+//! store over https is tested in `tests/secure.rs`.
 
 use crate::store::{Config, Store, MAX_BODY, MAX_KEY};
 use crate::encode::{encode_path, encode_query, encode_segment, Param};
@@ -18,6 +19,9 @@ use crate::sigv4::{self, Credentials, Date, Header};
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener};
 use std::thread::JoinHandle;
+
+mod certificates;
+mod secure;
 
 // ---- helpers ----
 
@@ -283,6 +287,20 @@ fn presign_produces_the_x_amz_query_parameters() {
 }
 
 #[test]
+fn presign_signs_the_callers_parameters_and_does_not_return_them() {
+    let presign = |query: &[(String, String)]| {
+        sigv4::presign(&example_credentials(), "GET", "/b/k", query, &example_date(), "us-east-1", "s3", "s3.amazonaws.com", 3600)
+    };
+    let query = [("X-Amz-Meta".to_string(), "one".to_string()), ("other".to_string(), "2".to_string())];
+    let (with, mut without) = (presign(&query), presign(&[]));
+    assert_ne!(with.last(), without.last(), "the signature has to cover the caller's parameters");
+    // Nothing but the signature differs.
+    assert_eq!(with.len(), 6);
+    *without.last_mut().unwrap() = with.last().unwrap().clone();
+    assert_eq!(with, without);
+}
+
+#[test]
 fn presign_is_deterministic() {
     let cred = example_credentials();
     let d = example_date();
@@ -337,7 +355,7 @@ fn query_is_sorted_by_encoded_key_then_value() {
 
 #[test]
 fn keys_that_could_change_the_request_are_refused() {
-    let store = Store::new(test_config("localhost:9000".to_string()));
+    let store = Store::plain_http(test_config("localhost:9000".to_string()));
     let d = example_date();
     for key in ["", "a\rb", "a\nb", "a\0b", "a\tb", "a\u{7f}b", ".", "..", "../x", "a/./b", "a/.."] {
         let result = store.get(key, &d);
@@ -347,7 +365,7 @@ fn keys_that_could_change_the_request_are_refused() {
 
 #[test]
 fn keys_with_non_ascii_are_percent_encoded_not_refused() {
-    let store = Store::new(test_config("localhost:9000".to_string()));
+    let store = Store::plain_http(test_config("localhost:9000".to_string()));
     let d = example_date();
     // Non-ASCII bytes are allowed: they are percent-encoded as UTF-8.
     // The request will fail to connect (no server), but not with BadKey.
@@ -360,7 +378,7 @@ fn keys_with_non_ascii_are_percent_encoded_not_refused() {
 
 #[test]
 fn keys_over_the_size_limit_are_refused() {
-    let store = Store::new(test_config("localhost:9000".to_string()));
+    let store = Store::plain_http(test_config("localhost:9000".to_string()));
     let d = example_date();
     let long_key = "a".repeat(MAX_KEY + 1);
     let result = store.get(&long_key, &d);
@@ -369,7 +387,7 @@ fn keys_over_the_size_limit_are_refused() {
 
 #[test]
 fn bodies_over_the_size_limit_are_refused() {
-    let store = Store::new(test_config("localhost:9000".to_string()));
+    let store = Store::plain_http(test_config("localhost:9000".to_string()));
     let d = example_date();
     let big_body = vec![0u8; MAX_BODY + 1];
     let result = store.put("key", &big_body, &d);
@@ -378,7 +396,7 @@ fn bodies_over_the_size_limit_are_refused() {
 
 #[test]
 fn valid_keys_are_accepted() {
-    let store = Store::new(test_config("localhost:9000".to_string()));
+    let store = Store::plain_http(test_config("localhost:9000".to_string()));
     let d = example_date();
     // These keys are valid; they will fail to connect (no server), but not
     // with BadKey.
@@ -395,7 +413,7 @@ fn valid_keys_are_accepted() {
 
 #[test]
 fn presign_get_builds_a_url_with_query_parameters() {
-    let store = Store::new(test_config("s3.amazonaws.com".to_string()));
+    let store = Store::plain_http(test_config("s3.amazonaws.com".to_string()));
     let d = example_date();
     let url = store.presign_get("my-key", &d, 3600).unwrap();
     assert!(url.starts_with("http://s3.amazonaws.com/my-bucket/my-key?"), "{url}");
@@ -406,7 +424,7 @@ fn presign_get_builds_a_url_with_query_parameters() {
 
 #[test]
 fn presign_get_refuses_invalid_expiry() {
-    let store = Store::new(test_config("s3.amazonaws.com".to_string()));
+    let store = Store::plain_http(test_config("s3.amazonaws.com".to_string()));
     let d = example_date();
     for expires in [0, 604801] {
         let result = store.presign_get("key", &d, expires);
@@ -420,7 +438,7 @@ fn presign_get_refuses_invalid_expiry() {
 fn get_reads_the_body_from_the_fake_server() {
     let script = b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello".to_vec();
     let (address, thread) = fake_server(script);
-    let store = Store::new(test_config(format!("127.0.0.1:{}", address.port())));
+    let store = Store::plain_http(test_config(format!("127.0.0.1:{}", address.port())));
     let d = example_date();
     let body = store.get("my-key", &d).unwrap();
     assert_eq!(body, b"hello");
@@ -438,7 +456,7 @@ fn get_reads_the_body_from_the_fake_server() {
 fn put_sends_the_body_and_gets_a_success() {
     let script = b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n".to_vec();
     let (address, thread) = fake_server(script);
-    let store = Store::new(test_config(format!("127.0.0.1:{}", address.port())));
+    let store = Store::plain_http(test_config(format!("127.0.0.1:{}", address.port())));
     let d = example_date();
     store.put("my-key", b"some data", &d).unwrap();
     let request = thread.join().unwrap();
@@ -449,10 +467,53 @@ fn put_sends_the_body_and_gets_a_success() {
 }
 
 #[test]
+fn headers_of_an_object_are_sent_and_signed() {
+    let (address, thread) = fake_server(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n".to_vec());
+    let store = Store::plain_http(test_config(format!("127.0.0.1:{}", address.port())));
+    let headers = [Header::new("Content-Type", "text/css"), Header { name: "X-Amz-Meta-Note".to_string(), value: " a b ".to_string() }];
+    store.put_with("my-key", b"some data", &headers, &example_date()).unwrap();
+    let request = String::from_utf8(thread.join().unwrap()).unwrap();
+    assert!(request.contains("\r\ncontent-type: text/css\r\n"), "{request}");
+    assert!(request.contains("\r\nx-amz-meta-note: a b\r\n"), "{request}");
+    let names = "SignedHeaders=content-type;host;x-amz-content-sha256;x-amz-date;x-amz-meta-note,";
+    assert!(request.contains(names), "{request}");
+    let signed = sigv4::sign(
+        &example_credentials(),
+        "PUT",
+        "/my-bucket/my-key",
+        "",
+        &[Header::new("content-type", "text/css"), Header::new("x-amz-meta-note", "a b")],
+        b"some data",
+        &example_date(),
+        "us-east-1",
+        "s3",
+        &address.to_string(),
+    );
+    assert!(request.contains(&signed.authorization), "{request}");
+}
+
+#[test]
+fn headers_that_could_change_the_request_are_refused() {
+    // Nothing listens there: a header that is let through ends in another error.
+    let store = Store::plain_http(test_config("127.0.0.1:1".to_string()));
+    let refused = |headers: &[Header]| match store.put_with("my-key", b"", headers, &example_date()) {
+        Err(Error::BadHeader(why)) => why,
+        other => panic!("{headers:?}: {other:?}"),
+    };
+    for name in ["Authorization", "x-amz-date", "X-Amz-Content-SHA256", "Host", "content-length", "two words", ""] {
+        assert_eq!(refused(&[Header { name: name.to_string(), value: "v".to_string() }]), "a name that is not one to set", "{name}");
+    }
+    assert_eq!(refused(&[Header::new("a", "1"), Header { name: "A".to_string(), value: "2".to_string() }]), "a name that is there twice");
+    for value in ["a\r\nb: c", "a\tb", "caf\u{e9}", "a  b", "\u{7f}"] {
+        assert_eq!(refused(&[Header::new("a", value)]), "a value that is not plain ASCII with single spaces", "{value:?}");
+    }
+}
+
+#[test]
 fn head_returns_the_headers() {
     let script = b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nETag: \"abc123\"\r\n\r\n".to_vec();
     let (address, thread) = fake_server(script);
-    let store = Store::new(test_config(format!("127.0.0.1:{}", address.port())));
+    let store = Store::plain_http(test_config(format!("127.0.0.1:{}", address.port())));
     let d = example_date();
     let headers = store.head("my-key", &d).unwrap();
     let _ = thread.join();
@@ -465,7 +526,7 @@ fn head_returns_the_headers() {
 fn delete_sends_a_delete_request() {
     let script = b"HTTP/1.1 204 No Content\r\nContent-Length: 0\r\n\r\n".to_vec();
     let (address, thread) = fake_server(script);
-    let store = Store::new(test_config(format!("127.0.0.1:{}", address.port())));
+    let store = Store::plain_http(test_config(format!("127.0.0.1:{}", address.port())));
     let d = example_date();
     store.delete("my-key", &d).unwrap();
     let request = thread.join().unwrap();
@@ -477,7 +538,7 @@ fn delete_sends_a_delete_request() {
 fn server_error_reads_the_xml_code_element() {
     let script = b"HTTP/1.1 404 Not Found\r\nContent-Length: 128\r\n\r\n<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Error><Code>NoSuchKey</Code><Message>The specified key does not exist.</Message></Error>".to_vec();
     let (address, _thread) = fake_server(script);
-    let store = Store::new(test_config(format!("127.0.0.1:{}", address.port())));
+    let store = Store::plain_http(test_config(format!("127.0.0.1:{}", address.port())));
     let d = example_date();
     let result = store.get("no-such-key", &d);
     match result {
@@ -494,7 +555,7 @@ fn server_error_reads_the_xml_code_element() {
 fn server_error_without_xml_code_still_reports_the_status() {
     let script = b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\n\r\n".to_vec();
     let (address, _thread) = fake_server(script);
-    let store = Store::new(test_config(format!("127.0.0.1:{}", address.port())));
+    let store = Store::plain_http(test_config(format!("127.0.0.1:{}", address.port())));
     let d = example_date();
     let result = store.get("key", &d);
     match result {
@@ -510,7 +571,7 @@ fn server_error_without_xml_code_still_reports_the_status() {
 fn access_denied_reads_the_xml_code() {
     let script = b"HTTP/1.1 403 Forbidden\r\nContent-Length: 111\r\n\r\n<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Error><Code>AccessDenied</Code><Message>Access Denied</Message></Error>".to_vec();
     let (address, _thread) = fake_server(script);
-    let store = Store::new(test_config(format!("127.0.0.1:{}", address.port())));
+    let store = Store::plain_http(test_config(format!("127.0.0.1:{}", address.port())));
     let d = example_date();
     let result = store.delete("secret-key", &d);
     match result {
@@ -524,13 +585,11 @@ fn access_denied_reads_the_xml_code() {
 
 #[test]
 fn connection_failure_is_a_client_error() {
-    // Connect to a port that is not listening.
-    let (listener, address) = bind();
-    drop(listener); // close it so nothing is listening
-    let store = Store::new(test_config(format!("127.0.0.1:{}", address.port())));
+    // Nobody listens at port 1, and the system hands it to no other test. (A URL cannot have port 0.)
+    let store = Store::plain_http(test_config("127.0.0.1:1".to_string()));
     let d = example_date();
     let result = store.get("key", &d);
-    assert!(matches!(result, Err(Error::Client(_))), "expected Client error, got {result:?}");
+    assert!(matches!(result, Err(Error::Client("could not connect"))), "expected a refused connection, got {result:?}");
 }
 
 #[test]
@@ -617,7 +676,7 @@ fn a_presigned_get_of_the_documented_request_is_signed_right() {
 #[test]
 fn a_date_that_does_not_exist_is_refused_before_anything_is_sent() {
     // Nothing listens here: a request that was tried would fail otherwise.
-    let store = Store::new(test_config("127.0.0.1:1".to_string()));
+    let store = Store::plain_http(test_config("127.0.0.1:1".to_string()));
     let good = example_date();
     for date in [
         Date { year: 10_000, ..good },
@@ -645,7 +704,7 @@ fn the_signature_matches_the_request_as_it_is_sent() {
     for key in ["a key", "100%/a+b"] {
         let script = b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n".to_vec();
         let (address, thread) = fake_server(script);
-        let store = Store::new(test_config(format!("127.0.0.1:{}", address.port())));
+        let store = Store::plain_http(test_config(format!("127.0.0.1:{}", address.port())));
         let date = example_date();
         store.put(key, b"some data", &date).unwrap();
         let sent = String::from_utf8(thread.join().unwrap()).unwrap();

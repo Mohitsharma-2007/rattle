@@ -1,4 +1,4 @@
-error: this place can't be borrowed as mutable
+error[immutable-place]: this place can't be borrowed as mutable
   --> pinned_methods.rt:10:5
    |
 10 |     cell.set(Default::default());

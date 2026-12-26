@@ -81,6 +81,10 @@ impl<'src> Checker<'src> {
             self.report(self.at(test.source.span()), Error::Internal);
             return None;
         };
+        if variant.is_union() {
+            self.report(span, Error::UnionPattern);
+            return None;
+        }
         Some(Constructor {
             ty,
             index,

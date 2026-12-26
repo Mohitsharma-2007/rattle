@@ -1,10 +1,10 @@
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> closure_methods.rt:16:44
    |
 16 | fn bad_dropped<'a>(it: Lasting<'a>) { drop(move || read(&it)) }
    |                                            ^^^^^^^^^^^^^^^^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> closure_methods.rt:17:63
    |
 17 | fn bad_called_inside<'a>(it: Lasting<'a>) -> u8 { let inner = move || read(&it); call(move || call(inner)) }

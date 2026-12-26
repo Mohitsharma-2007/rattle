@@ -123,7 +123,8 @@ no_suffix = at Dot or at Question or at OpenBracket or at OpenParen ⇒ fail ∣
 
 abbrev pub optional_operand : (lowest : ℕ) (structs : Bool) → Rule
 optional_operand lowest structs =
-    at_expression_end or non (holds structs) and at OpenBrace ⇒ absent ∣ binary lowest structs
+    at_expression_end or M.at_infix_only or non (holds structs) and at OpenBrace ⇒ absent
+    ∣ binary lowest structs
 
 abbrev pub range : (start : Mark) (structs : Bool) → Rule
 range start structs =

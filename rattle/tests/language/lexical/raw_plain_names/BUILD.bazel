@@ -1,0 +1,13 @@
+# Copyright 2026 Anthropic PBC
+# SPDX-License-Identifier: Apache-2.0
+
+load("//tests:defs.bzl", "program_test")
+
+# Don't regenerate an output with the compiler that it tests.
+program_test(
+    name = "raw_plain_names",
+    srcs = ["main.rs"],
+    output = "main.stdout",
+    root = "main.rs",
+    deps = ["//library/std"],
+)

@@ -1,5 +1,6 @@
-//! Tests of `foreign`. Each module is for one system, so its tests run only there: `prng` on Windows
-//! (`stack\test.ps1 foreign`), `webview` on macOS. On any other system the crate is empty.
+//! Tests of `foreign`. Each module is for one system, so its tests run only there: `prng` and the second `webview` on
+//! Windows (`stack\test.ps1 foreign`), the first `webview` and `platform` on macOS. On any other system the crate is
+//! empty.
 
 #[cfg(target_os = "macos")]
 mod webview {
@@ -108,6 +109,200 @@ mod platform {
     }
 }
 
+/// These need WebView2, but no screen.
+#[cfg(windows)]
+mod webview {
+    use crate::webview::{Act, App, Error, Follow, Happened, Program, Request, Response, Window, hotkey, quit, run};
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+    use std::sync::mpsc::{Sender, channel};
+    use std::sync::{Mutex, MutexGuard, PoisonError};
+    use std::thread;
+    use std::time::{Duration, Instant};
+
+    /// The tests share a process, in which one program runs at a time.
+    pub(super) fn turn() -> MutexGuard<'static, ()> {
+        static TURN: Mutex<()> = Mutex::new(());
+        TURN.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    const APP: App<'static> =
+        App { title: "none", visible: false, scheme: "app", url: "app://localhost/", follow: |_, _| Follow::Refuse };
+
+    /// Does what the closure says when it is asked what to do next, and sends the windows that it hears are closed.
+    struct Asked<F>(F, Option<Sender<u64>>);
+
+    impl<F: FnMut() -> Option<(u64, Act)>> Program for Asked<F> {
+        fn serve(&mut self, _: u64, _: &Request<'_>) -> Response {
+            Response { status: 200, content_type: String::new(), body: Vec::new() }
+        }
+
+        fn happened(&mut self, window: u64, what: Happened) {
+            if let (Happened::Closed, Some(closed)) = (what, &self.1) {
+                closed.send(window).expect("the test waits");
+            }
+        }
+
+        fn chosen(&mut self, _: u64) {}
+
+        fn pressed(&mut self, _: u64) {}
+
+        fn refused(&mut self, _: u64, _: hotkey::Refusal) {}
+
+        fn next(&mut self) -> Option<(u64, Act)> {
+            (self.0)()
+        }
+    }
+
+    /// Without a window, `run` ends by itself.
+    fn run_without_a_window() -> Result<(), Error> {
+        run(&APP, Box::new(Asked(|| None, None)))
+    }
+
+    fn unseen(parent: Option<u64>) -> Act {
+        let (title, size, min_size) = (String::new(), (200.0, 100.0), (1.0, 1.0));
+        Act::Open(Window { title, size, min_size, resizable: true, title_bar: true, visible: false, parent })
+    }
+
+    #[test]
+    fn one_program_runs_at_a_time_whatever_the_thread() {
+        let _turn = turn();
+        for _ in 0..2 {
+            let (answer, second) = channel();
+            let ask = move || {
+                let result = thread::spawn(run_without_a_window).join().expect("the second run panicked");
+                answer.send(result).expect("the test waits");
+                None
+            };
+            assert_eq!(run(&APP, Box::new(Asked(ask, None))), Ok(()));
+            assert_eq!(second.recv(), Ok(Err(Error::AlreadyRunning)));
+        }
+    }
+
+    /// Without `keep_classes`, WebView2 ends the process here.
+    #[test]
+    fn a_program_runs_after_the_thread_of_the_last_one_has_ended() {
+        let _turn = turn();
+        for _ in 0..3 {
+            assert_eq!(thread::spawn(run_without_a_window).join().expect("no panic"), Ok(()));
+        }
+    }
+
+    #[test]
+    fn a_program_that_panics_does_not_keep_the_next_one_from_running() {
+        let _turn = turn();
+        let mut to_do = vec![(1, unseen(None))];
+        let ask = move || Some(to_do.pop().expect("the test's own panic"));
+        assert!(catch_unwind(AssertUnwindSafe(|| run(&APP, Box::new(Asked(ask, None))))).is_err());
+        assert_eq!(run_without_a_window(), Ok(()));
+        assert_eq!(thread::spawn(run_without_a_window).join().expect("no panic is left"), Ok(()));
+    }
+
+    /// As on macOS. Windows itself closes a child with its parent.
+    #[test]
+    fn quit_closes_a_window_and_its_child_without_telling_the_program() {
+        let _turn = turn();
+        let (closed, heard) = channel();
+        let mut to_do = vec![(2, unseen(Some(1))), (1, unseen(None))];
+        let ask = move || to_do.pop().or_else(|| {
+            quit();
+            None
+        });
+        assert_eq!(run(&APP, Box::new(Asked(ask, Some(closed)))), Ok(()));
+        assert_eq!(heard.iter().collect::<Vec<_>>(), []);
+    }
+
+    /// `PROCESSENTRY32W`
+    #[repr(C)]
+    struct Entry {
+        size: u32,
+        _uses: u32,
+        process: u32,
+        _heap: usize,
+        _module: u32,
+        _threads: u32,
+        parent: u32,
+        _priority: i32,
+        _flags: u32,
+        name: [u16; 260],
+    }
+
+    #[link(name = "kernel32", kind = "raw-dylib")]
+    unsafe extern "system" {
+        fn CreateToolhelp32Snapshot(what: u32, process: u32) -> isize;
+        fn Process32FirstW(list: isize, entry: *mut Entry) -> i32;
+        fn Process32NextW(list: isize, entry: *mut Entry) -> i32;
+        fn CloseHandle(handle: isize) -> i32;
+    }
+
+    /// The processes of WebView2 that this one has made and that live.
+    fn made_by_us() -> Vec<u32> {
+        const PROCESSES: u32 = 2;
+        let mut entry = Entry {
+            size: size_of::<Entry>() as u32,
+            _uses: 0,
+            process: 0,
+            _heap: 0,
+            _module: 0,
+            _threads: 0,
+            parent: 0,
+            _priority: 0,
+            _flags: 0,
+            name: [0; 260],
+        };
+        let mut found = Vec::new();
+        // SAFETY: `entry` says its size and is valid for each call. The list is closed once, after its last use.
+        unsafe {
+            let list = CreateToolhelp32Snapshot(PROCESSES, 0);
+            let mut more = Process32FirstW(list, &mut entry);
+            while more != 0 {
+                let name = String::from_utf16_lossy(&entry.name);
+                if entry.parent == std::process::id() && name.starts_with("msedgewebview2.exe") {
+                    found.push(entry.process);
+                }
+                more = Process32NextW(list, &mut entry);
+            }
+            CloseHandle(list);
+        }
+        found
+    }
+
+    /// Waits until one that WebView2 has made is there, or none is, and says when that was.
+    fn when(there: bool, longest: Duration) -> Option<Instant> {
+        let began = Instant::now();
+        while began.elapsed() < longest {
+            if made_by_us().is_empty() != there {
+                return Some(Instant::now());
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        None
+    }
+
+    /// WebView2 makes its process asleep and wakes it some milliseconds later. When this process ends in between, that
+    /// one sleeps for good, so `run` must not return too soon.
+    #[test]
+    fn a_program_that_ends_while_webview2_starts_leaves_it_the_time_to_wake_its_process() {
+        let _turn = turn();
+        for _ in 0..10 {
+            // One from an earlier run would be used again.
+            when(false, Duration::from_secs(10)).expect("the one from an earlier run ends");
+            let made = thread::spawn(|| when(true, Duration::from_secs(1)));
+            let mut to_do = vec![(1, unseen(None))];
+            let ask = move || to_do.pop().or_else(|| {
+                quit();
+                None
+            });
+            assert_eq!(run(&APP, Box::new(Asked(ask, None))), Ok(()));
+            let returned = Instant::now();
+            // Now and then WebView2 hears early enough that the window is gone, and makes none.
+            if let Some(made) = made.join().expect("no panic") {
+                return assert!(made + Duration::from_millis(100) <= returned, "returned too soon");
+            }
+        }
+        panic!("WebView2 made no process in 10 runs");
+    }
+}
+
 #[cfg(windows)]
 mod prng {
     use crate::prng::process_prng;
@@ -149,3 +344,13 @@ mod prng {
         assert!(ones.abs_diff(4_194_304) < 8_700, "{ones} one bits in a MiB");
     }
 }
+
+#[cfg(windows)]
+mod windows_kit;
+
+#[cfg(windows)]
+mod window_commands;
+#[cfg(windows)]
+mod window_looks;
+#[cfg(windows)]
+mod window_places;

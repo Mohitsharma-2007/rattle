@@ -25,6 +25,31 @@ def browser():
     raise SystemExit("Set CHROME to a Chrome or Chromium executable.")
 
 
+def server_only(directory):
+    """Build one app as a server program and as Wasm. Give back the page that the server writes and the Wasm."""
+    source = (HERE / "examples/server_only.rs").read_text(encoding="utf-8")
+    secret = "server-only-rule-4c19e7"  # A made-up marker. not-a-secret
+    server = directory / "shop"
+    build(HERE / "examples/server_only.rs", server, native=True, options=["--cfg", "rpc_server"])
+    if secret.encode() not in server.read_bytes():
+        raise SystemExit("the server program lost its own code, so the check of the Wasm proves nothing")
+    # The same app with another rule. If the Wasm held anything of the marked code, the two would differ.
+    other = source.replace(f'"{secret}: 140 and 3 for each letter of the day"', '"another rule"').replace("140 + 3 *", "7 + 9 *")
+    if other.count("another rule") != 1 or other.count("7 + 9 *") != 1:
+        raise SystemExit("examples/server_only.rs has no such rule any more")
+    wasm = []
+    for name, text in [("this", source), ("other", other)]:
+        folder = directory / name
+        folder.mkdir()
+        (folder / "shop.rs").write_text(text, encoding="utf-8")
+        # Panics name the file, which must not be the difference.
+        build(folder / "shop.rs", folder / "shop.wasm", options=[f"--remap-path-prefix={folder}=shop"])
+        wasm.append((folder / "shop.wasm").read_bytes())
+    if secret.encode() in wasm[0] or wasm[0] != wasm[1]:
+        raise SystemExit("the Wasm holds code that only the server may have")
+    return subprocess.check_output([server], text=True, encoding="utf-8"), wasm[0]
+
+
 def run(directory):
     counter(directory)
     counter_wasm = (directory / "counter.wasm").read_bytes()
@@ -54,6 +79,9 @@ def run(directory):
     if os.fsencode(HERE.parent) in client_wasm:
         raise SystemExit("greeting includes the local checkout path")
     snapshot = base64.b64encode(client_wasm).decode()
+    shop_markup, shop_wasm = server_only(directory)
+    markup += shop_markup
+    shop_wasm = base64.b64encode(shop_wasm).decode()
     dial = directory / "dial.wasm"
     build(HERE / "examples/dial.rs", dial)
     dial_wasm = base64.b64encode(dial.read_bytes()).decode()
@@ -78,14 +106,23 @@ def run(directory):
     languages = directory / "languages.wasm"
     build(HERE / "examples/languages.rs", languages)
     languages_wasm = base64.b64encode(languages.read_bytes()).decode()
+    stopwatch = directory / "stopwatch.wasm"
+    build(HERE / "examples/stopwatch.rs", stopwatch)
+    stopwatch_wasm = base64.b64encode(stopwatch.read_bytes()).decode()
+    later = directory / "later.wasm"
+    build(HERE / "examples/later.rs", later)
+    later_wasm = base64.b64encode(later.read_bytes()).decode()
     # element.js imports ui.js, which the page inlines just above it.
     element = "\n".join(line for line in (HERE / "element.js").read_text(encoding="utf-8").splitlines()
                          if not line.startswith("import "))
+    hydrate = (HERE / "hydrate.js").read_bytes() + b"export {editedFields};"
+    hydrate = base64.b64encode(hydrate).decode()
     page = directory / "test.html"
     page.write_text(f"""<!doctype html><meta charset="utf-8"><main></main>{markup}
 <script type="module">
 {(directory / 'ui.js').read_text(encoding='utf-8')}
-{(HERE / 'hydrate.js').read_text(encoding='utf-8')}
+// A module of its own, as in a page, so that it cannot use a name of ui.js.
+const {{hydrate, editedFields}} = await import("data:text/javascript;base64,{hydrate}");
 {element}
 {(HERE / 'tests.js').read_text(encoding='utf-8')}
 try {{
@@ -99,15 +136,18 @@ try {{
     svg_integration_points_and_html_attributes(host);
     rendering_cannot_trigger_another_dispatch(host);
     const client = Uint8Array.from(atob("{snapshot}"), c => c.charCodeAt(0));
-    const [plain, joined] = document.querySelectorAll("[data-ui-state]");
+    const [plain, joined, shop] = document.querySelectorAll("[data-ui-state]");
     const wasm = new WebAssembly.Module(client);
     hydrate_and_click(plain, wasm);
     hydrate_joined_text(joined, wasm);
     initial_edits_follow_input_rules();
+    const priced = Uint8Array.from(atob("{shop_wasm}"), c => c.charCodeAt(0));
+    a_page_keeps_what_only_the_server_could_work_out(shop, host, new WebAssembly.Module(priced));
     const dial = Uint8Array.from(atob("{dial_wasm}"), c => c.charCodeAt(0));
     await custom_elements_in_and_out(new WebAssembly.Module(dial));
     const scripts = Uint8Array.from(atob("{scripts_wasm}"), c => c.charCodeAt(0));
     await scripts_talk_both_ways(new WebAssembly.Module(scripts));
+    await a_replaced_snippet_cannot_dispatch(host);
     const chatty = Uint8Array.from(atob("{chatty_wasm}"), c => c.charCodeAt(0));
     logs_reach_the_console(host, new WebAssembly.Module(chatty));
     const interop = Uint8Array.from(atob("{interop_wasm}"), c => c.charCodeAt(0));
@@ -120,6 +160,10 @@ try {{
     await notifications_and_places_reach_the_app(new WebAssembly.Module(device));
     const languages = Uint8Array.from(atob("{languages_wasm}"), c => c.charCodeAt(0));
     the_app_speaks_the_browsers_languages(new WebAssembly.Module(languages));
+    const stopwatch = Uint8Array.from(atob("{stopwatch_wasm}"), c => c.charCodeAt(0));
+    await timers_tick_and_stop(new WebAssembly.Module(stopwatch));
+    const later = Uint8Array.from(atob("{later_wasm}"), c => c.charCodeAt(0));
+    await a_waiting_handler_leaves_the_page_live(new WebAssembly.Module(later));
     document.body.textContent = "passed";
 }} catch (error) {{
     document.body.textContent = error.stack;
@@ -133,9 +177,10 @@ try {{
     dom = result.stdout.decode()
     if result.returncode or "<body>passed</body>" not in dom:
         raise SystemExit(dom[:500] + result.stderr.decode(errors="replace")[-500:])
-    print("counter, forms, patches, SVG, SVG integration points, nested dispatch, hydration, text boundaries, early edits, custom elements, scripts, console logs, JavaScript interop, every standard event, touch gestures, notifications, geolocation and the browser's languages passed")
+    print("counter, forms, patches, SVG, SVG integration points, nested dispatch, hydration, text boundaries, early edits, custom elements, scripts, replaced snippets, console logs, JavaScript interop, every standard event, touch gestures, notifications, geolocation, the browser's languages, timers and waiting handlers passed")
 
 
 if __name__ == "__main__":
-    with tempfile.TemporaryDirectory() as work:
+    # Chrome's children may still write to its profile for a moment after it was killed.
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as work:
         run(Path(work))

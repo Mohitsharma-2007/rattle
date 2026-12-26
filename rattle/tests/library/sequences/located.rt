@@ -1,0 +1,21 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+#![dialect(Rust)]
+
+fn main() {
+    let numbers = [10u32, 20, 30, 40, 50];
+    let whole = &numbers[1..4];
+    println!("{:?} {:?}", whole.subslice_range(whole), whole.subslice_range(&whole[1..2]));
+    println!("{:?} {:?}", whole.subslice_range(&whole[3..]), whole.subslice_range(&whole[..0]));
+    println!("{:?} {:?}", whole.subslice_range(&numbers[..2]), whole.subslice_range(&numbers[3..]));
+    println!("{:?} {:?}", whole.subslice_range(&numbers), whole.subslice_range(&[20, 30]));
+
+    let text = "one, two, three";
+    for part in text.split(", ") {
+        println!("{part} {:?}", text.substr_range(part));
+    }
+    println!("{:?} {:?}", text.substr_range(text), text.substr_range(&text[15..]));
+    println!("{:?}", text[5..].substr_range(&text[..3]));
+    println!("{:?}", text.substr_range(&String::from("two")));
+}

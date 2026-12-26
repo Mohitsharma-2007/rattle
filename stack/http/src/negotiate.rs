@@ -281,9 +281,11 @@ fn media_match(
     if !type_match || !subtype_match {
         return None;
     }
-    // Every parameter of the range must be present in the offer.
+    // Every parameter of the range must be present in the offer. The names of
+    // charsets have no case (RFC 9110 section 8.3.2); other values may have.
     for (name, value) in &element.params {
-        if !offer_params.iter().any(|(n, v)| n.eq_ignore_ascii_case(name) && v == value) {
+        let same = |v: &str| v == value || (name.eq_ignore_ascii_case("charset") && v.eq_ignore_ascii_case(value));
+        if !offer_params.iter().any(|(n, v)| n.eq_ignore_ascii_case(name) && same(v)) {
             return None;
         }
     }
@@ -371,18 +373,22 @@ pub fn choose_media<'a>(accept: &[Element], offers: &'a [&str]) -> Option<&'a st
 
 /// Chooses the best content coding from `offers` given parsed
 /// `Accept-Encoding` elements. `identity` is acceptable unless refused, and
-/// is chosen over a coding the client names only if the client says so.
-/// An empty `accept` means no preference was expressed, so the first
-/// offer is returned.
+/// is chosen over a coding the client names only if the client says so. An
+/// unlisted `identity` loses to a coding even at the smallest weight; among
+/// listed codings ties go to the first offer. An empty `accept` means no
+/// preference was expressed, so the first offer is returned.
 pub fn choose_encoding<'a>(accept: &[Element], offers: &'a [&str]) -> Option<&'a str> {
     if accept.is_empty() {
         return offers.first().copied();
     }
-    let mut best: Option<(&str, Weight)> = None;
+    let mut best: Option<(&str, (Weight, bool))> = None;
     for offer in offers {
         let weight = encoding_weight(accept, offer);
-        if weight > Weight::ZERO && best.map_or(true, |(_, w)| weight > w) {
-            best = Some((offer, weight));
+        let unlisted_identity = offer.eq_ignore_ascii_case("identity")
+            && !accept.iter().any(|e| e.range.eq_ignore_ascii_case("identity") || e.range == "*");
+        let rank = (weight, !unlisted_identity);
+        if weight > Weight::ZERO && best.map_or(true, |(_, best)| rank > best) {
+            best = Some((offer, rank));
         }
     }
     best.map(|(o, _)| o)

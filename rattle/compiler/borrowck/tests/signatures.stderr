@@ -1,22 +1,22 @@
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
  --> signatures.rt:8:49
   |
 8 | fn bad_unbounded<'a, 'b>(x: &'a u8) -> &'b u8 { x }
   |                                                 ^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
  --> signatures.rt:9:68
   |
 9 | fn bad_window_outlasts_spare<'s>(spare: &'s u16) -> &'static u16 { peek(None, spare) }
   |                                                                    ^^^^^^^^^^^^^^^^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> signatures.rt:10:77
    |
 10 | fn bad_invariant<'a: 'b, 'b, 'q>(m: &'q Mutex<&'a u8>) -> &'q Mutex<&'b u8> { m }
    |                                                                             ^^^^^
 
-error: a borrowed value doesn't live long enough
+error[short-lived-value]: a borrowed value doesn't live long enough
   --> signatures.rt:11:57
    |
 11 | fn bad_written() { let x = 1; let _r: &'static u8 = &x; }
@@ -26,43 +26,43 @@ note: the borrow is at signatures.rt:11:53
 11 | fn bad_written() { let x = 1; let _r: &'static u8 = &x; }
    |                                                     ^^
 
-error: a generic type may not live long enough
+error[short-lifetime]: a generic type may not live long enough
   --> signatures.rt:15:41
    |
 15 | fn bad_generic_forever<T>(it: T) -> T { forever(it) }
    |                                         ^^^^^^^^^^^
 
-error: a generic type may not live long enough
+error[short-lifetime]: a generic type may not live long enough
   --> signatures.rt:26:54
    |
 26 | fn bad_made_forever<M: Make>(maker: &M) -> M::Made { forever(maker.make()) }
    |                                                      ^^^^^^^^^^^^^^^^^^^^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> signatures.rt:28:62
    |
 28 | fn bad_through_associated_type<'a>(x: &'a u8) -> &'static u8 { made(&x) }
    |                                                              ^^^^^^^^^^^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> signatures.rt:37:47
    |
 37 | fn bad_impl_for_static(x: &u8) -> &'static u8 { lasting(&x) }
    |                                               ^^^^^^^^^^^^^^^
 
-error: this has to work for every lifetime, and doesn't
+error[not-every-lifetime]: this has to work for every lifetime, and doesn't
   --> signatures.rt:43:5
    |
 43 |     fn bad_pick<'a>(_x: &'a u8, y: &'a u8) -> &'a u8 { y }
    |     ^
 
-error: this has to work for every lifetime, and doesn't
+error[not-every-lifetime]: this has to work for every lifetime, and doesn't
   --> signatures.rt:49:38
    |
 49 | fn bad_pointer() -> fn(&u8) -> &u8 { only_static }
    |                                      ^^^^^^^^^^^
 
-error: a borrowed value doesn't live long enough
+error[short-lived-value]: a borrowed value doesn't live long enough
   --> signatures.rt:50:77
    |
 50 | fn bad_through_pointer(f: fn(&u8) -> &u8) -> &'static u8 { let x = 1; f(&x) }
@@ -72,19 +72,19 @@ note: the borrow is at signatures.rt:50:73
 50 | fn bad_through_pointer(f: fn(&u8) -> &u8) -> &'static u8 { let x = 1; f(&x) }
    |                                                                         ^^
 
-error: this has to work for every lifetime, and doesn't
+error[not-every-lifetime]: this has to work for every lifetime, and doesn't
   --> signatures.rt:54:154
    |
 54 | fn bad_pointer_widens_window<'s>(spare: &'s u16) -> &'static u16 { let wide: for<'far> fn(Option<Window<'static, 'static>>, &'far u16) -> &'static u16 = peek; wide(None, spare) }
    |                                                                                                                                                          ^^^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> signatures.rt:59:90
    |
 59 | async fn bad_assumes_its_output<'a>(x: &'a u8) -> (&'static u8, Option<&'static &'a u8>) { (x, None) }
    |                                                                                          ^^^^^^^^^^^^^
 
-error: this has to work for every lifetime, and doesn't
+error[not-every-lifetime]: this has to work for every lifetime, and doesn't
   --> signatures.rt:64:86
    |
 64 | fn bad_pointer_shows_the_reverse() -> for<'a, 'b> fn(&'a &'b u8, &'a u8) -> &'b u8 { inner }

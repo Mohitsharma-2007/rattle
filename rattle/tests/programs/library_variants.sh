@@ -383,7 +383,7 @@ check_collections() {
     edit $folder/vec_deque/search.rt 'Ordering::Greater => high = middle' 'Ordering::Greater => high = low'
     edit $folder/vec_deque/search.rt '{ Ordering::Less } else { Ordering::Greater }' '{ Ordering::Greater } else { Ordering::Less }'
     edit $folder/vec_deque.rt 'if test(self.front_mut()?)' 'if test(self.front_mut().unwrap())'
-    refuses std collections-binary_heap-impl-BinaryHeap-T-{peek,peek-returns-clause-greatest} \
+    refuses std collections-binary_heap-impl-BinaryHeap-T-A-{peek,peek-returns-clause-greatest} \
         collections-vec_deque-search-impl-VecDeque-T-{binary_search_by-loop-low-preserved,partition_point-closure-1-FnMut-call_mut} \
         collections-vec_deque-impl-VecDeque-T-pop_front_if \
         collections-hash_map-disjoint-is_among \

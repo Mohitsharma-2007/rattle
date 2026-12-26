@@ -158,7 +158,7 @@ impl Names {
         }
 
         let binding = self.get(self.prelude?, name, namespace)?;
-        if binding.visibility == Visibility::Public {
+        if binding.visibility == Visibility::Public && !self.is_too_new(module, name) {
             Some(self.loosened(module, None, name, namespace, binding.target))
         } else {
             None
@@ -199,9 +199,14 @@ impl Names {
             None if name == "super" && namespace == Namespace::Types => Ok(Target::Module(
                 self.named_parent(parent).ok_or(Error::UnknownName)?,
             )),
-            None if parent == ItemId::root(ALL_CRATES) && namespace == Namespace::Types => Ok(
-                Target::Module(self.crate_named(name).ok_or(Error::UnknownName)?),
-            ),
+            None if namespace == Namespace::Types
+                && (parent == ItemId::root(ALL_CRATES)
+                    || (parent == self.root && self.starts_at_root(module))) =>
+            {
+                Ok(Target::Module(
+                    self.crate_named(name).ok_or(Error::UnknownName)?,
+                ))
+            }
             None => Err(Error::UnknownName),
         }
     }

@@ -112,6 +112,45 @@ macro_rules! unsigned {
             }
 
             #[inline]
+            pub const fn highest_one(self) -> u32
+                ensures { specs.unsigned.IsLog (Some result) (0 < self) 2 self }
+            {
+                self.get().ilog2()
+            }
+
+            #[inline]
+            pub const fn lowest_one(self) -> u32
+                ensures { $at usize_bits λ bits. specs.bits.TrailingZeros bits self result }
+            {
+                self.get().trailing_zeros()
+            }
+
+            #[inline]
+            pub const fn isolate_highest_one(self) -> Self
+                ensures { specs.bits.IsHighestOneAlone result self }
+            {
+                // A number that isn't 0 always has the bit.
+                let Some(bit) = NonZero::new(self.get().isolate_highest_one()) else { return self };
+                bit
+            }
+
+            #[inline]
+            pub const fn isolate_lowest_one(self) -> Self
+                ensures { specs.bits.IsLowestOneAlone result self }
+            {
+                let Some(bit) = NonZero::new(self.get().isolate_lowest_one()) else { return self };
+                bit
+            }
+
+            /// The fewest bits that hold it.
+            #[inline]
+            pub const fn bit_width(self) -> NonZero<u32>
+                ensures { specs.bits.IsWidth result self }
+            {
+                unsafe { NonZero::new_unchecked(self.get().bit_width()) }
+            }
+
+            #[inline]
             pub const fn isqrt(self) -> Self
                 ensures { (result * result ≤ self) × (self < (result + 1) * (result + 1)) }
             {

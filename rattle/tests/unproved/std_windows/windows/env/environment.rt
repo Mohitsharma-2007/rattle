@@ -134,6 +134,24 @@ fn main() -> u8 {
             return 24;
         }
     }
+    // Changes: the case of a name doesn't matter, and an entry keeps the name that it had.
+    unsafe { env::set_var("rattle_text", "new") };
+    if env::var("RATTLE_TEXT") != Ok("new".to_string()) || env::var("Rattle_Text") != Ok("new".to_string()) {
+        return 26;
+    }
+    if env::vars().filter(|it| it.0 == "RATTLE_TEXT" && it.1 == "new").count() != 1
+        || env::vars().any(|it| it.0 == "rattle_text")
+    {
+        return 27;
+    }
+    unsafe { env::set_var("RATTLE_ADDED", "a=b") };
+    if env::var("rattle_added") != Ok("a=b".to_string()) || env::var("RATTLE_ADDED=a").is_ok() {
+        return 28;
+    }
+    unsafe { env::remove_var("Rattle_TEXT") };
+    if env::var("RATTLE_TEXT").is_ok() || env::vars().any(|it| it.0 == "RATTLE_TEXT") {
+        return 29;
+    }
     say(&format!("pid={} cpus={}\n", id, cpus));
     say(&format!("env ok\n"));
     0

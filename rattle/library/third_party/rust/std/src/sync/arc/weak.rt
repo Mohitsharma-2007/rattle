@@ -1,4 +1,5 @@
 // Modified by Anthropic, 2026-12-14
+// Modified by the Open Rattle contributors, 2026.
 
 use core::marker::{Owns, PhantomData};
 use core::ptr::{self, NonNull};
@@ -8,7 +9,8 @@ use super::adding::{may_retry, owners_in};
 use super::counts::{Counts, Observer};
 use super::{Arc, ArcInner, WeakDyn};
 
-/// A pointer to an `Arc`'s value that doesn't keep it alive.
+/// A pointer to an `Arc`'s value that doesn't keep it alive. A contract sees the value that the `Arc` had
+/// when the pointer was made, or `None` for a pointer that was made from no `Arc`.
 #[str_form(crate::sync::ArcWeakStr)]
 #[slice_form(crate::sync::ArcWeakSlice)]
 #[dyn_form(WeakDyn)]
@@ -16,8 +18,8 @@ use super::{Arc, ArcInner, WeakDyn};
 pub struct Weak<T>(NonNull<ArcInner<T>>);
 
 unsafe impl<T> Owns for Weak<T> {
-    ghost Value = { Unit };
-    ghost decode = { λ _ _. tt };
+    ghost Value = { Option T };
+    ghost decode = { specs.slots.decode T-decode };
     ghost agrees = { true };
     ghost definition = { specs.arc.weak_definition Self-mir T-name };
 }
@@ -26,7 +28,9 @@ unsafe impl<T: Send + Sync> Send for Weak<T> {}
 unsafe impl<T: Send + Sync> Sync for Weak<T> {}
 
 impl<T> Arc<T> {
-    pub fn downgrade(this: &Arc<T>) -> Weak<T> {
+    pub fn downgrade(this: &Arc<T>) -> Weak<T>
+        ensures { result ≡ Some this.now }
+    {
         Weak::of(Counts::of_owner(this).observe())
     }
 
@@ -53,11 +57,15 @@ impl<T> Arc<T> {
 
 impl<T> Weak<T> {
     /// One that points to nothing, and allocates nothing. Its address is the last, which leaves null for an `Option`.
-    pub const fn new() -> Weak<T> {
+    pub const fn new() -> Weak<T>
+        ensures { result ≡ None }
+    {
         Weak(unsafe { intrinsics::retype(intrinsics::with_addr(0 as *const u8, !0)) })
     }
 
-    fn of(observer: Observer<T>) -> Weak<T> {
+    fn of(observer: Observer<T>) -> Weak<T>
+        ensures { result ≡ Some observer }
+    {
         let inner = observer.0;
         intrinsics::forget(observer);
         Weak(inner)
@@ -72,7 +80,9 @@ impl<T> Weak<T> {
         Some(Observer(inner))
     }
 
-    fn counts(&self) -> Option<Counts<'_, T>> {
+    fn counts(&self) -> Option<Counts<'_, T>>
+        ensures { elim result [ Some counts ↦ self.now ≡ Some counts | None ↦ self.now ≡ None ] }
+    {
         let inner = self.0;
         if intrinsics::addr::<u8>(unsafe { intrinsics::retype(inner) }) == !0 {
             return None;
@@ -80,9 +90,12 @@ impl<T> Weak<T> {
         Some(Counts(inner, PhantomData))
     }
 
-    /// A new owner, unless the last has gone.
+    /// A new owner, unless the last has gone. Its value is the one that the `Arc` had from which this
+    /// pointer was made: no `&mut` to it can be had while a weak pointer is left. What a lock, a cell
+    /// or an atomic in it holds may change, and a contract doesn't see that.
     #[partial]
     pub fn upgrade(&self) -> Option<Arc<T>>
+        ensures { elim result [ Some owner ↦ self.now ≡ Some owner | None ↦ ⊤ ] }
         panics_only_if { ⊥ }
     {
         loop {
@@ -132,7 +145,8 @@ impl<T> Weak<T> {
 }
 
 impl<T> Clone for Weak<T> {
-    ghost exact = { Some λ original _ _. λ _. original };
+    ghost is_clone = { specs.clone.Equal };
+    ghost exact = { specs.clone.always };
 
     fn clone(&self) -> Weak<T> {
         match self.counts() {
@@ -152,6 +166,8 @@ unsafe impl<#[may_dangle] T> Drop for Weak<T> {
 }
 
 impl<T> Default for Weak<T> {
+    ghost is_default = { λ it. it ≡ None };
+
     fn default() -> Weak<T> {
         Weak::new()
     }

@@ -10,7 +10,7 @@ error: expected `PinBox<dyn Future<Output = u8> + Drop + Send>`, found `PinBox<d
 14 |     it
    |     ^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> pinned_upcasts.rs:18:5
    |
 18 |     it

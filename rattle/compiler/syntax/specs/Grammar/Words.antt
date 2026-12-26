@@ -78,6 +78,6 @@ access =
     when at_pin (pinned true <· any_token · ("const" ⇒ is false ∣ flag "mut"))
     ∣ pinned false · flag "mut"
 
--- After a `&`, `pin` needs `const` or `mut`.
+-- After a `&`, `pin` is pinned only before `const` or `mut`. Otherwise it is a type's name.
 abbrev pub borrow_access : Rule Access
-borrow_access = when (at_pin and non (second "const" or second "mut")) fail ∣ access
+borrow_access = when (at_pin and (second "const" or second "mut")) access ∣ pinned false · flag "mut"

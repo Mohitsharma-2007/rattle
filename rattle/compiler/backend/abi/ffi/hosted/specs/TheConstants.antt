@@ -49,3 +49,9 @@ routines-PROT_NONE = 0
 
 abbrev pub routines-FRAME_BYTES : ℕ
 routines-FRAME_BYTES = 56
+
+abbrev pub table-JUMP_BYTES : ℕ
+table-JUMP_BYTES = 6
+
+abbrev pub table-JUMP_DISTANCE_AT : ℕ
+table-JUMP_DISTANCE_AT = 2

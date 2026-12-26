@@ -1,0 +1,126 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! `wasm_dev OUT MAIN EXPORT=CRATE::PATH... -- BODIES...` writes a WebAssembly module, until `rattle` can.
+//! `MAIN` has to refer to every export, since the optimizer keeps only what it reaches. With `NAMES` set, the module
+//! also has the names of its functions.
+
+use backend::{Config, Program, Scope};
+use base::ItemId;
+use cli::disk;
+use cli::header::Kind;
+use codegen::{Named, Unit};
+use limits::CompilationConfig;
+use mir_library::Bodies;
+use mir_optimizer::Budget;
+use pool::Pool;
+use std::process::ExitCode;
+
+/// A page loads a module over the network, so this looks for the smallest one: a copy for every type that a function is
+/// used with, but no function inlined unless it is tiny.
+fn small() -> Budget {
+    Budget {
+        specializing_fuel: 2_000_000,
+        free_copies: 100,
+        inlining_fuel: 0,
+        tiny_size: 8,
+        hot_size: 8,
+        ..Budget::large()
+    }
+}
+
+#[derive(Drop)]
+struct Arguments<'a> {
+    output: &'a str,
+    main: ItemId,
+    exports: Vec<(String, ItemId)>,
+    bodies: &'a [String],
+}
+
+fn item(path: &str) -> ItemId {
+    let mut parts = path.split("::");
+    let mut id = ItemId::root(parts.next().unwrap_or(""));
+    for part in parts {
+        id = id.child(part);
+    }
+    id
+}
+
+impl<'a> Arguments<'a> {
+    fn read(words: &'a [String]) -> Option<Arguments<'a>> {
+        let end = words.iter().position(|it| it == "--")?;
+        let [output, main, names @ ..] = &words[..end] else {
+            return None;
+        };
+        let mut exports: Vec<(String, ItemId)> = Vec::new();
+        for it in names {
+            let (name, path) = it.split_once('=')?;
+            exports.push((String::from(name), item(path)));
+        }
+        Some(Arguments { output, main: item(main), exports, bodies: &words[end + 1..] })
+    }
+}
+
+fn unit_of(bodies: &Bodies) -> Unit {
+    let (mut functions, mut declarations) = (Vec::new(), Vec::new());
+    for it in bodies.functions() {
+        if let Some(source) = &it.source {
+            functions.push(Named::new(it.id, it.name.clone(), source.function.clone()));
+        }
+    }
+    for it in bodies.declarations() {
+        declarations.push(Named::new(it.id, it.name.clone(), it.declaration.clone()));
+    }
+    Unit::new(functions, declarations)
+}
+
+fn run() -> Result<(), String> {
+    let words: Vec<String> = std::env::args().skip(1).collect();
+    let arguments = Arguments::read(&words)
+        .ok_or_else(|| String::from("usage: wasm_dev OUT MAIN EXPORT=CRATE::PATH... -- BODIES..."))?;
+    let limits = CompilationConfig::default();
+    let mut hints: Vec<Bodies> = Vec::new();
+    for path in arguments.bodies {
+        let (_, bodies) = disk::read_with_limits::<Bodies>(path, Kind::Bodies, limits)?;
+        hints.push(bodies);
+    }
+    let crates: Vec<Unit> = hints.iter().map(unit_of).collect();
+    let program = Program {
+        crates: &crates,
+        hints: &hints,
+        assembly: &[],
+        main: arguments.main,
+        limits,
+        runtime: runtime::RuntimeConfig::new(0),
+    };
+    let mut config = Config::o3(Scope::WholeProgram);
+    if let Some(optimizer) = config.optimizer_mut() {
+        optimizer.budget = small();
+    }
+    let it = backend::optimized_mir(program, config, &Pool::new(1))
+        .map_err(|error| cli::messages::build_error(&error, "main").to_string())?
+        .ok_or_else(|| String::from("the optimizer gave up on the program"))?;
+    let bytes = wasm::write_module(wasm::Program {
+        units: &it.units,
+        copies: &it.copies,
+        exports: &arguments.exports,
+        limits,
+        has_names: std::env::var("NAMES").is_ok(),
+    })?;
+    std::fs::write(arguments.output, &bytes).map_err(|error| format!("can't write {}: {error}", arguments.output))
+}
+
+fn main() -> ExitCode {
+    // The optimizer's functions call themselves for each level of nesting.
+    let Ok(thread) = std::thread::Builder::new().stack_size(1 << 30).spawn(run) else {
+        eprintln!("can't start a thread");
+        return ExitCode::from(1);
+    };
+    match thread.join() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("{error}");
+            ExitCode::from(1)
+        }
+    }
+}

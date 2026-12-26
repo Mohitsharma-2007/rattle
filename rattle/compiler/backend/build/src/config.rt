@@ -163,7 +163,7 @@ impl Config {
         self.optimizer
     }
 
-    pub(crate) fn optimizer_mut(&mut self) -> Option<&mut Optimizer> {
+    pub fn optimizer_mut(&mut self) -> Option<&mut Optimizer> {
         self.optimizer.as_mut()
     }
 

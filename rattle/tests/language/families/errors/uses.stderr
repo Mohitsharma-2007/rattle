@@ -1,4 +1,4 @@
-error: this is mutably borrowed while it is already borrowed
+error[borrow-conflict]: this is mutably borrowed while it is already borrowed
   --> uses.rt:22:5
    |
 22 |     items.next();
@@ -8,7 +8,7 @@ note: the borrow is at uses.rt:21:18
 21 |     let _first = items.next();
    |                  ^^^^^
 
-error: this is mutably borrowed while it is already borrowed
+error[borrow-conflict]: this is mutably borrowed while it is already borrowed
   --> uses.rt:27:5
    |
 27 |     items.next();
@@ -18,19 +18,19 @@ note: the borrow is at uses.rt:26:17
 26 |     let first = items.next();
    |                 ^^^^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> uses.rt:31:67
    |
 31 | fn shorten<'a, 'b: 'a, L: Lend>(item: L::Item<'b>) -> L::Item<'a> {
    |                                                                   ^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> uses.rt:37:5
    |
 37 |     byte
    |     ^^^^
 
-error: a borrowed value doesn't live long enough
+error[short-lived-value]: a borrowed value doesn't live long enough
   --> uses.rt:43:1
    |
 43 | }
@@ -40,7 +40,7 @@ note: the borrow is at uses.rt:42:17
 42 |     family.wrap(&byte)
    |                 ^^^^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> uses.rt:50:12
    |
 50 |     item = items.next();
@@ -58,31 +58,31 @@ error: expected `u8`, found `bool`
 61 |     family.wrap(true);
    |                 ^^^^
 
-error: this has to work for every lifetime, and doesn't
+error[not-every-lifetime]: this has to work for every lifetime, and doesn't
   --> uses.rt:75:5
    |
 75 |     cell
    |     ^^^^
 
-error: this type needs a clause such as `where Self: 'a`, since that holds wherever its trait uses it
+error[missing-lifetime-clause]: this type needs a clause such as `where Self: 'a`, since that holds wherever its trait uses it
   --> uses.rt:79:5
    |
 79 |     type Item<'a>;
    |     ^
 
-error: a generic type may not live long enough
+error[short-lifetime]: a generic type may not live long enough
   --> uses.rt:89:5
    |
 89 |     type At<'a> = &'a T;
    |     ^
 
-error: this type has a bound on a lifetime that its trait's declaration lacks
+error[extra-lifetime-clause]: this type has a bound on a lifetime that its trait's declaration lacks
   --> uses.rt:93:5
    |
 93 |     type At<'a> = &'a T where T: 'a;
    |     ^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
    --> uses.rt:101:5
     |
 101 |     type At<'a> = &'a u8;

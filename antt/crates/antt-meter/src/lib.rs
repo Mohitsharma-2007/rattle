@@ -103,7 +103,7 @@ fn kib_after_in(mut text: impl Read, key: &[u8]) -> Option<u64> {
     loop {
         let n = text.read(&mut piece).ok()?;
         if n == 0 {
-            return None;
+            return number;
         }
         for &b in &piece[..n] {
             if after_key {
@@ -130,10 +130,8 @@ fn kib_after_in(mut text: impl Read, key: &[u8]) -> Option<u64> {
                         after_key = true;
                     }
                 } else {
-                    at_start = false;
-                    if b == b'\n' {
-                        at_start = true;
-                    }
+                    at_start = b == b'\n';
+                    matched = 0;
                 }
                 continue;
             }
@@ -465,6 +463,8 @@ mod tests {
         let mut split = vec![b'x'; 4093];
         split.extend_from_slice(b"\nVmRSS: 77 kB\n");
         assert_eq!(kib_after_in(split.as_slice(), b"VmRSS:"), Some(77));
+        // a line that is only the start of the key, and a last line with no line end
+        assert_eq!(kib_after_in(&b"Vm\nVmRSS: 5"[..], b"VmRSS:"), Some(5));
         assert_eq!(kib_after_in(&b"Groups:\t1 2 3\n"[..], b"VmRSS:"), None);
         assert_eq!(kib_after_in(&b"VmRSS: kB"[..], b"VmRSS:"), None);
         assert_eq!(

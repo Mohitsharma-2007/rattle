@@ -1,0 +1,19 @@
+# Copyright 2026 Open Rattle contributors
+# SPDX-License-Identifier: Apache-2.0
+
+load("@rules_cc//cc:cc_library.bzl", "cc_library")
+load("//tests:defs.bzl", "program_test")
+
+cc_library(
+    name = "doubled",
+    srcs = ["doubled.c"],
+    alwayslink = True,
+)
+
+program_test(
+    name = "doubled_variables",
+    cc_deps = [":doubled"],
+    interpret = False,
+    proved = False,
+    deps = ["//library/std"],
+)

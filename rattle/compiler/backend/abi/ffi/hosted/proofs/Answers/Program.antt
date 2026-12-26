@@ -34,3 +34,12 @@ program-impl-Program-sections_in_rest-loop-section-preserved known =
           ∷ known.borrow-next.new =
       rw known.in-Some.is at known.next.ensures.value.lower in
     loops.counted_step section-loop section-steps grind_qf
+
+pub program-impl-Program-size-loop-segment-preserved :
+    goal.program-impl-Program-size-loop-segment-preserved-goal
+program-impl-Program-size-loop-segment-preserved known =
+    let segment-loop = known.loop-segment.invariant in
+    let segment-steps : known.loop-segment.segment-iterator ≡ known.in-Some.field-0.now
+          ∷ known.borrow-next.new =
+      rw known.in-Some.is at known.next.ensures.value.lower in
+    loops.counted_step segment-loop segment-steps grind_qf

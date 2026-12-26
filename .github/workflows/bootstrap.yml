@@ -1,19 +1,56 @@
-# Builds the compiler from source with no compiler given, once a week. No
-# other workflow does. Main had stopped building so twice (#1327, #1353), and
-# nobody saw it: whoever has a compiler lets it build the next one, which
-# skips stage 1.
+# Builds the compiler, in two ways.
+#
+# After a push to main that changes the compiler's sources, the last compiler in
+# the cache builds the next one (the job `last`), which skips the hours of stage
+# 1. So the workflows that need a compiler find main's own. While one is built,
+# only the newest push waits for its turn.
+#
+# Once a week it is built from source with no compiler given. No other workflow
+# does. Main had stopped building so twice (#1327, #1353), and nobody saw it:
+# whoever has a compiler lets it build the next one. It does so twice, on
+# machines and in folders of their own, and the job `same` fails if the two
+# compilers aren't the same bytes (#233), or if the cache has one of the same
+# sources that isn't. So a fault that one compiler hands on to the next shows.
+#
+# By hand it does either. On a branch, the compiler is only for that branch:
+# GitHub shows main none of a branch's caches.
 name: bootstrap
 
 on:
+  push:
+    branches: [main]
+    # The rule of compiler_key.py. Its test compares the two.
+    paths:
+      - "antt/**"
+      - "rattle/**"
+      - "x86-model/**"
+      - "!antt/bench/**"
+      - "!antt/docs/**"
+      - "!antt/editors/**"
+      - "!antt/fixtures/**"
+      - "!antt/mathlib/**"
+      - "!rattle/docs/**"
+      - "!rattle/examples/**"
+      - "!rattle/reference/**"
+      - "!rattle/tests/**"
+      - "!x86-model/x86-demo/**"
+      - "!x86-model/x86-examples/**"
+      - "!**/README.md"
   schedule:
     - cron: "23 1 * * 0"
   workflow_dispatch:
+    inputs:
+      from:
+        description: "Build it from source, which takes hours, or with the last compiler"
+        type: choice
+        options: [source, last]
+        default: source
 
 permissions:
   contents: read
 
 concurrency:
-  group: bootstrap-${{ github.ref }}
+  group: bootstrap-${{ github.ref }}-${{ github.event_name }}-${{ inputs.from }}
   cancel-in-progress: false
 
 env:
@@ -22,10 +59,33 @@ env:
   JOB_MEMORY: "2"
 
 jobs:
+  last:
+    name: with the last compiler
+    if: inputs.from == 'last' || (github.event_name == 'push' && github.repository == 'openrattleorg/rattle')
+    uses: ./.github/workflows/last-compiler.yml
+    permissions:
+      actions: read
+      contents: read
+    with:
+      commit: ${{ github.sha }}
+      name: key
+
   first:
-    name: stages 0 and 1
-    if: github.event_name != 'schedule' || github.repository == 'openrattleorg/rattle'
+    name: stages 0 and 1${{ matrix.suffix }}
+    if: github.event_name != 'push' && inputs.from != 'last' && (github.event_name != 'schedule' || github.repository == 'openrattleorg/rattle')
     runs-on: ubuntu-24.04
+    strategy:
+      # One that fails doesn't keep the other from saying whether main builds.
+      fail-fast: false
+      matrix:
+        include: &copies
+          - folder: .
+            suffix: ""
+          - folder: again/in/another/folder
+            suffix: "-again"
+    defaults:
+      run:
+        working-directory: ${{ matrix.folder }}
     # From 3 h to 4 h 35 min in December 2026. GitHub stops any job at six hours, so the
     # step stops itself before that and says how far it came.
     timeout-minutes: 358
@@ -33,10 +93,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          path: ${{ matrix.folder }}
       - name: Room on the disk
         run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
       - name: Install the pinned toolchain
-        working-directory: antt
+        working-directory: ${{ matrix.folder }}/antt
         run: |
           rustup show active-toolchain || rustup toolchain install
           rustup target add x86_64-unknown-linux-musl
@@ -49,39 +110,48 @@ jobs:
           tar -C rattle --exclude=build/stage1/antt-cache --exclude=build/stage1/bootstrap.work -cf - build | zstd -T0 -3 -q -o stage1.tar.zst
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: stage1
+          name: stage1${{ matrix.suffix }}
           path: |
-            crates.tar.zst
-            stage1.tar.zst
+            ${{ matrix.folder }}/crates.tar.zst
+            ${{ matrix.folder }}/stage1.tar.zst
           retention-days: 2
           compression-level: 0
 
   second:
-    name: stages 2 to 5
+    name: stages 2 to 5${{ matrix.suffix }}
     needs: first
+    # Each copy goes on if the other has failed. One without a stage 1 stops at its download.
+    if: "!cancelled() && needs.first.result != 'skipped'"
     runs-on: ubuntu-24.04
+    strategy:
+      # One that fails doesn't keep the other from saying whether main builds.
+      fail-fast: false
+      matrix:
+        include: *copies
+    defaults:
+      run:
+        working-directory: ${{ matrix.folder }}
     # From 52 to 93 minutes in December 2026
     timeout-minutes: 180
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # Named before anything is built: rattle/build would change the hash.
-      - name: Name the sources for the cache
+          path: ${{ matrix.folder }}
+      - name: Name the compiler's sources
         id: sources
-        env:
-          KEY: compiler-${{ runner.os }}-${{ hashFiles('rattle/**', 'x86-model/**') }}
-        run: echo "key=$KEY" >> "$GITHUB_OUTPUT"
+        run: python3 -B .github/scripts/compiler_key.py >> "$GITHUB_OUTPUT"
       - name: Room on the disk
         run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
       - name: Install the pinned toolchain
-        working-directory: antt
+        working-directory: ${{ matrix.folder }}/antt
         run: |
           rustup show active-toolchain || rustup toolchain install
           rustup target add x86_64-unknown-linux-musl
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: stage1
+          name: stage1${{ matrix.suffix }}
+          path: ${{ matrix.folder }}
       - name: Unpack stage 1
         run: |
           mkdir -p ~/.cargo
@@ -92,15 +162,103 @@ jobs:
         run: python3 -B .github/scripts/bootstrap_half.py second 170
       # A compiler that is given saves whoever changes the compiler the
       # hours of stage 1: ./bootstrap.sh PATH, in rattle/.
+      # release.yml takes the artifact of "stages 2 to 5" on the first
+      # attempt of a manual or scheduled run. Keep these builds independent
+      # of the Actions cache and ahead of jobs that run test programs.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: rattle-${{ github.sha }}
-          path: rattle/build/rattle
-          retention-days: 30
+          name: rattle-${{ github.sha }}${{ matrix.suffix }}
+          path: ${{ matrix.folder }}/rattle/build/rattle
+          # .github/rattle-compiler.json names one of these for the pull requests' tests
+          if-no-files-found: error
+          retention-days: 90
+        id: compiler
+      # release.yml reads this step's name from the jobs API. The two
+      # outputs identify the zip. Print the sum of the file inside it too.
+      - name: Compiler artifact ${{ steps.compiler.outputs.artifact-id }} ${{ steps.compiler.outputs.artifact-digest }}
+        run: sha256sum rattle/build/rattle
       # The proof workflows take their compiler from the cache, and none of them
       # can build the first one (#640, #1214). Path and key are the ones they
-      # look for. A run on main fills it for every branch.
+      # look for. A run on main fills it for every branch. One that is there stays.
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: matrix.folder == '.'
         with:
           path: rattle/build/rattle
           key: ${{ steps.sources.outputs.key }}
+
+  same:
+    name: both compilers are the same bytes
+    needs: second
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: rattle-${{ github.sha }}
+          path: one
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: rattle-${{ github.sha }}-again
+          path: two
+      - run: python3 -B .github/scripts/same_bytes.py one/rattle two/rattle
+      - name: Name the compiler's sources
+        id: sources
+        run: python3 -B .github/scripts/compiler_key.py >> "$GITHUB_OUTPUT"
+      - name: Restore the compiler that the cache has for these sources
+        id: compiler
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: rattle/build/rattle
+          key: ${{ steps.sources.outputs.key }}
+      # The last compiler may have built it, after a push. If none did, it is one of the two above.
+      - name: The one in the cache is the same bytes too
+        if: steps.compiler.outputs.cache-hit == 'true'
+        run: python3 -B .github/scripts/same_bytes.py one/rattle rattle/build/rattle
+
+  # The new compiler on the programs of rattle/tests (#1493), after both uploads
+  # are compared. A failed comparison still lets us see the program results.
+  programs:
+    needs: [second, same]
+    if: "!cancelled() && needs.second.result == 'success'"
+    uses: ./.github/workflows/rattle-programs.yml
+    permissions:
+      contents: read
+      pull-requests: read
+
+  # A newer compiler reaches the pull requests' tests as a pull request of its
+  # own, which runs the stack with it: only that one can be broken by it. So
+  # the pin moves each week and nobody has to remember that GitHub drops an
+  # artifact after 90 days. .github/ is the owner's, so a person merges it.
+  pin:
+    name: offer this compiler to the pull requests' tests
+    needs: [same, programs]
+    if: github.ref == 'refs/heads/main' && github.repository == 'openrattleorg/rattle'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write   # the branch compiler-pin
+      pull-requests: write
+      actions: write   # a pull request that a workflow opens starts no tests by itself
+    steps:
+      # Main as it is now, not as it was when the build began hours ago.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+          filter: blob:none
+      - name: Open the pull request that moves the pin (.github/rattle-compiler.json)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN: ${{ github.run_id }}
+        run: python3 -B .github/scripts/rattle_compiler.py offer "$RUN"
+  # The same compiler as a Windows program (#291)
+  windows:
+    needs: second
+    uses: ./.github/workflows/windows-compiler.yml
+    permissions:
+      contents: read

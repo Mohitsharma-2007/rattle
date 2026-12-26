@@ -108,7 +108,7 @@ const ROWS: &[(&str, &str, &str)] = &[
         r#"{"code":"unfold-in-read-more-than-once"}"#,
     ),
     (
-        "t : ℕ → ℕ → ℕ\nt zero = λ m. m\nt (suc n) = unfold ◌+◌ in λ m. zero + t n m\n",
+        "data V : ℕ → Type 0 where\n  nil : V zero\n  cons : (n : ℕ) → V n → V (suc n)\n\nt : (n : ℕ) → V n → ℕ\nt zero nil = zero\nt (suc n) (cons _ v) = unfold ◌+◌ in t (zero + n) v\n",
         "t",
         r#"{"code":"unfold-in-uses-a-recursive-call"}"#,
     ),

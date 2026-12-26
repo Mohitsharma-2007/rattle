@@ -46,7 +46,7 @@ error: `Box<dyn Job + Drop>` has no method `step` in scope
 45 |     job.step();
    |         ^^^^
 
-error: this is mutably borrowed while it is already borrowed
+error[borrow-conflict]: this is mutably borrowed while it is already borrowed
   --> pinned_boxes.rt:50:5
    |
 50 |     job.step();

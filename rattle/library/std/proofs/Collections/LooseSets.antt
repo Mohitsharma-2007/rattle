@@ -1,0 +1,41 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The goals of the Rust dialect's `BTreeSet` and `HashSet`. Each is what its map says, for the keys alone.
+from RattleGenerated.Prelude use ThisTarget
+mod LooseSets {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.std.crate.needs {𝓁} as needs
+from Rattle.std.crate.proofs.Collections.Sifting {𝓁} use on_keys
+from Rattle.std.crate.proofs.Collections.Sorted.Map {𝓁} use last_key
+from std.List use map-append
+use std.List.Permᴰ
+
+pub lang-rust-collections-btree_set-impl-BTreeSet-K-last-returns-in_err-last_key_value :
+    needs.lang-rust-collections-btree_set-impl-BTreeSet-K-last-returns-in_err-last_key_value-goal
+lang-rust-collections-btree_set-impl-BTreeSet-K-last-returns-in_err-last_key_value _ it =
+    grind (last_key it.args.self.now.field-0.field-0.entries)
+
+pub lang-rust-collections-btree_set-impl-BTreeSet-K-last-returns :
+    needs.lang-rust-collections-btree_set-impl-BTreeSet-K-last-returns-goal
+lang-rust-collections-btree_set-impl-BTreeSet-K-last-returns _ it =
+    grind (last_key it.args.self.now.field-0.field-0.entries)
+
+pub lang-rust-collections-btree_set-impl-BTreeSet-K-3-pop_last-returns :
+    needs.lang-rust-collections-btree_set-impl-BTreeSet-K-3-pop_last-returns-goal
+lang-rust-collections-btree_set-impl-BTreeSet-K-3-pop_last-returns _ it = grind map-append
+
+pub lang-rust-collections-btree_set-impl-BTreeSet-K-3-retain-returns :
+    needs.lang-rust-collections-btree_set-impl-BTreeSet-K-3-retain-returns-goal
+lang-rust-collections-btree_set-impl-BTreeSet-K-3-retain-returns g it =
+    let (after, sifts, _) = it.retain.ensures.value in
+    rw it.end-self
+      (on_keys g.F-FnMut.post (λ closure. closure.keep) (record { keep = it.args.keep }) after
+        it.args.self.old.field-0.field-0.entries it.borrow-retain.new.field-0.entries sifts)
+
+pub lang-rust-collections-hash_set-impl-HashSet-K-S-2-retain-returns :
+    needs.lang-rust-collections-hash_set-impl-HashSet-K-S-2-retain-returns-goal
+lang-rust-collections-hash_set-impl-HashSet-K-S-2-retain-returns g it =
+    let (visited, left, before, (last, sifts), after) = it.retain.ensures.value in
+    rw it.end-self (_, _, Permᴰ.map _ before,
+        on_keys g.F-FnMut.post (λ closure. closure.keep) (record { keep = it.args.keep }) last
+          visited left sifts,
+        Permᴰ.map _ after)

@@ -77,7 +77,7 @@ fn has_word(text: &[u8], word: &[u8]) -> bool {
 
 fn ghost_fields<'a>(item: syntax::Item<'a>, position: usize) -> Vec<(&'a str, syntax::Term<'a>)> {
     let fields = match item.kind() {
-        ItemKind::Struct(it) => Some(it.fields()),
+        ItemKind::Struct(it) | ItemKind::Union(it) => Some(it.fields()),
         ItemKind::Enum(it) => it.variants().get(position).map(|variant| variant.fields()),
         _ => None,
     };

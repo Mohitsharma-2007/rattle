@@ -11,8 +11,8 @@ from RattleReference.Names.Items use Items, no_item, no_items
 from RattleReference.Prelude use List, [], false, none, some, text, true, ℕ, ◌++◌, ◌<◌, ◌∷◌
 from RattleReference.Tries use branch, empty
 use RattleReference.Types as T
-from RattleStage0 use finish_crate, import_crate
+from RattleStage0 use finish_crate, import_crate, import_round
 from RattleStage0 use
-    Named, Parsed, Part, Translated, batch_ends, built_in_traits, definers, files_of, items_of,
-    joined, main_id, name_crate, parse_pieces, paths_of, program_of, read_part, then_named,
-    translate_batch
+    Named, Parsed, Part, Round, Translated, batch_ends, built_in_traits, definers, files_of,
+    items_of, joined, main_id, name_crate, parse_pieces, paths_of, program_of, read_part,
+    then_named, translate_batch

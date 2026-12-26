@@ -34,11 +34,11 @@ error: this attribute has the wrong form
 15 | #[rust_path = "a::<u8>"]
    |   ^^^^^^^^^
 
-error: not supported yet: statics in `extern` blocks
-  --> blocks.rt:19:12
+error: a static of an `extern` block can't have a value
+  --> blocks.rt:19:25
    |
-19 |     static errno: i32;
-   |            ^^^^^
+19 |     static errno: i32 = 0;
+   |                         ^
 
 error: this item can't go here
   --> blocks.rt:20:10

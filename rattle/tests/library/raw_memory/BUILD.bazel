@@ -125,3 +125,32 @@ program_test(
     root = "constants.rs",
     deps = ["//library/std"],
 )
+
+program_test(
+    name = "byte_moves",
+    srcs = ["byte_moves.rs"],
+    output = "byte_moves.stdout",
+    # It follows raw pointers, and has no proofs.
+    proved = False,
+    root = "byte_moves.rs",
+    deps = ["//library/std"],
+)
+
+program_test(
+    name = "repeated_layouts",
+    srcs = ["repeated_layouts.rs"],
+    output = "repeated_layouts.stdout",
+    root = "repeated_layouts.rs",
+    deps = ["//library/std"],
+)
+
+program_test(
+    name = "filled_rooms",
+    srcs = ["filled_rooms.rs"],
+    const_eval = True,
+    output = "filled_rooms.stdout",
+    # It reaches functions with no contract yet.
+    proved = False,
+    root = "filled_rooms.rs",
+    deps = ["//library/std"],
+)

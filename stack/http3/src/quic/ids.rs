@@ -155,6 +155,11 @@ impl Ids {
         self.id(self.current).unwrap_or_default()
     }
 
+    /// The sequence number of `destination`.
+    pub fn current(&self) -> u64 {
+        self.current
+    }
+
     /// The peer's ID with this sequence number, or `None` if it was retired: then the
     /// path that uses it needs another.
     pub fn id(&self, sequence: u64) -> Option<&[u8]> {

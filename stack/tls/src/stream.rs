@@ -42,7 +42,7 @@ use std::net::TcpStream;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use crate::client::{ClientConfig, ClientConnection, StartError, Status};
+use crate::client::{ClientConfig, ClientConnection, Session, StartError, Status};
 use crate::connection::{Failed, Random, SystemRandom};
 
 /// The most bytes given to the socket in one `write`.
@@ -158,7 +158,10 @@ pub struct TlsStream<S: Read + Write + Timeouts> {
     failed: Option<Failed>,
     /// The last failure or truncation that a call gave.
     error: Option<Error>,
+    /// `close` was called: our `close_notify` is among what was or will be sent.
     closed: bool,
+    /// All of it is out, the `close_notify` too.
+    finished: bool,
 }
 
 impl<S: Read + Write + Timeouts> TlsStream<S> {
@@ -177,6 +180,29 @@ impl<S: Read + Write + Timeouts> TlsStream<S> {
         deadline: Option<Instant>,
     ) -> Result<TlsStream<S>, ConnectError> {
         let conn = ClientConnection::new(config, random).map_err(|e| ConnectError::Tls(Error::Start(e)))?;
+        TlsStream::run(inner, conn, deadline)
+    }
+
+    /// As `connect`, with a hello that offers to resume `session` (`ClientConnection::resume`): with the configuration
+    /// that the session came from, and a full handshake if the session is not offered or not taken. `is_resumed` says
+    /// which it was.
+    pub fn resume(inner: S, session: Session, deadline: Option<Instant>) -> Result<TlsStream<S>, ConnectError> {
+        TlsStream::resume_with(inner, session, Box::new(SystemRandom), deadline)
+    }
+
+    /// `resume` with a random source of the caller's.
+    pub fn resume_with(
+        inner: S,
+        session: Session,
+        random: Box<dyn Random>,
+        deadline: Option<Instant>,
+    ) -> Result<TlsStream<S>, ConnectError> {
+        let conn = ClientConnection::resume(session, random).map_err(|e| ConnectError::Tls(Error::Start(e)))?;
+        TlsStream::run(inner, conn, deadline)
+    }
+
+    /// The handshake of `conn` over `inner`.
+    fn run(inner: S, conn: ClientConnection, deadline: Option<Instant>) -> Result<TlsStream<S>, ConnectError> {
         let mut stream = TlsStream {
             inner,
             conn,
@@ -187,6 +213,7 @@ impl<S: Read + Write + Timeouts> TlsStream<S> {
             failed: None,
             error: None,
             closed: false,
+            finished: false,
         };
         match stream.handshake() {
             Ok(()) => Ok(stream),
@@ -221,6 +248,22 @@ impl<S: Read + Write + Timeouts> TlsStream<S> {
         }
     }
 
+    /// Whether the handshake resumed a session (`ClientConnection::is_resumed`).
+    pub fn is_resumed(&self) -> bool {
+        self.conn.is_resumed()
+    }
+
+    /// The session of the newest ticket that the server sent (`ClientConnection::take_session`), for `resume`. A
+    /// server sends its tickets after the handshake: they are seen when something has been read.
+    pub fn take_session(&mut self) -> Option<Session> {
+        self.conn.take_session()
+    }
+
+    /// The certificate that the server presented for itself, as `ClientConnection::peer_certificate`.
+    pub fn peer_certificate(&self) -> Option<&[u8]> {
+        self.conn.peer_certificate()
+    }
+
     /// The failure or truncation that the last call gave as an error, if it was one: what to tell the user. A
     /// timeout and the other errors of the socket are not here.
     pub fn error(&self) -> Option<Error> {
@@ -243,15 +286,19 @@ impl<S: Read + Write + Timeouts> TlsStream<S> {
     }
 
     /// Sends our `close_notify` and flushes. Nothing is read: the peer's own `close_notify` is not waited for.
+    /// `Ok` says that the socket has taken everything. After an error of the socket (a timeout, say) the next call
+    /// goes on with what is left.
     pub fn close(&mut self) -> io::Result<()> {
-        if self.closed || self.failed.is_some() {
+        if self.finished || self.failed.is_some() {
             return Ok(());
         }
-        self.closed = true;
-        self.conn.close();
-        self.flush_output()?;
-        self.arm_write()?;
-        self.inner.flush()
+        if !self.closed {
+            self.closed = true;
+            self.conn.close();
+        }
+        self.flush()?;
+        self.finished = true;
+        Ok(())
     }
 
     fn truncated(&mut self) -> io::Error {
@@ -365,8 +412,12 @@ impl<S: Read + Write + Timeouts> Read for TlsStream<S> {
             let data = self.conn.read(buf.len());
             if !data.is_empty() {
                 buf[..data.len()].copy_from_slice(&data);
-                // What was waiting for room in the read queue can come in now.
-                self.feed()?;
+                // What was waiting for room in the read queue can come in now. A failed flush of an
+                // answer (a passed deadline, a socket that takes no more) must not lose what was just
+                // taken: the plaintext is the caller's, and the unsent bytes stay in `outbox` for the
+                // next call, which flushes them or gives the same error again. A failure of the
+                // connection itself is kept in `failed`, and the next call gives it.
+                let _ = self.feed();
                 return Ok(data.len());
             }
             if let Status::Failed(failed) = self.conn.status() {
@@ -428,8 +479,9 @@ impl<S: Read + Write + Timeouts> Write for TlsStream<S> {
 
 impl<S: Read + Write + Timeouts> Drop for TlsStream<S> {
     fn drop(&mut self) {
-        // Best effort: a stream that was never connected, failed or closed has nothing to say.
-        if !self.closed && self.failed.is_none() && matches!(self.conn.status(), Status::Connected { .. }) {
+        // Best effort: a stream that was never connected, failed or is finished has nothing to say. One whose
+        // `close` failed still has the rest.
+        if self.closed || matches!(self.conn.status(), Status::Connected { .. }) {
             // Never wait: with no deadline the write would block as long as the peer reads nothing, and a deadline
             // that is far away would hold the drop until then. What the socket does not take in `DROP_WAIT` is lost.
             let soon = Instant::now().checked_add(DROP_WAIT).unwrap_or_else(Instant::now);

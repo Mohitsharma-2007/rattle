@@ -1,0 +1,294 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! The lints, and the `#[allow(..)]` and the like that set them.
+//! The compiler proper erases these attributes, so they are read from the text here.
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Lint {
+    UnusedVariables,
+    UnusedImports,
+    UnusedMut,
+    UnusedMustUse,
+    DeadCode,
+    Deprecated,
+    UnfulfilledExpectation,
+}
+
+impl Lint {
+    #[never_panics]
+    pub fn name(self) -> &'static str {
+        match self {
+            Lint::UnusedVariables => "unused_variables",
+            Lint::UnusedImports => "unused_imports",
+            Lint::UnusedMut => "unused_mut",
+            Lint::UnusedMustUse => "unused_must_use",
+            Lint::DeadCode => "dead_code",
+            Lint::Deprecated => "deprecated",
+            Lint::UnfulfilledExpectation => "unfulfilled_lint_expectations",
+        }
+    }
+
+    /// Whether the name `unused` stands for it too.
+    #[never_panics]
+    fn is_of_unused(self) -> bool {
+        self != Lint::Deprecated && self != Lint::UnfulfilledExpectation
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Level {
+    /// An `expect` counts as this.
+    Allow,
+    Warn,
+    Deny,
+    Forbid,
+}
+
+/// What a lint's name in an attribute stands for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Subject {
+    One(Lint),
+    /// Those that find something unused.
+    Unused,
+    /// Whatever would warn.
+    Warnings,
+}
+
+/// Where the name of a lint is in an `expect`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Expectation {
+    /// The index of its file's page.
+    pub page: usize,
+    pub start: usize,
+    pub len: usize,
+}
+
+#[derive(Clone, Copy)]
+pub struct Setting {
+    subject: Subject,
+    level: Level,
+    /// It is there if an `expect` sets the level and is reported when nothing is there.
+    pub expectation: Option<Expectation>,
+}
+
+/// With the `expect` that decides it, if one does.
+/// The later a setting comes, the closer it is to the code. None can undo a `forbid`.
+#[never_panics]
+pub fn level_of(lint: Lint, settings: &[Setting]) -> (Level, Option<Expectation>) {
+    let (mut own, mut of_warnings) = ((Level::Warn, None), (Level::Warn, None));
+    for it in settings {
+        let changed = match it.subject {
+            Subject::One(one) if one != lint => continue,
+            Subject::Unused if !lint.is_of_unused() => continue,
+            Subject::One(_) | Subject::Unused => &mut own,
+            Subject::Warnings => &mut of_warnings,
+        };
+        // What an `expect` below a `forbid` expects is still there.
+        let level = if changed.0 == Level::Forbid { Level::Forbid } else { it.level };
+        *changed = (level, it.expectation);
+    }
+    if own.0 == Level::Warn { of_warnings } else { own }
+}
+
+#[derive(Drop)]
+pub struct Attribute<'a> {
+    pub start: usize,
+    pub end: usize,
+    pub is_inner: bool,
+    pub settings: Vec<Setting>,
+    /// The note of a `#[deprecated]`, which is empty if it has none.
+    pub deprecated: Option<&'a str>,
+    /// Where the innermost `{` around it is.
+    pub open: Option<usize>,
+}
+
+/// Every attribute that sets a lint or says that something is deprecated, in the text's order.
+#[never_panics]
+pub fn attributes_in(text: &str, page: usize) -> Vec<Attribute<'_>> {
+    let (mut found, mut position) = (Vec::new(), 0usize);
+    let mut open = Vec::new();
+    while position < text.len() {
+        let (start, token) = token_from(text, position);
+        position = start.saturating_add(token.len().max(1));
+        match token {
+            "{" => open.push(start),
+            "}" => drop(open.pop()),
+            "#" => {
+                if let Some(mut attribute) = attribute_at(text, start, page) {
+                    position = attribute.end.max(position);
+                    if !attribute.settings.is_empty() || attribute.deprecated.is_some() {
+                        attribute.open = open.last().copied();
+                        found.push(attribute);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    found
+}
+
+/// The start of the first token from there that is in no outer attribute.
+#[never_panics]
+pub fn after_attributes(text: &str, position: usize) -> usize {
+    let (mut start, mut token) = token_from(text, position);
+    while token == "#"
+        && let Some(attribute) = attribute_at(text, start, 0)
+        && !attribute.is_inner
+        && attribute.end > start
+    {
+        (start, token) = token_from(text, attribute.end);
+    }
+    start
+}
+
+/// Where the statement, field, arm or parameter that starts there ends.
+#[never_panics]
+pub fn end_of_part(text: &str, start: usize) -> usize {
+    let is_let = token_from(text, start).1 == "let";
+    let (mut position, mut depth) = (start, 0usize);
+    while position < text.len() {
+        let (at, token) = token_from(text, position);
+        position = at.saturating_add(token.len().max(1));
+        match token {
+            "(" | "[" | "{" => depth = depth.saturating_add(1),
+            ")" | "]" | "}" if depth == 0 => return at,
+            ")" | "]" => depth = depth.saturating_sub(1),
+            "}" => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 && !is_let && token_from(text, position).1 != "else" {
+                    return position;
+                }
+            }
+            ";" | "," if depth == 0 => return position,
+            _ => {}
+        }
+    }
+    text.len()
+}
+
+/// The token is empty where none starts.
+#[never_panics]
+pub fn token_from(text: &str, position: usize) -> (usize, &str) {
+    match syntax::token_after(text, position) {
+        (start, Some((_, token))) => (start, token),
+        (start, None) => (start, ""),
+    }
+}
+
+/// A `#` is there. In a `cfg_attr` only an `allow` or an `expect` counts, whatever its condition.
+#[never_panics]
+fn attribute_at(text: &str, start: usize, page: usize) -> Option<Attribute<'_>> {
+    let (mut at, mut token) = token_from(text, start.saturating_add(1));
+    let is_inner = token == "!";
+    if is_inner {
+        (at, token) = token_from(text, at.saturating_add(1));
+    }
+    if token != "[" {
+        return None;
+    }
+
+    let mut position = at.saturating_add(1);
+    let name = token_from(text, position).1;
+    let is_conditional = name == "cfg_attr";
+    let mut deprecated = if name == "deprecated" && !is_inner { Some("") } else { None };
+    let (mut settings, mut depth, mut open) = (Vec::new(), 1usize, None);
+    let (mut before, mut last, mut last_at) = ("", "[", position);
+    let mut expects = false;
+    while depth > 0 {
+        let (at, token) = token_from(text, position);
+        if token.is_empty() {
+            return None;
+        }
+        position = at.saturating_add(token.len());
+
+        match token {
+            "(" => {
+                open = level_named(last).filter(
+                    |level| before == "[" || (is_conditional && *level == Level::Allow),
+                );
+                expects = last == "expect" && !is_conditional;
+                depth = depth.saturating_add(1);
+            }
+            "[" | "{" => depth = depth.saturating_add(1),
+            ")" | "," if open.is_some() => {
+                // A `clippy::` lint, or a `reason = ".."`, has something else before its last token.
+                if matches!(before, "(" | ",")
+                    && let Some(level) = open
+                    && let Some(subject) = subject_named(last)
+                {
+                    let may_expect = expects && is_checked(subject);
+                    let (start, len) = (last_at, last.len());
+                    settings.push(Setting {
+                        subject,
+                        level,
+                        expectation: may_expect.then_some(Expectation { page, start, len }),
+                    });
+                }
+                if token == ")" {
+                    open = None;
+                    depth = depth.saturating_sub(1);
+                }
+            }
+            ")" | "]" | "}" => depth = depth.saturating_sub(1),
+            _ => {
+                if deprecated.is_some() && last == "=" && matches!(before, "deprecated" | "note") {
+                    deprecated = Some(in_quotes(token));
+                }
+            }
+        }
+        (before, last, last_at) = (last, token, at);
+    }
+    Some(Attribute {
+        start,
+        end: position,
+        is_inner,
+        settings,
+        deprecated,
+        open: None,
+    })
+}
+
+/// Whether an `expect` of it is reported if nothing is there. About the others the crate's text alone can't
+/// say so: another crate may decide, or what the program does with an item that uses this one.
+#[never_panics]
+fn is_checked(subject: Subject) -> bool {
+    matches!(subject, Subject::One(Lint::UnusedVariables | Lint::UnusedMut))
+}
+
+/// Its escapes stay as they are.
+#[never_panics]
+fn in_quotes(literal: &str) -> &str {
+    let text = literal.strip_prefix('r').unwrap_or(literal).trim_matches('#');
+    let text = text.strip_prefix('"').unwrap_or(text);
+    text.strip_suffix('"').unwrap_or(text)
+}
+
+#[never_panics]
+fn level_named(word: &str) -> Option<Level> {
+    match word {
+        "allow" | "expect" => Some(Level::Allow),
+        "warn" => Some(Level::Warn),
+        "deny" => Some(Level::Deny),
+        "forbid" => Some(Level::Forbid),
+        _ => None,
+    }
+}
+
+/// It gives `None` for a lint that only another tool has.
+#[never_panics]
+fn subject_named(word: &str) -> Option<Subject> {
+    match word {
+        "unused_variables" => Some(Subject::One(Lint::UnusedVariables)),
+        "unused_imports" => Some(Subject::One(Lint::UnusedImports)),
+        "unused_mut" => Some(Subject::One(Lint::UnusedMut)),
+        "unused_must_use" => Some(Subject::One(Lint::UnusedMustUse)),
+        "dead_code" => Some(Subject::One(Lint::DeadCode)),
+        "deprecated" => Some(Subject::One(Lint::Deprecated)),
+        "unfulfilled_lint_expectations" => Some(Subject::One(Lint::UnfulfilledExpectation)),
+        "unused" => Some(Subject::Unused),
+        "warnings" => Some(Subject::Warnings),
+        _ => None,
+    }
+}

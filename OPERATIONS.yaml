@@ -6,14 +6,15 @@ enforcement:
   - test:.github/scripts/test_live_stats.py::test_no_visitor_path_runs_a_worker
   - test:.github/scripts/test_crate_site.py::test_files_headers_and_search_json
   site-deploys-from-main:
-  - workflow:.github/workflows/pages.yml
+  - workflow:.github/workflows/pages.yml::Publish to Cloudflare Pages
   upstream-sync-is-reviewed:
-  - workflow:.github/workflows/upstream-sync.yml
+  - workflow:.github/workflows/upstream-sync.yml::Merge upstream into a branch and open a pull request
   - gate:.github/scripts/fork_changes.py
   stale-claims-are-released:
-  - workflow:.github/workflows/release-stale-claims.yml
+  - workflow:.github/workflows/release-stale-claims.yml::Release claims after three quiet days
+  - test:.github/scripts/test_stale_claims.py::test_three_quiet_days_and_a_reminder_release
 body:
   site-is-static-only: openrattle.org is static files on Cloudflare Pages; it never has a functions/ folder, a _worker.js or a _routes.json, so page views spend no paid or shared quota.
-  site-deploys-from-main: The site is built and published from main by the pages workflow and when a maintainer lands a pull request.
+  site-deploys-from-main: The site is built from main by the pages workflow, which does not publish; it is published from main when the maintainer lands a pull request that changes site/ (tools/maintainer/land-pr.sh).
   upstream-sync-is-reviewed: Upstream changes arrive as a pull request that lists every file the fork changes.
-  stale-claims-are-released: An issue claim that goes quiet is released, so someone else can take the work.
+  stale-claims-are-released: An issue claim that is quiet for three days is released after a friendly reminder, so someone else can take the work; the holder's open pull request keeps it.

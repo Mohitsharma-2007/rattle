@@ -1,4 +1,4 @@
-error: this is moved while it is borrowed
+error[borrow-conflict]: this is moved while it is borrowed
   --> borrows.rt:13:9
    |
 13 |         drop(shape);
@@ -8,7 +8,7 @@ note: the borrow is at borrows.rt:14:21
 14 |         copy = Some(shape.clone());
    |                     ^^^^^
 
-error: this value may have been moved
+error[moved-value]: this value may have been moved
   --> borrows.rt:14:21
    |
 14 |         copy = Some(shape.clone());
@@ -18,13 +18,13 @@ note: the move is at borrows.rt:13:9
 13 |         drop(shape);
    |         ^^^^^^^^^^^
 
-error: this variable may not have been assigned
+error[unassigned-variable]: this variable may not have been assigned
   --> borrows.rt:23:36
    |
 23 |     let copy = if is_wanted { Some(shape.clone()) } else { None };
    |                                    ^^^^^^^^^^^^^
 
-error: a borrowed value doesn't live long enough
+error[short-lived-value]: a borrowed value doesn't live long enough
   --> borrows.rt:33:5
    |
 33 |     }
@@ -34,7 +34,7 @@ note: the borrow is at borrows.rt:30:20
 30 |         let lent = &byte;
    |                    ^^^^^
 
-error: a borrowed value doesn't live long enough
+error[short-lived-value]: a borrowed value doesn't live long enough
   --> borrows.rt:47:5
    |
 47 |     }
@@ -44,7 +44,7 @@ note: the borrow is at borrows.rt:41:20
 41 |         let lent = &byte;
    |                    ^^^^^
 
-error: this is moved while it is borrowed
+error[borrow-conflict]: this is moved while it is borrowed
   --> borrows.rt:54:5
    |
 54 |     drop(holder);

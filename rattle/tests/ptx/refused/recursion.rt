@@ -1,0 +1,14 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+#![targets("x86_64-linux", "x86_64-windows")]
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn endless(out: *mut u32, n: u32) {
+    unsafe { *out = depth(n) };
+}
+
+/// Not a tail call, so no pass makes a loop of it.
+fn depth(n: u32) -> u32 {
+    if n == 0 { 0 } else { depth(n / 2).wrapping_add(depth(n / 3)).wrapping_add(1) }
+}

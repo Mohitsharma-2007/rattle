@@ -55,6 +55,7 @@ rattle_binary(
         "//compiler/proving/prover",
         "//compiler/proving/statements",
         "//compiler/resolve",
+        "//compiler/syntax",
         "//compiler/types",
         "//library/std",
     ],

@@ -1,6 +1,6 @@
 # The example programs, run on Windows
 
-`tests/programs` and `tests/library` have 441 programs that Bazel runs on Linux (`program_test`): each ends with a status and
+`tests/programs` and `tests/library` have 455 programs that Bazel runs on Linux (`program_test`): each ends with a status and
 prints an expected output. This folder builds each of them for Windows, runs it on a Windows machine and compares the status and
 the output with the same ones that the test asks of it. [`../std`](../std/README.md) does the same for the 55 programs of
 `library/std/tests`, and this folder uses its `run.ps1` and `compare.py`.
@@ -14,8 +14,14 @@ the output with the same ones that the test asks of it. [`../std`](../std/README
 
 `build.py --linux` builds and runs the same programs for Linux, the way `program_test` does (`ulimit -s 8192`, the scratch folder or
 the test's `arguments` as arguments, its `input` and `variables`), and writes `out/linux.results`. Compare that with
-`../std/compare.py out/manifest.json out/linux.results RATTLE` (no fourth argument): all 423 programs give what their tests say, so
+`../std/compare.py out/manifest.json out/linux.results RATTLE` (no fourth argument): every program gives what its test says, so
 that a difference on Windows is not a mistake of this harness.
+
+[`rattle-programs.yml`](../../../../.github/workflows/rattle-programs.yml) does the same in CI, with the compiler that is bootstrapped
+each week and with `--folders`, which takes the programs of the other folders of `tests` too (`language`, `dialect` and so on).
+On Linux it also runs the programs that are for Linux only, and sends a program its `signal`. It leaves out those that link C or
+Rust code, name a `processor` or are tagged `manual`, and the run's summary counts them. Nothing is proved there, and only the
+baseline generator is tried: the builds at the other levels, and MIR run by the interpreter, are Bazel's.
 
 ## How it works
 
@@ -39,15 +45,18 @@ that a difference on Windows is not a mistake of this harness.
 `ulimit -s` and `-n` have no Windows equivalent (see `../std`); two programs ask for `-s 512` or `-s 1024` and pass without it.
 `ulimit -v 1000000` (`library/io/many_readers`) is a limit on committed memory, as in `../std`.
 
-## What is not run (18 of 441)
+## What is not run on Windows (19 of 455)
 
 | Programs | Why |
 |---|---|
-| `library/formatting/failed_impl`, `failed_print`, `forms/two_views`, `io/extensions`, `paths/long`, `paths`, `owners`, `shared`, `tree`, `listing`, `every_short_path`, `own_path`, `process/variables`, `programs/linux/others`, `unclaimed` (15) | Their source says `#![targets("x86_64-linux")]`: the author made them for Linux (paths with `/`, `/dev/null`, the shared-library suffix, raw Linux system calls with Linux's numbers). `build.py` reads that line, so a program that gains a Windows target runs by itself. |
+| `library/formatting/failed_impl`, `failed_print`, `forms/two_views`, `io/extensions`, `paths/long`, `paths`, `owners`, `shared`, `tree`, `listing`, `every_short_path`, `own_path`, `process/variables`, `net/unix_sockets`, `programs/linux/others`, `unclaimed` (16) | Their source says `#![targets("x86_64-linux")]`: the author made them for Linux (paths with `/`, `/dev/null`, sockets named by paths, the shared-library suffix, raw Linux system calls with Linux's numbers). `build.py` reads that line, so a program that gains a Windows target runs by itself. |
 | `programs/assuming`, `assuming.o3` (2) | They link C and Rust code (`cc_deps`, `rust_deps`): this harness has no C toolchain on the build machine for Windows. |
 | `programs/linux/signals` (1) | The test sends the program SIGTERM when it has printed something. Windows has no signal to send (`std::signal` on Windows is another change). |
 
 ## Result
+
+This was measured before `list.py` read loops over a named list, so ten programs of `library/formatting` (`printing`, `panics` and the
+like) are not in these numbers, and have not run on Windows yet.
 
 On the Linux build machine and the Windows test machine (Windows Server 2025), on `main` 54f640de4 (with #1007 and #1015), with the compiler and `link_windows` binaries of the tree of #1007:
 

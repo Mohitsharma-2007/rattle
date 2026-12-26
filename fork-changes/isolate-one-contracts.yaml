@@ -1,0 +1,12 @@
+# Copyright 2026 Open Rattle contributors
+# SPDX-License-Identifier: Apache-2.0
+
+files:
+  - {"path": "rattle/library/core/src/num/unsigned/ones.rt", "change": "edited", "why": "Contracts for `isolate_lowest_one` and `isolate_highest_one` (#1810)"}
+  - {"path": "rattle/library/core/src/num/signed/ones.rt", "change": "edited", "why": "The same contracts for signed integers (#1810)"}
+  - {"path": "rattle/library/core/src/num/nonzero/unsigned.rt", "change": "edited", "why": "The same contracts for a `NonZero` (#1810)"}
+  - {"path": "rattle/library/core/specs/Numbers/Bits.antt", "change": "edited", "why": "What it means that only the lowest or the highest one is left (#1810)"}
+  - {"path": "rattle/library/core/proofs/Numbers/Integers.antt", "change": "edited", "why": "Names the module `OneBit` (#1810)"}
+  - {"path": "rattle/library/core/proofs/Lib.antt", "change": "edited", "why": "Names the proofs of `OneBit` (#1810)"}
+  - {"path": "rattle/library/core/README.md", "change": "edited", "why": "`isolate_lowest_one` and `isolate_highest_one` have contracts now (#1810)"}
+  - {"path": "rattle/tests/library/bits/BUILD.bazel", "change": "edited", "why": "Runs `nonzero_ones` (#1810)"}

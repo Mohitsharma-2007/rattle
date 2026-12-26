@@ -1,0 +1,7 @@
+"""Zero-`core` proof of `stack/db`'s value-typing, 3-valued logic, aggregate, and file-bounds kernel."""
+
+bazel_dep(name = "rattle")
+local_path_override(
+    module_name = "rattle",
+    path = "../../rattle",
+)

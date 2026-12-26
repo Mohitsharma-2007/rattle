@@ -34,8 +34,8 @@ pub use crate::library::needs::Needs;
 pub use crate::opaque::revealed::{REAL, Rewritten, Unrevealed};
 pub use closed::{Flaw, Sort};
 pub use definition::{
-    Contents, Definition, DropUse, Field, Footprint, Form, GhostParameter, ProofView, Variance,
-    Variant, has_gaps,
+    Contents, Definition, DropUse, Field, Footprint, Form, GhostParameter, ProofView, UNION_ROOM,
+    Variance, Variant, has_gaps,
 };
 pub use family::{FAMILY_TYPE, Family};
 pub use full_name::FullName;

@@ -17,7 +17,7 @@ place to show one is an element with data-stat. No count is typed by hand.
 
 These are the numbers the page starts with. In the browser,
 site/live-stats.js replaces them with newer ones (stats.json, which
-tools/site-stats writes every few minutes, then GitHub itself when that
+tools/site-stats writes about every six minutes, then GitHub itself when that
 file is old), and leaves them alone when it can read neither. The README
 holds no count: it links to the text table the same job writes from stats.json
 (README.md of openrattleorg/stats). No table anywhere is a picture.
@@ -78,6 +78,11 @@ def gh(path, every=True):
     return [x for page in pages for x in page] if isinstance(pages[0], list) else pages[0]
 
 
+def gone(err):
+    """True when GitHub answered 404: the fork or its branch no longer exists. Any other failure is not this."""
+    return "http 404" in (err.stderr or "").lower()
+
+
 def authors(commits):
     """Distinct people who wrote the commits: a linked account, else the email; bots left out."""
     people = set()
@@ -92,9 +97,9 @@ def authors(commits):
 
 def measure(fork, upstream_pushed, ours):
     """Commits of another fork that neither upstream nor we have, distinct authors of them and stars, or None if
-    nothing new. `ours` is the set of our own commits (own_commits): a fork that merged our main would otherwise be
-    credited with our commits and our contributors. Only upstream is compared with the fork, which is in its network,
-    so no compare crosses from one fork network to another (none can, once ours is detached)."""
+    nothing new (or the fork is gone). `ours` is the set of our own commits (own_commits): a fork that merged our main
+    would otherwise be credited with our commits and our contributors. Only upstream is compared with the fork, which
+    is in its network, so no compare crosses from one fork network to another (none can, once ours is detached)."""
     if fork["pushed_at"] <= upstream_pushed:
         return None
     owner, branch = fork["owner"]["login"], fork["default_branch"]
@@ -102,8 +107,11 @@ def measure(fork, upstream_pushed, ours):
         # The compare answer pages its commits: read every page, or the
         # count stops at the first hundred commits' authors.
         pages = gh_pages(f"repos/{UPSTREAM}/compare/main...{owner}:{fork['name']}:{branch}?per_page=100")
-    except subprocess.CalledProcessError:
-        return None
+    except subprocess.CalledProcessError as err:
+        # A rate limit or a 5xx must stop the build: dropping the fork would let a false ranking publish.
+        if gone(err):
+            return None
+        raise
     commits = [c for page in pages for c in page["commits"] if c["sha"] not in ours]
     if not commits:
         return None

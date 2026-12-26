@@ -1,0 +1,7 @@
+error: this item can't go here
+ --> ghost_in_body.rt:7:11
+  |
+7 |     ghost x: { ℕ } = { 1 };
+  |           ^
+
+found 1 error

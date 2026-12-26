@@ -1,0 +1,211 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! What WebAssembly has no instructions for is refused with a reason, and never becomes a trap. Each case is Mid
+//! written by hand, since few programs lead to these.
+
+mod lanes;
+
+use ids::{Atomic, Case, Class, FnId, Label, Run};
+use machine::{Float, Size, Width};
+use mid::{BinOp, BlockOp, Both, Cond, Func, Inst, Lengths, Operand, Otherwise, Reg, Term, Test, ThreeOp, Work};
+use mid_flow::dom::Dom;
+use mid_flow::graph::Graph;
+use mid_flow::live::Live;
+use mid_func::build;
+use mid_func::operand::{imm, reg};
+use mid_wasm::code::{Written, CONSTANT_64};
+use mid_wasm::Refusal;
+use o3_graph::{Callee, EMPTY, Target};
+
+const A: Reg = Reg { id: 0 };
+const B: Reg = Reg { id: 1 };
+const C: Reg = Reg { id: 2 };
+/// The register that a case computes.
+const RESULT: Reg = Reg { id: 3 };
+
+#[derive(Drop)]
+pub struct Tables {
+    f: &'static mut Func,
+    graph: &'static mut Graph,
+    dom: &'static mut Dom,
+    live: &'static mut Live,
+}
+
+impl Tables {
+    /// What the function in `f` becomes. It calls only `target`.
+    fn write(&mut self, target: Target) -> Result<Written, Refusal> {
+        assert!(!self.f.full);
+        self.graph.fill(self.f);
+        self.dom.fill(self.graph);
+        self.live.fill(self.graph, self.f);
+        let callees = [Callee { target, parameters: EMPTY, results: EMPTY, leaves: false }; 2];
+        mid_wasm::write(self.f, &callees, &[], 1, self.graph, self.dom, self.live)
+    }
+
+    /// Why the function in `f` is refused, or `None` if it is written.
+    pub fn refusal(&mut self, target: Target) -> Option<&'static str> {
+        match self.write(target) {
+            Ok(_) => None,
+            Err(refusal) => Some(refusal.what),
+        }
+    }
+
+    /// The same for one instruction, whose operands are `A`, `B` and `C`.
+    pub fn refusal_of(&mut self, inst: Inst) -> Option<&'static str> {
+        let entry = open(self.f);
+        build::push(self.f, inst);
+        give_result(self.f, entry);
+        self.refusal(Target::Opaque)
+    }
+
+    fn show(&mut self, name: &str, target: Target) {
+        println!("{name}: {}", self.refusal(target).unwrap_or("written"));
+    }
+
+    fn show_one(&mut self, name: &str, inst: Inst) {
+        println!("{name}: {}", self.refusal_of(inst).unwrap_or("written"));
+    }
+
+    /// A call with one argument.
+    fn show_call(&mut self, name: &str, argument: Operand, target: Target) {
+        let entry = open(self.f);
+        build::push_operand(self.f, argument);
+        build::push_operand(self.f, reg(B));
+        build::push_result(self.f, RESULT);
+        let args = Run { first: 0, len: if let Target::ReleaseStore(_) = target { 2 } else { 1 } };
+        build::push(self.f, Inst::Call { callee: FnId { id: 1 }, args, results: Run { first: 3, len: 1 } });
+        give_result(self.f, entry);
+        self.show(name, target);
+    }
+
+    /// A call of a descriptor with this many words, each of them but the last a product that only the call reads.
+    fn show_long_call(&mut self, words: u32) {
+        let f = &mut *self.f;
+        let entry = open(f);
+        for at in 1..words {
+            let dst = build::fresh(f, Class::Int);
+            build::push(f, Inst::Bin { op: BinOp::Mul, s: Size::S64, dst, lhs: reg(B), rhs: imm(at as u64) });
+            build::push_operand(f, reg(dst));
+        }
+        build::push_operand(f, reg(A));
+        build::push_result(f, RESULT);
+        let args = Run { first: 0, len: words };
+        build::push(f, Inst::Call { callee: FnId { id: 1 }, args, results: Run { first: 3, len: 1 } });
+        give_result(f, entry);
+        match self.write(Target::Descriptor) {
+            Ok(written) => {
+                let products = written.code.steps.iter().filter(|step| step.op == CONSTANT_64).count();
+                println!("call of a descriptor with {words} words: written with {products} products");
+            }
+            Err(refusal) => println!("call of a descriptor with {words} words: {}", refusal.what),
+        }
+    }
+
+    /// A switch on `A` with these keys.
+    fn show_switch(&mut self, name: &str, keys: &[u64], has_otherwise: bool) {
+        let f = &mut *self.f;
+        let entry = open(f);
+        let other = build::label(f);
+        for &key in keys {
+            let to = build::label(f);
+            build::push_case(f, Case { key, to });
+        }
+        let cases = Run { first: 0, len: keys.len() as u32 };
+        let otherwise = if has_otherwise { Otherwise::Goto { to: other } } else { Otherwise::Stuck };
+        build::end(f, entry, Term::Switch { on: A, cases, otherwise });
+        for at in 0..keys.len() as u32 + 1 {
+            let block = Label { id: other.id + at };
+            build::start(f, block);
+            build::push(f, Inst::Move { dst: RESULT, src: imm(at as u64) });
+            give_result(f, block);
+        }
+        self.show(name, Target::Opaque);
+    }
+
+    /// A loop of two blocks, which is entered at its first or, with `is_entered_twice`, at either.
+    fn show_loop(&mut self, name: &str, is_entered_twice: bool) {
+        let f = &mut *self.f;
+        let entry = open(f);
+        let (first, second, end) = (build::label(f), build::label(f), build::label(f));
+        let is_zero = |it: Reg| Test::Int { cond: Cond::Eq, w: Width::W64, lhs: reg(it), rhs: imm(0) };
+        let other = if is_entered_twice { second } else { end };
+        build::push(f, Inst::Move { dst: RESULT, src: reg(C) });
+        build::end(f, entry, Term::Branch { test: is_zero(A), yes: first, no: other });
+        build::start(f, first);
+        build::end(f, first, Term::Jump { to: second });
+        build::start(f, second);
+        build::end(f, second, Term::Branch { test: is_zero(B), yes: first, no: end });
+        build::start(f, end);
+        give_result(f, end);
+        self.show(name, Target::Opaque);
+    }
+}
+
+/// Starts the entry of a function with the parameters `A`, `B` and `C`.
+fn open(f: &mut Func) -> Label {
+    build::clear(f);
+    for _ in 0..3 {
+        let parameter = build::fresh(f, Class::Int);
+        build::push_result(f, parameter);
+    }
+    f.params = Run { first: 0, len: 3 };
+    build::fresh(f, Class::Int);
+    let entry = build::label(f);
+    build::start(f, entry);
+    entry
+}
+
+fn give_result(f: &mut Func, block: Label) {
+    let first = f.noperands as u32;
+    build::push_operand(f, reg(RESULT));
+    build::end(f, block, Term::Return { values: Run { first, len: 1 } });
+}
+
+fn zeroed<T: Drop + 'static>() -> &'static mut T {
+    (unsafe { fresh_pages::zeroed(size_of::<T>()) }).expect("room for a table")
+}
+
+fn main() {
+    let t = &mut Tables { f: zeroed(), graph: zeroed(), dom: zeroed(), live: zeroed() };
+
+    t.show_one("copy of a register's length", Inst::Bulk {
+        dst: A,
+        src: B,
+        len: C,
+        within: Lengths { work: Work::Move, least: 0, most: 1000 },
+    });
+    let (a, b, c) = (A, B, C);
+    let both = Both { low: A, high: B };
+    t.show_one("fused", Inst::Three { op: ThreeOp::Fma { f: Float::F64 }, dst: RESULT, a, b, c });
+    t.show_one("sum of three", Inst::Three { op: ThreeOp::Sum { less: false }, dst: RESULT, a, b, c });
+    for op in [BlockOp::FusedSingles, BlockOp::FusedDoubles] {
+        t.show_one("fused lanes", Inst::Block { op, high: false, dst: RESULT, a: both, b: both, c: both });
+    }
+
+    let load = Target::Atomic(Atomic::LoadAt { w: Width::W32 });
+    let store = Target::ReleaseStore(Width::W32);
+    for (place, argument) in [("a register", reg(A)), ("a constant", imm(64))] {
+        t.show_call(&format!("atomic load at {place}"), argument, load);
+        t.show_call(&format!("atomic store at {place}"), argument, store);
+        t.show_call(&format!("call of the descriptor in {place}"), argument, Target::Descriptor);
+        t.show_call(&format!("call of the code in {place}"), argument, Target::Code);
+    }
+    t.show_call("no atomic step", reg(A), Target::Atomic(Atomic::None));
+
+    t.show_loop("loop entered in one place", false);
+    t.show_loop("loop entered in two places", true);
+
+    // The lists of registers have room for 256.
+    t.show_long_call(255);
+    t.show_long_call(256);
+
+    t.show_switch("table", &[0, 1, 2], false);
+    t.show_switch("switch with other numbers", &[0, 1, 2], true);
+    t.show_switch("switch from 7", &[7, 8, 9], false);
+    t.show_switch("switch with a gap", &[0, 1, 3], false);
+    t.show_switch("switch above 32 bits", &[1 << 32, (1 << 32) + 1, (1 << 32) + 2], false);
+    t.show_switch("switch without a key", &[], false);
+
+    lanes::show_all(t);
+}

@@ -45,7 +45,7 @@ def declared(src: str) -> set[str]:
             continue
         if toks[0] in ("data", "record"):
             names.add(toks[1])
-            in_block = line.rstrip().endswith("where")
+            in_block = bool(re.search(r"\bwhere\s*(--.*)?$", line.rstrip()))
         else:
             names.add(toks[0])
     return names

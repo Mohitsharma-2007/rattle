@@ -173,6 +173,23 @@ impl<'a> Terms<'a> {
         Ok(passed)
     }
 
+    /// The same for only the slot of this name, whatever the others would need.
+    pub fn instantiate_slot(
+        &mut self,
+        item: ItemRef<'a>,
+        at: &Arguments<'a>,
+        selection: Selection,
+        name: &str,
+    ) -> Result<Option<Term>, Error> {
+        let instance = self.instance(item, at, selection)?;
+        for slot in instance.scope.slots() {
+            if selection.has(slot.sort) && slot.name.as_str() == name {
+                return Ok(Some(self.write(argument(&instance, slot))?));
+            }
+        }
+        Ok(None)
+    }
+
     /// A definition of another item, applied to its selected slots.
     pub fn cite(
         &mut self,

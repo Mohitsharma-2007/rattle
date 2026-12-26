@@ -1,5 +1,6 @@
 // Copyright 2026 Anthropic PBC
 // SPDX-License-Identifier: Apache-2.0
+// Modified by RattleX Contributors, 2026.
 
 //! From the bytes of a part to terms, on trust: one pass reads the nodes, and one builds them when what they name is there.
 
@@ -44,6 +45,9 @@ impl<'a> Reader<'a> {
         let mut v = 0;
         for shift in (0..128).step_by(7) {
             let b = self.u8()?;
+            if shift == 126 && b > 3 {
+                return Err(CUT);
+            }
             v |= u128::from(b & 127) << shift;
             if b < 128 {
                 return Ok(v);
@@ -187,6 +191,10 @@ impl Nodes {
                 }
                 LIT => {
                     let (of, payload) = (extension(r.bytes()?).ok_or(CUT)?, r.bytes()?);
+                    // (refused here: `build` has no way to; the judge refuses it at a root)
+                    if of == Extension::Char {
+                        one_char(payload).ok_or(CUT)?;
+                    }
                     (it.id, it.k, it.n) = (of as u32, narrow(bytes.len()), narrow(payload.len()));
                     bytes.extend(payload);
                     named.push(i);
@@ -593,10 +601,67 @@ fn literal(b: &mut Builder, x: Extension, payload: &[u8]) -> Option<Tm> {
             let digits = Vec::from_iter(payload.chunks(4).map(|c| digit(c) as u32));
             b.mk(Node::Big(&digits))
         }
-        Extension::Char => b.mk(Node::Char(str::from_utf8(payload).ok()?.chars().next()?)),
+        Extension::Char => b.mk(Node::Char(one_char(payload)?)),
         Extension::String => {
             let s = b.name(payload);
             b.mk(Node::Str(s))
         }
     })
+}
+
+/// The char that a char literal's payload is: one char, and no more.
+fn one_char(payload: &[u8]) -> Option<char> {
+    let mut chars = str::from_utf8(payload).ok()?.chars();
+    chars.next().filter(|_| chars.next().is_none())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn leb128_wide_rejects_overflow_past_128_bits() {
+        let mut two_pow_128 = [0x80u8; 19];
+        two_pow_128[18] = 0x04;
+        assert!(Reader(&two_pow_128).wide().is_err());
+        assert!(Reader(&two_pow_128).uint().is_err());
+
+        let mut u128_max = [0xffu8; 19];
+        u128_max[18] = 0x03;
+        assert_eq!(Reader(&u128_max).wide().unwrap(), u128::MAX);
+    }
+
+    /// A char literal is written as its one char (write.rs). Other bytes are no part: they are refused where they are
+    /// read, and neither taken for their first char nor left for `build` to panic at. Other literals read as before.
+    #[test]
+    fn a_char_literal_that_is_not_one_char_is_refused() {
+        let (g, mut pen, mut nodes) = (Globals::new(1 << 22), Pen::default(), Nodes::default());
+        let b = &mut g.terms.build(&mut pen);
+        // (a part's nodes that are one literal, read and built)
+        let mut literal = |of: &[u8], bytes: &[u8]| {
+            let head = [1, LIT, of.len() as u8];
+            let part = [&head[..], of, &[bytes.len() as u8], bytes].concat();
+            nodes.read(b, &mut Reader(&part))?;
+            nodes.build(&g, b, None);
+            Ok(nodes.term(b, 0))
+        };
+        // (the first and the last char of each length in bytes, and four between)
+        for c in "\0\x7f\u{80}\u{7ff}\u{800}\u{ffff}\u{10000}\u{10ffff}aé€𝔸".chars() {
+            let read = literal(b"char", c.to_string().as_bytes()).map(|t| g.terms.node(t));
+            let same = matches!(read, Ok(Node::Char(it)) if it == c);
+            assert!(same, "{c:?}: {read:?}");
+        }
+        for not_one in [&b""[..], b"ab", "éa".as_bytes(), "a𝔸".as_bytes(), b"a\0"] {
+            assert_eq!(literal(b"char", not_one), Err(CUT), "{not_one:?}");
+        }
+        // (no UTF-8: a byte that no char has, a char that is cut short, a surrogate, and a char before such a byte)
+        for no_text in [&[0xff][..], &[0xc3], &[0xed, 0xa0, 0x80], &[b'a', 0xff]] {
+            assert_eq!(literal(b"char", no_text), Err(CUT), "{no_text:?}");
+        }
+        // (a text of two chars and a number of one byte that is no text are no char, and are read)
+        let text = literal(b"string", b"ab").map(|t| g.terms.node(t));
+        assert!(matches!(text, Ok(Node::Str(_))), "{text:?}");
+        let number = literal(b"nat", &[0x80]).map(|t| g.terms.node(t));
+        assert!(matches!(number, Ok(Node::Nat(128))), "{number:?}");
+    }
 }

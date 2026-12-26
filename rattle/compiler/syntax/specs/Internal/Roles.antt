@@ -309,6 +309,8 @@ are_parts Form.TupleStruct all = has_parts all 0 [ Role.word, Role.list (Role.of
     Role.of Sort.fields, Role.list (Role.of Sort.predicate) ]
 are_parts Form.Struct all = has_parts all 0 [ Role.word, Role.list (Role.of Sort.generic),
     Role.list (Role.of Sort.predicate), Role.of Sort.fields ]
+are_parts Form.Union all = has_parts all 0 [ Role.word, Role.list (Role.of Sort.generic),
+    Role.list (Role.of Sort.predicate), Role.of Sort.fields ]
 are_parts Form.TupleFields all = all_fit all (Role.of Sort.field_def)
 are_parts Form.NamedFields all = all_fit all (Role.of Sort.field_def)
 are_parts Form.Field all = has_parts all 0 [ Role.list (Role.of Sort.attribute),

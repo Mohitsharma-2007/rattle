@@ -268,3 +268,39 @@ fn a_scheduler_hands_each_due_task_to_the_queue_once() {
     assert_eq!(count.load(Ordering::SeqCst), 1);
     assert!(system_clock() > at(2026, 1, 1, 0, 0, 0));
 }
+
+#[test]
+fn cron_seconds_are_opt_in_and_use_the_same_field_rules() {
+    assert_eq!(Cron::parse("17 * * * * *"), Err(CronError::Fields(6)));
+    assert_eq!(Cron::parse_with_seconds("* * * * *"), Err(CronError::Fields(5)));
+    assert_eq!(Cron::parse_with_seconds("60 * * * * *"), Err(CronError::Field("second")));
+    assert_eq!(Cron::parse_with_seconds("*/0 * * * * *"), Err(CronError::Field("second")));
+    assert_eq!(Cron::parse_with_seconds("17 0 0 30 2 *"), Err(CronError::Never));
+    assert_eq!(Cron::parse_with_seconds("0 * * * * *").unwrap(), Cron::parse("* * * * *").unwrap());
+}
+
+#[test]
+fn due_agrees_with_a_second_by_second_scan_across_clock_changes() {
+    let fixed = Zone::fixed("Local mean time", Offset::east(43).unwrap());
+    for (zone, start) in [
+        (fixed, at(2024, 1, 1, 0, 0, 0)),
+        (york(), at(2024, 3, 10, 0, 0, -5)),
+        (york(), at(2024, 11, 3, 0, 0, -4)),
+    ] {
+        let cron = Cron::parse_with_seconds("2,10-30/10,59 0,58-59 0-3 * * *").unwrap();
+        let mut scheduler = Scheduler::new(zone.clone());
+        scheduler.add(cron, start - 1, || Job::new("seconds", |_| Ok(())));
+        let mut seen = std::collections::HashSet::new();
+        for t in start..start + 86_400 {
+            let local = DateTime::in_zone(t, 0, &zone).unwrap();
+            let (hour, minute, second) = local.time();
+            let first = seen.insert((local.date().days(), hour, minute, second));
+            let expected = first && hour <= 3 && [0, 58, 59].contains(&minute)
+                && [2, 10, 20, 30, 59].contains(&second);
+            assert_eq!(scheduler.due(t).len(), usize::from(expected), "at {t}");
+            if expected {
+                assert!(scheduler.due(t).is_empty(), "already ran at {t}");
+            }
+        }
+    }
+}

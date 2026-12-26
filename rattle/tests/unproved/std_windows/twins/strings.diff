@@ -10,9 +10,8 @@
 +//! `env/strings.rt`). Only the paths part differs: the temporary and home directories, and the list syntax of
 +//! `PATH` (`;` and quotes, not `:`).
 
-@@ -9,5 +12,7 @@
+@@ -9,5 +12,6 @@
  use crate::ffi::{AsOsStr, IntoOsStr, OsString, RefOsStr};
-+use crate::vec::Vec;
 +use crate::os::windows::env::buffers::next_size;
 +use crate::os::windows::kernel32::GetTempPathW;
 +use crate::os::windows::wide::from_wide_lossy;
@@ -20,12 +19,13 @@
 -use crate::fs;
 -use crate::os::linux;
  use crate::path::{PathBuf, split_at_first};
-@@ -157,10 +162,38 @@
+@@ -189,10 +193,39 @@
 
 +/// Where `GetTempPathW` says: the first of `TMP`, `TEMP`, `USERPROFILE` and the Windows directory (page:
 +/// win32/api/fileapi/nf-fileapi-gettemppathw). It ends with a backslash, as the system gives it. Rust uses
 +/// `GetTempPath2W`, which differs only for a process that runs as SYSTEM and needs Windows 11, and the interface
-+/// has the older call (Windows 10 is the floor). The call fails only for a buffer error; that aborts.
++/// has the older call (Windows 10 is the floor). The call fails only for a buffer error; that aborts. The system
++/// doesn't know what `set_var` has changed, so a new `TMP` does not show here.
 +#[partial]
 +#[unconfined]
  pub fn temp_dir() -> PathBuf {
@@ -66,7 +66,7 @@
 +/// (`GetUserProfileDirectoryW`, `userenv.dll`, with `OpenProcessToken` from `advapi32.dll`): neither is in the
 +/// interface yet, so that fallback is `None` here.
  #[partial]
-@@ -168,12 +201,5 @@
+@@ -200,12 +233,5 @@
  pub fn home_dir() -> Option<PathBuf> {
 -    if let Some(path) = var_os("HOME") && !path.is_empty() {
 +    if let Some(path) = var_os("USERPROFILE") && !path.is_empty() {
@@ -80,7 +80,7 @@
 -        }
 -    }
      None
-@@ -181,12 +207,7 @@
+@@ -213,12 +239,7 @@
 
 -/// A line of `/etc/passwd` is `name:password:user:group:comment:home:shell`.
 -#[partial]
@@ -98,25 +98,25 @@
 +/// `library/std/src/sys/pal/windows/os.rs`; the same code is in `library/std/src/sys/paths/windows.rs` of later
 +/// versions), which Rust found by trying Windows' own splitting.
  pub fn split_paths<'a, S: IntoOsStr<'a>>(list: S) -> SplitPaths<'a>
-@@ -194,3 +215,3 @@
+@@ -226,3 +247,3 @@
  {
 -    SplitPaths { rest: Some(list.into_os_str().as_bytes()) }
 +    SplitPaths { rest: list.into_os_str().as_bytes(), owes: true }
  }
-@@ -199,3 +220,5 @@
+@@ -231,3 +252,5 @@
  pub struct SplitPaths<'a> {
 -    rest: Option<&'a [u8]>,
 +    rest: &'a [u8],
 +    /// A separator was taken by the last call, so this call gives a piece even if it is empty.
 +    owes: bool,
  }
-@@ -204,3 +227,4 @@
+@@ -236,3 +259,4 @@
      ghost Value = { Option (List ℕ) };
 -    ghost SplitPaths = { λ rest. specs.env.bytes_of rest };
 +    // `owes` is not in the model: the clauses are Linux's (a colon splits), and nothing proves them for Windows.
 +    ghost SplitPaths = { λ rest owes. specs.env.bytes_of (Some rest) };
  }
-@@ -214,12 +238,30 @@
+@@ -246,12 +270,30 @@
      fn next(&mut self) -> Option<PathBuf> {
 -        let mut path = self.rest.take()?;
 -        if let Some((first, later)) = split_at_first(path, b':') {
@@ -157,12 +157,12 @@
 +/// Fails if a path has a double quote, which cannot be written in the list. A path with a semicolon is put in
 +/// quotes.
  #[partial]
-@@ -235,3 +277,3 @@
+@@ -267,3 +309,3 @@
          let text = path.as_ref();
 -        if text.as_bytes().contains(&b':') {
 +        if text.as_bytes().contains(&b'"') {
              return Err(JoinPathsError(()));
-@@ -239,4 +281,10 @@
+@@ -271,4 +313,10 @@
          list.push(separator);
 -        list.push(text);
 -        separator = ":";
@@ -175,7 +175,7 @@
 +        }
 +        separator = ";";
      }
-@@ -252,3 +300,3 @@
+@@ -284,3 +332,3 @@
      fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
 -        f.write_message("path segment contains separator `:`")
 +        f.write_message("path segment contains `\"`")

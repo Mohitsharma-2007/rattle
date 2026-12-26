@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Converts Wycheproof test vectors into the line files that `stack/crypto` tests read.
 
-    python3 -I wycheproof.py DIR              # the small files in testdata/wycheproof/
+    python3 -I wycheproof.py DIR              # the small files in src/testdata/wycheproof/
     python3 -I wycheproof.py DIR --all OUT    # every case, into OUT (not committed; the
                                               # ignored tests read it from WYCHEPROOF_DIR)
 
@@ -95,7 +95,7 @@ def main():
             with open(os.path.join(dest, fname), "w", newline="\n") as f:
                 f.write("\n".join(header + convert(directory, kind, names, True)) + "\n")
     else:
-        dest = os.path.join(here, "testdata", "wycheproof")
+        dest = os.path.join(here, "src", "testdata", "wycheproof")
         for fname, kind, names in SMALL:
             with open(os.path.join(dest, fname), "w", newline="\n") as f:
                 f.write("\n".join(header + convert(directory, kind, names, False)) + "\n")

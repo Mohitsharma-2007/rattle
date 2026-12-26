@@ -69,7 +69,8 @@ def write_worker(program, site):
 
 
 def main():
-    with tempfile.TemporaryDirectory() as tmp:
+    # Chrome's children may still write to its profile for a moment after it was killed.
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         tmp = Path(tmp)
         out = tmp / "out"
         subprocess.run([str(STACK / "test.sh"), "ui-pwa"], check=True, stdout=subprocess.DEVNULL,

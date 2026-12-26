@@ -19,6 +19,7 @@ mod tests {
     use crate::recordlayer::{Event, RecordLayer};
     use crate::schedule::{EarlySecret, TrafficSecret, Transcript};
     use crate::server::{self, CertificateEntryOut};
+    use crate::suite::Suite;
 
     const CHUNKS: [usize; 3] = [1, 100, 1 << 20];
 
@@ -68,6 +69,8 @@ mod tests {
     #[derive(Clone)]
     struct Opts {
         suite: u16,
+        /// The suite of the HelloRetryRequest: None is that of the ServerHello.
+        retry_suite: Option<u16>,
         group: u16,
         /// The version that `supported_versions` of the ServerHello selects.
         version: u16,
@@ -81,6 +84,10 @@ mod tests {
         share: Option<Vec<u8>>,
         no_share: bool,
         psk: bool,
+        /// The index that `pre_shared_key` names.
+        psk_index: u16,
+        /// The PSK that the key schedule starts with: None is a handshake without one.
+        early: Option<[u8; 32]>,
         /// The messages after the ServerHello, in order. `Fin` is the `Finished`.
         order: Vec<Msg>,
         ee_extra: Option<(u16, Vec<u8>)>,
@@ -117,6 +124,7 @@ mod tests {
         fn honest() -> Opts {
             Opts {
                 suite: CIPHER_SUITE,
+                retry_suite: None,
                 group: GROUP,
                 version: 0x0304,
                 echo: None,
@@ -126,6 +134,8 @@ mod tests {
                 share: None,
                 no_share: false,
                 psk: false,
+                psk_index: 0,
+                early: None,
                 order: vec![Msg::Ee, Msg::Cert, Msg::Cv, Msg::Fin],
                 ee_extra: None,
                 alpn: Some(b"h2".to_vec()),
@@ -251,7 +261,7 @@ mod tests {
                 }
                 let request = server::write_hello_retry_request(
                     &echo,
-                    self.o.suite,
+                    self.o.retry_suite.unwrap_or(self.o.suite),
                     self.o.retry_group,
                     self.o.retry_cookie.as_deref(),
                 )
@@ -285,7 +295,7 @@ mod tests {
                 extension::write_key_share_server(&KeyShareEntry { group: self.o.group, key_exchange: &share })
                     .unwrap();
             let versions = self.o.version.to_be_bytes();
-            let psk = 0u16.to_be_bytes();
+            let psk = self.o.psk_index.to_be_bytes();
             let mut list = vec![Extension { kind: types::SUPPORTED_VERSIONS, data: &versions }];
             if !self.o.no_share {
                 list.push(Extension { kind: types::KEY_SHARE, data: &key_share });
@@ -307,11 +317,17 @@ mod tests {
             let server_hello = handshake::write_message(ht::SERVER_HELLO, &body.finish()).unwrap();
             self.transcript.add(&server_hello).unwrap();
             self.log.push(server_hello.clone());
-            let handshake = EarlySecret::without_psk().into_handshake(&shared);
+            let early = match self.o.early {
+                Some(psk) => EarlySecret::with_psk(&crate::schedule::Psk::from_bytes(psk)),
+                None => EarlySecret::without_psk(),
+            };
+            let handshake = early.into_handshake(&shared);
             let hash = self.transcript.hash();
             let (client_hs, server_hs) = (handshake.client_traffic(&hash), handshake.server_traffic(&hash));
             self.layer.write_handshake(&server_hello).unwrap();
             self.layer.write_compatibility_ccs().unwrap();
+            // (a number that is no suite of ours is for the client to refuse)
+            self.layer.set_suite(Suite::from_id(self.o.suite).unwrap_or(Suite::ChaCha20Poly1305));
             self.layer.set_write_keys(&server_hs);
             self.layer.set_read_keys(&client_hs).unwrap();
             let mut finished_hash = None;
@@ -464,7 +480,7 @@ mod tests {
         let out = c.output();
         let hello = ClientHello::parse_message(&out[5..]).expect("the strict reader takes it");
         assert_eq!((out[0], out[1..3].to_vec()), (22, vec![3, 3]));
-        assert_eq!(hello.cipher_suites.iter().collect::<Vec<_>>(), [CIPHER_SUITE]);
+        assert_eq!(hello.cipher_suites.iter().collect::<Vec<_>>(), [CIPHER_SUITE, 0x1301]);
         assert_eq!(hello.supported_versions.unwrap().iter().collect::<Vec<_>>(), [0x0304]);
         assert_eq!(hello.supported_groups.unwrap().iter().collect::<Vec<_>>(), [GROUP, SECP256R1]);
         assert_eq!(hello.signature_algorithms.unwrap().iter().collect::<Vec<_>>(), [ECDSA_SECP256R1_SHA256]);
@@ -476,7 +492,7 @@ mod tests {
         assert_eq!(shares, [(GROUP, 32), (SECP256R1, 65)]);
         assert_eq!(hello.legacy_session_id.len(), 32);
         assert_eq!(hello.cookie, None);
-        assert!(!hello.pre_shared_key);
+        assert!(hello.pre_shared_key.is_none() && hello.psk_modes.is_none());
         // The record is the whole output.
         assert_eq!(out.len(), 5 + u16::from_be_bytes([out[3], out[4]]) as usize);
     }
@@ -523,12 +539,9 @@ mod tests {
     // Against the server of this crate
 
     fn server_config() -> Arc<ServerConfig> {
-        Arc::new(ServerConfig {
-            chain: server_harness::chain(),
-            alpn: vec![b"h2".to_vec()],
-            signer: Box::new(EcdsaP256(key())),
-            limits: Limits::default(),
-        })
+        let mut config = ServerConfig::new(server_harness::chain(), Box::new(EcdsaP256(key())));
+        config.alpn = vec![b"h2".to_vec()];
+        Arc::new(config)
     }
 
     /// Carries bytes between the two until neither has more to say.
@@ -569,6 +582,25 @@ mod tests {
             }
             assert_eq!((got_up, got_down), (up, down), "chunk {chunk}");
         }
+    }
+
+    #[test]
+    fn the_servers_certificate_can_be_read_once_the_handshake_is_done_and_not_before() {
+        let mut c = client();
+        let mut s = ServerConnection::new(server_config(), Box::new(Scripted::new(40)));
+        assert_eq!(c.peer_certificate(), None);
+        pump(&mut c, &mut s, 1 << 20);
+        // The first of the chain, which has two; and still there after the end.
+        assert_eq!(c.peer_certificate(), Some(&leaf()[..]));
+        s.close();
+        pump(&mut c, &mut s, 1 << 20);
+        assert_eq!((c.status(), c.peer_certificate()), (Status::Closing, Some(&leaf()[..])));
+        // One that the verifier refused is not given.
+        let mut c = client_with(harness::config(Box::new(Pinned { leaf: vec![0x30, 0], key: key().verifying_key() })));
+        let mut s = ServerConnection::new(server_config(), Box::new(Scripted::new(40)));
+        s.receive(&c.output()).unwrap();
+        assert!(c.receive(&s.output()).is_err());
+        assert_eq!(c.peer_certificate(), None);
     }
 
     #[test]
@@ -661,6 +693,49 @@ mod tests {
             seen.signed = p.signed.to_vec();
             self.answer
         }
+    }
+
+    /// A verifier that names other schemes for the certificates than for the handshake.
+    struct TwoLists;
+
+    impl CertVerifier for TwoLists {
+        fn schemes(&self) -> &[u16] {
+            &[0x0403, 0x0804]
+        }
+
+        fn certificate_schemes(&self) -> &[u16] {
+            &[0x0403, 0x0401]
+        }
+
+        fn verify(&self, _: &Presented<'_>) -> Result<(), CertError> {
+            Err(CertError::Unknown)
+        }
+    }
+
+    /// The body of each extension of this type in a hello.
+    fn bodies(hello: &[u8], kind: u16) -> Vec<Vec<u8>> {
+        let hello = ClientHello::parse_message(hello).unwrap();
+        hello.extensions.unwrap().iter().filter(|e| e.kind == kind).map(|e| e.data.to_vec()).collect()
+    }
+
+    #[test]
+    fn the_schemes_for_certificates_go_into_an_extension_of_their_own_in_both_hellos() {
+        let mut config = harness::config(Box::new(TwoLists));
+        config.ask_for_retry = true;
+        let mut c = client_with(config);
+        let first = c.output();
+        let mut o = Opts::honest();
+        o.retries = 1;
+        let answer = Fake::new(o).on_bytes(&first);
+        feed(&mut c, &answer, 1 << 20).unwrap();
+        let second = c.output();
+        for hello in [&first[5..], &second[5..]] {
+            assert_eq!(bodies(hello, types::SIGNATURE_ALGORITHMS), [[0, 4, 4, 3, 8, 4]]);
+            assert_eq!(bodies(hello, types::SIGNATURE_ALGORITHMS_CERT), [[0, 4, 4, 3, 4, 1]]);
+        }
+        // A verifier that names none sends none: an empty list is not allowed.
+        let out = client().output();
+        assert!(bodies(&out[5..], types::SIGNATURE_ALGORITHMS_CERT).is_empty());
     }
 
     fn recording(answer: Result<(), CertError>) -> (ClientConfig, Arc<Mutex<Seen>>) {
@@ -774,7 +849,7 @@ mod tests {
     #[test]
     fn a_server_hello_with_a_bad_field_is_refused_with_the_alert_of_that_field() {
         let cases: [(&str, Box<dyn Fn(&mut Opts)>, A); 9] = [
-            ("a suite that was not offered", Box::new(|o| o.suite = 0x1301), A::IllegalParameter),
+            ("a suite that was not offered", Box::new(|o| o.suite = 0x1302), A::IllegalParameter),
             ("a group that was not sent", Box::new(|o| o.group = 0x0018), A::IllegalParameter),
             ("a short share", Box::new(|o| o.share = Some(vec![5; 31])), A::IllegalParameter),
             ("an all-zero share", Box::new(|o| o.share = Some(vec![0; 32])), A::IllegalParameter),
@@ -1221,6 +1296,196 @@ mod tests {
         assert_eq!(f.data, b"from the client");
     }
 
+    // ---------------------------------------------------------------------------
+    // Tickets, and a server that answers a resumption wrongly
+
+    use crate::ticket::harness::{Hands, START};
+
+    /// A client that keeps tickets, connected to a fake server, and the clock that it reads.
+    fn keeping() -> (ClientConnection, Fake, Hands) {
+        let hands = Hands::at(START);
+        let mut config = harness::config(pinned());
+        config.resumption = Some(Box::new(hands.clone()));
+        let mut c = client_with(config);
+        let mut f = Fake::new(Opts::honest());
+        handshake_with(&mut c, &mut f, 1 << 20).unwrap();
+        assert_eq!(f.client_finished, Some(true));
+        (c, f, hands)
+    }
+
+    fn ticket_body(lifetime: u32, ticket: &[u8]) -> Vec<u8> {
+        crate::ticket::write_new_session_ticket(lifetime, 5, &[0, 1], ticket).unwrap()[4..].to_vec()
+    }
+
+    /// What `take_session` gives after this ticket came: the ticket and its lifetime in milliseconds.
+    fn kept(lifetime: u32, ticket: &[u8]) -> Option<(Vec<u8>, u64)> {
+        let (mut c, mut f, _) = keeping();
+        f.send_message(ht::NEW_SESSION_TICKET, &ticket_body(lifetime, ticket));
+        feed(&mut c, &f.take(), 1 << 20).unwrap();
+        let mut session = c.take_session()?;
+        let (ticket, lifetime, received) = harness::session_parts(&mut session);
+        assert_eq!(*received, START);
+        Some((ticket.clone(), *lifetime))
+    }
+
+    #[test]
+    fn a_ticket_is_kept_for_its_lifetime_and_seven_days_at_most_and_not_at_all_with_a_lifetime_of_zero() {
+        assert_eq!(kept(3600, b"a ticket"), Some((b"a ticket".to_vec(), 3_600_000)));
+        assert_eq!(kept(1, b"t"), Some((b"t".to_vec(), 1000)));
+        assert_eq!(kept(0, b"a ticket"), None, "a lifetime of zero: to be dropped at once (section 4.7.1)");
+        assert_eq!(kept(604_800, b"a ticket").unwrap().1, 604_800_000);
+        assert_eq!(kept(604_801, b"a ticket").unwrap().1, 604_800_000, "more than 7 days is 7 days");
+        assert_eq!(kept(u32::MAX, b"a ticket").unwrap().1, 604_800_000);
+        // a ticket that would not fit into a hello is not kept
+        assert_eq!(kept(3600, &[7; 1 << 14]).map(|(ticket, _)| ticket.len()), Some(1 << 14));
+        assert_eq!(kept(3600, &[7; (1 << 14) + 1]), None);
+    }
+
+    #[test]
+    fn the_newest_ticket_is_the_one_kept_and_a_client_without_a_clock_keeps_none() {
+        let (mut c, mut f, hands) = keeping();
+        assert!(c.take_session().is_none(), "no ticket has come");
+        f.send_message(ht::NEW_SESSION_TICKET, &ticket_body(3600, b"first"));
+        f.send_message(ht::NEW_SESSION_TICKET, &ticket_body(3600, b"second"));
+        feed(&mut c, &f.take(), 1).unwrap();
+        let mut session = c.take_session().expect("a session");
+        assert_eq!(harness::session_parts(&mut session).0, b"second");
+        assert!(c.take_session().is_none());
+        // a ticket with a lifetime of zero after a good one does not take the good one away
+        f.send_message(ht::NEW_SESSION_TICKET, &ticket_body(3600, b"third"));
+        f.send_message(ht::NEW_SESSION_TICKET, &ticket_body(0, b"fourth"));
+        feed(&mut c, &f.take(), 1).unwrap();
+        let mut session = c.take_session().expect("a session");
+        assert_eq!(harness::session_parts(&mut session).0, b"third");
+        hands.stop();
+        f.send_message(ht::NEW_SESSION_TICKET, &ticket_body(3600, b"fifth"));
+        feed(&mut c, &f.take(), 1).unwrap();
+        assert!(c.take_session().is_none(), "nobody knows when it came");
+    }
+
+    #[test]
+    fn a_ticket_that_does_not_parse_is_decode_error_only_for_a_client_that_keeps_tickets() {
+        let (mut c, mut f, _) = keeping();
+        f.send_message(ht::NEW_SESSION_TICKET, &[0; 20]);
+        assert_eq!(feed(&mut c, &f.take(), 1 << 20).unwrap_err().alert.description, A::DecodeError);
+        let (mut c, mut f, _) = keeping();
+        f.send_message(ht::NEW_SESSION_TICKET, &[ticket_body(3600, b"t"), vec![0]].concat());
+        assert_eq!(feed(&mut c, &f.take(), 1 << 20).unwrap_err().alert.description, A::DecodeError);
+        // the client that keeps none reads none (the test above this section)
+        let (mut c, mut f) = connected();
+        f.send_message(ht::NEW_SESSION_TICKET, &ticket_body(3600, b"t"));
+        feed(&mut c, &f.take(), 1 << 20).unwrap();
+        assert!(c.take_session().is_none());
+    }
+
+    #[test]
+    fn more_tickets_in_a_row_than_the_limit_are_unexpected_message_and_data_starts_the_count_again() {
+        let (mut c, mut f, _) = keeping();
+        for round in 0..2 {
+            for _ in 0..32 {
+                f.send_message(ht::NEW_SESSION_TICKET, &ticket_body(3600, b"t"));
+            }
+            f.send_data(b"x");
+            feed(&mut c, &f.take(), 1 << 20).unwrap_or_else(|failed| panic!("round {round}: {failed:?}"));
+        }
+        for _ in 0..33 {
+            f.send_message(ht::NEW_SESSION_TICKET, &ticket_body(3600, b"t"));
+        }
+        assert_eq!(feed(&mut c, &f.take(), 1 << 20).unwrap_err().alert.description, A::UnexpectedMessage);
+    }
+
+    /// A session of a real server connection (with tickets), its key, and the clock of the client.
+    fn session() -> (Session, [u8; 32]) {
+        let (mut config, _) = server_harness::config_with_tickets();
+        config.alpn = vec![b"h2".to_vec()];
+        let mut client_config = harness::config(pinned());
+        client_config.resumption = Some(Box::new(Hands::at(START)));
+        let mut c = client_with(client_config);
+        let mut s = ServerConnection::new(Arc::new(config), Box::new(Scripted::new(40)));
+        pump(&mut c, &mut s, 1 << 20);
+        let session = c.take_session().expect("a ticket");
+        let psk = harness::session_psk(&session);
+        (session, psk)
+    }
+
+    /// The handshake of a client that offers a session with a fake server that knows the key of the session.
+    fn resumed_with(change: impl FnOnce(&mut Opts)) -> (ClientConnection, Fake, Result<(), Failed>) {
+        let (session, psk) = session();
+        let mut o = Opts::honest();
+        (o.psk, o.early, o.order) = (true, Some(psk), vec![Msg::Ee, Msg::Fin]);
+        change(&mut o);
+        let mut c = ClientConnection::resume(session, Box::new(Scripted::new(91))).unwrap();
+        let mut f = Fake::new(o);
+        let result = handshake_with(&mut c, &mut f, 1 << 20);
+        (c, f, result)
+    }
+
+    #[test]
+    fn a_server_that_takes_the_psk_and_proves_the_key_by_its_finished_is_resumed_without_certificates() {
+        let (mut c, mut f, result) = resumed_with(|_| {});
+        assert_eq!(result, Ok(()));
+        assert_eq!(c.status(), Status::Connected { alpn: Some(b"h2".to_vec()) });
+        assert!(c.is_resumed());
+        assert_eq!(f.client_finished, Some(true), "the client's Finished stands on the PSK too");
+        assert_eq!(harness::chain(&c), server_harness::chain(), "the certificates of the first handshake");
+        f.send_data(b"from the server");
+        feed(&mut c, &f.take(), 1).unwrap();
+        assert_eq!(c.read(100), b"from the server");
+        // a server that does not take it and sends its certificates: a full handshake, with the same hello
+        let (c, f, result) = resumed_with(|o| {
+            (o.psk, o.early, o.order) = (false, None, vec![Msg::Ee, Msg::Cert, Msg::Cv, Msg::Fin]);
+        });
+        assert_eq!(result, Ok(()));
+        assert!(matches!(c.status(), Status::Connected { .. }) && !c.is_resumed());
+        assert_eq!(f.client_finished, Some(true));
+    }
+
+    #[test]
+    fn a_server_that_answers_a_resumption_wrongly_is_refused() {
+        let alert = |change: &dyn Fn(&mut Opts)| {
+            let (c, _, result) = resumed_with(change);
+            assert!(!c.is_resumed());
+            result.expect_err("the client must refuse").alert.description
+        };
+        // a PSK that was not offered: there is one, number 0
+        assert_eq!(alert(&|o| o.psk_index = 1), A::IllegalParameter);
+        assert_eq!(alert(&|o| o.psk_index = u16::MAX), A::IllegalParameter);
+        // the PSK without a key exchange (psk_ke), which the hello did not offer
+        assert_eq!(alert(&|o| o.no_share = true), A::IllegalParameter);
+        // certificates in a resumed handshake, and a handshake that ends before its Finished
+        assert_eq!(alert(&|o| o.order = vec![Msg::Ee, Msg::Cert, Msg::Cv, Msg::Fin]), A::UnexpectedMessage);
+        assert_eq!(alert(&|o| o.order = vec![Msg::Fin]), A::UnexpectedMessage);
+        assert_eq!(alert(&|o| o.bad_finished = true), A::DecryptError);
+        // a server that says yes to the PSK and does not have its key: nothing that it sends can be opened
+        assert_eq!(alert(&|o| o.early = Some([1; 32])), A::BadRecordMac);
+        assert_eq!(alert(&|o| o.early = None), A::BadRecordMac);
+        // a server that has the key and says nothing of the PSK: the same, and no certificate of its is believed
+        let (c, _, result) = resumed_with(|o| (o.psk, o.order) = (false, vec![Msg::Ee, Msg::Cert, Msg::Cv, Msg::Fin]));
+        assert_eq!(result.unwrap_err().alert.description, A::BadRecordMac);
+        assert!(!matches!(c.status(), Status::Connected { .. }));
+    }
+
+    #[test]
+    fn a_server_that_takes_a_session_which_the_second_hello_left_out_is_refused() {
+        for is_over in [false, true] {
+            let (session, psk) = session();
+            let mut o = Opts::honest();
+            (o.psk, o.early, o.order) = (true, Some(psk), vec![Msg::Ee, Msg::Fin]);
+            (o.retries, o.retry_group, o.retry_cookie) = (1, None, Some(vec![1]));
+            let mut c = ClientConnection::resume(session, Box::new(Scripted::new(91))).unwrap();
+            let mut f = Fake::new(o);
+            let request = f.on_bytes(&c.output());
+            if is_over {
+                *harness::session_parts(harness::offered_session(&mut c)).1 = 0;
+            }
+            feed(&mut c, &request, 1 << 20).unwrap();
+            let result = handshake_with(&mut c, &mut f, 1 << 20);
+            assert_eq!(c.is_resumed(), !is_over);
+            let want = if is_over { Err(A::UnsupportedExtension) } else { Ok(()) };
+            assert_eq!(result.map_err(|failed| failed.alert.description), want);
+        }
+    }
+
     #[test]
     fn a_key_update_of_the_server_moves_the_read_keys_and_a_request_is_answered_once() {
         let (mut c, mut f) = connected();
@@ -1449,6 +1714,125 @@ mod tests {
     }
 
     // ---------------------------------------------------------------------------
+    // The cipher suites
+
+    /// A client with this configuration that has finished its handshake with a server that takes AES-128-GCM.
+    fn connected_with_aes(config: ClientConfig) -> (ClientConnection, Fake) {
+        let mut c = client_with(config);
+        let mut o = Opts::honest();
+        o.suite = 0x1301;
+        let mut f = Fake::new(o);
+        assert_eq!(c.cipher_suite(), None);
+        handshake_with(&mut c, &mut f, 1 << 20).unwrap();
+        assert_eq!(f.client_finished, Some(true));
+        assert_eq!(c.cipher_suite(), Some(Suite::Aes128Gcm));
+        (c, f)
+    }
+
+    #[test]
+    fn a_server_that_takes_aes_128_gcm_gets_it_and_data_goes_both_ways_across_key_updates() {
+        let mut config = harness::config(pinned());
+        config.limits.rekey_after = 2;
+        let (mut c, mut f) = connected_with_aes(config);
+        for round in 0..5u8 {
+            f.send_data(&[round; 300]);
+            f.send_update(0);
+            feed(&mut c, &f.take(), 7).unwrap();
+            assert_eq!(c.read(1 << 20), [round; 300]);
+            c.write(&[round; 300]).unwrap();
+            f.on_bytes(&c.output());
+        }
+        assert_eq!(f.data.len(), 1500);
+        assert_eq!(f.client_messages, [ht::FINISHED, ht::KEY_UPDATE, ht::KEY_UPDATE]);
+    }
+
+    #[test]
+    fn our_own_client_and_server_take_chacha20() {
+        let mut c = client();
+        let mut s = ServerConnection::new(server_config(), Box::new(Scripted::new(40)));
+        pump(&mut c, &mut s, 1 << 20);
+        let chacha = Some(Suite::ChaCha20Poly1305);
+        assert_eq!((c.cipher_suite(), s.cipher_suite()), (chacha, chacha));
+    }
+
+    #[test]
+    fn a_retry_request_with_aes_128_gcm_is_answered_and_the_server_hello_has_to_keep_that_suite() {
+        for suite in [0x1301, 0x1303] {
+            let mut o = Opts::honest();
+            (o.retries, o.suite) = (1, suite);
+            let mut c = asking();
+            let mut f = Fake::new(o);
+            handshake_with(&mut c, &mut f, 1 << 20).unwrap();
+            assert_eq!(f.client_finished, Some(true));
+            assert_eq!(c.cipher_suite().map(Suite::id), Some(suite));
+            // The other suite was offered too, but it is not the one of the request (section 4.1.4).
+            let mut o = Opts::honest();
+            (o.retries, o.suite, o.retry_suite) = (1, suite, Some(if suite == 0x1301 { 0x1303 } else { 0x1301 }));
+            let failed = handshake_with(&mut asking(), &mut Fake::new(o), 1 << 20).unwrap_err();
+            assert_eq!(failed.alert.description, A::IllegalParameter);
+            assert!(failed.reason.contains("not that of its retry request"), "{failed:?}");
+        }
+    }
+
+    #[test]
+    fn a_changed_bit_in_a_record_of_aes_128_gcm_is_bad_record_mac() {
+        // In the data, and in the tag.
+        for from_the_end in [17, 1] {
+            let (mut c, mut f) = connected_with_aes(harness::config(pinned()));
+            f.send_data(b"data");
+            let mut sent = f.take();
+            let at = sent.len() - from_the_end;
+            sent[at] ^= 1;
+            assert_eq!(feed(&mut c, &sent, 1 << 20).unwrap_err().alert.description, A::BadRecordMac);
+            assert!(c.read(10).is_empty());
+        }
+    }
+
+    /// The limit of the caller is far away here, so only the limit of the cipher counts (section 5.5).
+    #[test]
+    fn a_key_of_aes_128_gcm_is_changed_before_it_protects_more_than_2_to_the_24_records() {
+        let config = || {
+            let mut config = harness::config(pinned());
+            config.limits.rekey_after = u64::MAX;
+            config
+        };
+        let (mut c, mut f) = connected_with_aes(config());
+        // The last record that the key may protect: no update. One after it: an update. Three with room for two too.
+        harness::set_sent_records(&mut c, (1 << 24) - 1);
+        for (data, updates) in [(&[1u8][..], 0), (&[2], 1), (&[9; 40_000], 2)] {
+            if data.len() > 1 {
+                harness::set_sent_records(&mut c, (1 << 24) - 2);
+            }
+            c.write(data).unwrap();
+            f.on_bytes(&c.output());
+            assert_eq!(f.client_messages.len(), 1 + updates, "{} bytes", data.len());
+        }
+        assert_eq!(f.data.len(), 40_002);
+        // ChaCha20-Poly1305 has no such limit.
+        let mut c = client_with(config());
+        let mut f = Fake::new(Opts::honest());
+        handshake_with(&mut c, &mut f, 1 << 20).unwrap();
+        harness::set_sent_records(&mut c, 1 << 30);
+        c.write(b"a").unwrap();
+        f.on_bytes(&c.output());
+        assert_eq!(f.client_messages, [ht::FINISHED]);
+    }
+
+    #[test]
+    fn a_key_of_aes_128_gcm_that_is_used_up_and_cannot_be_changed_ends_the_connection() {
+        let (mut c, mut f) = connected_with_aes(harness::config(pinned()));
+        harness::set_write_epoch(&mut c, (1 << 48) - 1);
+        harness::set_sent_records(&mut c, (1 << 24) - 1);
+        c.write(b"a").unwrap();
+        let failed = c.write(b"b").unwrap_err();
+        assert_eq!(failed.alert.description, A::InternalError);
+        assert_eq!(failed.reason, "the write key has protected all that it may");
+        f.on_bytes(&c.output());
+        assert_eq!(f.data, b"a");
+        assert_eq!(f.alerts, [failed.alert]);
+    }
+
+    // ---------------------------------------------------------------------------
     // RFC 8448 section 3, the client's side
 
     fn items(section: u32, from: &str) -> Vec<&'static crate::rfc8448::Item> {
@@ -1524,10 +1908,12 @@ mod tests {
         // Our Finished, opened with the client handshake traffic secret of the RFC, is the Finished of the trace.
         let secret = TrafficSecret::from_bytes(unhex(trace.client_handshake_traffic).try_into().unwrap());
         let out = c.output();
-        let mut opener = crate::record::Opener::new(&secret);
+        let mut opener = crate::record::Opener::for_suite(Suite::Aes128Gcm, &secret);
         let opened = opener.open(&out).unwrap();
         assert_eq!(opened.content_type, crate::plaintext::ContentType::Handshake);
         assert_eq!(opened.content, finished);
+        // And the whole record is the one of the trace: `TLS_AES_128_GCM_SHA256`, header and tag included.
+        assert_eq!(out, unhex(items(3, "client")[1].record));
         assert_eq!(5 + u16::from_be_bytes([out[3], out[4]]) as usize, out.len());
         // The application secrets are those of the RFC, for the client's writing and the server's.
         let (write, read) = harness::secrets(&c).unwrap();

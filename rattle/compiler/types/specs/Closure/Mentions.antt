@@ -24,6 +24,7 @@ abbrev pub is_foreign : Implementation → Bool
 is_foreign (Implementation.C _) = true
 is_foreign (Implementation.Rust _) = true
 is_foreign Implementation.Pointed = true
+is_foreign (Implementation.Address _) = true
 is_foreign _ = false
 
 abbrev pub id_in : Head → Option ℕ
@@ -154,6 +155,7 @@ parameters_of_lang LangItem.ExternFn = Some 1
 parameters_of_lang LangItem.Win64Fn = Some 1
 parameters_of_lang LangItem.UnsafeCellNew = Some 1
 parameters_of_lang LangItem.UnsafeCellRawGet = Some 1
+parameters_of_lang LangItem.UnionFrom = Some 2
 parameters_of_lang LangItem.PhantomData = Some 1
 parameters_of_lang LangItem.NonNull = Some 1
 parameters_of_lang LangItem.PinRef = Some 1
@@ -166,6 +168,9 @@ parameters_of_lang LangItem.Fn = Some 3
 parameters_of_lang LangItem.FnMut = Some 3
 parameters_of_lang LangItem.FnOnce = Some 3
 parameters_of_lang LangItem.DynFnOnce = Some 3
+parameters_of_lang LangItem.AsyncFn = Some 3
+parameters_of_lang LangItem.AsyncFnMut = Some 3
+parameters_of_lang LangItem.AsyncFnOnce = Some 3
 parameters_of_lang _ = None
 
 abbrev pub sort_of_lang : LangItem → Sort
@@ -185,6 +190,7 @@ sort_of_lang LangItem.ExternFn = Sort.Data
 sort_of_lang LangItem.Win64Fn = Sort.Data
 sort_of_lang LangItem.UnsafeCellNew = Sort.Function
 sort_of_lang LangItem.UnsafeCellRawGet = Sort.Function
+sort_of_lang LangItem.UnionFrom = Sort.Function
 sort_of_lang LangItem.Range = Sort.Data
 sort_of_lang LangItem.RangeFrom = Sort.Data
 sort_of_lang LangItem.RangeTo = Sort.Data

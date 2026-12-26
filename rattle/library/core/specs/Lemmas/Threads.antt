@@ -9,6 +9,7 @@ pub mod LatestCalls
 pub mod PlainSharing
 pub mod Cells
 pub mod FirstValues
+pub mod PointerCell
 pub mod ThreadCell
 pub mod Counting
 pub mod Threadless

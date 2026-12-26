@@ -125,8 +125,8 @@ pub from Rattle.resolve.crate.invariants.Headers.TypeDefinition {𝓁} use
     headers-type_definition-add_default_only, headers-type_definition-assume_for_layout,
     headers-type_definition-has_a_ghost, headers-type_definition-has_ghost_fields,
     headers-type_definition-impl-Variants-a-push, headers-type_definition-impl-Variants-a-push_all,
-    headers-type_definition-keys_of, headers-type_definition-other_bounds,
-    headers-type_definition-possible_keys
+    headers-type_definition-impl-Variants-a-push_union, headers-type_definition-keys_of,
+    headers-type_definition-other_bounds, headers-type_definition-possible_keys
 pub from Rattle.resolve.crate.invariants.Inferred.Arity {𝓁} use
     inferred-arity-are_in_scope, inferred-arity-are_on_parameters, inferred-arity-check_each,
     inferred-arity-has_its_bounds, inferred-arity-has_its_markers, inferred-arity-parameters_of

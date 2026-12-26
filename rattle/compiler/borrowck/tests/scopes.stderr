@@ -1,4 +1,4 @@
-error: a borrowed value doesn't live long enough
+error[short-lived-value]: a borrowed value doesn't live long enough
   --> scopes.rt:24:60
    |
 24 | fn bad_keeps_a_local() { scope(|s| { let x = 1; s.keep(&x) }) }
@@ -8,13 +8,13 @@ note: the borrow is at scopes.rt:24:56
 24 | fn bad_keeps_a_local() { scope(|s| { let x = 1; s.keep(&x) }) }
    |                                                        ^^
 
-error: a borrowed value doesn't live long enough
+error[short-lived-value]: a borrowed value doesn't live long enough
   --> scopes.rt:25:45
    |
 25 | fn bad_keeps_its_own_capture(x: u8) { scope(move |s| s.keep(&x)) }
    |                                             ^^^^^^^^^^^^^^^^^^^
 
-error: this is assigned while it is borrowed
+error[borrow-conflict]: this is assigned while it is borrowed
   --> scopes.rt:26:82
    |
 26 | fn bad_changes_a_lent_capture(mut x: u8) { scope(|s| { s.spawn(|| read(&x)); x = 1 }) }
@@ -24,7 +24,7 @@ note: the borrow is at scopes.rt:26:64
 26 | fn bad_changes_a_lent_capture(mut x: u8) { scope(|s| { s.spawn(|| read(&x)); x = 1 }) }
    |                                                                ^^^^^^^^^^^
 
-error: this is mutably borrowed while it is already borrowed
+error[borrow-conflict]: this is mutably borrowed while it is already borrowed
   --> scopes.rt:27:72
    |
 27 | fn bad_lends_twice(mut x: u8) { scope(|s| { s.spawn(|| x = 1); s.spawn(|| x = 2) }) }
@@ -34,7 +34,7 @@ note: the borrow is at scopes.rt:27:53
 27 | fn bad_lends_twice(mut x: u8) { scope(|s| { s.spawn(|| x = 1); s.spawn(|| x = 2) }) }
    |                                                     ^^^^^^^^
 
-error: a borrowed value doesn't live long enough
+error[short-lived-value]: a borrowed value doesn't live long enough
   --> scopes.rt:28:70
    |
 28 | fn bad_nested_local() { scope(|s| s.spawn(|| { let x = 1; s.keep(&x) })) }
@@ -44,13 +44,13 @@ note: the borrow is at scopes.rt:28:66
 28 | fn bad_nested_local() { scope(|s| s.spawn(|| { let x = 1; s.keep(&x) })) }
    |                                                                  ^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> scopes.rt:29:50
    |
 29 | fn bad_inner_scope_in_outer() { scope(|s| scope(|t| s.spawn(|| t.spawn(|| {})))) }
    |                                                  ^
 
-error: a borrowed value doesn't live long enough
+error[short-lived-value]: a borrowed value doesn't live long enough
   --> scopes.rt:30:77
    |
 30 | fn bad_outer_keeps_a_local() { scope(|s| { let x = 1; scope(|_| s.keep(&x)) }) }
@@ -60,25 +60,25 @@ note: the borrow is at scopes.rt:30:61
 30 | fn bad_outer_keeps_a_local() { scope(|s| { let x = 1; scope(|_| s.keep(&x)) }) }
    |                                                             ^^^^^^^^^^^^^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> scopes.rt:31:53
    |
 31 | fn bad_scope_escapes() { let mut out = None; scope(|s| out = Some(s)); }
    |                                                     ^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> scopes.rt:31:53
    |
 31 | fn bad_scope_escapes() { let mut out = None; scope(|s| out = Some(s)); }
    |                                                     ^
 
-error: a borrowed value doesn't live long enough
+error[short-lived-value]: a borrowed value doesn't live long enough
   --> scopes.rt:35:54
    |
 35 | fn bad_shorter_than_env<'a>(env: &mut &'a u8, x: u8) { with_env(env, |s| s.keep(&x)) }
    |                                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-error: a borrowed value doesn't live long enough
+error[short-lived-value]: a borrowed value doesn't live long enough
   --> scopes.rt:38:25
    |
 38 | fn bad_unrelated(x: u8) { unrelated(|s| s.keep(&x)) }

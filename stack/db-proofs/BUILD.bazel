@@ -1,0 +1,23 @@
+load("@rattle//bazel:logic.bzl", "logic_test")
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "db_value",
+    srcs = ["src/lib.rt"],
+    root = "src/lib.rt",
+    uses_core = False,
+)
+
+# Planted-bug test: verifies the proofs reject broken `and_truth`, `fits_rows`,
+# and `schema_ok` implementations using the repository's own compiler and logic.
+logic_test(
+    name = "ablation_test",
+    size = "medium",
+    compiler = "@rattle//bazel:rattle",
+    data = [
+        "proofs/Lib.antt",
+        "specs/Lib.antt",
+        "src/lib.rt",
+    ],
+    program = "ablation.sh",
+)

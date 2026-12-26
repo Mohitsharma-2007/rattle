@@ -1,0 +1,54 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! `std::os::windows::io`, as Rust has it: the `SOCKET` behind a socket of `std::net`, for a program that calls
+//! Winsock itself, and `io::Error::last_os_error`, for the answer of such a call. A descriptor of `std` is not that
+//! number (`net/descriptor.rt`), so `as_raw_fd` does not do.
+
+use crate::io::Error;
+use crate::net::{TcpListener, TcpStream, UdpSocket};
+use crate::os::fd::AsRawFd;
+use crate::os::windows::error::errno_of;
+use crate::os::windows::kernel32::GetLastError;
+use crate::os::windows::net::socket_of;
+
+pub type RawSocket = u64;
+
+/// Winsock's `INVALID_SOCKET`, which each of its functions refuses.
+const INVALID: RawSocket = u64::MAX;
+
+pub trait AsRawSocket {
+    /// The socket stays the owner's: it is open for as long as the owner lives, and the caller does not close it.
+    fn as_raw_socket(&self) -> RawSocket;
+}
+
+/// A value that was made from a descriptor that is no socket (`FromRawFd` is unsafe, and takes any) has none to give.
+fn raw(owner: &impl AsRawFd) -> RawSocket {
+    match socket_of(owner.as_raw_fd().cast_unsigned()) {
+        Some(socket) => socket as RawSocket,
+        None => INVALID,
+    }
+}
+
+macro_rules! sockets {
+    ($($Socket:ident),*) => {$(
+        impl AsRawSocket for $Socket {
+            fn as_raw_socket(&self) -> RawSocket {
+                raw(self)
+            }
+        }
+    )*};
+}
+
+sockets!(TcpListener, TcpStream, UdpSocket);
+
+impl Error {
+    /// The error of the last call of a Windows or Winsock function on this thread. Its number is Linux's, as in every
+    /// other error of `std` (`error.rt` has the table). Linux has no such function: `std` calls the kernel there, and
+    /// each call gives its own error.
+    #[partial]
+    #[unconfined]
+    pub fn last_os_error() -> Error {
+        Error::from_raw_os_error(errno_of(GetLastError()) as i32)
+    }
+}

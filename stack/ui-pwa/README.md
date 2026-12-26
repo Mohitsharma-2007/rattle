@@ -37,6 +37,8 @@ write(Path::new("site"), &app, "index.html", &["index.html", "app.js", "pwa.js",
 | Deletes only older `ui-pwa-` caches when it takes over | The app's own caches are left alone |
 | Waits until `apply()` is called, then the page reloads once | An update never interrupts what the user is doing |
 
+`write` makes `manifest.webmanifest` itself, so it need not be among the files. If it is, the one that is written counts, not one that lies there already.
+
 A path that is empty, absolute, climbs with `..`, or needs escaping in a URL is refused, and nothing is written. Each file is written beside its place and then moved there, so a host never serves half a worker.
 
 ## Run the tests

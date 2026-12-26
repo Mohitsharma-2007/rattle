@@ -125,7 +125,7 @@ impl Prover {
         let hidden = returned::Hidden::reveal(&mut resolved, below)?;
         let solved = solve_all(resolved.items(), bodies, pool)?;
         let (headers, mut stated, mut validation) = headers::state(
-            source, resolved, &hidden, whole, below, &specs, &solved, pool,
+            source, resolved, &hidden, whole, below, &specs, &solved, false, pool,
         )?;
         check_names(&mut stated.contracts)?;
         let closed = headers::closed_items(&headers.definitions, &headers.earlier)?;

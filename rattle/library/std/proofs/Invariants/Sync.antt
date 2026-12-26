@@ -1,7 +1,7 @@
 -- Copyright 2026 Anthropic PBC
 -- SPDX-License-Identifier: Apache-2.0
 
--- The loop of `Condvar::wait_while`, and whether a deferred closure may panic.
+-- The loops of `Condvar::wait_while` and `wait_timeout_while`, and whether a deferred closure may panic.
 from RattleGenerated.Prelude use ThisTarget
 mod Sync {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.std.crate.given {𝓁} as given
@@ -11,6 +11,12 @@ from std.Path use ◌≡◌
 abbrev pub sync-mutex-condvar-impl-Condvar-wait_while :
     (generics : _) → given.sync-mutex-condvar-impl-Condvar-wait_while-given generics
 sync-mutex-condvar-impl-Condvar-wait_while _ = record {
+  loop-condition = λ now. now.guard.debt.is_owed ≡ false;
+}
+
+abbrev pub sync-mutex-condvar-timed-impl-Condvar-wait_timeout_while :
+    (generics : _) → given.sync-mutex-condvar-timed-impl-Condvar-wait_timeout_while-given generics
+sync-mutex-condvar-timed-impl-Condvar-wait_timeout_while _ = record {
   loop-condition = λ now. now.guard.debt.is_owed ≡ false;
 }
 

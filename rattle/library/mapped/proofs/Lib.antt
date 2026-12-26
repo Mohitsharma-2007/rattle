@@ -1,0 +1,13 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+mod proofs {𝓁} where
+pub mod Blocks
+pub mod Ledger
+pub mod Methods
+pub mod Threads
+pub from Rattle.mapped.crate.proofs.Threads {𝓁} use Blocks-threads-by_hand
+pub from Rattle.mapped.crate.proofs.Blocks {𝓁} use impl-Blocks-map-by_hand, impl-Blocks-unmap-by_hand
+pub from Rattle.mapped.crate.proofs.Ledger {𝓁} use BLOCKS-by_hand
+pub from Rattle.mapped.crate.proofs.Methods {𝓁} use
+    impl-Allocator-for-Mapped-allocate-by_hand, impl-Allocator-for-Mapped-deallocate-by_hand,
+    impl-Allocator-for-Mapped-allocate_zeroed-by_hand

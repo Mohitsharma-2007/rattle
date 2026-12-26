@@ -10,7 +10,7 @@ error: this needs an `unsafe` block
 20 |     risky();
    |     ^^^^^^^
 
-error: a value that can't be dropped is lost here; pass it on, or give its type `Drop` by a derive or a bound
+error[lost-value]: a value that can't be dropped is lost here; pass it on, or give its type `Drop` by a derive or a bound
   --> uses.rt:23:26
    |
 23 | fn leaks(_value: Linear) {}
@@ -32,7 +32,7 @@ error: `Local` doesn't implement `Send`, since `RustBox` doesn't implement `Send
 34 |     needs_send(local)
    |     ^^^^^^^^^^^^^^^^^
 
-error: a value is dropped while it is borrowed
+error[short-lived-value]: a value is dropped while it is borrowed
   --> uses.rt:37:42
    |
 37 | fn dangles(local: Local) -> &'static str {

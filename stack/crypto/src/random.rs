@@ -1,4 +1,4 @@
-//! Random bytes from the operating system (the plan's step 2, `rfcs/0000-https.md`; issue 242).
+//! Random bytes from the operating system (the plan's step 2, `rfcs/0398-https.md`; issue 242).
 //!
 //! [`fill`] fills a buffer with bytes from the kernel's random number generator, **or fails**.
 //! There is no third outcome: it never returns after a short fill, and it never falls back to

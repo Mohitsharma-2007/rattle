@@ -172,6 +172,9 @@ fn refusal(plan: &Plan<'_>, item: &Item, signature: &Signature) -> Option<&'stat
     if matches!(signature.implementation(), Implementation::Pointed) {
         return Some("it calls through a pointer, which has no contract");
     }
+    if signature.is_address() {
+        return Some("it is a foreign static, which has no contract");
+    }
     let Some(callee) = plan.callee(item.id()) else {
         return Some("it has no contract");
     };

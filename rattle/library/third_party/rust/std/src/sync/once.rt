@@ -14,6 +14,9 @@ const AWAITED: u32 = 2;
 
 const COMPLETED: u32 = 3;
 
+/// It is new, and a thread may be asleep until it has run.
+const WANTED: u32 = 4;
+
 /// Runs one closure, however many threads ask. It has no level, so only partial code can wait for it.
 #[derive(Drop)]
 pub struct Once {
@@ -58,7 +61,7 @@ impl Once {
 
             let next = if seen == NEW { RUNNING } else { AWAITED };
             if self.state.compare_exchange(seen, next, AcqRel, Acquire).is_ok() {
-                if seen == NEW {
+                if seen == NEW || seen == WANTED {
                     return true;
                 }
                 futex::wait(&self.state, AWAITED);
@@ -66,10 +69,58 @@ impl Once {
         }
     }
 
+    /// Waits until a call has run its closure to the end. It starts none itself.
+    #[partial]
+    pub fn wait(&self)
+        panics_only_if { ⊥ }
+    {
+        loop {
+            let seen = self.state.load(Acquire);
+            if seen == COMPLETED {
+                return;
+            }
+
+            let next = if seen == NEW || seen == WANTED { WANTED } else { AWAITED };
+            if self.state.compare_exchange(seen, next, AcqRel, Acquire).is_ok() {
+                futex::wait(&self.state, next);
+            }
+        }
+    }
+
+    /// The same as `wait`, since a panic aborts and so leaves no `Once` poisoned.
+    #[partial]
+    pub fn wait_force(&self)
+        panics_only_if { ⊥ }
+    {
+        self.wait();
+    }
+
+    /// The same as `call_once`, since a panic aborts and so leaves no `Once` poisoned.
+    #[partial]
+    pub fn call_once_force<F: FnOnce(&OnceState) + Unconditional + Drop>(&self, work: F) {
+        self.call_once(|| work(&OnceState(())));
+    }
+
     fn complete(&self) {
         if self.state.swap(COMPLETED, AcqRel) == AWAITED {
             futex::wake_all(&self.state);
         }
+    }
+}
+
+/// What `call_once_force` shows its closure.
+pub struct OnceState(());
+
+impl OnceState {
+    pub fn is_poisoned(&self) -> bool {
+        false
+    }
+}
+
+impl Debug for OnceState {
+    #[partial]
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        f.debug_struct("OnceState").field("poisoned", &self.is_poisoned()).finish()
     }
 }
 

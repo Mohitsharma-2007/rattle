@@ -64,6 +64,21 @@ class MistakesTest(unittest.TestCase):
         r = Repo(GOOD.replace("::test_fast", "::test_renamed"))
         self.assertIn("slow-thing: test:tests/t.py::test_renamed: tests/t.py has no test_renamed", r.check())
 
+    def test_a_workflow_ref_names_a_step_or_a_job_that_is_there(self):
+        workflow = ("name: ci\non: push\njobs:\n  build:\n    name: the build\n    steps:\n"
+                    "      # name: Lint\n      - name: \"Links: all\"\n      - uses: x\n        name: Test\n")
+
+        def problems(ref):
+            r = Repo(GOOD.replace("gate:tools/guard.sh", ref))
+            (r.root / "w.yml").write_text(workflow)
+            return [p for p in r.check() if "workflow:" in p]
+        for name in ("the build", "Test"):
+            self.assertEqual(problems(f"workflow:w.yml::{name}"), [], name)
+        self.assertEqual(problems("'workflow:w.yml::Links: all'"), [])
+        # The step was deleted or renamed, or the ref names only the file: the lesson has no guard.
+        for ref in ("workflow:w.yml::Lint", "workflow:w.yml::ci", "workflow:w.yml", "workflow:gone.yml::Test"):
+            self.assertEqual(len(problems(ref)), 1, ref)
+
     def test_an_empty_cause_fails(self):
         r = Repo(GOOD.replace("    cause: it was slow\n", ""))
         self.assertIn("slow-thing: cause is missing", r.check())

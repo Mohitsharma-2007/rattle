@@ -4,6 +4,7 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Check {𝓁} ⦃this_target : ThisTarget⦄ where
 pub mod UnsizedImpls
+pub mod UnionFields
 pub mod TypeBounds
 pub mod ThreadLocal
 pub mod Shadowing

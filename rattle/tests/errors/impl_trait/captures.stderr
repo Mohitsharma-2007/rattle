@@ -1,10 +1,10 @@
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> captures.rt:20:5
    |
 20 |     bytes.iter().copied()
    |     ^^^^^^^^^^^^
 
-error: a generic type may not live long enough
+error[short-lifetime]: a generic type may not live long enough
   --> captures.rt:26:5
    |
 26 |     needs_static(value)

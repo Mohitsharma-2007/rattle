@@ -4,6 +4,7 @@
 //! The conditions of `cfg`. The target fixes all but `test`, `debug_assertions` and the features.
 
 use crate::Error;
+use crate::platform::Platform;
 use crate::token::{Tokens, starts_word};
 use base::{ItemId, Name};
 use syntax::Kind;
@@ -40,11 +41,12 @@ pub struct Configuration {
     pub edition: u16,
     /// What `env!` finds: each name, with its value.
     pub variables: Vec<(String, String)>,
+    pub platform: Platform,
     pub tests_below: Vec<TestBelow>,
 }
 
 impl Configuration {
-    const NEWEST_EDITION: u16 = 2024;
+    pub const NEWEST_EDITION: u16 = 2024;
 
     pub fn without_features(tests: Tests) -> Self {
         Configuration {
@@ -54,13 +56,39 @@ impl Configuration {
             has_lossy_casts: false,
             edition: Configuration::NEWEST_EDITION,
             variables: Vec::new(),
+            platform: Platform::Linux,
             tests_below: Vec::new(),
         }
     }
 
-    /// Whether some temporaries are dropped later.
-    pub fn has_late_temporaries(&self) -> bool {
-        self.edition < 2024
+    /// The conditions that hold in a file that can have any, as `cfg` takes them, in order.
+    pub fn settings(&self) -> Vec<String> {
+        let mut settings = Vec::new();
+        if let Some(family) = self.platform.family() {
+            settings.push(String::from(family));
+        }
+        if self.has_debug_assertions {
+            settings.push(String::from("debug_assertions"));
+        }
+        if self.tests == Tests::Kept {
+            settings.push(String::from("test"));
+        }
+        for feature in &self.features {
+            settings.push(format!("feature=\"{feature}\""));
+        }
+        for values in [TARGET_VALUES, self.platform.values()] {
+            for &(name, value) in values {
+                settings.push(format!("{name}=\"{value}\""));
+            }
+        }
+        settings.sort();
+        settings.dedup();
+        settings
+    }
+
+    /// Whether its `.rs` files are written for an edition that is older than this one.
+    pub fn is_before(&self, edition: u16) -> bool {
+        self.edition < edition
     }
 
     /// The last value that was given counts.
@@ -93,6 +121,15 @@ pub struct Conditions<'a> {
 }
 
 impl Conditions<'_> {
+    /// The year of the edition that the file is written for.
+    pub fn edition(self) -> u16 {
+        if self.allows_any {
+            self.configuration.edition
+        } else {
+            Configuration::NEWEST_EDITION
+        }
+    }
+
     /// Whether the condition in these tokens holds.
     pub(crate) fn holds(self, tokens: &Tokens, first: usize, after: usize) -> Result<bool, Error> {
         let mut words = Words::new(tokens, first, after);
@@ -138,26 +175,39 @@ impl Conditions<'_> {
         Ok(match name {
             "test" => self.configuration.tests == Tests::Kept,
             "debug_assertions" => self.has_debug_assertions(),
-            "true" | "unix" => true,
+            "true" => true,
+            "unix" | "windows" => self.configuration.platform.family() == Some(name),
             _ => false,
         })
     }
 }
 
+/// Each name with a value that holds in every crate. A name may have several.
+const TARGET_VALUES: &[(&str, &str)] = &[
+    ("panic", "abort"),
+    ("target_abi", ""),
+    ("target_endian", "little"),
+    ("target_env", ""),
+    ("target_has_atomic", "16"),
+    ("target_has_atomic", "32"),
+    ("target_has_atomic", "64"),
+    ("target_has_atomic", "8"),
+    ("target_has_atomic", "ptr"),
+    ("target_pointer_width", "64"),
+];
+
 fn has_value(configuration: &Configuration, name: &str, value: &str) -> bool {
-    match name {
-        "feature" => configuration.has_feature(value),
-        "panic" => value == "abort",
-        "target_abi" | "target_env" => value.is_empty(),
-        "target_arch" => value == "x86_64",
-        "target_endian" => value == "little",
-        "target_family" => value == "unix",
-        "target_has_atomic" => matches!(value, "8" | "16" | "32" | "64" | "ptr"),
-        "target_os" => value == "linux",
-        "target_pointer_width" => value == "64",
-        "target_vendor" => value == "unknown",
-        _ => false,
+    if name == "feature" {
+        return configuration.has_feature(value);
     }
+    for values in [TARGET_VALUES, configuration.platform.values()] {
+        for &(known, held) in values {
+            if known == name && held == value {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 fn is_name(word: &str) -> bool {

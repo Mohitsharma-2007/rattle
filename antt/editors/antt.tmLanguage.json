@@ -44,8 +44,12 @@
       "match": "^\\s*(instance)(?=\\s+(?:(?:(?:unfoldable|abbrev|axiom|pub)|pattern(?=\\s+(?:unfoldable\\s+)?abbrev\\s))\\s|[^\\s\"(),.;@{}⦃⦄]+\\s*(?:\\{[^{}]*\\}\\s*)?:(?![^\\s\"(),.;@{}«»⦃⦄]|\\.[^\\s\"(),.;@{}»⦃⦄])))"
     },
     {
-      "name": "keyword.control.antt",
-      "match": "(?<=let )instance(?=\\s)(?!\\s*[:=](?![^\\s\"(),.;@{}«»⦃⦄]|\\.[^\\s\"(),.;@{}»⦃⦄]))"
+      "captures": {
+        "1": {
+          "name": "keyword.control.antt"
+        }
+      },
+      "match": "(?<![^\\s\"(),;@{}»⦃⦄]let)(?<=let)\\s+(instance)(?=\\s)(?!\\s*[:=](?![^\\s\"(),.;@{}«»⦃⦄]|\\.[^\\s\"(),.;@{}»⦃⦄]))"
     },
     {
       "captures": {
@@ -53,7 +57,7 @@
           "name": "keyword.control.antt"
         }
       },
-      "match": "(?:^\\s*|(?<=pub ))(instances)(?=\\s+[^\\s\"(),.;@{}«»⦃⦄]+\\s+=\\s)"
+      "match": "(?:^\\s*|(?<![^\\s\"(),;@{}»⦃⦄]pub)(?<=pub)\\s+)(instances)(?=\\s+[^\\s\"(),.;@{}«»⦃⦄]+\\s+=\\s)"
     },
     {
       "captures": {

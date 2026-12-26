@@ -12,6 +12,7 @@ rattle_library(
         "any-outline-unproved",
         "mem-unproved",
         "object-unproved",
+        "ptr-unproved",
         "slice-disjoint-unproved",
     ],
     uses_core = False,

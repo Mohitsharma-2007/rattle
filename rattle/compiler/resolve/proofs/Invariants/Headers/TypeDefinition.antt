@@ -9,7 +9,8 @@ from Rattle.resolve.crate.given {𝓁} use
     headers-type_definition-add_default_only-given, headers-type_definition-assume_for_layout-given,
     headers-type_definition-has_a_ghost-given, headers-type_definition-has_ghost_fields-given,
     headers-type_definition-impl-Variants-a-push-given,
-    headers-type_definition-impl-Variants-a-push_all-given, headers-type_definition-keys_of-given,
+    headers-type_definition-impl-Variants-a-push_all-given,
+    headers-type_definition-impl-Variants-a-push_union-given, headers-type_definition-keys_of-given,
     headers-type_definition-other_bounds-given, headers-type_definition-possible_keys-given
 from Rattle.resolve.specs.Scopes use Declares, IsOver, Stays, items_of
 from Rattle.resolve.specs.Terms use HasSubjects
@@ -84,6 +85,21 @@ headers-type_definition-impl-Variants-a-push_all = record {
           × Grows now.self-initial.old.table.table now.self.old.table.table
           × HasVariants now.self.old.table.table now.self.old.variants
           × HasIndexed now.self.old.table.table now.discriminants
+          × KeepsTraits now.self-initial.old.table.table now.self.old.table.table;
+}
+
+abbrev pub headers-type_definition-impl-Variants-a-push_union :
+    headers-type_definition-impl-Variants-a-push_union-given {0}
+headers-type_definition-impl-Variants-a-push_union = record {
+  loop-index = λ now.
+      loops.Ranged now.index-initial (λ at. now.index-initial ≤ now.index-end → at ≤ now.index-end)
+        now.index
+        λ index-at.
+          Declares now.self-initial.old.scope now.self.old.scope now.types-initial.old now.types.old
+          × Grows now.self-initial.old.table.table now.self.old.table.table
+          × (now.self.old.variants ≡ now.self-initial.old.variants)
+          × Has now.self.old.table.table now.largest
+          × All (λ it. Has now.self.old.table.table it.ty) now.fields
           × KeepsTraits now.self-initial.old.table.table now.self.old.table.table;
 }
 

@@ -23,6 +23,11 @@ except ImportError:  # run by its path
     from antt_lines import same_words, unbroken, write
 
 args = sys.argv[1:]
+# An unknown flag must not be dropped: a mistyped --check would then write the files it meant to check.
+if any(a.startswith("--") and a != "--check" for a in args) or sum(
+    not a.startswith("--") for a in args
+) > 1:
+    sys.exit(__doc__)
 check = "--check" in args
 args = [a for a in args if a != "--check"]
 root = args[0] if args else "."

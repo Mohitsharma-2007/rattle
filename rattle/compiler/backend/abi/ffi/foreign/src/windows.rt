@@ -1,0 +1,29 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Which library of Windows has a function. The list is closed: the resolver checks a block's
+//! `#[link(..)]` against it, and the link for Windows (`compiler/backend/windows`) imports nothing else.
+
+mod known_imports;
+
+pub use known_imports::KNOWN_IMPORTS;
+
+/// The file name of a library that `#[link(name = "..")]` names, if a program may import from it.
+pub fn library(name: &str) -> Option<&'static str> {
+    for (library, _) in KNOWN_IMPORTS.iter() {
+        if library.strip_suffix(".dll") == Some(name) {
+            return Some(*library);
+        }
+    }
+    None
+}
+
+/// The file name of the library that has this function, if a program may import it.
+pub fn library_of(function: &str) -> Option<&'static str> {
+    for (library, name) in KNOWN_IMPORTS.iter() {
+        if *name == function {
+            return Some(*library);
+        }
+    }
+    None
+}

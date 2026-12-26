@@ -40,7 +40,8 @@ errors=$(mktemp)
 trap 'rm "$errors"' EXIT
 
 passed=0 failed=0
-while read -r id name expected text; do
+# read fails on a last line with no newline, though it fills the names: that test still runs.
+while read -r id name expected text || [ -n "$id" ]; do
   if [ "$expected" = ignored ]; then
     echo "ignored $name"
     continue

@@ -158,8 +158,9 @@ pub fn decode(bytes: &[u8]) -> Result<Tables, String> {
             }
             rows.push(row);
         }
-        let table = Table { columns, rows };
+        let mut table = Table::from_parts(columns, rows);
         table.check().map_err(|e| format!("table {name}: {e}"))?;
+        table.reindex();
         if tables.insert(name.clone(), table).is_some() {
             return Err(format!("table {name} is there twice"));
         }

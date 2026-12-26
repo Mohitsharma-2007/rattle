@@ -18,11 +18,12 @@ from Rattle.simplify.specs.Lemmas.Walking.Steps.Telling.Composing use Valued-by
 from Rattle.simplify.specs.Lemmas.Walking.Tests.Waying use not_nop
 from Rattle.simplify.specs.Lemmas.Walking.Words.Gathered use joined_word
 from Rattle.simplify.specs.Lemmas.Walking.Words.LimbWords use
-    Flag, borrowed_sum, borrowed_twice, carried, sum_word, taken_twice_word, taken_word, tested
+    Flag, added_back, borrowed_sum, borrowed_twice, carried, sum_word, taken_twice_word, taken_word,
+    tested
 from Rattle.simplify.specs.Rules.Gathering use Joins
 from Rattle.simplify.specs.Rules.Limbing use
-    Alike, Flagged, LimbFlags, LimbRule, Made, Parts, Step, StepCarry, StepOf, SumCarry, Three,
-    limb_carry, limb_word
+    Alike, Flagged, Less, LimbFlags, LimbRule, Made, Parts, Step, StepCarry, StepOf, SumCarry,
+    Three, limb_carry, limb_word
 from Rattle.simplify.specs.Walk.Conditions use TestHolding
 from Rattle.simplify.specs.Walk.Conditions.FlagArms use IsBit
 from Rattle.simplify.specs.Walk.Known use k_of
@@ -182,6 +183,35 @@ made_word fs sc out v (Operand.Reg q) op l r d k has e =
       λ area ρ ρ' ε m under.
         is_Makes area ρ ρ' ε m q.id d.id i _ (Makes-Bin op Size.S64 d l r)
           (sh.0 area ρ ρ' ε m under))
+
+-- a line that takes a word away
+pub Less-made : (out : Func) (v : Values) (x : Operand) (t : Two)
+    → Made out v BinOp.Sub x (Option.some t)
+    → Less out v x (Option.some t)
+Less-made out v x t made =
+    (made.0, made.1, λ fs sc k has. made_word fs sc out v x BinOp.Sub t.x t.y made.2 k has made.3)
+
+-- a line that adds a number
+pub Less-added : (out : Func) (v : Values) (x : Operand) (t : Two) (k : Known) (n : ℕ)
+    → Made out v BinOp.Add x (Option.some t)
+    → KnownIs k v t.y
+    → k.lo ≡ k.hi
+    → k.lo < 2 ^ 64
+    → n ≡ (2 ^ 64 - k.lo) % 2 ^ 64
+    → Less out v x (Option.some (record { x = t.x; y = Operand.Imm n }))
+Less-added out v x t k n made known exact small is_n =
+    (made.0, tt,
+      λ fs sc K has.
+        let m = made_word fs sc out v x BinOp.Add t.x t.y made.2 K has made.3 in
+        let fits : n < 2 ^ 64 = rw is_n omega in
+        (m.0, fits,
+          λ area ρ ρ' ε mem under.
+            let told = Known-Tells fs sc out v t.y k K m.1 known area ρ ρ' ε mem under in
+            let low : k.lo ≤ operand ρ' t.y = told.0 in
+            let high : operand ρ' t.y ≤ k.hi = told.1 in
+            let same : operand ρ' t.y ≡ k.lo = omega in
+            m.2 area ρ ρ' ε mem under
+            ∙ rw (same, is_n) (added_back (operand ρ' t.x) k.lo small)))
 
 Makes-limb : (less : Bool) (d a b c : Reg)
     → Makes
@@ -388,7 +418,7 @@ Valued-taken w w' dest a sum t x f r p ax cf step =
 -- (a - b) - c, for a bit c, is the word of the step
 pub Valued-taken_twice :
     (w w' : Walk) (dest : Dest) (d c : Operand) (t : Two) (x f : Reg) (r : Operand)
-    → Made (out_of w) (values_of w) BinOp.Sub d (Option.some t)
+    → Less (out_of w) (values_of w) d (Option.some t)
     → IsBit (values_of w) c
     → t.x ≡ Operand.Reg x
     → c ≡ Operand.Reg f
@@ -397,7 +427,7 @@ pub Valued-taken_twice :
 Valued-taken_twice w w' dest d c t x f r made bit xa cf step =
     Valued-by w w' dest (Three (Operand.Reg x) t.y (Operand.Reg f)) (Both d c) _ _ r step
       λ fs sc told pre.
-        let m = made_word fs sc _ _ d BinOp.Sub t.x t.y made.2 told.knows pre.0 made.3 in
+        let m = made.2 fs sc told.knows pre.0 in
         ((rw xa at m.0, m.1, rw cf at pre.1),
           λ area ρ ρ' ε mem under v e.
             let u : Under fs area ρ ρ' ε mem = (under.0, under.1.1) in
@@ -515,7 +545,7 @@ pub Valued-borrowed_twice :
     (r : Operand)
     → Flagged (out_of w) (values_of w) first (Option.some x)
     → Flagged (out_of w) (values_of w) second (Option.some y)
-    → Made (out_of w) (values_of w) BinOp.Sub y.x (Option.some d)
+    → Less (out_of w) (values_of w) y.x (Option.some d)
     → Alike (values_of w) d.x x.x
     → Alike (values_of w) d.y x.y
     → IsBit (values_of w) y.y
@@ -530,7 +560,7 @@ Valued-borrowed_twice w w' dest op first second x y d a f r fx fy made ax ay bit
         let K = told.knows in
         let f₁ = flag_word fs sc _ _ first x.x x.y fx.2 K pre.0 fx.3 in
         let f₂ = flag_word fs sc _ _ second y.x y.y fy.2 K pre.1 fy.3 in
-        let m = made_word fs sc _ _ y.x BinOp.Sub d.x d.y made.2 K f₂.0 made.3 in
+        let m = made.2 fs sc K f₂.0 in
         ((rw da at m.0, m.1, rw cf at f₂.1),
           λ area ρ ρ' ε mem under v e.
             let u : Under fs area ρ ρ' ε mem = (under.0, under.1.1) in

@@ -1,4 +1,4 @@
-error: a borrowed value doesn't live long enough
+error[short-lived-value]: a borrowed value doesn't live long enough
   --> blocks.rt:11:5
    |
 11 |     }
@@ -8,7 +8,7 @@ note: the borrow is at blocks.rt:9:22
 9 |         let borrow = &local;
   |                      ^^^^^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> blocks.rt:17:5
    |
 17 |     async { long = short }.await

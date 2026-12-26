@@ -186,7 +186,7 @@ fn traits() {
     map.insert(high.clone(), 2);
     println!("{:?} {:?} {high:?}", map.get(&low), map.get(&high));
 
-    let empty: (u8, u8, u8, u8, u8, u8, u8, u8, u8, u8, u8, u8, u8, u8, u8, u8, Text) = Default::default();
+    let empty: (u8, u8, u8, u8, u8, u8, u8, u8, u8, u8, u8, Text) = Default::default();
     println!("{empty:?}");
     println!("{:#?}", counting());
 }

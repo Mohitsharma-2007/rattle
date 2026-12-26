@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: Apache-2.0
 
 load("@rules_cc//cc:cc_binary.bzl", "cc_binary")
+load("@rules_cc//cc:cc_test.bzl", "cc_test")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
-load("//bazel:rules.bzl", "rattle_exports", "rattle_join", "rattle_library")
+load("//bazel:rules.bzl", "rattle_exports", "rattle_library", "rattle_shared_library", "rattle_static_library")
 load("//tests:defs.bzl", "joined_test")
 
 rattle_library(
@@ -48,17 +49,44 @@ KINDS = {
     for kind in KINDS
 ]
 
-cc_binary(
-    name = "shared_image",
-    linkshared = True,
-    tags = ["manual"],
-    deps = [":exports"],
-)
-
-rattle_join(
+rattle_shared_library(
     name = "shared",
     crate = ":images",
-    image = ":shared_image",
+)
+
+rattle_static_library(
+    name = "archive",
+    crate = ":images",
+)
+
+# These link the archive, so nothing is joined.
+[
+    cc_test(
+        name = kind + "_archive_test",
+        size = "small",
+        srcs = [
+            "main.c",
+            ":archive",
+        ],
+        linkopts = [
+            option,
+            "-fuse-ld=bfd",
+        ],
+        tags = ["runs_program"],
+    )
+    for kind, option in (KINDS | {"movable": "-pie"}).items()
+]
+
+cc_binary(
+    name = "shared_archive",
+    srcs = [":archive"],
+    # Nothing here calls the function, so the linker has to be asked for it.
+    linkopts = [
+        "-Wl,--undefined=sum_of_squares",
+        "-Wl,-z,nodelete",
+    ],
+    linkshared = True,
+    tags = ["manual"],
 )
 
 cc_binary(
@@ -70,19 +98,25 @@ cc_binary(
     ],
 )
 
-sh_test(
-    name = "shared_test",
-    size = "small",
-    srcs = ["load.sh"],
-    args = [
-        "$(rootpath :loader)",
-        "$(rootpath :shared)",
-    ],
-    data = [
-        ":loader",
-        ":shared",
-    ],
-    tags = [
-        "runs_program",
-    ],
-)
+[
+    sh_test(
+        name = library + "_test",
+        size = "small",
+        srcs = ["load.sh"],
+        args = [
+            "$(rootpath :loader)",
+            "$(rootpath :%s)" % library,
+        ],
+        data = [
+            ":loader",
+            library,
+        ],
+        tags = [
+            "runs_program",
+        ],
+    )
+    for library in [
+        "shared",
+        "shared_archive",
+    ]
+]

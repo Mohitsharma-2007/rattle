@@ -1,0 +1,15 @@
+takes one field:
+  has first
+  drops first
+  drops second
+  gives 1
+  after the future
+is never polled:
+  drops first
+  drops second
+  after the future
+an `async` function's:
+  drops first
+  drops second
+  gives 7
+  after the future

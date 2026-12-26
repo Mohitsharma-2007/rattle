@@ -1,0 +1,23 @@
+# Copyright 2026 Open Rattle contributors
+# SPDX-License-Identifier: Apache-2.0
+
+files:
+  - {"path": "antt/crates/antt-export/src/file.rs", "change": "edited", "why": "antt-export: refuse whole-file export of withheld definitions instead of panicking (anthropics/rattle#172)"}
+  - {"path": "antt/crates/antt-export/src/lister.rs", "change": "edited", "why": "antt-export: refuse whole-file export of withheld definitions instead of panicking (anthropics/rattle#172)"}
+  - {"path": "antt/crates/antt-export/src/main.rs", "change": "edited", "why": "antt-export: refuse whole-file export of withheld definitions instead of panicking (anthropics/rattle#172)"}
+  - {"path": "antt/crates/antt-export/src/message.rs", "change": "edited", "why": "antt-export: refuse whole-file export of withheld definitions instead of panicking (anthropics/rattle#172)"}
+  - {"path": "antt/crates/antt-export/src/part.rs", "change": "edited", "why": "antt-export: refuse whole-file export of withheld definitions instead of panicking (anthropics/rattle#172)"}
+  - {"path": "antt/crates/antt-export/tests/common/mod.rs", "change": "edited", "why": "antt-export: refuse whole-file export of withheld definitions instead of panicking (anthropics/rattle#172)"}
+  - {"path": "antt/crates/antt-export/tests/digests.rs", "change": "edited", "why": "antt-export: refuse whole-file export of withheld definitions instead of panicking (anthropics/rattle#172)"}
+  - {"path": "antt/crates/antt-export/tests/parts.rs", "change": "edited", "why": "antt-export: refuse whole-file export of withheld definitions instead of panicking (anthropics/rattle#172)"}
+  - {"path": "antt/crates/antt-export/tests/vectors.rs", "change": "edited", "why": "antt-export: refuse whole-file export of withheld definitions instead of panicking (anthropics/rattle#172)"}
+  - {"path": "antt/docs/export-format.md", "change": "edited", "why": "antt-export: refuse whole-file export of withheld definitions instead of panicking (anthropics/rattle#172)"}
+  - {"path": "antt/docs/soundness-record.md", "change": "edited", "why": "antt-proved: refuse grammar count overflows instead of wrapping (anthropics/rattle#174)"}
+  - {"path": "antt/kernels/proved/src/books.rs", "change": "edited", "why": "antt-proved: refuse grammar count overflows instead of wrapping (anthropics/rattle#174)"}
+  - {"path": "antt/kernels/proved/src/grammar.rs", "change": "edited", "why": "antt-proved: refuse grammar count overflows instead of wrapping (anthropics/rattle#174)"}
+  - {"path": "antt/kernels/proved/src/lib.rs", "change": "edited", "why": "antt-proved: refuse grammar count overflows instead of wrapping (anthropics/rattle#174)"}
+  - {"path": "antt/editors/tree-sitter/grammar.js", "change": "edited", "why": "fix(tree-sitter): support pub instances S = (...) declarations (anthropics/rattle#204)"}
+  - {"path": "antt/editors/tree-sitter/queries/highlights.scm", "change": "edited", "why": "fix(tree-sitter): support pub instances S = (...) declarations (anthropics/rattle#204)"}
+  - {"path": "antt/editors/tree-sitter/queries/tags.scm", "change": "edited", "why": "fix(tree-sitter): support pub instances S = (...) declarations (anthropics/rattle#204)"}
+  - {"path": "antt/editors/tree-sitter/src/scanner.c", "change": "edited", "why": "fix(tree-sitter): support pub instances S = (...) declarations (anthropics/rattle#204)"}
+  - {"path": "antt/editors/tree-sitter/test/corpus/declarations.txt", "change": "edited", "why": "fix(tree-sitter): support pub instances S = (...) declarations (anthropics/rattle#204)"}

@@ -87,6 +87,30 @@ fn plural_reads_follow_the_locale_that_the_user_s_languages_choose() {
     assert!(messages.take_woken().is_empty(), "the same choice wakes nobody");
 }
 
+#[test]
+fn filled_messages_follow_the_locale_and_wake_their_readers() {
+    let catalog = Catalog::new("en")
+        .with("en", "greet", "Hello, {name}")
+        .with("en", "files.one", "{name} has {number} file")
+        .with("en", "files.other", "{name} has {number} files")
+        .with("pl", "greet", "Cześć, {name}")
+        .with("pl", "files.few", "{name} ma {number} pliki");
+    let mut messages = Translations::new(catalog, "en");
+    let ada = [("name", "Ada")];
+    assert_eq!(messages.format("greet", &ada), "Hello, Ada");
+    assert_eq!(messages.format_plural("files", 1, &ada), "Ada has 1 file");
+    messages.set_locale("de");
+    assert!(messages.take_woken().is_empty(), "those two do not subscribe");
+
+    assert_eq!(messages.read_format("greet", &ada, 1), "Hello, Ada");
+    assert_eq!(messages.read_format_plural("files", 3, &ada, 2), "Ada has 3 files");
+    messages.set_locale("pl");
+    assert_eq!(messages.take_woken(), [1, 2]);
+    assert_eq!(messages.read_format("greet", &ada, 1), "Cześć, Ada");
+    assert_eq!(messages.read_format_plural("files", 3, &ada, 2), "Ada ma 3 pliki");
+    assert_eq!(messages.format("absent {name}", &ada), "absent Ada");
+}
+
 enum Msg {
     English,
     French,
@@ -156,4 +180,12 @@ fn an_app_renders_translations_and_fallbacks_when_locale_changes() {
         app.event(event).unwrap().unwrap();
         assert_eq!(render_to_string(app.shown()), expected, "event {event}");
     }
+}
+
+#[test]
+fn the_direction_follows_the_locale() {
+    let mut messages = Translations::new(catalog(), "en");
+    assert_eq!(messages.direction().as_str(), "ltr");
+    messages.set_locale("ar_EG");
+    assert_eq!(messages.direction().as_str(), "rtl");
 }

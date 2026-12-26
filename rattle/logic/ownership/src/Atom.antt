@@ -53,6 +53,8 @@ pub data Atom : Type (𝓁 + 1) where
   -- Input, output and threads
   has_trace : Protocol → List Exchange → Atom
   has_permissions : Permissions → Atom
+  -- A fact that code with these permissions may rely on.
+  is_granted_only_if : Permissions → Type 0 → Atom
   -- The program may end in any of these ways.
   may_end_if : (Ending → List Exchange → Type 𝓁) → Atom
   -- A fact about what the claim assumes, such as that some call returns.
@@ -102,6 +104,7 @@ mod _ ⦃R : Resources⦄ ⦃D : Declarations⦄ ⦃M : Machine⦄ ⦃L : Lifeti
   atom (is_static_at id p) = static_at id p
   atom (has_trace protocol events) = trace protocol events
   atom (has_permissions p) = truth (Granted p)
+  atom (is_granted_only_if p fact) = truth (Granted p → fact)
   atom (may_end_if Ends) =
       truth ((how : Ending) (events : List Exchange) → Ends how events → M.Final how events)
   atom (is_assumed Fact) = truth (Fact M.outside)

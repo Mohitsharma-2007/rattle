@@ -439,6 +439,11 @@ struct_of it =
     Ast.struct_item (ident_of it.name) (many_of Sort.generic it.generics)
       (many_of Sort.predicate it.predicates) (fields_of it.fields)
 
+abbrev pub union_of : StructView → Ast Sort.declaration
+union_of it =
+    Ast.union_item (ident_of it.name) (many_of Sort.generic it.generics)
+      (many_of Sort.predicate it.predicates) (fields_of it.fields)
+
 abbrev pub enum_of : EnumView → Ast Sort.declaration
 enum_of it =
     Ast.enum_item (ident_of it.name) (many_of Sort.generic it.generics)
@@ -467,6 +472,7 @@ import_kind_of (ImportKindView.Group it) = Ast.import_group (many_of Sort.import
 abbrev pub item_kind_of : ItemKindView → Ast Sort.declaration
 item_kind_of (ItemKindView.Function it) = function_of it
 item_kind_of (ItemKindView.Struct it) = struct_of it
+item_kind_of (ItemKindView.Union it) = union_of it
 item_kind_of (ItemKindView.Enum it) = enum_of it
 item_kind_of (ItemKindView.Trait it) = trait_of it
 item_kind_of (ItemKindView.Impl it) = impl_of it

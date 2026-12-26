@@ -1,0 +1,13 @@
+error: a constant can't name a `static mut` or a static of an `extern` block
+ --> static_in_constant.rt:9:29
+  |
+9 | const FIRST: i32 = unsafe { plain };
+  |                             ^^^^^
+
+error: a constant can't name a `static mut` or a static of an `extern` block
+  --> static_in_constant.rt:10:21
+   |
+10 | const SECOND: i32 = calm;
+   |                     ^^^^
+
+found 2 errors

@@ -1,8 +1,8 @@
 # ptx-host
 
-Zero-dependency Rust PTX emitter and cross-platform CUDA Driver API + cuBLAS host runner for Open Rattle issues `#22` and `#297` (CUDA-compatible PTX, not a CUDA clone).
+Zero-dependency Rust PTX emitter and cross-platform CUDA Driver API + cuBLAS + cuDNN host runner for Open Rattle issues `#22` and `#297` (CUDA-compatible PTX, not a CUDA clone).
 
-GPU compute is the **most research-heavy row** of the roadmap. This example sits at assurance level **A1**: the PTX emitter, NVIDIA's PTX-to-SASS compiler, the CUDA driver, cuBLAS/cuBLASLt, GPU firmware, and GPU hardware are all trusted, and every foreign function signature in `src/cuda_driver.rs` and `src/cublas.rs` is documented as an A1 axiom.
+GPU compute is the **most research-heavy row** of the roadmap. This example sits at assurance level **A1**: the PTX emitter, NVIDIA's PTX-to-SASS compiler, the CUDA driver, cuBLAS/cuBLASLt, cuDNN, GPU firmware, and GPU hardware are all trusted, and every foreign function signature in `src/cuda_driver.rs`, `src/cublas.rs`, and `src/cudnn.rs` is documented as an A1 axiom.
 
 ## Layout
 
@@ -22,10 +22,11 @@ GPU compute is the **most research-heavy row** of the roadmap. This example sits
   - `CublasHandle::gemm_tf32` (`cublasGemmEx`, `CUDA_R_32F` + `CUBLAS_COMPUTE_32F_FAST_TF32` + `CUBLAS_GEMM_DEFAULT_TENSOR_OP`)
   - `CublasHandle::gemm_f16_f32accum` (`cublasGemmEx`, `CUDA_R_16F` A/B + `CUDA_R_32F` C + `CUBLAS_COMPUTE_32F` + `CUBLAS_GEMM_DEFAULT`)
   - `CublasHandle::gemm_f16` (`cublasGemmEx`, `CUDA_R_16F` I/O + `CUBLAS_COMPUTE_16F` + `u16` `0x3C00`/`0x0000` scalars + `CUBLAS_GEMM_DEFAULT`)
-- `src/tests.rs` — pure host unit tests (exact single-allocation capacity, parameter ordering, brace balance, PTX instruction presence, `f32`/`f16` bit-exact conversion round-trip, overflow, alignment, reduce/matmul validation) plus an `#[ignore]` hardware smoke test.
-- `src/main.rs` — CLI binary supporting `--emit-ptx` (all 9 kernels, `sm_70`/`sm_80`/`sm_120`), `--run-tests` (`--require-gpu`), and `--bench` (GPU-side `CudaEvent` timing for bandwidth at 16M/64M, tiled/regtiled/TF32-TC matmul, cuBLAS FP32/TF32/FP16-F32acc/FP16, and pinned PCIe H2D/D2H).
+- `src/cudnn.rs` — zero-dependency dynamic cuDNN FFI (`cudnn64_9.dll` / `cudnn64_8.dll` on Windows; `libcudnn.so.9` / `libcudnn.so.8` / `libcudnn.so` on Linux). Uses the legacy convolution API (`cudnnCreate`, `cudnnDestroy`, `cudnnSetStream`, `cudnnGetErrorString`, tensor/filter/convolution descriptors, `cudnnGetConvolution2dForwardOutputDim`, `cudnnGetConvolutionForwardWorkspaceSize`, `cudnnConvolutionForward`) with constants and signatures checked against the local cuDNN 9 headers. Single-threaded RAII `CudnnHandle` with `conv2d_forward(&self, input, filter, output, shape, stream)` on FP32 NCHW tensors with `CUDNN_CROSS_CORRELATION`, `CUDNN_CONVOLUTION_FWD_ALGO_IMPLICIT_GEMM`, `alpha = 1.0`, `beta = 0.0`, and a checked `u32` workspace rounded up by bytes. `Conv2dShape` validates non-zero dimensions, strides/dilations, `i32` range, checked output dimensions with padding/stride/dilation, checked element counts, exact buffer lengths, and context membership before any cuDNN call.
+- `src/tests.rs` — pure host unit tests (exact single-allocation capacity, parameter ordering, brace balance, PTX instruction presence, `f32`/`f16` bit-exact conversion round-trip, overflow, alignment, reduce/matmul validation, cuDNN shape and buffer-length validation, and status names) plus an `#[ignore]` hardware smoke test.
+- `src/main.rs` — CLI binary supporting `--emit-ptx` (all 9 kernels, `sm_70`/`sm_80`/`sm_120`), `--run-tests` (`--require-gpu`), and `--bench` (GPU-side `CudaEvent` timing for bandwidth at 16M/64M, tiled/regtiled/TF32-TC matmul, cuBLAS FP32/TF32/FP16-F32acc/FP16, and pinned PCIe H2D/D2H). `--run-tests` also runs a cuDNN FP32 2-D cross-correlation check against a CPU `f64` reference for basic, asymmetric-padding/filter, stride-2, and dilation-2 shapes with `N > 1`, `C > 1`, `K > 1`, pre-filling output with the `0xDEAD_BEEF` sentinel and using relative tolerance `2e-4`.
 
-Only `src/cuda_driver.rs` and `src/cublas.rs` contain `unsafe` code.
+Only `src/cuda_driver.rs`, `src/cublas.rs`, and `src/cudnn.rs` contain `unsafe` code.
 
 ## Usage
 
@@ -41,6 +42,9 @@ cargo run -- --emit-ptx matmul_tf32_tc --arch sm_120
 # Run hardware verification (exits 0 with SKIP if no GPU/driver is found)
 cargo run -- --run-tests
 
+# Same with a cuDNN installation outside the default loader search path
+LD_LIBRARY_PATH=/path/to/nvidia/cudnn/lib cargo run -- --run-tests
+
 # Require a local NVIDIA GPU (fails if unavailable)
 cargo run -- --run-tests --require-gpu
 
@@ -50,6 +54,12 @@ cargo run --release -- --run-tests --bench --require-gpu
 # Run the ignored hardware smoke unit test directly
 cargo test -- --ignored
 ```
+
+## cuDNN verification
+
+`--run-tests` calls `verify_cudnn` after `verify_cublas`. It dynamically loads `libcudnn.so.9` / `libcudnn.so.8` / `libcudnn.so` on Linux or `cudnn64_9.dll` / `cudnn64_8.dll` on Windows; if cuDNN is absent it prints `SKIP cuDNN: ...` and `--require-gpu` still succeeds, matching the cuBLAS behavior. Point `LD_LIBRARY_PATH` at the cuDNN `lib` directory (or install cuDNN into the loader path) when it is not found automatically.
+
+Each shape runs one `cudnnConvolutionForward` (FP32, NCHW, cross-correlation, filter `KCRS`, `alpha = 1.0`, `beta = 0.0`, `CUDNN_CONVOLUTION_FWD_ALGO_IMPLICIT_GEMM`) with the output buffer pre-filled with the `0xDEAD_BEEF` sentinel so every output element must be overwritten. Results are compared element-wise against a CPU `f64` cross-correlation with relative/absolute tolerance `2e-4` (`rel_tol * max(|expected|, 1.0)`) and printed as `PASS cudnn ... max_rel=...`. Inputs and filters are deterministic, non-zero, and non-constant. Shapes cover basic padding/stride 1, non-symmetric padding with non-square filter, stride 2 with `N > 1`, and dilation 2 with non-square padding. When cuDNN requests a non-zero workspace, `conv2d_forward` synchronizes `stream` before the workspace buffer is freed, including when `cudnnConvolutionForward` returns an error; if `stream.sync` itself fails, the workspace buffer is intentionally leaked.
 
 ## Verification run (Windows, CUDA 13.3, RTX 5070)
 
@@ -119,9 +129,42 @@ CUDA 13.3 `ptxas` dropped `--gpu-name sm_70`; `.target sm_70` PTX was checked of
 
 *(Desktop WDDM power/boost fluctuation accounts for ~8–12% spread between runs; peak >100% figures reflect RTX 5070 boosting above its 2.51 GHz spec boost clock under bursty workloads. All `cublas` numbers use `CUBLAS_GEMM_DEFAULT_TENSOR_OP` for TF32 and `CUBLAS_GEMM_DEFAULT` for FP16/FP16→FP32 based on empirical CUDA 13.3 sweeps.)*
 
+## Verification run (Linux, CUDA 13.2, RTX 2060)
+
+Executed inside `rattle/examples/ptx-host/` on Linux with driver CUDA 13.2, `libcublas` 12.9.3.13, `libcudnn` 9.29.0.40 (Python-wheel libraries under `~/.local/lib/nvidia-cuda`, exposed through `LD_LIBRARY_PATH`), and an `NVIDIA GeForce RTX 2060` (Turing, `sm_75`):
+
+- `cargo fmt --check` — exit `0`
+- `cargo clippy --all-targets -- -D warnings` — exit `0` (zero warnings)
+- `cargo test` — `20 passed; 0 failed; 1 ignored`
+- GPU test run — exit `0`:
+
+  ```sh
+  export LD_LIBRARY_PATH="$HOME/.local/lib/nvidia-cuda/nvidia/cublas/lib:$HOME/.local/lib/nvidia-cuda/nvidia/cudnn/lib:$HOME/.local/lib/nvidia-cuda/nvidia/cuda_nvrtc/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+  cargo run --release -- --run-tests --require-gpu
+  ```
+
+```
+GPU: NVIDIA GeForce RTX 2060 (sm_75)
+PASS target=sm_70 ptx=8.0 kernels=8 counts=bit-exact sentinel_tail=37 pinned_rt=0.052 ms reuse=100x axpy(n=10000) avg=7.4 us/launch
+PASS cublas 17x19x23 | sgemm_f32 max_rel=2.76e-7 | gemm_tf32 max_rel=2.76e-7 | f16_f32acc max_rel=9.41e-4 | f16_tc max_rel=1.31e-3
+PASS cublas 256x256x256 | sgemm_f32 max_rel=1.13e-6 | gemm_tf32 max_rel=1.13e-6 | f16_f32acc max_rel=2.74e-3 | f16_tc max_rel=1.23e-2
+PASS cudnn n=1 c=1 h=8 w=8 k=2 fh=3 fw=3 pad=(1,1) stride=(1,1) dilation=(1,1) out=8x8 max_rel=0.00e0
+PASS cudnn n=1 c=3 h=9 w=7 k=4 fh=2 fw=5 pad=(1,2) stride=(1,1) dilation=(1,1) out=10x7 max_rel=0.00e0
+PASS cudnn n=2 c=2 h=11 w=13 k=3 fh=3 fw=3 pad=(1,1) stride=(2,2) dilation=(1,1) out=6x7 max_rel=0.00e0
+PASS cudnn n=1 c=2 h=10 w=12 k=3 fh=3 fw=3 pad=(1,2) stride=(1,1) dilation=(2,2) out=8x12 max_rel=0.00e0
+```
+
+- `sm_70` PTX 8.0 JIT-loaded on Turing: 8 kernels, bit-exact integer/float counts, 37-element sentinel tail untouched, pinned round-trip `0.052 ms`, 100× handle/module reuse, `axpy(n=10000)` average `7.4 us/launch`.
+- cuBLAS (`17×19×23` / `256×256×256`): `sgemm_f32` `max_rel = 2.76e-7` / `1.13e-6`; `gemm_tf32` `2.76e-7` / `1.13e-6` (Turing has no TF32 Tensor Cores, so this falls back to FP32); `f16_f32acc` `9.41e-4` / `2.74e-3`; `f16_tc` `1.31e-3` / `1.23e-2`.
+- cuDNN FP32 2-D cross-correlation, all four shapes (same relative/absolute tolerance `2e-4`, `rel_tol * max(|expected|, 1.0)`), output pre-filled with `0xDEAD_BEEF` and fully overwritten: `max_rel = 0.00e0` on every shape.
+- `--bench` was not run in this pass; the benchmark table above remains the Windows RTX 5070 run.
+
 ## What could not be verified
 
-- **Linux (`libcuda.so.1` and `libcublas.so.*`) compilation and runtime paths** — only Windows (`nvcuda.dll`, `cublas64_13.dll`) was compiled and executed on this host.
-- **Non-Blackwell GPU hardware** — `sm_70` and `sm_80` PTX were JIT-loaded and verified on an RTX 5070 (`sm_120`), not on physical Volta/Turing/Ampere/Ada/Hopper GPUs.
-- **Offline `ptxas --gpu-name sm_70` assembly** — CUDA 13.3 `ptxas` dropped `sm_70` as an offline target; `sm_70` PTX was checked offline with `--gpu-name sm_75` and `--gpu-name sm_120` instead.
+- **Windows cuDNN FFI** — the Windows RTX 5070 pass predates `src/cudnn.rs` and ran without cuDNN, so `cudnn64_9.dll` / `cudnn64_8.dll` loading and the Windows cuDNN path were not executed; cuDNN was executed only on Linux against `libcudnn` 9.29.0.40.
+- **`sm_80`+ PTX/CUDA paths and other GPU generations** — the Linux pass ran `sm_70` PTX on Turing (`sm_75`), so `sm_80`/`sm_120` PTX and the TF32 Tensor Core path were not executed there; they were only exercised on the RTX 5070 (`sm_120`). Physical Volta/Ampere/Ada/Hopper GPUs were not tested; verified hardware is RTX 2060 (`sm_75`) and RTX 5070 (`sm_120`) only.
+- **Offline `ptxas --gpu-name sm_70` assembly** — CUDA 13.3 `ptxas` dropped `sm_70` as an offline target; the offline resource table above (`--gpu-name sm_75` and `--gpu-name sm_120`) comes from the Windows host, and no offline `ptxas` table was recorded on the Linux CUDA 13.2 machine.
 - **GPU and cuBLAS CI execution** — hosted CI runners do not have NVIDIA GPUs or cuBLAS, so CI can only run the pure unit tests and `--run-tests` skip path.
+- **GPU and cuDNN CI execution** — hosted CI runners have no GPU or cuDNN either; the local hardware pass needs a machine with both, and `--run-tests` skips cuDNN when the library is absent.
+- **cuDNN legacy API deprecation** — the 2-D convolution wrappers used here (`cudnnSetConvolution2dDescriptor`, `cudnnConvolutionForward`, and related descriptor calls) are deprecated in cuDNN 9 in favor of the graph API; they still load and run, but new work should move to the graph API.
+- **Rattle-side and other vendors** — only the Rust host example calls cuDNN; Rattle code does not call it yet, and other chip makers' neural libraries are not covered here.

@@ -8,6 +8,9 @@
    ignored, so http2 is http).
 2. A name from the `retired` list appears in no tracked file but
    NAMING.yaml and the files its entry lists.
+3. A design note in rfcs/ is named after its pull request. Only one may still be
+   0000-*.md beside the template: the one that a pull request brings before it
+   has a number. And rfcs/README.md lists each numbered one.
 """
 import argparse
 import json
@@ -52,6 +55,25 @@ def names_to_check(files):
             yield path, parts[2][:-4]
 
 
+def rfc_errors(root, files):
+    """The design notes that still wait for their number, and those that the index leaves out."""
+    notes = [p for p in files if re.fullmatch(r"rfcs/\d{4,}-[^/]+\.md", p) and p != "rfcs/0000-template.md"]
+    waiting = [p for p in notes if p.startswith("rfcs/0000-")]
+    errors = []
+    if len(waiting) > 1:
+        errors.append(f"{', '.join(waiting)}: only one design note at a time may wait for its number; rename each to the "
+                      f"number of its pull request, as in rfcs/0058-front-end.md, and add it to the index in rfcs/README.md")
+    index = root / "rfcs" / "README.md"
+    listed = index.read_text(encoding="utf-8") if index.exists() else ""
+    # Only a table row a reader sees counts: not a link in a sentence or in a comment.
+    rows = re.sub(r"(?s)<!--.*?(-->|\Z)", "", listed).splitlines()
+    for path in notes:
+        row = f"| [{path[5:].split('-')[0]}]({path[5:]}) |"
+        if path not in waiting and not any(line.startswith(row) for line in rows):
+            errors.append(f"{path}: the index in rfcs/README.md has no row for it, one that starts with {row}")
+    return errors
+
+
 def check(root, files):
     text = (root / "NAMING.yaml").read_text(encoding="utf-8")
     words = {entry["word"] for entry in entries(text, "words")}
@@ -61,6 +83,7 @@ def check(root, files):
             if re.sub(r"\d+$", "", word) not in words:
                 errors.append(f"{what}: the word {word!r} is not in NAMING.yaml's words list. Use Rust's word or a plain "
                               f"English one, never an invented name; if it is one, add an entry for it there")
+    errors += rfc_errors(root, files)
     retired = entries(text, "retired")
     rules = [(re.compile(re.escape(entry["name"]), re.IGNORECASE), set(entry["kept_only_in"]))
              for entry in retired]

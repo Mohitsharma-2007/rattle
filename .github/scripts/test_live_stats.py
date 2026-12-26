@@ -423,6 +423,14 @@ class LiveStats(unittest.TestCase):
         for text in got["claims"]:
             self.assertNotIn("most", text)
 
+    def test_the_first_place_wording_comes_back_when_we_lead_again(self):
+        leads = self.doc(rows=[row("new/rattle", 2000, 4, 9), row(OURS, 1100, 25, 31), row("xymoxy/rattle", 50, 3, 6)])
+        ours = self.doc()
+        answers = [{"status": 200, "body": json.dumps(leads)}, {"status": 200, "body": json.dumps(ours)}]
+        steps = self.play(answers=answers, clock=[{"now": self.now + 5 * MIN}])["steps"]
+        self.assertEqual(steps[0]["claims"], [c["unless"] for c in self.page["claims"]])  # another fork leads
+        self.assertEqual(steps[1]["claims"], [c["text"] for c in self.page["claims"]])  # and we lead again
+
     def test_a_page_without_the_status_line_or_table_is_left_alone(self):
         got = self.play(self.doc(), no_when=True)
         self.assertEqual((got["stats"], got["rows"]), (self.built_page()["stats"], self.built_page()["rows"]))

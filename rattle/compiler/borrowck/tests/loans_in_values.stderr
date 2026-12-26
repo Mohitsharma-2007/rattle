@@ -1,4 +1,4 @@
-error: a borrowed value doesn't live long enough
+error[short-lived-value]: a borrowed value doesn't live long enough
   --> loans_in_values.rt:16:68
    |
 16 | fn bad_loan<'a>(mut x: Far<'a>) -> &'a u8 { let z = 5u8; x = &z; x }
@@ -8,7 +8,7 @@ note: the borrow is at loans_in_values.rt:16:62
 16 | fn bad_loan<'a>(mut x: Far<'a>) -> &'a u8 { let z = 5u8; x = &z; x }
    |                                                              ^^
 
-error: a borrowed value doesn't live long enough
+error[short-lived-value]: a borrowed value doesn't live long enough
   --> loans_in_values.rt:17:74
    |
 17 | fn bad_loan_back<'a>(mut x: Far<'a>) -> Far<'a> { let z = 5u8; x = &z; x }
@@ -18,7 +18,7 @@ note: the borrow is at loans_in_values.rt:17:68
 17 | fn bad_loan_back<'a>(mut x: Far<'a>) -> Far<'a> { let z = 5u8; x = &z; x }
    |                                                                    ^^
 
-error: a borrowed value doesn't live long enough
+error[short-lived-value]: a borrowed value doesn't live long enough
   --> loans_in_values.rt:18:66
    |
 18 | async fn bad_output<'a>(_x: &'a u8) -> Far<'a> { let z = 5u8; &z }

@@ -4,6 +4,7 @@
 
 use crate::intrinsics::{align_of, size_of};
 use crate::marker::Model;
+use crate::ptr::{self, NonNull};
 
 /// Its alignment is a power of two, and its size still fits an `isize` once it is rounded up to that. A contract
 /// that needs this says `IsValid`.
@@ -119,6 +120,49 @@ impl Layout {
     {
         let offset = round_up(self.size, next.align);
         Ok((Layout::from_size_align(offset.saturating_add(next.size), self.align.max(next.align))?, offset))
+    }
+
+    /// The layout of `count` of these with no padding between them, which may leave later ones misaligned.
+    pub fn repeat_packed(&self, count: usize) -> Result<Layout, LayoutError>
+        ensures {
+            let all = specs.layout.shape (self.now.size * count) self.now.align in
+            specs.layout.OkIf result (specs.layout.IsValid usize_bits all) all
+        }
+    {
+        repeated(self.size, self.align, count)
+    }
+
+    /// The layout of this and then `next`, with no padding and this one's alignment.
+    pub fn extend_packed(&self, next: Layout) -> Result<Layout, LayoutError>
+        ensures {
+            let both = specs.layout.shape (self.now.size + next.size) self.now.align in
+            specs.layout.OkIf result (specs.layout.IsValid usize_bits both) both
+        }
+    {
+        Layout::from_size_align(self.size.saturating_add(next.size), self.align)
+    }
+
+    /// The layout of `count` of these, each aligned, and how far apart they start. Nothing pads the last one.
+    pub fn repeat(&self, count: usize) -> Result<(Layout, usize), LayoutError>
+        ensures {
+            let all = specs.layout.repeated self.now count in
+            specs.layout.IsValid usize_bits self.now
+            → specs.layout.OkIf result (specs.layout.IsValid usize_bits all) (all, (specs.layout.padded self.now).size)
+        }
+    {
+        let step = self.pad_to_align();
+        if count == 0 {
+            return Ok((Layout { size: 0, align: self.align }, step.size));
+        }
+        Ok((step.repeat_packed(count - 1)?.extend_packed(*self)?, step.size))
+    }
+
+    /// A pointer that is aligned for this, and can reach no memory.
+    pub fn dangling_ptr(&self) -> NonNull<u8>
+        ensures { result.address ≡ self.now.align }
+        panics_only_if { self.now.align ≡ 0 }
+    {
+        NonNull::new(ptr::without_provenance_mut(self.align)).unwrap()
     }
 }
 

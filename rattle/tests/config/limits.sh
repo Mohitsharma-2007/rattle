@@ -108,10 +108,12 @@ done
 # This program builds a type of depth 300 as it runs, and overflows if that is too deep.
 core=$here/../../library/core/src/lib.rt
 "$rattle" interface --library-crates core --crate-name core --output core.rti "$core"
-while read -r depth outcome; do
+while read -r depth status outcome; do
   "$rattle" mir --library-crates core --crate-name core --max-type-depth "$depth" --output core.mir "$core"
   step "$depth" mir mir --interface core.rti "$here/nested.rt"
-  step "$depth" interpret outcome core.mir mir
+  ended=0
+  step "$depth" interpret outcome core.mir mir 2> errors || ended=$?
+  [ $ended = "$status" ]
   grep -q "^$outcome" outcome
-done <<< '299 aborted
-300 returned 0'
+done <<< '299 1 aborted
+300 0 returned 0'

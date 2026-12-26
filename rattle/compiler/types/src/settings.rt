@@ -34,6 +34,14 @@ pub struct Settings {
     pub resetting_patterns: bool,
     /// The temporaries of a block's last expression outlast its variables, and an `if let`'s its `else`.
     pub late_temporaries: bool,
+    /// A closure captures all of each variable that it mentions, and not just the parts that it uses.
+    pub whole_captures: bool,
+    /// `into_iter` on an array gives references to its items.
+    pub arrays_lend_items: bool,
+    /// The same for a boxed slice.
+    pub boxed_slices_lend_items: bool,
+    /// A type that only a jump or a panic gives is `()`, and not `!`.
+    pub diverging_is_unit: bool,
     /// In a crate's root, this lets all its functions do any IO, unless `main` has a clause.
     pub unconfined_by_default: bool,
 }
@@ -53,6 +61,10 @@ impl Settings {
             private_in_interfaces: false,
             resetting_patterns: false,
             late_temporaries: false,
+            whole_captures: false,
+            arrays_lend_items: false,
+            boxed_slices_lend_items: false,
+            diverging_is_unit: false,
             unconfined_by_default: false,
         }
     }

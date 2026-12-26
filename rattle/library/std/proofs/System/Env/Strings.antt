@@ -8,7 +8,7 @@ from Rattle.std.specs.System.Env use ArePointers, IsBlock, Rise, RiseFrom, Run, 
 from RattleDescriptions.Io.Inputs {𝓁} use
     argv_offsets, envp_offsets, input_offsets, offsets_from, string_pointer
 from RattleDescriptions.Io.Launched use started_in
-from RattleDescriptions.Io.Started use started_with
+from RattleDescriptions.Io.Started use started_by, started_with
 from RattleLanguage.Value use Pointer
 from RattleLinuxInputs.Inputs use Inputs, input_bytes, terminated
 from RattleStatements.Io.Inputs {𝓁} use length-offsets_from
@@ -17,6 +17,7 @@ from RattleTriples.Locations use offset_by
 from native.List use
     drop, drop-drop, drop-take, get_elem?, length, length-append, length-map, lengths, take,
     take-take
+from std.Bool use Bool
 from std.List use List, [], append-nil, map, ◌++◌, ◌∷◌
 from std.Option use Option, some
 from std.Path use ap, refl, subst, sym, transport, ◌∙◌, ◌≡◌
@@ -72,16 +73,17 @@ mod _ (start : Pointer) where
       let later = around_null (offset + length string + 1) rest more in
       (λ i. offset_by start offset ∷ later.0 i, later.1)
 
-mod _ (inputs : Inputs) (run : Run) (started : started_in run ≡ started_with inputs) where
+mod _ (is_confined : Bool) (inputs : Inputs) (run : Run)
+    (started : started_in run ≡ started_by is_confined (started_with inputs)) where
   pub is_the_block : IsBlock run (input_bytes inputs)
   is_the_block =
-      let are = are_the_inputs inputs run started in
+      let are = are_the_inputs is_confined inputs run started in
       sym λ i. terminated (are.0 i) ++ terminated (are.1 i)
 
   pub are_the_pointers :
       (start : Pointer) → ArePointers run (map (string_pointer start) (input_offsets inputs))
   are_the_pointers start =
-      let are = are_the_inputs inputs run started in
+      let are = are_the_inputs is_confined inputs run started in
       let all = map (string_pointer start) (input_offsets inputs) in
       let middle = length (terminated inputs.arguments) in
       let argv = around_null start 0 inputs.arguments (envp_offsets inputs) in

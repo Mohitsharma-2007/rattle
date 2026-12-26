@@ -1,28 +1,28 @@
-error: this variable may not have been assigned
+error[unassigned-variable]: this variable may not have been assigned
   --> empty_match.rt:11:5
    |
 11 |     match it {}
    |     ^^^^^^^^^^^
 
-error: this variable may not have been assigned
+error[unassigned-variable]: this variable may not have been assigned
   --> empty_match.rt:16:5
    |
 16 |     match it {
    |     ^^^^^^^^^^
 
-error: this variable may not have been assigned
+error[unassigned-variable]: this variable may not have been assigned
   --> empty_match.rt:23:5
    |
 23 |     match *it {}
    |     ^^^^^^^^^^^^
 
-error: this variable may not have been assigned
+error[unassigned-variable]: this variable may not have been assigned
   --> empty_match.rt:28:16
    |
 28 |     let read = || match pair.0 {};
    |                ^^^^^^^^^^^^^^^^^^
 
-error: this variable may not have been assigned
+error[unassigned-variable]: this variable may not have been assigned
   --> empty_match.rt:34:5
    |
 34 |     match pair {

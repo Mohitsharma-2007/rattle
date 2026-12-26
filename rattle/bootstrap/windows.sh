@@ -63,20 +63,13 @@ if [ -z "${REUSE:-}" ] || [ ! -x "$out/linux/link_windows" ]; then
 fi
 link_windows=$out/linux/link_windows
 
-# 3. std and the compiler for Windows. `step` is steps.sh's, with the target added: each step then reads NAME.windows.rt.
-# TARGET makes `dependencies` list the crates that a crate needs on Windows only (compiler/cli/windows.deps).
+# 3. std and the compiler for Windows. TARGET makes each step read NAME.windows.rt, and `dependencies` list the crates
+# that a crate needs on Windows only (compiler/cli/windows.deps).
 echo "std and compiler crates for $target"
 if [ -z "${REUSE:-}" ] || [ ! -f "$out/objects/rattle.object" ]; then
   rm -rf "$out/objects"
   mkdir -p "$out/objects"
-  (
-    step() {
-      "$1" "$4" --target $target --library-crates "$libraries" \
-        --crate-name "$(name "$3")" --output "$2/$(name "$3").$4" "${@:5}"
-    }
-    export TARGET=$target
-    compile "$compiler" "$out/objects" compiler/cli/rattle
-  )
+  TARGET=$target compile "$compiler" "$out/objects" compiler/cli/rattle
 fi
 
 # 4. rattle.exe. The DLL tells the linker which functions the program may import from it (`--image`).

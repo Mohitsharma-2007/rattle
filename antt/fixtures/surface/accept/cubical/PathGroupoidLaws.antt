@@ -1,0 +1,91 @@
+-- expect: accept
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+-- The groupoid laws added to lib/src/Path.antt — sym (sym p) ≡ p, and ap and sym over ∙ —
+-- restated here in the accept library's own path vocabulary, as PathVocabulary does for the
+-- page's vocabulary. Each is proved by path induction from the unit laws. At Bool the closed
+-- cases hold by refl (sym refl and refl ∙ refl compute to refl at a closed data type); at
+-- variables the lemmas check their types.
+infix 4 ◌≡◌
+infixr 30 ◌∙◌
+
+abbrev PathP {ℓ} : (A : 𝕀 → Type ℓ) → A 0 → A 1 → Type ℓ
+PathP A a b = (i : 𝕀) → A i [ i = 0 ↦ a | i = 1 ↦ b ]
+
+abbrev ◌≡◌ {ℓ} : {A : Type ℓ} → A → A → Type ℓ
+◌≡◌ {A = A} a b = PathP (λ _. A) a b
+
+abbrev refl {ℓ} : {A : Type ℓ} {a : A} → a ≡ a
+refl {a = a} = λ _. a
+
+abbrev sym {ℓ} : {A : Type ℓ} {a b : A} → a ≡ b → b ≡ a
+sym {a = a} p = λ i. hcom 0 1 a [ i = 0 ↦ j. p j | i = 1 ↦ _. a ]
+
+abbrev ◌∙◌ {ℓ} : {A : Type ℓ} {a b c : A} → a ≡ b → b ≡ c → a ≡ c
+◌∙◌ {a = a} p q = λ i. hcom 0 1 (p i) [ i = 0 ↦ _. a | i = 1 ↦ j. q j ]
+
+abbrev ap {ℓ ℓ'} : {A : Type ℓ} {B : Type ℓ'} (f : A → B) {x y : A} → x ≡ y → f x ≡ f y
+ap f p = λ i. f (p i)
+
+abbrev conn {ℓ} :
+    {A : Type ℓ} {x y : A} (p : x ≡ y) (i j : 𝕀) → A [ i = 0 ↦ x | j = 0 ↦ x | i = 1 ↦ p j ]
+conn {x = x} p = λ i j. hcom 0 j x [ i = 0 ↦ _. x | i = 1 ↦ k. p k ]
+
+abbrev path_j {ℓ ℓ'} :
+    {A : Type ℓ} {x : A} (P : (y : A) → x ≡ y → Type ℓ') → P x refl → {y : A} (p : x ≡ y) → P y p
+path_j P d p = coe 0 1 (i. P (conn p i 1) λ j. conn p i j) d
+
+abbrev sym_refl {ℓ} : {A : Type ℓ} {a : A} → sym (refl {a = a}) ≡ refl
+sym_refl {a = a} = λ k i. hcom k 1 a [ i = 0 ↦ _. a | i = 1 ↦ _. a ]
+
+abbrev ∙_refl {ℓ} : {A : Type ℓ} {a b : A} (p : a ≡ b) → p ∙ refl ≡ p
+∙_refl {a = a} {b = b} p = λ k i. hcom k 1 (p i) [ i = 0 ↦ _. a | i = 1 ↦ _. b ]
+
+abbrev refl_∙ {ℓ} : {A : Type ℓ} {a b : A} (p : a ≡ b) → refl ∙ p ≡ p
+refl_∙ p = path_j (λ b p. refl ∙ p ≡ p) (∙_refl refl) p
+
+abbrev sym-sym {ℓ} : {A : Type ℓ} {a b : A} (p : a ≡ b) → sym (sym p) ≡ p
+sym-sym p = path_j (λ b p. sym (sym p) ≡ p) (ap (λ r. sym r) sym_refl ∙ sym_refl) p
+
+abbrev ap-∙ {ℓ ℓ'} :
+    {A : Type ℓ} {B : Type ℓ'} (f : A → B) {a b c : A} (p : a ≡ b) (q : b ≡ c)
+    → ap f (p ∙ q) ≡ ap f p ∙ ap f q
+ap-∙ f p q =
+    path_j (λ c q. ap f (p ∙ q) ≡ ap f p ∙ ap f q)
+      (ap (λ r. ap f r) (∙_refl p) ∙ sym (∙_refl (ap f p))) q
+
+abbrev sym-∙ {ℓ} :
+    {A : Type ℓ} {a b c : A} (p : a ≡ b) (q : b ≡ c)
+    → sym (p ∙ q) ≡ sym q ∙ sym p
+sym-∙ p q =
+    path_j (λ c q. sym (p ∙ q) ≡ sym q ∙ sym p)
+      (ap (λ r. sym r) (∙_refl p) ∙
+        sym (ap (λ r. r ∙ sym p) sym_refl ∙ refl_∙ (sym p))) q
+
+data Bool : Type 0 where
+  true false : Bool
+
+abbrev loop : true ≡ true
+loop = refl
+
+abbrev sym-sym-bool : sym (sym loop) ≡ loop
+sym-sym-bool = refl
+
+abbrev ap-∙-bool : ap (λ b. b) (loop ∙ loop) ≡ ap (λ b. b) loop ∙ ap (λ b. b) loop
+ap-∙-bool = refl
+
+abbrev sym-∙-bool : sym (loop ∙ loop) ≡ sym loop ∙ sym loop
+sym-∙-bool = refl
+
+abbrev sym-sym-type {ℓ} : {A : Type ℓ} {a b : A} (p : a ≡ b) → sym (sym p) ≡ p
+sym-sym-type p = sym-sym p
+
+abbrev ap-∙-type {ℓ ℓ'} :
+    {A : Type ℓ} {B : Type ℓ'} (f : A → B) {a b c : A} (p : a ≡ b) (q : b ≡ c)
+    → ap f (p ∙ q) ≡ ap f p ∙ ap f q
+ap-∙-type f p q = ap-∙ f p q
+
+abbrev sym-∙-type {ℓ} :
+    {A : Type ℓ} {a b c : A} (p : a ≡ b) (q : b ≡ c)
+    → sym (p ∙ q) ≡ sym q ∙ sym p
+sym-∙-type p q = sym-∙ p q

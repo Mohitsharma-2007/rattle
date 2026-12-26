@@ -1,9 +1,10 @@
-//! Certificates and a P-256 private key from PEM text (RFC 7468), the form that `openssl`, Let's Encrypt and
+//! Certificates and a P-256 or RSA private key from PEM text (RFC 7468), the form that `openssl`, Let's Encrypt and
 //! `certbot` write. A format, so it is here with the other formats and does no input or output: text in, bytes out.
 //!
 //! ```text
 //!   certificates(text) -> the DER of every CERTIFICATE block, in order (at least one)
 //!   p256_key(text)     -> the SigningKey of a "EC PRIVATE KEY" (SEC1, RFC 5915) or "PRIVATE KEY" (PKCS#8, RFC 5958)
+//!   rsa_key(text)      -> the RSA PrivateKey of a "PRIVATE KEY" (PKCS#8) or "RSA PRIVATE KEY" (PKCS#1, RFC 8017)
 //!   certificate_p256_key(der) -> the public key in a certificate, to check that a key file is the right one
 //! ```
 //!
@@ -24,9 +25,11 @@
 //!   2^24 bytes.
 //! * A certificate is not read as X.509, as the RFC for HTTPS says: it is checked to be one DER `SEQUENCE` that
 //!   fills its block. [`certificate_p256_key`] walks it as far as the public key, no further.
-//! * Only a P-256 key is read: `EC PRIVATE KEY` with a 32-byte key and, if it names the curve, `prime256v1`,
+//! * [`p256_key`] reads a P-256 key only: `EC PRIVATE KEY` with a 32-byte key and, if it names the curve, `prime256v1`,
 //!   and `PRIVATE KEY` with `id-ecPublicKey` and `prime256v1`. The DER is strict: one-byte tags, definite
 //!   lengths in the shortest form, nothing left over. Other keys are refused with the name of what was found.
+//! * [`rsa_key`] reads an RSA key of two primes, as strictly, to sign requests with. TLS here never uses one. Of the
+//!   primes and what is computed from them only the form is checked: signing does not use them.
 //!
 //! # Errors
 //!
@@ -38,6 +41,7 @@
 use std::fmt;
 
 use crypto::p256::SigningKey;
+use crypto::rsa_sign::PrivateKey;
 
 /// The most bytes that a block may hold, decoded.
 pub const MAX_BLOCK: usize = 1 << 24;
@@ -63,6 +67,10 @@ pub enum PemError {
     TooBig,
     /// The key is not a number in `1..n`.
     KeyOutOfRange,
+    /// An RSA key was wanted, and this private key is of another kind.
+    NotRsa,
+    /// The RSA key is not of 2048 to 4096 bits, or its numbers do not belong together.
+    BadRsaKey,
 }
 
 impl fmt::Display for PemError {
@@ -76,6 +84,8 @@ impl fmt::Display for PemError {
             PemError::Encrypted => f.write_str("the private key is encrypted"),
             PemError::TooBig => f.write_str("a PEM block is larger than 16 MiB"),
             PemError::KeyOutOfRange => f.write_str("the private key is not a valid P-256 key"),
+            PemError::NotRsa => f.write_str("the private key is not an RSA key"),
+            PemError::BadRsaKey => f.write_str("the RSA key is not one of 2048 to 4096 bits whose numbers belong together"),
         }
     }
 }
@@ -220,25 +230,44 @@ pub fn certificates(text: &str) -> Result<Vec<Vec<u8>>, PemError> {
 /// `... PRIVATE KEY` block next to it is refused, and an `EC PARAMETERS` block is skipped (`openssl ecparam
 /// -genkey` writes one in front of the key).
 pub fn p256_key(text: &str) -> Result<SigningKey, PemError> {
-    let all = blocks(text)?;
-    let mut keys = all.iter().filter(|block| block.label.ends_with("PRIVATE KEY"));
+    let block = private_key(text)?;
+    let scalar = match block.label.as_str() {
+        "EC PRIVATE KEY" => sec1(&decode(&block)?)?,
+        "PRIVATE KEY" => sec1(pkcs8(&decode(&block)?, ec_algorithm)?)?,
+        other => return Err(PemError::Unsupported(other.to_string())),
+    };
+    SigningKey::from_bytes(&scalar).map_err(|_| PemError::KeyOutOfRange)
+}
+
+/// The RSA key of `text`: its one `PRIVATE KEY` (PKCS#8) or `RSA PRIVATE KEY` (PKCS#1) block, of 2048 to
+/// 4096 bits.
+pub fn rsa_key(text: &str) -> Result<PrivateKey, PemError> {
+    let block = private_key(text)?;
+    match block.label.as_str() {
+        "RSA PRIVATE KEY" => pkcs1(&decode(&block)?),
+        "PRIVATE KEY" => pkcs1(pkcs8(&decode(&block)?, rsa_algorithm)?),
+        _ => Err(PemError::NotRsa),
+    }
+}
+
+/// The one block of `text` that holds a private key, which is not encrypted.
+fn private_key(text: &str) -> Result<Block<'_>, PemError> {
+    let mut keys = blocks(text)?.into_iter().filter(|block| block.label.ends_with("PRIVATE KEY"));
     let Some(block) = keys.next() else { return Err(PemError::NoBlock("PRIVATE KEY")) };
     if keys.next().is_some() {
         return Err(PemError::BadBlock("more than one private key"));
     }
-    let scalar = match block.label.as_str() {
-        "ENCRYPTED PRIVATE KEY" => return Err(PemError::Encrypted),
-        "EC PRIVATE KEY" => sec1(&decode(block)?)?,
-        "PRIVATE KEY" => pkcs8(&decode(block)?)?,
-        other => return Err(PemError::Unsupported(other.to_string())),
-    };
-    SigningKey::from_bytes(&scalar).map_err(|_| PemError::KeyOutOfRange)
+    match block.label.as_str() {
+        "ENCRYPTED PRIVATE KEY" => Err(PemError::Encrypted),
+        _ => Ok(block),
+    }
 }
 
 // DER tags that are used.
 const INTEGER: u8 = 0x02;
 const BIT_STRING: u8 = 0x03;
 const OCTET_STRING: u8 = 0x04;
+const NULL: u8 = 0x05;
 const OID: u8 = 0x06;
 const SEQUENCE: u8 = 0x30;
 /// `[0]` and `[1]`, constructed, context-specific.
@@ -247,6 +276,8 @@ const CONTEXT_1: u8 = 0xa1;
 
 /// id-ecPublicKey, 1.2.840.10045.2.1 (RFC 5480 section 2.1.1).
 const OID_EC_PUBLIC_KEY: &[u8] = &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01];
+/// rsaEncryption, 1.2.840.113549.1.1.1 (RFC 8017 appendix A.1).
+const OID_RSA: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01];
 /// prime256v1 (secp256r1), 1.2.840.10045.3.1.7.
 const OID_P256: &[u8] = &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07];
 
@@ -303,7 +334,7 @@ impl<'a> Der<'a> {
 /// What an `AlgorithmIdentifier` or a curve says, in words for an error.
 fn algorithm_name(oid: &[u8]) -> &'static str {
     match oid {
-        [0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01] => "RSA key",
+        OID_RSA => "RSA key",
         [0x2b, 0x65, 0x70] => "Ed25519 key",
         [0x2b, 0x65, 0x6e] => "X25519 key",
         [0x2b, 0x81, 0x04, 0x00, 0x22] => "P-384 key",
@@ -381,8 +412,48 @@ fn sec1(der: &[u8]) -> Result<[u8; 32], PemError> {
     Ok(scalar)
 }
 
-/// `PrivateKeyInfo` of RFC 5958 section 2 (version 0, no attributes read): the `ECPrivateKey` inside.
-fn pkcs8(der: &[u8]) -> Result<[u8; 32], PemError> {
+/// `AlgorithmIdentifier` of an RSA key: `rsaEncryption` and a NULL (RFC 8017 appendix A.1).
+fn rsa_algorithm(content: &[u8]) -> Result<(), PemError> {
+    let mut alg = Der(content);
+    if alg.expect(OID, "the algorithm is not an OID")? != OID_RSA {
+        return Err(PemError::NotRsa);
+    }
+    if !alg.expect(NULL, "the parameters of an RSA key are not NULL")?.is_empty() || !alg.0.is_empty() {
+        return Err(PemError::BadDer("the parameters of an RSA key are not NULL"));
+    }
+    Ok(())
+}
+
+/// `RSAPrivateKey` of RFC 8017 appendix A.1.2 with two primes: version 0, the modulus, the two exponents, and
+/// five numbers more, of which only the form is checked.
+fn pkcs1(der: &[u8]) -> Result<PrivateKey, PemError> {
+    let mut outer = Der(der);
+    let mut key = Der(outer.expect(SEQUENCE, "an RSA private key is not a SEQUENCE")?);
+    if !outer.0.is_empty() {
+        return Err(PemError::BadDer("bytes after the key"));
+    }
+    if key.expect(INTEGER, "the key has no version")? != [0] {
+        return Err(PemError::BadDer("the version of the key is not 0"));
+    }
+    let mut numbers = [&[][..]; 8];
+    for number in &mut numbers {
+        *number = match key.expect(INTEGER, "a number of the key is missing")? {
+            // (a zero byte stands in front only where the number would be negative without it)
+            [0, rest @ ..] if rest.first().is_some_and(|&b| b >= 0x80) => rest,
+            whole if whole.first().is_some_and(|b| (0x01..0x80).contains(b)) => whole,
+            _ => return Err(PemError::BadDer("a number of the key is not above 0 in its shortest form")),
+        };
+    }
+    if !key.0.is_empty() {
+        return Err(PemError::BadDer("bytes after the key"));
+    }
+    let [modulus, public, private, ..] = numbers;
+    PrivateKey::from_components(modulus, public, private).map_err(|_| PemError::BadRsaKey)
+}
+
+/// `PrivateKeyInfo` of RFC 5958 section 2 (version 0, no attributes read): the key inside, whose algorithm
+/// `algorithm` has taken.
+fn pkcs8(der: &[u8], algorithm: fn(&[u8]) -> Result<(), PemError>) -> Result<&[u8], PemError> {
     let mut outer = Der(der);
     let mut info = Der(outer.expect(SEQUENCE, "a PKCS#8 key is not a SEQUENCE")?);
     if !outer.0.is_empty() {
@@ -391,7 +462,7 @@ fn pkcs8(der: &[u8]) -> Result<[u8; 32], PemError> {
     if info.expect(INTEGER, "the key has no version")? != [0] {
         return Err(PemError::BadDer("the version of the key is not 0"));
     }
-    ec_algorithm(info.expect(SEQUENCE, "the key has no algorithm")?)?;
+    algorithm(info.expect(SEQUENCE, "the key has no algorithm")?)?;
     let inner = info.expect(OCTET_STRING, "the key has no private key")?;
     // After the key: optional attributes and, in version 1, a public key. Version 0 has the attributes at most.
     if !info.0.is_empty() {
@@ -400,7 +471,7 @@ fn pkcs8(der: &[u8]) -> Result<[u8; 32], PemError> {
             return Err(PemError::BadDer("bytes after the attributes"));
         }
     }
-    sec1(inner)
+    Ok(inner)
 }
 
 /// The public key that a certificate holds, as `04 || x || y`, if it is a P-256 key. Walks the DER of RFC 5280
@@ -503,6 +574,87 @@ mod tests {
             "", "A", "AA", "AAA", "AA=", "AA=A", "A===", "====", "AA==AA==", "AB==", "AAB=", "Zm9v YmFy", "Zm9v\tYmFy", "Zm9v\nYmFy", "Zm9-", "Zm9_", "Zm9v=", "=Zm9", "Zm\u{e9}=",
         ] {
             assert_eq!(base64(bad.as_bytes()), None, "{bad:?}");
+        }
+    }
+
+    /// One DER element, with its length in the shortest form.
+    fn element(tag: u8, content: &[u8]) -> Vec<u8> {
+        let length = content.len();
+        let head = match length {
+            0..0x80 => vec![tag, length as u8],
+            0x80..0x100 => vec![tag, 0x81, length as u8],
+            _ => vec![tag, 0x82, (length >> 8) as u8, length as u8],
+        };
+        [head, content.to_vec()].concat()
+    }
+
+    #[test]
+    fn an_rsa_key_is_read_from_both_forms() {
+        let whole = der(RSA_PKCS8);
+        let inner = pkcs8(&whole, rsa_algorithm).unwrap();
+        // The digest of the signature that OpenSSL makes with this key.
+        let want = "03edbc608b0fe827341f68f54a35376d1b0d844a0ff565e6e4e4dc89f4046839";
+        for text in [RSA_PKCS8.to_string(), pem("RSA PRIVATE KEY", inner), format!("{RSA_PKCS8}{RSA_CERT}OCI_API_KEY\n")] {
+            let signature = rsa_key(&text).unwrap().sign_pkcs1_v15(crypto::rsa::Hash::Sha256, b"a message that the test signs");
+            assert_eq!(crypto::sha256(&signature.unwrap()).to_vec(), unhex(want));
+        }
+    }
+
+    #[test]
+    fn what_is_no_rsa_key_is_refused_by_name() {
+        for text in [EC_SEC1, EC_PKCS8, ED25519_PKCS8, P384_PKCS8] {
+            assert_eq!(rsa_key(text).err(), Some(PemError::NotRsa), "{text}");
+        }
+        assert_eq!(rsa_key(EC_ENCRYPTED_PKCS8).err(), Some(PemError::Encrypted));
+        assert_eq!(rsa_key(RSA_CERT).err(), Some(PemError::NoBlock("PRIVATE KEY")));
+        assert_eq!(rsa_key(&format!("{RSA_PKCS8}{RSA_PKCS1}")).err(), Some(PemError::BadBlock("more than one private key")));
+        // It has 1024 bits.
+        assert_eq!(rsa_key(RSA_PKCS1).err(), Some(PemError::BadRsaKey));
+    }
+
+    #[test]
+    fn the_der_of_an_rsa_key_is_read_strictly() {
+        let whole = der(RSA_PKCS8);
+        let mut key = Der(Der(pkcs8(&whole, rsa_algorithm).unwrap()).expect(SEQUENCE, "").unwrap());
+        let mut good: Vec<Vec<u8>> = Vec::new();
+        while !key.0.is_empty() {
+            good.push(key.expect(INTEGER, "").unwrap().to_vec());
+        }
+        assert_eq!(good.len(), 9);
+        let read = |numbers: &[Vec<u8>]| {
+            let content: Vec<u8> = numbers.iter().flat_map(|number| element(INTEGER, number)).collect();
+            rsa_key(&pem("RSA PRIVATE KEY", &element(SEQUENCE, &content))).err()
+        };
+        assert_eq!(read(&good), None);
+        // Version 1 is a key of more than two primes.
+        assert_eq!(read(&[vec![vec![1]], good[1..].to_vec()].concat()), Some(PemError::BadDer("the version of the key is not 0")));
+        assert_eq!(read(&good[..8]), Some(PemError::BadDer("an element is missing")));
+        assert_eq!(read(&[good.clone(), vec![vec![1]]].concat()), Some(PemError::BadDer("bytes after the key")));
+        let form = Some(PemError::BadDer("a number of the key is not above 0 in its shortest form"));
+        for at in 1..9 {
+            for number in [vec![], vec![0], vec![0x80], vec![0, 1], [vec![0], good[at].clone()].concat()] {
+                let mut bad = good.clone();
+                bad[at] = number;
+                assert_eq!(read(&bad), form, "number {at}");
+            }
+        }
+        let mut other = good.clone();
+        *other[3].last_mut().unwrap() ^= 2;
+        assert_eq!(read(&other), Some(PemError::BadRsaKey));
+
+        let inner = element(OCTET_STRING, pkcs8(&whole, rsa_algorithm).unwrap());
+        let info = |algorithm: &[Vec<u8>], after: &[u8]| {
+            let algorithm = element(SEQUENCE, &algorithm.concat());
+            let content = [element(INTEGER, &[0]), algorithm, inner.clone()].concat();
+            rsa_key(&pem("PRIVATE KEY", &[element(SEQUENCE, &content), after.to_vec()].concat())).err()
+        };
+        let (oid, null) = (element(OID, OID_RSA), element(NULL, &[]));
+        assert_eq!(info(&[oid.clone(), null.clone()], &[]), None);
+        assert_eq!(info(&[oid.clone(), null.clone()], &[0]), Some(PemError::BadDer("bytes after the key")));
+        assert_eq!(info(&[oid.clone()], &[]), Some(PemError::BadDer("an element is missing")));
+        let parameters = Some(PemError::BadDer("the parameters of an RSA key are not NULL"));
+        for bad in [vec![oid.clone(), null.clone(), null], vec![oid.clone(), element(NULL, &[0])], vec![oid.clone(), oid]] {
+            assert_eq!(info(&bad, &[]), parameters);
         }
     }
 

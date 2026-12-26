@@ -1,0 +1,17 @@
+# For a fork: the upstream repository, how it is synced, and the last sync.
+# Enforced by: check_project_yaml.py (shape); a scheduled workflow reports
+# upstream commits not yet taken
+schema: upstream-v1
+document: UPSTREAM
+purpose: "For a fork: the upstream repository, how it is synced, and the last sync."
+enforced_by: "check_project_yaml.py (shape); a scheduled workflow reports upstream commits not yet taken"
+row_shapes:
+  rules: [id, rule]
+# repository: the upstream URL, or none
+repository: null
+# last_sync: the upstream commit last merged
+last_sync: null
+rules: []
+# rules row:
+# - id: kebab-case id
+#   rule: how syncing is done

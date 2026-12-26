@@ -1,0 +1,180 @@
+# Checks the proofs of named crates at a named commit, on GitHub's free runners:
+# before a change to a proved crate lands, somebody has to have seen its proofs
+# pass at exactly that commit, and one Mac did all of that. By hand, or at night
+# for what is due on main (prove-main.yml):
+#
+#   gh workflow run prove-crates.yml -f commit=FULL_ID -f crates="compiler/cli compiler/cli/rattle, compiler/typeck"
+#
+# A crate is named by its folder in rattle/. A comma starts another machine; the
+# crates of one machine are proved one after another and share what they have in
+# common. The compiler that checks them is of the same commit (last-compiler.yml). If
+# the last one can't build it, let bootstrap.yml build it from source first, and
+# start this when that run has passed.
+#
+# The last job lists every crate that was asked for as passed, failed or NOT RUN,
+# with the commit, and is red unless all passed. It proves a library itself, given
+# the contracts of the crates below it, whose own proofs it doesn't check. The proof
+# of a program is its verdict, which needs the theorems of all the crates below it.
+#
+# compiler-proofs.yml (#1103) is for all of the compiler's proofs by a label.
+name: prove-crates
+run-name: prove ${{ inputs.crates }} at ${{ inputs.commit }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: "The full id of the commit"
+        type: string
+        required: true
+      crates:
+        description: "Folders in rattle/, such as compiler/cli. A comma starts another machine"
+        type: string
+        required: true
+  workflow_call:
+    inputs:
+      commit:
+        type: string
+        required: true
+      crates:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: prove-crates-${{ inputs.commit }}-${{ inputs.crates }}
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    name: what to prove
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      groups: ${{ steps.plan.outputs.groups }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - name: Plan the machines
+        id: plan
+        env:
+          COMMIT: ${{ inputs.commit }}
+          CRATES: ${{ inputs.crates }}
+        run: python3 -B .github/scripts/prove_crates.py plan >> "$GITHUB_OUTPUT"
+
+  compiler:
+    name: the commit's
+    needs: plan
+    uses: ./.github/workflows/last-compiler.yml
+    permissions:
+      actions: read
+      contents: read
+    with:
+      commit: ${{ inputs.commit }}
+      name: trial
+
+  prove:
+    name: prove (${{ matrix.group.crates }})
+    needs: [plan, compiler]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      # The rest of our machines are for the tests of pull requests (.github/ci-budget.yaml).
+      max-parallel: 4
+      matrix:
+        group: ${{ fromJSON(needs.plan.outputs.groups) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.commit }}
+          persist-credentials: false
+      # The commit may be older than these scripts, or have changed them.
+      - name: The scripts of this workflow's own commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: own
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - name: The compiler needs a CPU with AVX2, as rattle/README.md says
+        run: grep -q avx2 /proc/cpuinfo || { echo "::error::this runner lacks the AVX2 rattle/README.md requires"; exit 1; }
+      # compiler/cli/verified filled the disk and lost the runner (25 Dec 2026): remove what no proof needs, and keep
+      # Bazel's outputs on the second disk when the runner has a roomier one there.
+      - name: Room on the disk
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL \
+            /usr/share/swift /usr/local/share/powershell /usr/lib/jvm /usr/local/share/chromium /usr/local/lib/node_modules /opt/az
+          sudo docker image prune --all --force > /dev/null || true
+          free() { df --output=avail "$1" 2> /dev/null | tail -1; }
+          if [ -d /mnt ] && [ "$(free /mnt)" -gt "$(free /)" ]; then
+            sudo mkdir -p /mnt/bazel && sudo chown "$USER" /mnt/bazel
+            echo "startup --output_user_root=/mnt/bazel" >> "$HOME/.bazelrc"
+          fi
+          df -h / /mnt || df -h /
+      - uses: bazelbuild/setup-bazelisk@b39c379c82683a5f25d34f0d062761f62693e0b2 # v3.0.0
+      - name: Restore Bazel's disk cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/bazel-disk-cache
+          key: prove-disk-${{ matrix.group.name }}-${{ inputs.commit }}
+          restore-keys: prove-disk-${{ matrix.group.name }}-
+      - name: Take the commit's compiler
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: compiler
+          path: rattle/build
+      - name: Check the proofs
+        env:
+          COMMIT: ${{ inputs.commit }}
+          CRATES: ${{ matrix.group.crates }}
+        run: |
+          chmod +x rattle/build/rattle
+          python3 -B own/.github/scripts/prove_crates.py prove . "$RUNNER_TEMP/bazel-disk-cache" 320 proved.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: "!cancelled()"
+        with:
+          name: proved-${{ matrix.group.name }}
+          path: proved.json
+          retention-days: 30
+      # The repository's cache holds 10 GB in all, main's compiler among it.
+      - name: The size of the disk cache
+        id: size
+        if: "!cancelled()"
+        run: |
+          size=$(du -sm "$RUNNER_TEMP/bazel-disk-cache" | cut -f1)
+          echo "Bazel's disk cache has $size MB."
+          [ "$size" -gt 2000 ] || echo "small=true" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: "!cancelled() && steps.size.outputs.small == 'true'"
+        with:
+          path: ${{ runner.temp }}/bazel-disk-cache
+          key: prove-disk-${{ matrix.group.name }}-${{ inputs.commit }}
+
+  report:
+    name: every crate passed
+    needs: [plan, prove]
+    if: "!cancelled()"
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      # Without any it fails, and the report says that nothing ran.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        continue-on-error: true
+        with:
+          pattern: proved-*
+          path: proved
+      - name: Every crate that was asked for, and what became of it
+        env:
+          COMMIT: ${{ inputs.commit }}
+          CRATES: ${{ inputs.crates }}
+        run: python3 -B .github/scripts/prove_crates.py report proved

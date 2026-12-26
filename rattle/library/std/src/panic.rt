@@ -92,7 +92,10 @@ pub fn panic_any<M: Any + Drop + Send>(message: M) -> !
     ensures { ⊥ }
 {
     let payload: &(dyn Any + Drop + Send) = &message;
-    let text = payload.downcast_ref::<String>().map(|text| text.as_str());
+    let text = match payload.downcast_ref::<&'static str>() {
+        Some(text) => Some(*text),
+        None => payload.downcast_ref::<String>().map(|text| text.as_str()),
+    };
     report(payload, text, Location::caller());
     crate::rt::end_in_panic()
 }

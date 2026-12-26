@@ -33,6 +33,22 @@ class Classify(unittest.TestCase):
         self.assertEqual(r.module_of("antt/crates/antt-lsp/src/position.rs"), "antt-crate-antt-lsp")
         self.assertEqual(r.module_of("rattle/compiler/x.rs"), "rattle-compiler")
         self.assertEqual(r.module_of("antt/Cargo.toml"), "build-manifests")
+        self.assertEqual(r.module_of("arm64-model/A64/Exec.lean"), "arm64-model")
+        self.assertEqual(r.module_of("win-model/win-user/lean/Main.lean"), "win-model")
+
+
+class Covered(unittest.TestCase):
+    def test_every_module_has_a_check(self):
+        # A new module needs a check in CHECKS, or a line there that says why none can exist (#1373).
+        self.assertEqual(r.uncovered(r.census()[2]), [])
+
+    def test_a_module_without_a_check_is_listed(self):
+        with mock.patch.object(r, "CHECKS", [c for c in r.CHECKS if "ptx-model" not in c["owners"]]):
+            self.assertEqual(r.uncovered(["ptx-model", "stack"]), ["ptx-model"])
+            self.assertIn("  unmapped:\n    - ptx-model\n", r.render(["ptx-model/PTXModel.lean", "stack/a.rs"]))
+
+    def test_no_module_left_reads_as_an_empty_list(self):
+        self.assertIn("  unmapped: []\n", r.render(["stack/a.rs"]))
 
 
 class CheckMode(unittest.TestCase):

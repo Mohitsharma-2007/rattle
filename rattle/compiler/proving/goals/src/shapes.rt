@@ -10,12 +10,15 @@ use antt::Term;
 use base::ItemId;
 use quote::quote_id;
 use statements::{
-    Binding, Error, Feature, Form, Named, Selection, Sort, Terms, Value, apply_all, list, logic,
-    part_name,
+    Arguments, Binding, Error, Feature, Flaw, Form, Named, Selection, Slot, Sort, Terms, Value,
+    apply_all, list, logic, part_name,
 };
 use std::collections::BTreeSet;
 use std::mem::replace;
 use types::{DataRef, HeadRef, ItemRef, KindRef, ProofView};
+
+/// The trait of a type's allocator.
+const ALLOCATOR: &str = "core::alloc::allocator::Allocator";
 
 /// An item of `RattleGlue.Shapes`.
 pub fn of_shapes(name: &str) -> Term {
@@ -70,61 +73,194 @@ impl<'a> Shaped<'a> {
         (Use::First(self.id()), term)
     }
 
+    /// Where its law's proof starts from.
+    fn starts(&self) -> Vec<ItemId> {
+        let mut all = vec![self.id()];
+        if let Ok(terms) = Terms::new(self.item)
+            && !allocators_of(&terms.scope.own()).is_empty()
+        {
+            all.push(global_id());
+        }
+        all
+    }
+
     /// `λ D Shown. (arguments) → Shown name`
     pub fn define_cases(&self) -> Result<Term, Error> {
         let mut terms = Terms::new(self.item)?;
-        let (binders, slots) = bind_arguments(&mut terms, 2)?;
-        let shown = Term::Local(1).apply(slots.into_lets(own_name(&terms)));
-        let each = Term::lambda("Shown", binders.into_pis(shown));
+        let bound = bind_arguments(&mut terms, 2)?;
+        let shown = Term::Local(1).apply(bound.slots.into_lets(own_name(&terms)));
+        let each = Term::lambda("Shown", bound.binders.into_pis(shown));
         Ok(Term::lambda("D", each))
     }
 
     /// The declarations, and then what the law holds for.
     pub fn binders(&self) -> Result<Named, Error> {
-        let (binders, _) = bind_arguments(&mut Terms::new(self.item)?, 1)?;
-        Ok(Named::new().with("D", logic("Declarations")).then(binders))
+        let bound = bind_arguments(&mut Terms::new(self.item)?, 1)?;
+        Ok(Named::new()
+            .with("D", logic("Declarations"))
+            .then(bound.binders))
     }
+}
+
+/// A law's variables, and what it takes for each of the type's slots.
+struct Bound<'a> {
+    binders: Named,
+    /// It is empty if each slot is a variable of its own.
+    slots: Named,
+    at: Arguments<'a>,
 }
 
 /// A type's arguments, as the variables from `first` on, and then the value of each slot. If its name keeps its
 /// invariants, the last argument is the `X-Bounds` that gives those.
-fn bind_arguments(terms: &mut Terms<'_>, first: usize) -> Result<(Named, Named), Error> {
+fn bind_arguments<'a>(terms: &mut Terms<'a>, first: usize) -> Result<Bound<'a>, Error> {
+    let fixed = allocators_of(&terms.scope.own());
+    let at = at_global(terms, &fixed)?;
     let kept = terms
         .scope
         .slots()
         .iter()
         .position(|it| it.sort == Sort::Invariants);
-    let Some(count) = kept else {
-        return Ok((terms.bind(Selection::Identity, first)?, Named::new()));
-    };
+    if kept.is_none() && fixed.is_empty() {
+        let binders = terms.bind(Selection::Identity, first)?;
+        return Ok(Bound {
+            binders,
+            slots: Named::new(),
+            at,
+        });
+    }
 
-    let mut binders = terms.bind_some(Selection::Identity, first, count)?;
-    let (item, mut slots) = (terms.item.get(), Named::new());
+    let count = kept.unwrap_or(terms.scope.slots().len());
+    let declared = terms.bind_some(Selection::Identity, first, count)?;
+
+    let (item, mut binders, mut slots) = (terms.item.get(), Named::new(), Named::new());
     let mut bounds = of_type(item, "Bounds");
     let mut invariants = of_type(item, "kept_invariants").apply(Term::Local(0));
-    for slot in terms.scope.slots() {
+    let mut declared = declared.into_entries().into_iter();
+    for slot in &terms.scope.slots().to_vec() {
         if !Selection::Identity.has(slot.sort) || slot.index == count {
             continue;
         }
         if slot.index > count {
             return Err(Error::Unsupported(Feature::KeptInvariants));
         }
+        let Some((name, ty)) = declared.next() else {
+            return Err(Error::IllFormed(Flaw::MissingSlot));
+        };
 
-        slots.push(&slot.name, terms.variable(slot));
+        let mut variable = None;
+        if !is_fixed(slot, &fixed) {
+            variable = Some(first.saturating_add(binders.len()));
+            binders.push(&name, ty);
+        }
         if slot.sort == Sort::Type {
-            bounds = bounds.apply(Term::project(terms.variable(slot), "Value"));
-            invariants = invariants.apply(logic("seen").apply(terms.variable(slot)));
+            let seen = logic("seen").apply(value_of(terms, slot, variable, &at)?);
+            bounds = bounds.apply(Term::project(value_of(terms, slot, variable, &at)?, "Value"));
+            invariants = invariants.apply(seen);
         } else if slot.sort == Sort::Const {
-            bounds = bounds.apply(terms.variable(slot));
-            invariants = invariants.apply(terms.variable(slot));
+            bounds = bounds.apply(value_of(terms, slot, variable, &at)?);
+            invariants = invariants.apply(value_of(terms, slot, variable, &at)?);
+        }
+        slots.push(&slot.name, value_of(terms, slot, variable, &at)?);
+    }
+
+    let mut last = first.saturating_add(binders.len());
+    if kept.is_some() {
+        binders.push("Self-bounds", bounds);
+        slots.push("Self-invariants", invariants.apply(Term::Local(last)));
+        last = last.saturating_add(1);
+    }
+    terms.binding = Binding::Curried(Selection::Identity, last);
+    Ok(Bound { binders, slots, at })
+}
+
+fn global_id() -> ItemId {
+    ItemId::root("alloc").child("alloc").child("Global")
+}
+
+/// The parameters that `Allocator` bounds, and those bounds. A first value holds its allocator, and the shape can
+/// only give `Global`'s, so the law is about that one.
+fn allocators_of(own: &Arguments<'_>) -> Vec<u32> {
+    let mut subjects = Vec::new();
+    for value in &own.values {
+        if is_allocator_bound(value) {
+            subjects.extend(value.arguments().values);
         }
     }
 
-    let last = first.saturating_add(binders.len());
-    binders.push("Self-bounds", bounds);
-    slots.push("Self-invariants", invariants.apply(Term::Local(last)));
-    terms.binding = Binding::Curried(Selection::Identity, last.saturating_add(1));
-    Ok((binders, slots))
+    let (mut fixed, mut index) = (Vec::new(), 0u32);
+    for value in &own.values {
+        if is_allocator_bound(value) || value.is_among(&subjects) {
+            fixed.push(index);
+        }
+        index = index.saturating_add(1);
+    }
+    fixed
+}
+
+fn is_allocator_bound(value: &Value<'_>) -> bool {
+    matches!(value.form(), Form::Assumed(of) if of.item().path().as_str() == ALLOCATOR)
+}
+
+/// The item's own parameters, with `Global` and its impl for these.
+fn at_global<'a>(terms: &mut Terms<'a>, fixed: &[u32]) -> Result<Arguments<'a>, Error> {
+    let own = terms.scope.own();
+    if fixed.is_empty() {
+        return Ok(own);
+    }
+
+    let implementation = ItemId::root("alloc")
+        .child("alloc")
+        .child("impl-Allocator-for-Global");
+    let items = terms.scope.items();
+    let (Some(global), Some(allocates)) = (items.find(global_id()), items.find(implementation))
+    else {
+        return Err(Error::IncompleteCore);
+    };
+    let (KindRef::Type(global), KindRef::Impl(allocates)) = (global.kind(), allocates.kind())
+    else {
+        return Err(Error::IncompleteCore);
+    };
+    let Some(allocates) = allocates.with_trait() else {
+        return Err(Error::IncompleteCore);
+    };
+    let global = terms.scope.type_of(global, Arguments::none());
+    let allocates = terms.scope.witness_of(allocates, Arguments::none());
+
+    let (mut at, mut index) = (Arguments::none(), 0u32);
+    for value in &own.values {
+        at.values.push(if !fixed.contains(&index) {
+            value.clone()
+        } else if is_allocator_bound(value) {
+            allocates.clone()
+        } else {
+            global.clone()
+        });
+        index = index.saturating_add(1);
+    }
+    at.regions = own.regions;
+    at.levels = own.levels;
+    Ok(at)
+}
+
+/// Whether the law has `Global`'s part for a slot, and no variable.
+fn is_fixed(slot: &Slot, fixed: &[u32]) -> bool {
+    matches!(slot.sort, Sort::Type | Sort::Witness | Sort::Kept)
+        && slot.path.first().is_some_and(|it| fixed.contains(it))
+}
+
+/// Its variable, or else what these arguments have for it.
+fn value_of<'a>(
+    terms: &mut Terms<'a>,
+    slot: &Slot,
+    variable: Option<usize>,
+    at: &Arguments<'a>,
+) -> Result<Term, Error> {
+    if let Some(it) = variable {
+        return Ok(Term::Local(it));
+    }
+    // Its own invariants can't be written at `Global`, so this asks for no other slot.
+    let found = terms.instantiate_slot(terms.item, at, Selection::Identity, &slot.name)?;
+    found.ok_or(Error::IllFormed(Flaw::MissingSlot))
 }
 
 fn own_name(terms: &Terms<'_>) -> Term {
@@ -191,7 +327,7 @@ impl<'a> Plan<'a> {
     /// The proof of a law assumes only other crates' laws, so none rests on itself.
     pub fn uses_for_first(&self, of: &Shaped<'_>) -> Uses {
         let mut uses = Vec::new();
-        for id in self.reached_from(vec![of.id()]) {
+        for id in self.reached_from(of.starts()) {
             uses.append(&mut self.for_a_proof(id, self.uses_of(id, Reach::Partial)));
         }
         uses.retain(|it| matches!(it.0, Use::Layout(_) | Use::Ownership(_) | Use::Impl(_)));
@@ -211,11 +347,11 @@ impl<'a> Plan<'a> {
     /// The logic's `Inside`, under the type's `binders`.
     pub fn define_inside(&self, of: &Shaped<'a>) -> Result<Term, Error> {
         let mut terms = Terms::new(of.item)?;
-        let (_, slots) = bind_arguments(&mut terms, 1)?;
+        let Bound { slots, at, .. } = bind_arguments(&mut terms, 1)?;
 
-        let (own, mut fields) = (terms.scope.own(), Vec::new());
+        let mut fields = Vec::new();
         if let KindRef::Type(data) = of.item.kind() {
-            fields = fields_of(&mut terms, data, &own);
+            fields = fields_of(&mut terms, data, &at);
         }
         let inside = Named::new()
             .with("type", own_name(&terms))
@@ -275,10 +411,25 @@ impl<'a> Plan<'a> {
         it: &Shaped<'a>,
         ty: &Value<'a>,
     ) -> Result<Term, Error> {
-        let mut arguments = arguments_of(terms.source(ty)?);
+        let (own, at) = (Terms::new(it.item)?, ty.arguments());
+        let fixed = allocators_of(&own.scope.own());
+        if !has_global(&at, &fixed) {
+            return Err(Error::Unsupported(Feature::OtherType));
+        }
+
+        let mut arguments = Vec::new();
+        let mut passed = arguments_of(terms.source(ty)?).into_iter();
+        for slot in own.scope.slots() {
+            if Selection::Identity.has(slot.sort)
+                && let Some(argument) = passed.next()
+                && !is_fixed(slot, &fixed)
+            {
+                arguments.push(argument);
+            }
+        }
         if matches!(it.item.kind(), KindRef::Type(data) if data.get().keeps_invariants()) {
             arguments.pop();
-            arguments.push(terms.bounds_of_type(it.item, &ty.arguments())?);
+            arguments.push(terms.bounds_of_type(it.item, &at)?);
         }
         let case = Term::lambda("each", apply_all(Term::Innermost(0), arguments));
 
@@ -292,6 +443,21 @@ impl<'a> Plan<'a> {
                 .into_record(),
         )
     }
+}
+
+/// Whether a type has `Global` wherever its law does.
+fn has_global(at: &Arguments<'_>, fixed: &[u32]) -> bool {
+    let mut index = 0u32;
+    for value in &at.values {
+        if fixed.contains(&index)
+            && value.as_impl().is_none()
+            && value.as_data().is_none_or(|it| it.id() != global_id())
+        {
+            return false;
+        }
+        index = index.saturating_add(1);
+    }
+    true
 }
 
 fn holds_its_arguments(ty: &Value<'_>) -> bool {
@@ -323,7 +489,7 @@ fn push_each<'a>(
 fn fields_of<'a>(
     terms: &mut Terms<'a>,
     data: DataRef<'a>,
-    at: &statements::Arguments<'a>,
+    at: &Arguments<'a>,
 ) -> Vec<Value<'a>> {
     let mut all = Vec::new();
     for (_, fields) in &data.variants() {

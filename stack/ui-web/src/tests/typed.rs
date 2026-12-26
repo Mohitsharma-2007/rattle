@@ -129,6 +129,29 @@ fn a_typed_frame_needs_a_standard_event_without_a_kind_of_its_own() {
     assert!(read(&typed(&[], "touchstart", &fields(&[0.0, 1.0], &[])), |_, _| ()).is_none());
 }
 
+/// One event of each shape that `typed.rs` has a reader for.
+#[test]
+fn a_frame_of_any_shape_that_holds_less_or_more_than_it_says_is_refused() {
+    let shapes = ["pointerdown", "mousedown", "touchstart", "wheel", "keyup", "focus", "paste", "dragover", "play", "animationend",
+        "transitionend", "scroll", "select", "change"];
+    for name in shapes {
+        sample(name, |mut fields, _| {
+            let (numbers, texts) = (crate::word(&mut fields).unwrap(), crate::word(&mut fields).unwrap());
+            let says = |numbers: u32, texts: u32| typed(&[], name, &frame(&[numbers, texts], fields));
+            assert!(read(&says(numbers, texts), |_, _| ()).is_some(), "{name}");
+            for (numbers, texts) in [(numbers + 1, texts), (numbers, texts + 1), (u32::MAX, texts), (numbers, u32::MAX)] {
+                assert!(read(&says(numbers, texts), |_, _| ()).is_none(), "{name} with {numbers} numbers and {texts} texts");
+            }
+            if texts > 0 {
+                assert!(read(&says(numbers, texts - 1), |_, _| ()).is_none(), "{name} with a text too many");
+            }
+            if numbers > 0 {
+                assert!(read(&says(numbers - 1, texts), |_, _| ()).is_none(), "{name} with a number too many");
+            }
+        });
+    }
+}
+
 #[test]
 fn a_value_the_frame_leaves_out_is_empty() {
     let none = fields(&[], &[]);

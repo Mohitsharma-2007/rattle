@@ -25,11 +25,11 @@ use crate::error::{Outcome, at};
 use crate::headers::push_families;
 use crate::macros::bodies::early_bodies;
 use crate::macros::{Defined, Site, SiteKind, is_built_in, macro_derives};
-use crate::names::{Binding, Bindings, NAMESPACES, Names, Namespace, Target};
+use crate::names::{Age, Binding, Bindings, NAMESPACES, Names, Namespace, Target};
 use crate::{Definitions, Diagnostic, Error, Feature};
 use base::{ItemId, Name, checked};
 pub(crate) use checks::check_attributes;
-use expansion::{Home as MacroHome, Macro, Writers};
+use expansion::{Configuration, Home as MacroHome, Macro, Writers};
 use impl_name::impl_name;
 pub(crate) use source::FileId;
 pub use source::{Source, Unread};
@@ -75,7 +75,7 @@ impl Kind {
     pub(crate) fn of(written: &ItemKind<'_>) -> Kind {
         match written {
             ItemKind::Function(_) => Kind::Function,
-            ItemKind::Struct(_) | ItemKind::Enum(_) => Kind::Type,
+            ItemKind::Struct(_) | ItemKind::Union(_) | ItemKind::Enum(_) => Kind::Type,
             ItemKind::Trait(_) => Kind::Trait,
             ItemKind::Impl(_) => Kind::Impl,
             ItemKind::Static { .. } => Kind::Static,
@@ -98,6 +98,8 @@ pub(crate) struct Collector<'a, 's> {
     is_tested: bool,
     is_rs: bool,
     is_rs_root: bool,
+    /// The year of the file's.
+    pub(crate) edition: u16,
     is_expansion: bool,
     /// Whether the build is for `x86_64-windows`.
     is_windows: bool,
@@ -133,6 +135,18 @@ impl<'a, 's> Collector<'a, 's> {
             is_tested: source.is_tested(outer),
             is_rs: source.extension == Extension::Rs,
             is_rs_root: source.extension == Extension::Rs && source.module == outer.names().root(),
+            // What a macro wrote is of the edition of the file around it.
+            edition: if source.is_expansion {
+                outer
+                    .settings
+                    .conditions_in(outer.names(), module.path.id())
+                    .edition()
+            } else {
+                source
+                    .extension
+                    .conditions(&outer.settings.configuration)
+                    .edition()
+            },
             is_expansion: source.is_expansion,
             is_windows: outer.is_windows(),
             input: source.file.input(),
@@ -143,6 +157,11 @@ impl<'a, 's> Collector<'a, 's> {
             path_counts,
             found: Collected::new(module.order.clone(), items.len()),
         };
+        // The crate's names get the edition only once all its modules are known.
+        if collector.edition < Configuration::NEWEST_EDITION {
+            let age = Age::of(collector.edition);
+            collector.names.set_age(module.path.id(), age);
+        }
         collector.collect_items(&module.path, items);
 
         let Collector {
@@ -339,7 +358,7 @@ impl<'a, 's> Collector<'a, 's> {
             ItemKind::Const { name, .. } | ItemKind::Static { name, .. } => {
                 (name, &[Namespace::Values])
             }
-            ItemKind::Struct(it) => (it.name(), &[Namespace::Types]),
+            ItemKind::Struct(it) | ItemKind::Union(it) => (it.name(), &[Namespace::Types]),
             ItemKind::Enum(it) => (it.name(), &[Namespace::Types]),
             ItemKind::Trait(it) => (it.name(), &[Namespace::Types]),
             ItemKind::TypeAlias { name, .. } => (name, &[Namespace::Types]),
@@ -534,7 +553,8 @@ impl<'a, 's> Collector<'a, 's> {
         }
         let mut rules = at(
             name.span(),
-            Macro::new(self.names.root(), written, is_rooted).map_err(Error::Macro),
+            Macro::new(self.names.root(), written, is_rooted, self.edition)
+                .map_err(Error::Macro),
         )?;
         rules.set_home(MacroHome::new(self.source, name.as_str(), written));
         crate::macros::helpers::declare(item, &mut rules)?;
@@ -723,7 +743,8 @@ fn enclosing_module(names: &Names, module: ItemId, path: syntax::Path<'_>) -> Op
             "crate" if index == 0 => names.root(),
             "self" if index == 0 => module,
             "super" if may_climb => names.named_parent(found)?,
-            _ if index == 0 => return None,
+            _ if index == 0 && !names.starts_at_root(module) => return None,
+            _ if index == 0 => toward(names, names.root(), module, name)?,
             _ => toward(names, found, module, name)?,
         };
         may_climb = name == "self" || name == "super";

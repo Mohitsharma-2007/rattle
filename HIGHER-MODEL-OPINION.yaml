@@ -50,3 +50,15 @@ entries:
     Starting a child process needs a design note before code. Package names treat _ and - as the same.
   do_not_re_escalate: The rulings above.
   verify_instead: .github/scripts/plan.py, .github/scripts/trusted_base.py and tools/maintainer/land-pr.sh.
+- id: 2026-12-22-stale-docs-audit
+  kind: correction
+  host: Claude
+  model: claude-mythos-5-2
+  date: 22 December 2026
+  subject: Which statements in the root documents, the workflow headers and the check scripts no longer match the code?
+  context: Read-only cross-reference of main at 4bbb59e, asked for by the owner; its patch was checked again line by line
+    against main at f5ff94b3d before it landed.
+  ruling: Who owns which path is what CODEOWNERS says and no comment may say otherwise. DOCUMENTATION.yaml lists every root
+    document once. A link into a Markdown file names a heading that exists, in the root YAML documents too.
+  do_not_re_escalate: The corrections in that commit.
+  verify_instead: .github/scripts/floor_docs.py and .github/scripts/md_links.py.

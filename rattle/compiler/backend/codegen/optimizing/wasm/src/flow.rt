@@ -1,0 +1,230 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! From blocks that jump to blocks inside blocks, after Ramsey, "Beyond Relooper" (2022). A block stands inside the
+//! one that dominates it. One that several jumps reach follows a `block`, which those jumps leave, and the head of a
+//! loop is in a `loop`, which the jumps back repeat.
+
+use crate::code::{Kind, ADD, BLOCK, IF, LOOP, SET_GLOBAL, STACK_TOP};
+use crate::fold::end_row;
+use crate::tests::Use;
+use crate::Writer;
+use ids::{Label, Run, ENTRY};
+use mid::{Operand, Otherwise, Reg, Term, Test};
+use mid_flow::dom::Dom;
+use mid_flow::graph::Graph;
+use mid_func::regs;
+
+/// Unset.
+const NONE: u32 = u32::MAX;
+
+/// What remains to be written, the next one last.
+#[derive(Clone, Copy)]
+enum Task {
+    /// A block and all that it dominates.
+    Tree(Label),
+    /// The second part of an `if`.
+    Otherwise,
+    /// The end of what was opened.
+    Close,
+}
+
+/// How the blocks lie in each other.
+#[derive(Drop)]
+pub struct Shape<'a> {
+    graph: &'a Graph,
+    dom: &'a Dom,
+    /// Whether a block stands after a `block`, because several jumps go forward to it.
+    is_merge: Vec<bool>,
+    is_head: Vec<bool>,
+    /// The merge blocks that each block dominates directly, the last one in the order first.
+    first: Vec<u32>,
+    next: Vec<u32>,
+    /// The levels of the label for jumps forward to a block and for those back to it.
+    forward: Vec<u32>,
+    back: Vec<u32>,
+    tasks: Vec<Task>,
+}
+
+impl<'a> Shape<'a> {
+    pub fn new(f: &mid::Func, graph: &'a Graph, dom: &'a Dom) -> Shape<'a> {
+        let count = f.nblocks;
+        let mut shape = Shape {
+            graph,
+            dom,
+            is_merge: vec![false; count],
+            is_head: vec![false; count],
+            first: vec![NONE; count],
+            next: vec![NONE; count],
+            forward: vec![NONE; count],
+            back: vec![NONE; count],
+            tasks: Vec::new(),
+        };
+        let mut jumps: Vec<u32> = vec![0; count];
+        for at in 0..graph.norder {
+            let block = graph.order[at];
+            let term = &f.blocks[block.id as usize].term;
+            // A jump by a table needs a label for each block.
+            let weight: u32 = if let Term::Switch { .. } = term { 2 } else { 1 };
+            for nth in 0..regs::edges(term) {
+                let to = regs::edge(f, term, nth);
+                if shape.is_back(block, to) {
+                    shape.is_head[to.id as usize] = true;
+                } else {
+                    jumps[to.id as usize] += weight;
+                }
+            }
+        }
+        for at in 0..graph.norder {
+            let block = graph.order[at];
+            if jumps[block.id as usize] > 1 {
+                shape.is_merge[block.id as usize] = true;
+                let above = dom.idom[block.id as usize].id as usize;
+                shape.next[block.id as usize] = shape.first[above];
+                shape.first[above] = block.id;
+            }
+        }
+        shape
+    }
+
+    fn is_back(&self, from: Label, to: Label) -> bool {
+        self.graph.rank[to.id as usize] <= self.graph.rank[from.id as usize]
+    }
+
+    /// The level of the label that a jump needs, unless the block stands in its place.
+    fn level(&self, from: Label, to: Label) -> Option<u32> {
+        if self.is_back(from, to) {
+            Some(self.back[to.id as usize])
+        } else if self.is_merge[to.id as usize] {
+            Some(self.forward[to.id as usize])
+        } else {
+            None
+        }
+    }
+}
+
+impl Writer<'_> {
+    /// Writes the whole body.
+    #[partial]
+    pub fn write_blocks(&mut self, shape: &mut Shape<'_>) {
+        shape.tasks.push(Task::Tree(ENTRY));
+        while let Some(task) = shape.tasks.pop() {
+            match task {
+                Task::Tree(block) => self.write_tree(shape, block),
+                Task::Otherwise => self.code.otherwise(),
+                Task::Close => self.code.close(),
+            }
+        }
+        // All paths have ended, but a check of the module only sees that the last `end` can be passed.
+        self.code.trap();
+    }
+
+    #[partial]
+    fn write_tree(&mut self, shape: &mut Shape<'_>, block: Label) {
+        if shape.is_head[block.id as usize] {
+            shape.back[block.id as usize] = self.code.open(LOOP);
+            shape.tasks.push(Task::Close);
+        }
+        let mut merge = shape.first[block.id as usize];
+        while merge != NONE {
+            shape.forward[merge as usize] = self.code.open(BLOCK);
+            shape.tasks.push(Task::Tree(Label { id: merge }));
+            shape.tasks.push(Task::Close);
+            merge = shape.next[merge as usize];
+        }
+        self.block = block;
+        let run = self.f.blocks[block.id as usize].insts;
+        for row in run.first..run.first + run.len {
+            self.write_row(row);
+        }
+        self.write_end(shape, block);
+    }
+
+    fn write_end(&mut self, shape: &mut Shape<'_>, block: Label) {
+        let row = end_row(self.f, block);
+        match self.f.blocks[block.id as usize].term {
+            Term::Jump { to } => self.go(shape, block, to),
+            Term::Branch { test, yes, no } => self.write_branch(shape, block, test, yes, no),
+            Term::Switch { on, cases, otherwise } => self.write_switch(shape, block, on, cases, otherwise),
+            Term::Return { values } => {
+                self.push_words(row, values);
+                if self.reserved > 0 {
+                    self.code.get(self.frame);
+                    self.code.i32(self.reserved);
+                    self.code.op(ADD);
+                    self.code.with(SET_GLOBAL, STACK_TOP);
+                }
+                self.code.give();
+            }
+            Term::Stuck => self.code.trap(),
+        }
+    }
+
+    /// Goes to a block by a jump, or writes it here.
+    fn go(&mut self, shape: &mut Shape<'_>, from: Label, to: Label) {
+        match self.label(shape, from, to) {
+            Some(level) => self.code.jump(level),
+            None => shape.tasks.push(Task::Tree(to)),
+        }
+    }
+
+    fn label(&mut self, shape: &Shape<'_>, from: Label, to: Label) -> Option<u32> {
+        let level = shape.level(from, to);
+        if shape.is_back(from, to) && !shape.dom.dominates(to, from) {
+            self.refuse("a loop that is entered in two places");
+            return Some(0);
+        }
+        level
+    }
+
+    fn write_branch(&mut self, shape: &mut Shape<'_>, block: Label, test: Test, yes: Label, no: Label) {
+        let row = end_row(self.f, block);
+        match (self.label(shape, block, yes), self.label(shape, block, no)) {
+            (Some(yes), Some(no)) => {
+                // The jump to what follows may turn out to be needless, if it is the last one.
+                let is_inverse = yes == self.code.depth;
+                self.push_test(row, test, is_inverse, Use::Condition);
+                self.code.jump_if(if is_inverse { no } else { yes });
+                self.code.jump(if is_inverse { yes } else { no });
+            }
+            (Some(level), None) => {
+                self.push_test(row, test, false, Use::Condition);
+                self.code.jump_if(level);
+                shape.tasks.push(Task::Tree(no));
+            }
+            (None, Some(level)) => {
+                self.push_test(row, test, true, Use::Condition);
+                self.code.jump_if(level);
+                shape.tasks.push(Task::Tree(yes));
+            }
+            (None, None) => {
+                self.push_test(row, test, false, Use::Condition);
+                self.code.open(IF);
+                shape.tasks.push(Task::Close);
+                shape.tasks.push(Task::Tree(no));
+                shape.tasks.push(Task::Otherwise);
+                shape.tasks.push(Task::Tree(yes));
+            }
+        }
+    }
+
+    /// Each switch that is left is a table: `expand` has numbered its keys from 0, and no other number gets here.
+    fn write_switch(&mut self, shape: &Shape<'_>, block: Label, on: Reg, cases: Run, otherwise: Otherwise) {
+        let mut levels: Vec<u32> = Vec::new();
+        for at in 0..cases.len {
+            let case = self.f.cases[(cases.first + at) as usize];
+            if let Some(level) = self.label(shape, block, case.to)
+                && case.key == at as u64
+            {
+                levels.push(level);
+            }
+        }
+        let is_table = matches!(otherwise, Otherwise::Stuck) && levels.len() == cases.len as usize;
+        let (true, Some(last)) = (is_table, levels.pop()) else {
+            self.refuse("a switch that isn't a table, which an earlier pass should have replaced");
+            return;
+        };
+        self.push(end_row(self.f, block), Operand::Reg { reg: on }, Kind::I32);
+        self.code.jump_table(&levels, last);
+    }
+}

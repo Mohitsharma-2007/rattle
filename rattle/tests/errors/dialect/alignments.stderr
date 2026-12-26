@@ -10,7 +10,7 @@ error: an alignment is a power of two, up to 4096
 7 | #[repr(align(8192))]
   |        ^^^^^^^^^^^
 
-error: not supported yet: a `repr` other than a struct's `C`, `transparent` or `align`, `C` on an enum whose variants have no fields, or an enum's integer type of up to 64 bits
+error: not supported yet: a `repr` other than a struct's `C`, `transparent`, `packed` or `align`, or an enum's `C` or integer type of up to 64 bits
   --> alignments.rs:10:8
    |
 10 | #[repr(align(8))]

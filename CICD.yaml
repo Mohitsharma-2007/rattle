@@ -5,46 +5,159 @@ enforcement:
   every-job-has-a-time-limit:
   - lint:.github/scripts/workflow_limits.py
   - test:.github/scripts/test_workflow_limits.py::test_a_job_without_a_timeout_is_refused
-  - workflow:.github/workflows/antt.yml
+  - workflow:.github/workflows/antt.yml::The quick checks of the whole tree (tree_checks.py)
   every-workflow-has-a-concurrency-group:
   - test:.github/scripts/test_workflow_limits.py::test_a_workflow_without_concurrency_is_refused
-  - workflow:.github/workflows/antt.yml
+  - workflow:.github/workflows/antt.yml::The quick checks of the whole tree (tree_checks.py)
   code-scanning-is-a-repo-workflow:
   - lint:.github/scripts/workflow_limits.py
   - test:.github/scripts/test_workflow_limits.py::test_codeql_on_pull_requests_is_refused
-  - workflow:.github/workflows/codeql.yml
+  - workflow:.github/workflows/codeql.yml::analyze (${{ matrix.language }})
   closed-prs-stop-their-runs:
   - gate:.github/scripts/ci_queue.py
   - test:.github/scripts/test_ci_queue.py::test_a_closed_pull_requests_runs_are_cancelled
   - test:.github/scripts/test_ci_queue.py::test_an_open_pull_requests_head_is_never_cancelled
   repo-check-scripts-are-tested:
   - gate:.github/scripts/ci_controls.py
-  - workflow:.github/workflows/antt.yml
+  - workflow:.github/workflows/antt.yml::Unit tests for the repo-check scripts
   merge-only-the-reviewed-head:
   - test:.github/scripts/test_land_pr.py::test_reviewed_head_is_checked_before_any_pr_code_runs
+  main-runs-its-scope-and-everything-once-a-day:
+  - test:.github/scripts/test_ci_queue.py::test_a_push_to_main_runs_only_its_scope
+  - test:.github/scripts/test_ci_queue.py::test_a_run_asked_to_be_whole_runs_everything
+  - test:.github/scripts/test_stack_scope.py::test_the_timed_run_is_whole
+  - workflow:.github/workflows/main-whole.yml::Start antt.yml on main, whole
+  the-quick-checks-have-one-list:
+  - gate:.github/scripts/tree_checks.py
+  - test:.github/scripts/test_tree_checks.py::test_the_callers_run_the_list_and_keep_none_of_their_own
+  - test:.github/scripts/test_land_pr.py::test_main_that_moved_while_the_checks_ran_is_checked_with_the_pull_request
+  what-is-left-to-ci-runs-in-ci:
+  - test:.github/scripts/test_check.py::test_ci_runs_what_check_runs
+  - test:.github/scripts/test_check.py::test_before_ci_runs_what_no_job_of_ci_runs
+  a-standing-request-holds-every-merge:
+  - gate:.github/scripts/review_hold.py
+  - gate:.github/scripts/trusted_base.py
+  - gate:tools/maintainer/land-pr.sh
+  - test:.github/scripts/test_review_hold.py::test_request_survives_a_new_head
+  - test:.github/scripts/test_review_hold.py::test_dismissal_by_author_side_is_ignored
+  - test:.github/scripts/test_review_hold.py::test_substitute_before_seven_days_does_not_count
+  - test:.github/scripts/test_land_pr.py::test_standing_request_stops_the_merge_call
+  an-approval-of-the-exact-head-lets-the-bot-merge:
+  - gate:.github/scripts/automerge_gate.py
+  - test:.github/scripts/test_automerge_gate.py::test_an_approval_at_the_head_lets_an_owned_path_merge
+  - test:.github/scripts/test_automerge_gate.py::test_an_approval_of_an_older_commit_does_not_free_an_owned_path
+  - test:.github/scripts/test_automerge_gate.py::test_no_approval_answers_what_a_machine_found
+  - test:.github/scripts/test_automerge_gate.py::test_proved_code_waits_for_its_proof_run_whoever_approved
   every-workflow-is-in-the-ci-budget:
   - lint:.github/scripts/ci_slots.py
   - test:.github/scripts/test_ci_slots.py::test_a_workflow_that_is_not_in_the_budget_is_refused
   - test:.github/scripts/test_ci_slots.py::test_the_tree_keeps_to_its_budget
-  - workflow:.github/workflows/antt.yml
+  - workflow:.github/workflows/antt.yml::The quick checks of the whole tree (tree_checks.py)
+  a-cached-compiler-is-named-by-its-sources:
+  - gate:.github/scripts/compiler_key.py
+  - test:.github/scripts/test_compiler_key.py::test_every_compiler_in_the_cache_has_this_key
+  - test:.github/scripts/test_compiler_key.py::test_a_push_starts_the_build_for_exactly_the_sources
+  a-red-run-holds-every-merge:
+  - gate:.github/scripts/red_runs.py
+  - gate:.github/scripts/trusted_base.py
+  - gate:.github/scripts/ci_slots.py
+  - gate:tools/maintainer/land-pr.sh
+  - test:.github/scripts/test_red_runs.py::test_a_red_run_beside_ci_ok_holds
+  - test:.github/scripts/test_red_runs.py::test_a_run_that_is_still_going_is_waited_for
+  - test:.github/scripts/test_red_runs.py::test_a_job_that_passed_in_a_run_started_by_hand_counts
+  - test:.github/scripts/test_trusted_base.py::test_a_red_run_of_another_workflow_fails_the_required_check
+  - test:.github/scripts/test_ci_slots.py::test_one_pass_of_the_pump_starts_trusted_base_again
+  - test:.github/scripts/test_land_pr.py::test_a_red_run_of_another_workflow_stops_the_landing
+  a-proof-passes-before-the-landing:
+  - gate:.github/scripts/landing_proofs.py
+  - gate:.github/scripts/trusted_base.py
+  - test:.github/scripts/test_landing_proofs.py::test_proved_code_waits_for_every_crates_run
+  - test:.github/scripts/test_landing_proofs.py::test_every_file_that_a_proof_reads_has_an_answer
+  - test:.github/scripts/test_landing_proofs.py::test_a_changed_contract_needs_the_crates_that_use_it
+  - test:.github/scripts/test_landing_proofs.py::test_a_proof_from_before_a_commit_that_a_proof_reads_does_not_count
+  - test:.github/scripts/test_landing_proofs.py::test_a_crate_without_a_theorem_lands_only_if_it_says_so
+  - test:.github/scripts/test_landing_proofs.py::test_a_dropped_proof_lands_only_if_the_soundness_section_names_its_crate
+  - test:.github/scripts/test_landing_proofs.py::test_a_proof_moves_along_with_its_folder
+  - test:.github/scripts/test_landing_proofs.py::test_a_crate_of_the_compiler_counts_only_with_the_library_that_it_rests_on
+  - test:.github/scripts/test_trusted_base.py::test_a_missing_proof_run_fails_the_required_check
+  every-proof-gets-its-night:
+  - gate:.github/scripts/landing_proofs.py
+  - workflow:.github/workflows/prove-main.yml::The crates that nobody has proved as they are now
+  - test:.github/scripts/test_landing_proofs.py::test_a_crate_is_due_when_its_own_or_a_used_contract_changed
+  - test:.github/scripts/test_nightly.py::test_every_workflow_that_runs_by_the_clock_is_watched
+  a-proof-counts-at-its-own-commit:
+  - gate:.github/scripts/prove_crates.py
+  - test:.github/scripts/test_prove_crates.py::test_a_machine_that_died_is_listed_and_red
+  - test:.github/scripts/test_prove_crates.py::test_a_result_of_another_commit_is_none
+  - test:.github/scripts/test_prove_crates.py::test_a_forks_commit_never_runs_on_main
+  - test:.github/scripts/test_prove_crates.py::test_a_program_is_proved_by_its_verdict
+  - test:.github/scripts/test_prove_crates.py::test_a_proof_that_was_not_tried_is_not_called_failed
+  - test:.github/scripts/test_source_build.py::test_a_run_that_does_not_count_is_passed_over
   one-pusher-holds-a-bounded-share-of-ci:
   - gate:.github/scripts/ci_slots.py
   - test:.github/scripts/test_ci_slots.py::test_one_pusher_starts_no_more_than_their_share
   - test:.github/scripts/test_ci_slots.py::test_maintainers_never_take_the_last_slot
   - test:.github/scripts/test_ci_slots.py::test_a_pusher_over_their_share_is_cancelled
-  - workflow:.github/workflows/ci-sweep.yml
+  - test:.github/scripts/test_ci_slots.py::test_the_sweep_leaves_a_run_with_machines_while_no_contributor_waits
+  - workflow:.github/workflows/ci-sweep.yml::Start the runs that wait for a slot, in a fair order
   long-jobs-start-after-the-tests-pass:
   - gate:.github/scripts/ci_slots.py
   - test:.github/scripts/test_ci_slots.py::test_a_long_job_starts_only_after_the_tests_passed
   - test:.github/scripts/test_ci_slots.py::test_a_long_job_cannot_hide_in_the_tests
-  - workflow:.github/workflows/landing.yml
+  - workflow:.github/workflows/landing.yml::devloop --landing (Linux x86-64)
+  no-merge-waits-for-a-mac:
+  - test:.github/scripts/test_ci_queue.py::test_no_merge_waits_for_a_mac
+  - workflow:.github/workflows/macos-build.yml::release build (macOS arm64)
   main-is-red-only-on-a-real-failure:
   - gate:.github/scripts/automerge_gate.py
   - test:.github/scripts/test_automerge_gate.py::test_a_job_that_got_no_machine_says_nothing
   - test:.github/scripts/test_automerge_gate.py::test_a_real_failure_is_red
+  limits-are-twice-the-slowest-run:
+  - gate:.github/scripts/ci_slots.py
+  - test:.github/scripts/test_ci_slots.py::test_a_required_job_over_half_its_limit_is_named
+  - workflow:.github/workflows/ci-report.yml::Report
   stalled-merging-raises-an-alarm:
   - test:.github/scripts/test_ci_slots.py::test_green_pull_requests_and_no_merge_is_a_stall
-  - workflow:.github/workflows/ci-sweep.yml
+  - workflow:.github/workflows/ci-sweep.yml::Open an issue when green pull requests wait and nothing merges
+  one-script-gets-the-rattle-compiler:
+  - gate:.github/scripts/rattle_compiler.py
+  - test:.github/scripts/test_rattle_compiler.py::test_a_system_with_no_compiler_is_an_error_and_never_another_compiler
+  - test:.github/scripts/test_rattle_compiler.py::test_only_an_artifact_of_a_run_on_main_of_this_repository_counts
+  - test:.github/scripts/test_rattle_compiler.py::test_a_workflow_that_takes_a_compiler_by_itself_is_refused
+  - workflow:.github/workflows/antt.yml::The quick checks of the whole tree (tree_checks.py)
+  a-system-is-a-row-not-a-copied-job:
+  - test:.github/scripts/test_rattle_compiler.py::test_the_job_has_one_part_for_each_required_row
+  - test:.github/scripts/test_rattle_compiler.py::test_a_required_row_has_a_compiler_and_a_runner_that_merges_wait_for
+  - test:.github/scripts/test_rattle_compiler.py::test_a_waiting_row_says_what_it_waits_for
+  the-pinned-compiler-moves-by-its-own-pull-request:
+  - test:.github/scripts/test_rattle_compiler.py::test_a_new_compiler_comes_as_a_pull_request_whose_tests_are_started
+  - test:.github/scripts/test_rattle_compiler.py::test_a_run_that_did_not_compare_its_two_builds_gives_nothing
+  - test:.github/scripts/test_rattle_compiler.py::test_the_pin_never_moves_back
+  - workflow:.github/workflows/bootstrap.yml::Open the pull request that moves the pin (.github/rattle-compiler.json)
+  every-use-of-rustc-on-a-runner-is-listed:
+  - gate:.github/scripts/rustc_uses.py
+  - test:.github/scripts/test_rustc_uses.py::test_a_file_that_calls_rustc_has_a_row
+  - test:.github/scripts/test_rustc_uses.py::test_a_file_with_no_call_left_leaves_the_list
+  - test:.github/scripts/test_rustc_uses.py::test_the_list_only_gets_shorter
+  - workflow:.github/workflows/antt.yml::The quick checks of the whole tree (tree_checks.py)
+  rustc-leaves-the-stack-with-proof:
+  - test:.github/scripts/test_rustc_uses.py::test_rustc_leaves_the_stack_only_when_nothing_is_listed_as_failing_under_rattle
+  - test:.github/scripts/test_rustc_uses.py::test_rustc_leaves_the_stack_only_after_ten_green_commits_of_the_rattle_job
+  - test:.github/scripts/test_rattle_compiler.py::test_a_failure_ends_the_row_and_a_run_without_the_job_does_not
+  a-red-scheduled-job-has-one-issue:
+  - gate:.github/scripts/nightly.py
+  - test:.github/scripts/test_nightly.py::test_red_days_have_one_issue_and_no_comment
+  - test:.github/scripts/test_nightly.py::test_a_cancelled_run_opens_nothing_and_closes_nothing
+  - test:.github/scripts/test_nightly.py::test_every_workflow_that_runs_by_the_clock_is_watched
+  - workflow:.github/workflows/nightly.yml::Open, write or close its issue
+  a-long-daily-job-runs-only-for-something-new:
+  - test:.github/scripts/test_nightly.py::test_a_commit_that_passed_is_not_run_again
+  - test:.github/scripts/test_nightly.py::test_a_long_daily_job_asks_whether_it_is_needed
+  outside-projects-are-built-before-a-release:
+  - gate:.github/scripts/outside_projects.py
+  - test:.github/scripts/test_outside_projects.py::test_worse_holds_the_release
+  - test:.github/scripts/test_outside_projects.py::test_the_job_that_runs_their_code_has_no_right_and_no_secret
+  - workflow:.github/workflows/outside-projects.yml::no project is worse
 body:
   every-job-has-a-time-limit: Every job sets timeout-minutes, so a hung run never holds a free runner for six hours.
   every-workflow-has-a-concurrency-group: Every workflow has a concurrency group, so a new push replaces the run it makes stale.
@@ -52,8 +165,28 @@ body:
   closed-prs-stop-their-runs: Runs for a closed pull request are cancelled; the head of an open one never is.
   repo-check-scripts-are-tested: The repo-check scripts have unit tests, and each planted bug in ci_controls.py fails exactly its named tests.
   merge-only-the-reviewed-head: A maintainer lands a pull request at the commit they reviewed, after the full check list passes.
+  main-runs-its-scope-and-everything-once-a-day: A push to main runs the planted bugs of stack/ that the changes since main's last green run can break, as a pull request does; after a red run, and once a day in a run that main-whole.yml starts, every job and every planted bug runs, and that run's verdict is main's.
+  the-quick-checks-have-one-list: Every quick check of the whole tree is a row of tree_checks.py, which the workflow, tools/check.py, the merge bot and land-pr.sh run; the last two run it on the tree the merge makes with main as it is right before the merge.
+  what-is-left-to-ci-runs-in-ci: tools/check.py --before-ci leaves out a step only when a job that ci-ok needs runs the same command for the same change; a step that no such job runs stays in, and so does the merge with main.
+  a-standing-request-holds-every-merge: A request for changes from the owner, a core maintainer or a maintainer holds the pull request, for every way of merging and for every author, until that reviewer approves, or until 7 days after a new review request another core maintainer who did not write the change approves the exact head and answers each blocking point; that approval outlives only a merge of the base branch that no hand touched, which the script proves by making the merge of each changed file again; a new commit, the author's word, silence and a dismissal by the author's side never end it.
+  an-approval-of-the-exact-head-lets-the-bot-merge: The merge bot merges a pull request that asks for a person's look once a core maintainer with no commit in it approved its newest commit; no approval answers a red check, an objection, an open conversation or a missing proof run.
   every-workflow-is-in-the-ci-budget: Every workflow has a kind in .github/ci-budget.yaml; a job over long_minutes lives only in a long workflow, and every matrix sets max-parallel.
-  one-pusher-holds-a-bounded-share-of-ci: One pusher runs at most author_runs pull request test runs at once, the owner's account included, and maintainers never take the last contributor slot.
+  a-cached-compiler-is-named-by-its-sources: The cache of main holds compilers that runs of bootstrap.yml built, each under the key that compiler_key.py makes of its sources; a workflow only restores one, and says so when it was built from other sources.
+  a-red-run-holds-every-merge: ci-ok answers only for the jobs of its own workflow. A red or unfinished job of any other workflow that a pull request started at its newest commit fails trusted-base, a required check, so it holds the merge bot, the button and land-pr.sh alike. A job that no machine took, or that waits for a Mac, holds nothing; one that passed at the same commit in a run started by hand counts. The sweep starts trusted-base again when the other runs have ended (ci_slots.py pump).
+  a-proof-passes-before-the-landing: A pull request that changes a file that a proof reads waits in trusted-base until prove-crates.yml has passed the crates it changes and, for a changed contract, the crates that use it (up to 40). For rattle/logic, a library of lemmas, the model of x86 or antt, one crate that is proved with it stands for all. A run counts at the newest commit, or at one since which no commit changed what a proof reads and only main was merged in. When a run proves library/core or library/std on a machine of its own, its crates of the compiler count only with a passed proof of those. A crate without a theorem says `proved = False` in its BUILD.bazel, and only then no run is asked for. A change after which a crate has lost its theorem names that crate by its folder in the Soundness section; a crate that moved with all its files has lost nothing.
+  every-proof-gets-its-night: prove-main.yml proves on main, each night, crates for which anything that their proof reads differs from the commit they last passed at, those with own changes first, up to 48 a night. It finds what a landing did not wait for. A red night opens one issue (nightly.yml).
+  a-proof-counts-at-its-own-commit: prove-crates.yml proves named crates with the compiler of the same commit; a crate has passed only when a machine says so for that commit, and is failed or NOT RUN otherwise. A compiler built from source is taken only from a passed bootstrap.yml run of this repository for that commit. A fork's commit never runs on main, whose cache every branch reads.
+  one-pusher-holds-a-bounded-share-of-ci: One pusher runs at most author_runs pull request test runs at once, the owner's account included, and maintainers never take the last contributor slot; the sweep ends a run beyond that share, but one that holds a machine only while a contributor waits for one.
   long-jobs-start-after-the-tests-pass: A long job on a pull request is started by the sweep, only after that commit's tests passed; antt code still never merges without it.
+  no-merge-waits-for-a-mac: No required check runs on a Mac; the Mac build runs the same checks as the Linux one four times a day, and a release workflow calls it first.
   main-is-red-only-on-a-real-failure: Main is red when a job failed or ran out of time, never because a machine did not come or a run was cancelled.
+  limits-are-twice-the-slowest-run: A required job's time limit is at least twice its slowest run; the daily report opens an issue for one that is not.
   stalled-merging-raises-an-alarm: Green pull requests waiting stall_hours with no merge open one issue, which closes at the next merge.
+  one-script-gets-the-rattle-compiler: A job that needs a Rattle compiler it did not build gets it from rattle_compiler.py, which takes only the pinned bytes that main built for that system; with none it fails, and rustc never stands in.
+  a-system-is-a-row-not-a-copied-job: A system that the stack is built for with Rattle is a row of .github/rattle-compiler.json; a waiting row says what it waits for, and a required one has a compiler and a runner that merges wait for.
+  the-pinned-compiler-moves-by-its-own-pull-request: After each build from source on main whose two compilers are the same bytes, bootstrap.yml opens the pull request that moves the pin and starts its tests, so a new compiler can break only that pull request and no pin outlives its artifact.
+  every-use-of-rustc-on-a-runner-is-listed: Every file outside antt/ that starts rustc or cargo has a row in .github/rustc-places.json saying where it runs, what blocks the Rattle build there and what removes it; the list is exact and only gets shorter.
+  rustc-leaves-the-stack-with-proof: The rustc build of stack/ goes only when stack/rattle.sh lists no known failure and the Rattle job has passed on ten commits of main in a row; until then both run.
+  a-red-scheduled-job-has-one-issue: A workflow that the clock starts once a day or less often has one issue while its newest scheduled run on main is red; it is written again after each run and closed by a green one, and a cancelled run changes nothing.
+  a-long-daily-job-runs-only-for-something-new: A daily job over light_minutes does not run on the commit its last scheduled run passed on; a red commit is always tried again.
+  outside-projects-are-built-before-a-release: Before a release, outside-projects.yml builds the public projects of .github/outside-projects.json with the last compiler and the new one, without a secret. One that is worse holds the release until its looked_at line says why it may go on.

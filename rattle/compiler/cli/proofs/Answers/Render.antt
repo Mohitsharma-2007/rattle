@@ -12,7 +12,7 @@ from std.Path use ◌≡◌
 pub render-error-loop-module-preserved : goal.render-error-loop-module-preserved-goal
 render-error-loop-module-preserved known =
     let module-loop = known.loop-module.invariant in
-    let module-steps : known.loop-module.module-iterator ≡ known.in-Some.field-0.now
+    let module-steps : known.loop-module.module-iterator ≡ known.in-Some-next.field-0.now
           ∷ known.borrow-next.new =
-      rw known.in-Some.is at known.next.ensures.value.lower in
+      rw known.in-Some-next.is at known.next.ensures.value.lower in
     loops.counted_step module-loop module-steps grind_qf

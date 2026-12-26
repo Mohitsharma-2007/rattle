@@ -29,6 +29,7 @@ pub use kept::{ItemIn, KeptItem};
 pub enum ItemKind<'a> {
     Function(Function<'a>),
     Struct(Struct<'a>),
+    Union(Struct<'a>),
     Enum(Enum<'a>),
     Trait(Trait<'a>),
     Impl(Impl<'a>),

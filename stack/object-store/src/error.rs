@@ -36,6 +36,9 @@ pub enum Error {
     /// The object key or bucket name is empty, holds a control character or
     /// a `.` or `..` segment. Refused before anything is sent.
     BadKey(&'static str),
+    /// The endpoint is not a host with an optional port. Refused before
+    /// anything is sent.
+    BadEndpoint(&'static str),
     /// A header name or value is not valid (a control byte, or a name that
     /// is not a token).
     BadHeader(&'static str),
@@ -49,17 +52,22 @@ pub enum Error {
     /// The HTTP client could not send the request (no connection, timeout,
     /// malformed answer). The text says which.
     Client(&'static str),
+    /// The connection could not be secured, or was cut: the certificate of
+    /// the server was refused, say. The text says why.
+    Tls(tls::stream::Error),
 }
 
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Error::BadKey(w) => write!(f, "bad object key: {w}"),
+            Error::BadEndpoint(w) => write!(f, "bad endpoint: it {w}"),
             Error::BadHeader(w) => write!(f, "bad header: {w}"),
             Error::BadDate(w) => write!(f, "bad date: {w}"),
             Error::TooLarge(w) => write!(f, "too large: {w}"),
             Error::Server(e) => e.fmt(f),
             Error::Client(w) => write!(f, "client error: {w}"),
+            Error::Tls(e) => write!(f, "no secure connection to the object store: {e}"),
         }
     }
 }

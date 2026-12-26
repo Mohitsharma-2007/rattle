@@ -1,4 +1,4 @@
-error: this is read while it is mutably borrowed
+error[borrow-conflict]: this is read while it is mutably borrowed
  --> loans.rt:8:68
   |
 8 | fn bad_field_and_whole(p: &mut Pair) { let a = &mut p.a; let _q = *p; *a = 2; }
@@ -8,7 +8,7 @@ note: the borrow is at loans.rt:8:48
 8 | fn bad_field_and_whole(p: &mut Pair) { let a = &mut p.a; let _q = *p; *a = 2; }
   |                                                ^^^^^^^^
 
-error: this is assigned while it is borrowed
+error[borrow-conflict]: this is assigned while it is borrowed
   --> loans.rt:11:76
    |
 11 | fn bad_two_elements(s: &mut [u8], i: usize, j: usize) { let a = &mut s[i]; s[j] = 1; *a = 2; }
@@ -18,7 +18,7 @@ note: the borrow is at loans.rt:11:65
 11 | fn bad_two_elements(s: &mut [u8], i: usize, j: usize) { let a = &mut s[i]; s[j] = 1; *a = 2; }
    |                                                                 ^^^^^^^^^
 
-error: a borrowed value doesn't live long enough
+error[short-lived-value]: a borrowed value doesn't live long enough
   --> loans.rt:14:60
    |
 14 | fn bad_stored_local(out: &mut &u8) { let x = 1; *out = &x; }
@@ -28,7 +28,7 @@ note: the borrow is at loans.rt:14:56
 14 | fn bad_stored_local(out: &mut &u8) { let x = 1; *out = &x; }
    |                                                        ^^
 
-error: a borrowed value doesn't live long enough
+error[short-lived-value]: a borrowed value doesn't live long enough
   --> loans.rt:15:48
    |
 15 | fn bad_dangles() { let r; { let x = 1; r = &x; } read(r); }
@@ -38,7 +38,7 @@ note: the borrow is at loans.rt:15:44
 15 | fn bad_dangles() { let r; { let x = 1; r = &x; } read(r); }
    |                                            ^^
 
-error: a borrowed value doesn't live long enough
+error[short-lived-value]: a borrowed value doesn't live long enough
   --> loans.rt:16:90
    |
 16 | fn bad_next_turn(c: bool, k: &u8) { let mut r = k; while c { let x = 1; read(r); r = &x; } }
@@ -48,13 +48,13 @@ note: the borrow is at loans.rt:16:86
 16 | fn bad_next_turn(c: bool, k: &u8) { let mut r = k; while c { let x = 1; read(r); r = &x; } }
    |                                                                                      ^^
 
-error: this is mutably borrowed while it is already borrowed
+error[borrow-conflict]: this is mutably borrowed while it is already borrowed
   --> loans.rt:25:34
    |
 25 | fn bad_activation(mut p: Pair) { p.copy_from(&p.b); }
    |                                  ^^^^^^^^^^^^^^^^^
 
-error: this is assigned while it is borrowed
+error[borrow-conflict]: this is assigned while it is borrowed
   --> loans.rt:26:52
    |
 26 | fn bad_write_while_reserved(mut p: Pair) { p.set({ p.b = 1; 2 }); }
@@ -64,25 +64,25 @@ note: the borrow is at loans.rt:26:44
 26 | fn bad_write_while_reserved(mut p: Pair) { p.set({ p.b = 1; 2 }); }
    |                                            ^
 
-error: this place can't be borrowed as mutable
+error[immutable-place]: this place can't be borrowed as mutable
   --> loans.rt:28:29
    |
 28 | fn bad_immutable(p: Pair) { p.set(1); }
    |                             ^
 
-error: this place isn't mutable
+error[immutable-place]: this place isn't mutable
   --> loans.rt:29:39
    |
 29 | fn bad_behind_shared(p: &&mut Pair) { p.a = 1; }
    |                                       ^^^^^^^
 
-error: a guard or an index can't change what it applies to
+error[guard-changes]: a guard or an index can't change what it applies to
   --> loans.rt:30:63
    |
 30 | fn bad_guard(mut o: Option<u8>) { match o { None => {} _ if { o = None; false } => {} _ => {} } }
    |                                                               ^^^^^^^^
 
-error: this is assigned while it is borrowed
+error[borrow-conflict]: this is assigned while it is borrowed
   --> loans.rt:43:12
    |
 43 |     if c { p.a = 1; }
@@ -92,7 +92,7 @@ note: the borrow is at loans.rt:42:13
 42 |     let a = &mut p.a;
    |             ^^^^^^^^
 
-error: this is assigned while it is borrowed
+error[borrow-conflict]: this is assigned while it is borrowed
   --> loans.rt:48:91
    |
 48 | fn bad_through_alias(k: &u8) { let mut x = 1; let mut s = k; let p = &mut s; *p = &x; x = 2; read(s); }
@@ -102,31 +102,31 @@ note: the borrow is at loans.rt:48:83
 48 | fn bad_through_alias(k: &u8) { let mut x = 1; let mut s = k; let p = &mut s; *p = &x; x = 2; read(s); }
    |                                                                                   ^^
 
-error: a guard or an index can't change what it applies to
+error[guard-changes]: a guard or an index can't change what it applies to
   --> loans.rt:55:76
    |
 55 | fn bad_guard_on_a_temporary() { match truth() { false => {} mut x if { x = false; false } => {} true => {} } }
    |                                                                            ^^^^^
 
-error: a guard or an index can't change what it applies to
+error[guard-changes]: a guard or an index can't change what it applies to
   --> loans.rt:57:77
    |
 57 | fn bad_guard_that_leaves(mut o: Option<&u8>) -> u8 { match o { Some(r) if { o = None; return *r } => 1, _ => 2 } }
    |                                                                             ^^^^^^^^
 
-error: a guard or an index can't change what it applies to
+error[guard-changes]: a guard or an index can't change what it applies to
   --> loans.rt:57:77
    |
 57 | fn bad_guard_that_leaves(mut o: Option<&u8>) -> u8 { match o { Some(r) if { o = None; return *r } => 1, _ => 2 } }
    |                                                                             ^^^^^^^^
 
-error: a guard or an index can't change what it applies to
+error[guard-changes]: a guard or an index can't change what it applies to
   --> loans.rt:58:84
    |
 58 | fn bad_guard_that_only_fails(mut c: bool) -> u8 { match c { false => 1, _ if { c = false; false } && return 0 => 2, true => 3 } }
    |                                                                                    ^^^^^
 
-error: a guard or an index can't change what it applies to
+error[guard-changes]: a guard or an index can't change what it applies to
   --> loans.rt:60:88
    |
 60 | fn bad_guard_moves_pointer<'a>(mut p: &'a u8, q: &'a u8) -> u8 { match *p { ref r if { p = q; true } => *r, _ => 2 } }

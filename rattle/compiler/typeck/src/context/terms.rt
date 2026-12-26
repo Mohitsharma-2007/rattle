@@ -13,6 +13,7 @@ ghost { from RattleLemmas.Options use IfSome };
 ghost { from RattleLemmas.Quantifiers use All };
 
 use super::Context;
+use crate::tree::count;
 use base::{ItemId, SmallVec};
 use types::proved::Inference;
 use types::{Access, Head, Item, ItemKind, LangItem, Level, Lifetime, Origin, Ty, UnknownKind};
@@ -385,6 +386,16 @@ impl Context<'_> {
         self.inference.make(head, lifetimes, children)
     }
 
+    /// The type of the next closure. `function` is the one whose name it stands for.
+    pub(crate) fn closure_type(&mut self, signature: Ty, function: Option<ItemId>) -> Ty
+        requires { HasTy self.old signature }
+        ensures { Makes self.old self.new result }
+    {
+        let number = count(self.closures());
+        self.inference.note_closure(number, function);
+        self.inference.make(Head::Closure(number), &[], &[signature])
+    }
+
     /// It is a flaw if there are too few arguments.
     pub(crate) fn bound(&mut self, trait_id: base::ItemId, has_self: bool, arguments: &[Ty]) -> Ty
         requires { HasTys self.old arguments.now }
@@ -661,11 +672,12 @@ impl Context<'_> {
     {
         self.inference.default_numbers();
         default_to(&mut self.inference, &self.goals.tried, self.common.unit);
-        default_to(
-            &mut self.inference,
-            &self.goals.diverging,
-            self.common.never,
-        );
+        let after_jump = if self.settings().diverging_is_unit {
+            self.common.unit
+        } else {
+            self.common.never
+        };
+        default_to(&mut self.inference, &self.goals.diverging, after_jump);
     }
 }
 

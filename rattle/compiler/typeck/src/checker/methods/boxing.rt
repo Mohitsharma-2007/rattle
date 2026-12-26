@@ -60,7 +60,7 @@ impl<'src> Checker<'src> {
 
         let output = self.cx.ty(value);
         let signature = self.function_of(0, types.as_slice(), output);
-        let closure = self.unwritten_closure(signature, parameters, value, false);
+        let closure = self.unwritten_closure(signature, parameters, value, None, false);
         let called = if self.is_unsafe_item(callee) {
             Callee::Pointer(self.as_unsafe_pointer(closure, signature))
         } else {

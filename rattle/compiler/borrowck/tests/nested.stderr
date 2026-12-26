@@ -1,16 +1,16 @@
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> nested.rt:11:55
    |
 11 | fn bad_behind_two<'a, 'c>(x: &'c u8, _: &'a u8) { let _y: Option<&'a &'_ &'c u8> = None; same(x); }
    |                                                       ^^
 
-error: a generic type may not live long enough
+error[short-lifetime]: a generic type may not live long enough
   --> nested.rt:12:48
    |
 12 | fn bad_type_behind_two<'a, T>(_: &'a u8) { let _y: Option<&'a &'_ T> = None; }
    |                                                ^^
 
-error: a borrowed value doesn't live long enough
+error[short-lived-value]: a borrowed value doesn't live long enough
   --> nested.rt:13:102
    |
 13 | fn bad_loan_behind_two<'a>(out: &mut &'a u8) { let x = 1; let y = &x; let z = &y; *out = **same(&z); }
@@ -20,19 +20,19 @@ note: the borrow is at nested.rt:13:67
 13 | fn bad_loan_behind_two<'a>(out: &mut &'a u8) { let x = 1; let y = &x; let z = &y; *out = **same(&z); }
    |                                                                   ^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> nested.rt:18:119
    |
 18 | fn bad_chain<'a, 'b, 'c, 'd, 'e, 'f, 'g, 'h, 'i>(x: &'a &'b &'c &'d &'e &'f &'g &'h u8, _: &'i u8) -> &'i u8 { *******same(x) }
    |                                                                                                                       ^^^^^^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> nested.rt:19:137
    |
 19 | fn bad_reversed<'a, 'b, 'c, 'd, 'e, 'f, 'g, 'h, 'i>(x: &'a &'b &'c &'d &'e &'f &'g &'h &'i u8) -> &'c &'c &'d &'e &'f &'g &'h &'i u8 { *same(x) }
    |                                                                                                                                         ^^^^^^^
 
-error: this is assigned while it is borrowed
+error[borrow-conflict]: this is assigned while it is borrowed
   --> nested.rt:23:443
    |
 23 | fn bad_write_before_call(mut a: u8) -> u8 { let g = || a; let g = || g(); let g = || g(); let g = || g(); let g = || g(); let g = || g(); let g = || g(); let g = || g(); let g = || g(); let g = || g(); let g = || g(); let g = || g(); let g = || g(); let g = || g(); let g = || g(); let g = || g(); let g = || g(); let g = || g(); let g = || g(); let g = || g(); let g = || g(); let g = || g(); let g = || g(); let g = || g(); let g = || g(); a = 1; g() }
@@ -42,7 +42,7 @@ note: the borrow is at nested.rt:23:53
 23 | fn bad_write_before_call(mut a: u8) -> u8 { let g = || a; let g = || g(); let g = || g(); let g = || g(); let g = || g(); let g = || g(); let g = || g(); let g = || g(); let g = || g(); let g = || g(); let g = || g(); let g = || g(); let g = || g(); let g = || g(); let g = || g(); let g = || g(); let g = || g(); let g = || g(); let g = || g(); let g = || g(); let g = || g(); let g = || g(); let g = || g(); let g = || g(); let g = || g(); a = 1; g() }
    |                                                     ^^^^
 
-error: this is assigned while it is borrowed
+error[borrow-conflict]: this is assigned while it is borrowed
   --> nested.rt:24:466
    |
 24 | fn bad_write_to_last(a: u8, mut b: u8) -> u8 { let g = || a; let g = || g(); let g = || g(); let g = || g(); let g = || g(); let g = || g(); let g = || g(); let g = || g(); let g = || g(); let g = || g(); let g = || g(); let g = || g(); let g = || g(); let g = || g(); let g = || g(); let g = || g(); let g = || g(); let g = || g(); let g = || g(); let g = || g(); let g = || g(); let g = || g(); let g = || g(); let g = || g(); let g = || g(); let g = || g() + b; b = 1; g() }

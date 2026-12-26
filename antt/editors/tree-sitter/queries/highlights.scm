@@ -26,6 +26,7 @@
   name: (name) @function
   (#not-match? @function "^[A-Zℕℤℚℝ]"))
 (ruleset_declaration name: (name) @function)
+(instances_declaration name: (name) @function)
 (data_declaration name: (name) @type)
 (record_declaration name: (name) @type)
 (module_declaration name: (name) @module)

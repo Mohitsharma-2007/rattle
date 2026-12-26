@@ -27,6 +27,8 @@ from source, links with its own objects and starts the result with --help.
 The second build stops at the first differing interface, object or executable.
 Both directories remain available for inspection. The seed itself may have
 been cross-compiled, so it is not part of the byte comparison.
+`.github/workflows/windows-compiler.yml` runs the first form on GitHub, and there
+compares first\rattle.exe with its cross-compiled seed too.
 
 For a whole-program build, use a separate work directory:
 

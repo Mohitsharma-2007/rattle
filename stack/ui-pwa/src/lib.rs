@@ -125,12 +125,12 @@ impl Manifest {
                         ("src".to_owned(), text(&icon.src)),
                         ("sizes".to_owned(), text(&icon.sizes)),
                         ("type".to_owned(), text(&icon.kind)),
-                    ])
+                    ].into())
                 })
                 .collect();
             entries.push(("icons".to_owned(), Value::Array(icons)));
         }
-        json::encode(&Value::Object(entries))
+        json::encode(&Value::Object(entries.into()))
     }
 }
 
@@ -226,29 +226,32 @@ pub fn write(dir: &Path, manifest: &Manifest, shell: &str, files: &[&str]) -> Re
     if files.is_empty() {
         return Err(PwaError::NoFiles);
     }
-    let mut read: Vec<(String, Vec<u8>)> = Vec::new();
+    let manifest_text = manifest.to_json();
+    // The manifest is cached too, listed or not, and the bytes that are written here are part of the version.
+    let fresh = (MANIFEST.to_owned(), manifest_text.clone().into_bytes());
+    let mut cached: Vec<(String, Vec<u8>)> = Vec::new();
     for &path in files {
         if !plain_path(path) || path == WORKER {
             return Err(PwaError::BadPath { path: path.to_owned() });
         }
-        if read.iter().any(|(seen, _)| seen == path) {
+        if cached.iter().any(|(seen, _)| seen == path) {
             return Err(PwaError::Twice { path: path.to_owned() });
         }
+        if path == MANIFEST {
+            cached.push(fresh.clone());
+            continue;
+        }
         let bytes = fs::read(dir.join(path)).map_err(|e| PwaError::Read { path: path.to_owned(), error: e.to_string() })?;
-        read.push((path.to_owned(), bytes));
+        cached.push((path.to_owned(), bytes));
     }
     if !files.contains(&shell) {
         return Err(PwaError::ShellNotListed { shell: shell.to_owned() });
     }
-    let manifest_text = manifest.to_json();
-    // The manifest is cached too, and its bytes are part of the version.
-    let mut versioned = read.clone();
-    versioned.push((MANIFEST.to_owned(), manifest_text.clone().into_bytes()));
-    let mut cached: Vec<String> = files.iter().map(|f| (*f).to_owned()).collect();
     if !files.contains(&MANIFEST) {
-        cached.push(MANIFEST.to_owned());
+        cached.push(fresh);
     }
-    let worker_text = worker(&version(&versioned), &cached, shell);
+    let names: Vec<String> = cached.iter().map(|(name, _)| name.clone()).collect();
+    let worker_text = worker(&version(&cached), &names, shell);
     let mut written = Vec::new();
     for (name, text) in [(MANIFEST, manifest_text), (WORKER, worker_text)] {
         let path = dir.join(name);

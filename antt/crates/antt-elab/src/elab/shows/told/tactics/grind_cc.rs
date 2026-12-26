@@ -59,8 +59,8 @@ fn pairs_said(all: Vec<Option<told::TermAt>>, ranks: &[(u32, bool)]) -> Vec<told
             said.push(((*rank, value == "0"), it.clone()));
         }
     }
+    // (all of them: the finding's wording names the first twelve, and `antt report` has every one)
     said.sort_by_key(|it| it.0);
-    said.truncate(if said.len() > 13 { 12 } else { 13 });
     match said.is_empty() {
         true => all.into_iter().flatten().take(1).collect(),
         false => said.into_iter().map(|it| it.1).collect(),

@@ -136,6 +136,10 @@ fn addresses(message: &[u8], start: usize, kind: u16) -> Option<Vec<IpAddr>> {
         let record = Record::at(message, position)?;
         if record.class == INTERNET && are_same_names(message, position, wanted)? {
             if record.kind == ALIAS {
+                // The CNAME target must occupy exactly its declared RDATA.
+                if after_name(message, record.start)? != record.end {
+                    return None;
+                }
                 wanted = record.start;
             } else if record.kind == kind && let Some(address) = address(kind, record.data) {
                 found.push(address);
@@ -183,8 +187,11 @@ fn after_name(message: &[u8], mut position: usize) -> Option<usize> {
         if first == 0 {
             return Some(position + 1);
         }
-        if first > MAX_LABEL_BYTES {
+        if first >= 0xc0 {
             return position.checked_add(2);
+        }
+        if first > MAX_LABEL_BYTES {
+            return None;
         }
         position = position.checked_add(first + 1)?;
     }

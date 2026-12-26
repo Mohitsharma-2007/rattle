@@ -262,6 +262,26 @@ impl bool {
     {
         if self { Some(f()) } else { None }
     }
+
+    #[inline]
+    pub fn ok_or<E: Drop>(self, err: E) -> Result<(), E>
+        ensures { result ≡ elim self [ true ↦ Ok tt | false ↦ Err err ] }
+    {
+        if self { Ok(()) } else { Err(err) }
+    }
+
+    #[inline]
+    pub fn ok_or_else<E, F: FnOnce() -> E + Drop>(self, f: F) -> Result<(), E>
+        requires { (_ : self ≡ false) → F-FnOnce.pre f tt }
+        ensures {
+            elim self [
+                | true ↦ (result ≡ Ok tt) × F-Drop.dropped f
+                | false ↦ (err : E) × (result ≡ Err err) × F-FnOnce.post f tt err
+            ]
+        }
+    {
+        if self { Ok(()) } else { Err(f()) }
+    }
 }
 
 /// The Rust dialect sees these in place of the methods that have a precondition.

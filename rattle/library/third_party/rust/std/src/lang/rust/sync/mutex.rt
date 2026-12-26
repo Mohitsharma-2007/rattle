@@ -19,7 +19,9 @@ impl<T> Mutex<T> {
     }
 
     #[partial]
-    pub fn lock(&self) -> LockResult<MutexGuard<'_, T>> {
+    pub fn lock(&self) -> LockResult<MutexGuard<'_, T>>
+        ensures never_fails { elim result [ Ok _ ↦ ⊤ | Err _ ↦ ⊥ ] }
+    {
         Ok(MutexGuard { mutex: self, held: self.0.lock() })
     }
 
@@ -29,22 +31,32 @@ impl<T> Mutex<T> {
     }
 
     #[partial]
-    pub fn try_lock(&self) -> TryLockResult<MutexGuard<'_, T>> {
+    pub fn try_lock(&self) -> TryLockResult<MutexGuard<'_, T>>
+        ensures only_busy {
+            elim result [ Ok _ ↦ ⊤ | Err error ↦ error ≡ types.lang-rust-sync-errors-TryLockError.WouldBlock ]
+        }
+    {
         match self.0.try_lock() {
             Ok(held) => Ok(MutexGuard { mutex: self, held }),
             Err(_) => Err(TryLockError::WouldBlock),
         }
     }
 
-    pub fn get_mut(&mut self) -> LockResult<&mut T> {
+    pub fn get_mut(&mut self) -> LockResult<&mut T>
+        ensures never_fails { elim result [ Ok _ ↦ ⊤ | Err _ ↦ ⊥ ] }
+    {
         Ok(self.0.get_mut())
     }
 
-    pub fn into_inner(self) -> LockResult<T> {
+    pub fn into_inner(self) -> LockResult<T>
+        ensures never_fails { elim result [ Ok _ ↦ ⊤ | Err _ ↦ ⊥ ] }
+    {
         Ok(self.0.into_inner())
     }
 
-    pub fn is_poisoned(&self) -> bool {
+    pub fn is_poisoned(&self) -> bool
+        ensures { result ≡ false }
+    {
         false
     }
 

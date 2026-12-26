@@ -10,7 +10,14 @@ impl String {
     /// An odd number of bytes is an error.
     #[partial]
     #[never_panics]
-    pub fn from_utf16le(bytes: &[u8]) -> Result<String, FromUtf16Error> {
+    pub fn from_utf16le(bytes: &[u8]) -> Result<String, FromUtf16Error>
+        ensures {
+            elim result [
+              | Ok text ↦ specs.utf16.paired (specs.utf16.decode (specs.utf16.units_in false bytes.now)) ≡ Some text
+              | Err _ ↦ specs.utf16.paired (specs.utf16.decode (specs.utf16.units_in false bytes.now)) ≡ None
+            ]
+        }
+    {
         let units = units_of(bytes, false);
         String::from_utf16(units.as_slice())
     }
@@ -18,21 +25,32 @@ impl String {
     /// A byte left over at the end becomes one more U+FFFD.
     #[partial]
     #[never_panics]
-    pub fn from_utf16le_lossy(bytes: &[u8]) -> String {
+    pub fn from_utf16le_lossy(bytes: &[u8]) -> String
+        ensures { result ≡ specs.utf16.replaced (specs.utf16.decode (specs.utf16.units_in false bytes.now)) }
+    {
         let units = units_of(bytes, false);
         String::from_utf16_lossy(units.as_slice())
     }
 
     #[partial]
     #[never_panics]
-    pub fn from_utf16be(bytes: &[u8]) -> Result<String, FromUtf16Error> {
+    pub fn from_utf16be(bytes: &[u8]) -> Result<String, FromUtf16Error>
+        ensures {
+            elim result [
+              | Ok text ↦ specs.utf16.paired (specs.utf16.decode (specs.utf16.units_in true bytes.now)) ≡ Some text
+              | Err _ ↦ specs.utf16.paired (specs.utf16.decode (specs.utf16.units_in true bytes.now)) ≡ None
+            ]
+        }
+    {
         let units = units_of(bytes, true);
         String::from_utf16(units.as_slice())
     }
 
     #[partial]
     #[never_panics]
-    pub fn from_utf16be_lossy(bytes: &[u8]) -> String {
+    pub fn from_utf16be_lossy(bytes: &[u8]) -> String
+        ensures { result ≡ specs.utf16.replaced (specs.utf16.decode (specs.utf16.units_in true bytes.now)) }
+    {
         let units = units_of(bytes, true);
         String::from_utf16_lossy(units.as_slice())
     }
@@ -40,20 +58,19 @@ impl String {
 
 /// The units that each two bytes make. A byte left over gives a high surrogate at the end, which can't be decoded,
 /// so it is an error, or one U+FFFD, as Rust says it is.
-fn units_of(bytes: &[u8], is_big_endian: bool) -> Vec<u16> {
+fn units_of(bytes: &[u8], is_big_endian: bool) -> Vec<u16>
+    ensures { result ≡ specs.utf16.units_in is_big_endian bytes.now }
+{
     let mut units = Vec::with_capacity(bytes.len() / 2 + 1);
     let mut first: Option<u8> = None;
     for &byte in bytes {
         match first.take() {
             None => first = Some(byte),
-            Some(earlier) => {
-                let (high, low) = if is_big_endian {
-                    (earlier, byte)
-                } else {
-                    (byte, earlier)
-                };
-                units.push((high as u16) << 8 | low as u16);
-            }
+            Some(earlier) => units.push(if is_big_endian {
+                u16::from_be_bytes([earlier, byte])
+            } else {
+                u16::from_le_bytes([earlier, byte])
+            }),
         }
     }
     if first.is_some() {

@@ -1,0 +1,178 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! The instructions that are written where they stand: those that change memory, calls, and all whose result is in a
+//! local.
+
+use crate::code::{Kind, Name, Signature};
+use crate::facts::width_bits;
+use crate::helpers::Helper;
+use crate::select::at_pointer;
+use crate::Writer;
+use ids::{Atomic, Run};
+use machine::Width;
+use mid::{Addr, Inst, Operand};
+use o3_graph::{Callee, Target};
+
+/// Whole words up to this many bytes are copied by a function of their own.
+const MOST_WORDS: u32 = 4;
+
+impl Writer<'_> {
+    pub fn write_row(&mut self, row: u32) {
+        if self.folds.is_dropped(row) || self.folds.is_folded(row) {
+            return;
+        }
+        match self.f.insts[row as usize] {
+            Inst::Nop | Inst::Havoc { .. } => {}
+            Inst::Store { w, addr, src } => {
+                let offset = self.push_place(row, addr);
+                self.push_and_store(row, src, w, offset);
+            }
+            Inst::Copy { dst, src, len, .. } => self.write_copy(row, dst, src, len),
+            Inst::Call { callee, args, results } => {
+                let callee = self.callees[callee.id as usize];
+                self.write_call(row, callee, args, results);
+            }
+            Inst::Bulk { dst, src, len, .. } => {
+                for reg in [dst, src, len] {
+                    self.push(row, Operand::Reg { reg }, Kind::I64);
+                }
+                self.code.help(Helper::Move);
+            }
+            ref inst => {
+                let mut regs = mid_func::regs::Regs::new();
+                mid_func::regs::writes(self.f, inst, &mut regs);
+                let dst = regs.regs[0];
+                self.compute(row, self.facts.kind(dst));
+                self.code.set(self.homes[dst.id as usize]);
+            }
+        }
+    }
+
+    /// Writes a number at the address on the stack.
+    fn push_and_store(&mut self, row: u32, src: Operand, w: Width, offset: u32) {
+        let held = if let Operand::Reg { reg } = src { self.facts.kind(reg) } else { Kind::I32 };
+        let kind = match (w, held) {
+            (Width::W64, Kind::F64) => Kind::F64,
+            (Width::W64, _) => Kind::I64,
+            (Width::W32, Kind::F32) => Kind::F32,
+            (_, _) => Kind::I32,
+        };
+        self.push_any(row, src, width_bits(w), kind);
+        self.code.store(width_bits(w), kind, offset);
+    }
+
+    fn write_copy(&mut self, row: u32, dst: Addr, src: Addr, len: u32) {
+        if len == 0 {
+            return;
+        }
+        if matches!(len, 1 | 2 | 4 | 8) {
+            let kind = if len == 8 { Kind::I64 } else { Kind::I32 };
+            let to = self.push_place(row, dst);
+            let from = self.push_place(row, src);
+            self.code.load(8 * len, kind, from);
+            self.code.store(8 * len, kind, to);
+            return;
+        }
+        self.push_sum(row, dst, Kind::I64);
+        self.push_sum(row, src, Kind::I64);
+        if len % 8 == 0 && len / 8 <= MOST_WORDS {
+            self.code.help(Helper::CopyWords(len / 8));
+        } else {
+            self.code.i32(len);
+            self.code.help(Helper::CopyBytes);
+        }
+    }
+
+    fn write_call(&mut self, row: u32, callee: Callee, args: Run, results: Run) {
+        match callee.target {
+            Target::Symbol(symbol) => {
+                self.push_words(row, args);
+                self.code.call(Name::Item(symbol));
+                self.take(results, Kind::I64);
+            }
+            Target::Descriptor => {
+                self.push_words(row, args);
+                let descriptor = if args.len == 0 { None } else { self.pointer(args, args.len - 1, -8) };
+                let Some(place) = descriptor else {
+                    self.refuse("a call through a descriptor that is a constant");
+                    return;
+                };
+                // The first word before the descriptor is its code, here a row of the table.
+                let offset = self.push_place(row, place);
+                self.code.load(32, Kind::I32, offset);
+                self.code.call_indirect(Signature::of_words(args.len as usize, results.len as usize));
+                self.take(results, Kind::I64);
+            }
+            Target::Code => self.refuse("a call through a pointer to a C function"),
+            Target::Atomic(atomic) => self.write_atomic(row, atomic, args, results),
+            Target::ReleaseStore(w) => {
+                let Some(place) = self.pointer(args, 0, 0) else {
+                    self.refuse("an atomic store at an address that is a constant");
+                    return;
+                };
+                let offset = self.push_place(row, place);
+                self.push_and_store(row, self.argument(args, 1), w, offset);
+            }
+            Target::ThreadOffset => self.refuse("the place of a thread, which an earlier step should have settled"),
+            Target::Opaque | Target::Pause => {}
+        }
+    }
+
+    fn write_atomic(&mut self, row: u32, atomic: Atomic, args: Run, results: Run) {
+        let (helper, w) = match atomic {
+            Atomic::None => {
+                self.refuse("an atomic step that isn't one");
+                return;
+            }
+            Atomic::Load => (None, Width::W64),
+            Atomic::LoadAt { w } => (None, w),
+            Atomic::AddAt { w } => (Some(Helper::AtomicAdd(w)), w),
+            Atomic::SwapAt { w } => (Some(Helper::AtomicSwap(w)), w),
+            Atomic::CompareSwapAt { w } => (Some(Helper::AtomicCompareSwap(w)), w),
+        };
+        let kind = if w == Width::W64 { Kind::I64 } else { Kind::I32 };
+        match helper {
+            None => {
+                let Some(place) = self.pointer(args, 0, 0) else {
+                    self.refuse("an atomic load at an address that is a constant");
+                    return;
+                };
+                let offset = self.push_place(row, place);
+                self.code.load(width_bits(w), kind, offset);
+            }
+            Some(helper) => {
+                self.push(row, self.argument(args, 0), Kind::I64);
+                for at in 1..args.len {
+                    self.push(row, self.argument(args, at), kind);
+                }
+                self.code.help(helper);
+            }
+        }
+        self.take(results, kind);
+    }
+
+    fn argument(&self, args: Run, nth: u32) -> Operand {
+        self.f.operands[(args.first + nth) as usize]
+    }
+
+    fn pointer(&self, args: Run, nth: u32, disp: i32) -> Option<Addr> {
+        at_pointer(self.argument(args, nth), disp)
+    }
+
+    /// Puts words on the stack in their order.
+    pub fn push_words(&mut self, row: u32, words: Run) {
+        for at in 0..words.len {
+            self.push(row, self.argument(words, at), Kind::I64);
+        }
+    }
+
+    /// Moves the results of a call from the stack to their locals. The last one is on top.
+    fn take(&mut self, results: Run, from: Kind) {
+        for back in 0..results.len {
+            let reg = self.f.results[(results.first + results.len - 1 - back) as usize];
+            self.code.convert(from, self.facts.kind(reg));
+            self.code.set(self.homes[reg.id as usize]);
+        }
+    }
+}

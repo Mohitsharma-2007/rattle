@@ -147,3 +147,20 @@ program_test(
     root = "wrapper_drops.rt",
     deps = ["//library/std"],
 )
+
+program_test(
+    name = "euclid_forms",
+    srcs = ["euclid_forms.rt"],
+    const_eval = True,
+    output = "euclid_forms.stdout",
+    root = "euclid_forms.rt",
+    deps = ["//library/std"],
+)
+
+program_test(
+    name = "nonzero_radix",
+    srcs = ["nonzero_radix.rt"],
+    output = "nonzero_radix.stdout",
+    root = "nonzero_radix.rt",
+    deps = ["//library/std"],
+)

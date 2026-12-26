@@ -1,0 +1,7 @@
+error: a lifetime can't have `r#` in a `.rt` file; write `'a` for `'r#a`
+ --> raw_lifetime_rt.rt:6:12
+  |
+6 | fn first<'r#a>(x: &'r#a u8) -> &'r#a u8 {
+  |            ^
+
+found 1 error

@@ -45,6 +45,10 @@ about any other path gets no answer, also if a link in the workspace leads
 there. Of an open file outside the workspace, the files beside it are not read.
 Hidden folders, `target`, `node_modules` and links are not searched.
 
+For a type parameter like `T` in `fn id<T>(x: T) -> T`, it looks in the nearest
+function, impl, trait or type that declares it. Completion offers these parameters
+inside that item.
+
 ## Rename
 
 A rename changes the text of one crate, so it must not guess. It is refused, with
@@ -52,6 +56,7 @@ the place and the reason, as soon as one place is in doubt:
 
 - a field or method of a value, as in `p.x`, whose type only the compiler knows;
 - a name with several declarations, or one that belongs to a trait;
+- a type parameter, or a name that could also mean one;
 - `P { x }`, which is a field and a variable at once, and `"{x}"` in a string;
 - a name that a contract, a proof, a spec, an attribute or a macro's rule has;
 - a name that another crate of the workspace has;
@@ -74,9 +79,9 @@ crate after a rename.
 It has no types. `x.len` therefore leads to every field and method `len` of the
 crate, and completion after `x.` offers those of all types; after `self.` and
 `Self::` only the type's own. Items that a macro writes, names renamed with `as`
-and generic parameters are not found. When the crate has no such name, the rest
-of the workspace is searched. The check needs symbolic links, so it runs on
-macOS and Linux only.
+and lifetime and const parameters are not found. When the crate has no such
+name, the rest of the workspace is searched. The check needs symbolic links,
+so it runs on macOS and Linux only.
 
 For the same reason references show each place that has the name and could mean
 it, which can be too many. Better answers need three things that no step of
@@ -92,8 +97,8 @@ program, so they belong in your own settings and not in a project's.
 ### VS Code
 
 [editor/](editor) is an extension without dependencies. It gives `.rt` files
-highlighting, and starts the program for errors, hover, go to definition and
-completion. It is not published anywhere; start the editor with it:
+highlighting, and starts the program for errors, hover, go to definition,
+find references and completion. To try the unpublished extension, run:
 
 ```
 code --extensionDevelopmentPath=/path/to/rattle/stack/lsp/editor /path/to/project
@@ -112,6 +117,9 @@ highlighting. The command **Rattle language server: Restart** starts the program
 again after you have built it, and its messages are in the output **Rattle
 language server**. With more than one folder in a window, the first is the
 workspace. A contract's AnTT gets a few colors only.
+
+The Outline view shows the declarations in the open file, with fields under
+their type and methods under their `impl`. Select a name to jump to it.
 
 ### Editors that take a command
 

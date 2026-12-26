@@ -1,0 +1,98 @@
+-- Copyright 2026 Open Rattle contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Zero-`core` mathematical specification for `stack/db-proofs/src/lib.rt`.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌
+from Rattle.db_value.types use
+    False, Int, Integer, MaybeU64, MaybeU8, None64, None8, Null, Some64, Some8, Text, True, Truth,
+    «Type», Unknown, ValKind
+from RattleGenerated.Prelude use Bool, cond, eqb, false, leb, ltb, not, true, ◌||◌
+from std.Path use ◌≡◌
+
+abbrev pub u64-max : ℕ
+u64-max = 18446744073709551615
+
+abbrev pub fits : ValKind → «Type» → Bool
+fits Null _ = true
+fits Int Integer = true
+fits Text Text = true
+fits Int Text = false
+fits Text Integer = false
+
+abbrev pub rank : ValKind → ℕ
+rank Null = 0
+rank Int = 1
+rank Text = 2
+
+abbrev pub of_truth : Truth → MaybeU8
+of_truth Unknown = None8
+of_truth True = Some8 1
+of_truth False = Some8 0
+
+abbrev pub truth_int : MaybeU64 → Truth
+truth_int None64 = Unknown
+truth_int (Some64 zero) = False
+truth_int (Some64 (suc _)) = True
+
+abbrev pub not_truth : Truth → Truth
+not_truth Unknown = Unknown
+not_truth True = False
+not_truth False = True
+
+abbrev pub and_truth : Truth → Truth → Truth
+and_truth False _ = False
+and_truth _ False = False
+and_truth True True = True
+and_truth True Unknown = Unknown
+and_truth Unknown True = Unknown
+and_truth Unknown Unknown = Unknown
+
+abbrev pub or_truth : Truth → Truth → Truth
+or_truth True _ = True
+or_truth _ True = True
+or_truth False False = False
+or_truth False Unknown = Unknown
+or_truth Unknown False = Unknown
+or_truth Unknown Unknown = Unknown
+
+abbrev pub keeps : Truth → Bool
+keeps True = true
+keeps False = false
+keeps Unknown = false
+
+abbrev pub count_step : ℕ → Bool → MaybeU64
+count_step acc true = Some64 acc
+count_step acc false = cond (ltb acc u64-max) (Some64 (acc + 1)) None64
+
+abbrev pub sum_step : MaybeU64 → MaybeU64 → MaybeU64
+sum_step a None64 = a
+sum_step None64 (Some64 v) = Some64 v
+sum_step (Some64 a) (Some64 v) =
+  cond (leb a (u64-max - v)) (Some64 (a + v)) None64
+
+abbrev pub schema_ok : Bool → Bool → Bool
+schema_ok pk nn = not pk || nn
+
+abbrev pub eq_truth : Truth → Truth → Bool
+eq_truth Unknown Unknown = true
+eq_truth True True = true
+eq_truth False False = true
+eq_truth Unknown True = false
+eq_truth Unknown False = false
+eq_truth True Unknown = false
+eq_truth True False = false
+eq_truth False Unknown = false
+eq_truth False True = false
+
+abbrev pub eq_maybe_u8 : MaybeU8 → MaybeU8 → Bool
+eq_maybe_u8 None8 None8 = true
+eq_maybe_u8 (Some8 x) (Some8 y) = eqb x y
+eq_maybe_u8 None8 (Some8 _) = false
+eq_maybe_u8 (Some8 _) None8 = false
+
+abbrev pub eq_maybe_u64 : MaybeU64 → MaybeU64 → Bool
+eq_maybe_u64 None64 None64 = true
+eq_maybe_u64 (Some64 x) (Some64 y) = eqb x y
+eq_maybe_u64 None64 (Some64 _) = false
+eq_maybe_u64 (Some64 _) None64 = false

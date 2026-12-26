@@ -147,7 +147,8 @@ EachWord _ _ [] = Nothing
 EachWord each depth (first ∷ rest) = each depth first ▹ EachWord each (depth + 8) rest
 
 abbrev pub CloseFrame : Fragment
-CloseFrame = Is (Lea Rsp (above Rbp 8)) ▹ Is (Mov Rbp (Mem (above Rbp 0)))
+CloseFrame =
+    Is (Lea Rsp (above Rbp 0)) ▹ Is (Mov Rbp (Mem (above Rsp 0))) ▹ Is (Lea Rsp (above Rsp 8))
 
 abbrev pub MakeRoom : (words : ℕ) → Fragment
 MakeRoom words = When (ltb 0 words) (Is (Alu Sub Rsp (small (8 * words))))
@@ -155,8 +156,9 @@ MakeRoom words = When (ltb 0 words) (Is (Alu Sub Rsp (small (8 * words))))
 mod _ (it : Wrapper) where
   abbrev pub OpenList : Fragment
   OpenList = Given (list_size it ≤ 2 ^ 31) (
-      StoreWord (below Rsp 8) Rbp
-      ▹ Is (Lea Rbp (below Rsp 8))
+      Is (Lea Rsp (below Rsp 8))
+      ▹ StoreWord (above Rsp 0) Rbp
+      ▹ Is (Lea Rbp (above Rsp 0))
       ▹ Is (Lea Rax (below Rbp (list_size it)))
       ▹ LowerStack Rax)
 

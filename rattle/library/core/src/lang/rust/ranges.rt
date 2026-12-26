@@ -14,12 +14,17 @@ impl<T: LoosePartialOrd> Range<T> {
     }
 }
 
+// `LoosePartialOrd` promises nothing of what it answers, so only a used-up range has an answer that is known.
 impl<T: LoosePartialOrd> RangeInclusive<T> {
-    pub fn contains(&self, item: &T) -> bool {
+    pub fn contains(&self, item: &T) -> bool
+        ensures used_up { self.now.is_exhausted ≡ true → result ≡ false }
+    {
         !self.is_exhausted && T::le(&self.start, item) && T::le(item, &self.end)
     }
 
-    pub fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool
+        ensures used_up { self.now.is_exhausted ≡ true → result ≡ true }
+    {
         self.is_exhausted || !T::le(&self.start, &self.end)
     }
 }

@@ -135,8 +135,9 @@ fn outermost_in(file: &Cst) -> Vec<(DeclId, bool)> {
             Decl::Marked { mark, inner, .. } => {
                 pending.push((*inner, is_public || matches!(mark, Mark::Pub)))
             }
+            // A block's `pub` is its own: what is in it stays private unless it is marked there.
             Decl::Mutual(body) | Decl::Module { body, .. } => {
-                pending.extend(body.items.iter().rev().map(|&id| (id, is_public)))
+                pending.extend(body.items.iter().rev().map(|&id| (id, false)))
             }
             _ => found.push((id, is_public)),
         }

@@ -1,0 +1,3 @@
+files:
+  - {"path": "antt/crates/antt-elab/src/incr/reuse.rs", "change": "edited", "why": "Refuse out-of-range 32-bit counters in incremental reports instead of truncating them (#1535)"}
+  - {"path": "antt/crates/antt-formats/src/rows.rs", "change": "edited", "why": "Refuse malformed fixity rows, an unknown associativity and a level above 32 bits instead of reading them as no fixity or wrapping (#1535)"}

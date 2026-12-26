@@ -40,6 +40,7 @@ pub fn state<'a>(
         &BTreeMap::new(),
         marks,
         summaries,
+        false,
         pool,
     );
     state_constants(&all, summaries, &mut stated);

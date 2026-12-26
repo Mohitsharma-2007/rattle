@@ -31,6 +31,10 @@ pub item-signature-impl-Encode-for-Implementation-decode-returns-in_err-decode-5
     goal.item-signature-impl-Encode-for-Implementation-decode-returns-in_err-decode-5-goal
 item-signature-impl-Encode-for-Implementation-decode-returns-in_err-decode-5 known = grind formats
 
+pub item-signature-impl-Encode-for-Implementation-decode-returns-in_err-decode-6 :
+    goal.item-signature-impl-Encode-for-Implementation-decode-returns-in_err-decode-6-goal
+item-signature-impl-Encode-for-Implementation-decode-returns-in_err-decode-6 known = grind formats
+
 pub item-signature-impl-Encode-for-Implementation-decode-returns :
     goal.item-signature-impl-Encode-for-Implementation-decode-returns-goal
 item-signature-impl-Encode-for-Implementation-decode-returns known = grind formats

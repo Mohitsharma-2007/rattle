@@ -39,7 +39,7 @@ fn serve_streams(listener: TcpListener) -> io::Result<()> {
 
 fn main() -> io::Result<()> {
     let text = b"# a comment\nnameserver ::1\nnameserver bad\ndomain old\n\
-        search a.example b.example. ; no more\noptions ndots:2 timeout:99 x\n";
+        search a.example b.example. ; no more\noptions ndots:2 timeout:99 x # attempts:5 ; ndots:1\n";
     let mut resolver = Resolver::parse(text);
     print!("{:?} {} ", resolver.servers, resolver.search.len());
     println!("{} {:?} {}", resolver.dots, resolver.timeout, resolver.attempts);

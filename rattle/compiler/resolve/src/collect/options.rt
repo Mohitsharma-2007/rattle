@@ -16,7 +16,7 @@ ghost {
 use crate::attributes::{find, string_in};
 use crate::collect::Source;
 use crate::error::Outcome;
-use crate::names::Names;
+use crate::names::{Age, Names};
 use crate::{Definitions, Error, Interface};
 use base::ItemId;
 use encoding::{DecodeError, DecodeErrorKind, Decoder, Encode, Encoder};
@@ -228,6 +228,15 @@ impl Definitions {
         }
     }
 
+    /// Reads what the build chooses, which the rules of the crate's macros depend on.
+    pub(crate) fn read_configuration(&mut self, sources: &[Source<'_>]) {
+        if let Some(root) = sources.first()
+            && let Some(configuration) = root.configuration()
+        {
+            self.settings.configuration = configuration.clone();
+        }
+    }
+
     /// Picks the dialects that files' names imply, once the modules and their attributes are known.
     pub(crate) fn read_extensions(&mut self, sources: &[Source<'_>]) {
         let mut files = HashMap::with_capacity(sources.len());
@@ -238,15 +247,28 @@ impl Definitions {
             }
         }
 
-        let are_late = matches!(
-            sources.first().and_then(|it| it.configuration()),
-            Some(it) if it.has_late_temporaries()
-        );
+        let configuration = &self.settings.configuration;
+        let (is_before_2021, is_before_2024) =
+            (configuration.is_before(2021), configuration.is_before(2024));
+        let edition = configuration.edition;
         for (&module, &extension) in files.iter() {
-            if extension == Extension::Rs {
+            let is_rs = extension == Extension::Rs;
+            if is_before_2024 {
+                let age = if is_rs {
+                    Age::of(edition)
+                } else {
+                    Age::Newest
+                };
+                self.names_mut().set_age(module, age);
+            }
+            if is_rs {
                 self.pick_dialect(module, Dialect::Rust);
                 if let Some(settings) = self.settings.by_module.get_mut(&module) {
-                    settings.late_temporaries = are_late;
+                    settings.late_temporaries = is_before_2024;
+                    settings.whole_captures = is_before_2021;
+                    settings.arrays_lend_items = is_before_2021;
+                    settings.boxed_slices_lend_items = is_before_2024;
+                    settings.diverging_is_unit = is_before_2024;
                 }
             } else if declared_in(self.names(), &files, module) == Some(Extension::Rs)
                 && !self.settings.by_module.contains_key(&module)
@@ -256,11 +278,6 @@ impl Definitions {
         }
 
         self.settings.extensions = files;
-        if let Some(root) = sources.first()
-            && let Some(configuration) = root.configuration()
-        {
-            self.settings.configuration = configuration.clone();
-        }
     }
 
     /// Whether an edit to one file changes what `main` claims. That can change the prelude, and `main`'s code.

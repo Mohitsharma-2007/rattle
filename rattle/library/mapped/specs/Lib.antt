@@ -1,0 +1,44 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- What the allocator's types own.
+pub mod Allows
+from Prim.Native.Nat use ℕ, ◌%◌
+use Rattle.mapped.types as types
+from Rattle.core.specs.Unsafe.Allocator.Static use Backing, ledger_type, static_heap
+from Rattle.core.specs.Unsafe.Allocator.Words use HeapModel
+pub from Rattle.core.specs.Unsafe.Memory use bytes_at
+from Rattle.core.specs.Unsafe.Span use IsSpan
+from Rattle.core.specs.Unsafe.Zeroed use zeros_at
+from RattleLanguage.Syntax use StaticId
+from RattleLanguage.Types use Declarations
+from RattleLanguage.Value use Pointer
+from RattleMemory.Memory use pages
+from RattleOwnership.Atom use has_allocation
+from RattleOwnership.Formula use Definition, Formula, fatom, feither, ◌⋆◌
+from RattleOwnership.Formula.Binders use fgiven, ftruth
+from RattleOwnership.Name use Name
+pub from RattleOwnership.Place.Alignments use IsAlignment
+from std.Path use ◌≡◌
+
+abbrev pub blocks_static : StaticId
+blocks_static = types.BLOCKS-id
+
+abbrev pub the_heap : HeapModel
+the_heap = static_heap blocks_static
+
+abbrev pub Extra {𝓁} : Name {𝓁}
+Extra = types.Blocks-name
+
+-- The right to unmap the block's pages. An empty block has none.
+abbrev pub backing {𝓁} : ⦃D : Declarations⦄ → Backing {𝓁}
+backing ⦃D⦄ p size _ =
+    feither (ftruth (size ≡ 0))
+      (fgiven (p.address % D.target.page_size ≡ 0) (fatom (has_allocation pages p size)))
+
+abbrev pub blocks_definition {𝓁} : ⦃D : Declarations⦄ → Definition {𝓁}
+blocks_definition = ledger_type blocks_static backing
+
+abbrev pub maybe_block {𝓁} : ⦃D : Declarations⦄ → Pointer → (size align : ℕ) → Formula {𝓁}
+maybe_block p size align =
+    feither (ftruth (p.address ≡ 0))
+      (fgiven (IsSpan p size align) (zeros_at p size ⋆ backing p size align))

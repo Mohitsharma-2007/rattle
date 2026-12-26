@@ -1,0 +1,30 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+#![dialect(Rust)]
+
+use std::collections::{BinaryHeap, LinkedList};
+
+fn main() {
+    let mut list = LinkedList::new();
+    *list.push_back_mut(String::from("b")) += "2";
+    list.push_front_mut(String::from("a")).push('1');
+    let last = list.push_back_mut(String::from("c"));
+    last.insert(0, '>');
+    println!("{list:?} {:?} {:?} {}", list.front(), list.back(), list.len());
+    println!("{:?} {:?}", list.pop_back(), list.iter().rev().collect::<Vec<_>>());
+
+    let mut heap = BinaryHeap::from([3, 9, 4]);
+    println!("{:?} {}", heap.try_reserve_exact(40), heap.capacity() >= 43);
+    heap.shrink_to(10);
+    println!("{}", heap.capacity() >= 10);
+    heap.shrink_to(0);
+    println!("{} {:?}", heap.capacity() >= 3, heap.into_sorted_vec());
+    println!("{}", BinaryHeap::<u64>::new().try_reserve_exact(usize::MAX).is_err());
+
+    let numbers = [1, 2, 3, 4, 5];
+    println!("{:?}", numbers.strip_circumfix(&[1, 2], &[5]));
+    println!("{:?}", numbers.strip_circumfix(&[1, 2, 3], &[3, 4, 5]));
+    println!("{:?}", numbers.strip_circumfix(&[1, 2, 3], &[4, 5]));
+    println!("{:?} {:?}", numbers.strip_circumfix(&[2], &[]), numbers.strip_circumfix(&[], &[4]));
+}

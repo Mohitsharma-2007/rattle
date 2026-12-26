@@ -411,6 +411,56 @@ fn after_persistent_congestion_the_window_starts_again() {
 }
 
 #[test]
+fn what_went_to_the_last_path_says_nothing_about_a_new_one() {
+    // RFC 9000 section 9.4.
+    let mut it = with_sample();
+    let window = Congestion::new(SIZE).window();
+    for now in 0..6 {
+        send(&mut it, Space::Application, (200 + now) * MS);
+    }
+    it.on_new_path(SIZE, 210 * MS);
+    let is_new = |it: &Recovery| {
+        assert_eq!((it.congestion.window(), it.congestion.in_flight()), (window, 0));
+        assert_eq!(*it.rtt(), Rtt::new(INITIAL_RTT));
+    };
+    is_new(&it);
+    // It is still acknowledged, with marks or without, or lost.
+    let outcome = it.on_ack(Space::Application, &[(5, 5)], 0, Some(1), 300 * MS).unwrap();
+    assert_eq!((numbers(&outcome.acked), numbers(&outcome.lost)), (vec![5], vec![1, 2]));
+    is_new(&it);
+    // What goes to the new one counts.
+    let number = send(&mut it, Space::Application, 400 * MS);
+    assert_eq!(it.congestion.in_flight(), SIZE);
+    ack(&mut it, Space::Application, &[(number, number)], 450 * MS);
+    assert_eq!((it.rtt().smoothed, it.congestion.in_flight()), (50 * MS, 0));
+    assert_eq!(it.congestion.window(), window + SIZE);
+}
+
+#[test]
+fn a_new_path_is_not_kept_waiting_for_the_last_one() {
+    let mut it = with_sample();
+    let number = send(&mut it, Space::Application, 200 * MS);
+    for _ in 0..6 {
+        it.on_timeout(it.timer().unwrap());
+    }
+    let last = it.timer().unwrap();
+    it.on_new_path(SIZE, 5000 * MS);
+    assert!(it.timer().unwrap() < last, "{:?}", it.timer());
+    assert!(ack(&mut it, Space::Application, &[(number, number)], 5001 * MS).lost.is_empty());
+}
+
+#[test]
+fn a_challenge_has_a_number_and_nothing_else() {
+    let mut it = with_sample();
+    it.on_probe_sent(Space::Application);
+    assert_eq!((it.next_number(Space::Application), it.congestion.in_flight(), it.timer()), (2, 0, None));
+    let rtt = *it.rtt();
+    let outcome = ack(&mut it, Space::Application, &[(1, 1)], 900 * MS);
+    assert!(outcome.acked.is_empty() && outcome.lost.is_empty());
+    assert_eq!(*it.rtt(), rtt);
+}
+
+#[test]
 fn packets_are_spread_over_a_round_trip() {
     let it = with_sample();
     // 100 ms * 1200 / 13200, a quarter faster.

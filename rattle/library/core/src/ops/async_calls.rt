@@ -1,0 +1,49 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! The `Fn` traits of functions that return a future, which `AsyncFn(A) -> R` is short for.
+
+use super::{Fn, FnMut, FnOnce};
+use crate::future::Future;
+
+/// An `Fn` type whose calls return a future. Every such type has it, so it needs no impl of its own.
+#[lang = "async_fn"]
+pub trait AsyncFn<level m, Arguments>: Fn<m, Arguments, Output = Self::CallFuture> {
+    /// What the future gives.
+    type Output;
+
+    type CallFuture: Future<Output = <Self as AsyncFn<m, Arguments>>::Output>;
+}
+
+impl<level m, Arguments, R: Future, F: Fn<m, Arguments, Output = R>> AsyncFn<m, Arguments> for F {
+    type Output = R::Output;
+    type CallFuture = R;
+}
+
+/// Likewise for `FnMut`. The future may not borrow from the closure.
+#[lang = "async_fn_mut"]
+pub trait AsyncFnMut<level m, Arguments>: FnMut<m, Arguments, Output = Self::CallMutFuture> {
+    /// What the future gives.
+    type Output;
+
+    type CallMutFuture: Future<Output = <Self as AsyncFnMut<m, Arguments>>::Output>;
+}
+
+impl<level m, Arguments, R: Future, F: FnMut<m, Arguments, Output = R>> AsyncFnMut<m, Arguments> for F {
+    type Output = R::Output;
+    type CallMutFuture = R;
+}
+
+/// Likewise for `FnOnce`.
+#[lang = "async_fn_once"]
+pub trait AsyncFnOnce<level m, Arguments>: FnOnce<m, Arguments, Output = Self::CallOnceFuture> {
+    /// What the future gives.
+    type Output;
+
+    type CallOnceFuture: Future<Output = <Self as AsyncFnOnce<m, Arguments>>::Output>;
+}
+
+impl<level m, Arguments, R: Future, F: FnOnce<m, Arguments, Output = R>> AsyncFnOnce<m, Arguments> for F {
+    type Output = R::Output;
+    type CallOnceFuture = R;
+}

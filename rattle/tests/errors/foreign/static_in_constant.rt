@@ -1,0 +1,12 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+unsafe extern "C" {
+    static plain: i32;
+    safe static calm: i32;
+}
+
+const FIRST: i32 = unsafe { plain };
+const SECOND: i32 = calm;
+
+fn main() {}

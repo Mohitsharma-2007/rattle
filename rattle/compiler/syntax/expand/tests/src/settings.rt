@@ -1,0 +1,71 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! What a build says holds is what `cfg` finds to hold.
+
+use expansion::{Conditions, Configuration, Platform, Tests, erase_in_file};
+use syntax::Input;
+
+fn holds(configuration: &Configuration, condition: &str) -> bool {
+    let conditions = Conditions {
+        configuration,
+        allows_any: true,
+    };
+    let source = format!("#[cfg({condition})] fn f() {{}}");
+    let file = erase_in_file(conditions, Input::source(&source)).unwrap().unwrap();
+    file.text.contains("fn f")
+}
+
+#[test]
+fn each_setting_holds() {
+    let mut configuration = Configuration::without_features(Tests::Kept);
+    configuration.features.push(String::from("fast"));
+    let settings = configuration.settings();
+    assert_eq!(settings.len(), 18);
+    for setting in &settings {
+        assert!(holds(&configuration, setting.as_str()));
+    }
+    assert!(settings.contains(&String::from("feature=\"fast\"")));
+    assert!(settings.contains(&String::from("target_os=\"linux\"")));
+}
+
+#[test]
+fn a_setting_that_is_off_is_left_out() {
+    let mut configuration = Configuration::without_features(Tests::Erased);
+    configuration.has_debug_assertions = false;
+    let settings = configuration.settings();
+    for off in ["test", "debug_assertions", "feature=\"fast\"", "target_os=\"windows\""] {
+        assert!(!holds(&configuration, off));
+        assert!(!settings.contains(&String::from(off)));
+    }
+}
+
+#[test]
+fn the_target_decides_which_system_holds() {
+    let mut configuration = Configuration::without_features(Tests::Erased);
+    let linux = ["unix", "target_os=\"linux\"", "target_family=\"unix\"", "target_arch=\"x86_64\""];
+    let windows = ["windows", "target_os=\"windows\"", "target_family=\"windows\"", "target_vendor=\"pc\""];
+    let web = ["target_os=\"unknown\"", "target_family=\"wasm\"", "target_arch=\"wasm32\""];
+    let all: [(Platform, &[&str], &[&str]); 4] = [
+        (Platform::Linux, &linux, &windows),
+        (Platform::Linux, &linux, &web),
+        (Platform::Windows, &windows, &web),
+        (Platform::Web, &web, &["unix", "windows", "target_os=\"linux\"", "target_arch=\"x86_64\""]),
+    ];
+    for (platform, on, off) in all {
+        configuration.platform = platform;
+        let settings = configuration.settings();
+        for setting in &settings {
+            assert!(holds(&configuration, setting.as_str()));
+        }
+        assert!(settings.contains(&String::from("target_pointer_width=\"64\"")));
+        for &setting in on {
+            assert!(holds(&configuration, setting));
+            assert!(settings.contains(&String::from(setting)));
+        }
+        for &setting in off {
+            assert!(!holds(&configuration, setting));
+            assert!(!settings.contains(&String::from(setting)));
+        }
+    }
+}

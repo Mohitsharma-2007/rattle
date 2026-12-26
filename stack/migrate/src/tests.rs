@@ -296,6 +296,17 @@ fn comments_and_empty_statements_are_dropped() {
 }
 
 #[test]
+fn a_line_comment_ends_at_any_line_end() {
+    for end in ["\n", "\r\n", "\r"] {
+        let sql = format!("CREATE TABLE a (x INTEGER); -- then b{end}CREATE TABLE b (x INTEGER);{end}");
+        assert_eq!(statements(&sql).unwrap(), vec!["CREATE TABLE a (x INTEGER)", "CREATE TABLE b (x INTEGER)"], "{end:?}");
+        // PostgreSQL joins two strings only over a line end, so the comment leaves its own.
+        let sql = format!("SELECT 'a'--x{end}'b'");
+        assert_eq!(statements(&sql).unwrap(), vec![format!("SELECT 'a'{end}'b'")], "{end:?}");
+    }
+}
+
+#[test]
 fn what_cannot_be_split_safely_is_refused() {
     for sql in ["SELECT 'open", "SELECT \"open", "SELECT 1 /* open", "SELECT 1 /* a /* b */", "SELECT $$a;b$$", "SELECT E'a\\';b'", "select e'x'"] {
         assert!(statements(sql).is_err(), "{sql}");

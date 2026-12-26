@@ -1,0 +1,33 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rattle</title>
+<style>
+  body { margin: 16px; font: 20px sans-serif; }
+  a, button { display: block; margin: 12px 0; padding: 12px; background: #dde; color: #111; font: inherit; }
+</style>
+<main id="host"></main>
+<script type="module">
+import {mount} from "./ui.js";
+import {browserHistory} from "./history.js";
+const response = await fetch("./app.wasm");
+const {instance} = await WebAssembly.instantiate(await response.arrayBuffer());
+const host = document.querySelector("#host");
+mount(host, instance.exports);
+let router;
+function render(path) {
+  host.firstElementChild.dispatchEvent(new CustomEvent("route", {detail: path, bubbles: true}));
+}
+document.addEventListener("click", event => {
+  if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey ||
+      event.shiftKey || event.altKey) return;
+  const anchor = event.target.closest?.("a[href]");
+  if (!anchor || anchor.target || anchor.hasAttribute("download") ||
+      (anchor.getAttribute("rel") || "").split(/\s+/).includes("external")) return;
+  const url = new URL(anchor.getAttribute("href"), location.href);
+  if (url.origin !== location.origin || url.pathname + url.search + url.hash !== anchor.getAttribute("href")) return;
+  event.preventDefault();
+  router.push(url.pathname);
+});
+router = browserHistory(render);
+</script>

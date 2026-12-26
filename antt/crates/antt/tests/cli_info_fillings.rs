@@ -1414,3 +1414,46 @@ fn a_renamed_name_in_a_solution_is_written_as_the_file_has_it() {
     assert!(words.contains("{a} of `id` is `Middle"), "{words}");
     std::fs::remove_dir_all(&dir).ok();
 }
+
+/// A colon in a parent folder's name is part of `FILE`, not a position separator.
+#[cfg(unix)] // (Windows forbids `:` in a folder name)
+#[test]
+fn a_colon_in_a_folder_name_is_part_of_the_file() {
+    let dir = fresh("colon-path");
+    let project = dir.join("proj:a b/λ:μ");
+    std::fs::create_dir_all(&project).expect("a directory");
+    common::scratch_project(&project);
+    common::write(project.join("T.antt"), TEXT).expect("written");
+    let file = "proj:a b/λ:μ/T.antt";
+
+    let out = antt(&dir, &["info", "--no-cache", file]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert!(said(&out).contains(&format!("{file}:9:14: `_` is `ℕ`\n")));
+
+    let out = antt(&dir, &["info", "--no-cache", "--json", file]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let j = json_of(&out);
+    assert_eq!(j["file"], file, "{j}");
+    assert_eq!(changed(TEXT, &j["fillings"]), WRITTEN, "{j}");
+
+    let out = antt(&dir, &["info", "--no-cache", &format!("{file}:9:18")]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert!(said(&out).starts_with(&format!("{file}:9:18: definition `idf`\n")));
+
+    let out = antt(&dir, &["info", "--no-cache", &format!("{file}:9:17-9:27")]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(
+        said(&out),
+        format!("{file}:9:18-9:26: the term `idf zero`\n  type:        ℕ\n")
+    );
+
+    for bad in [format!("{file}:3"), format!("{file}:x:y")] {
+        let out = antt(&dir, &["info", "--no-cache", &bad]);
+        assert_eq!(out.status.code(), Some(2), "{bad}: {out:?}");
+        assert!(String::from_utf8_lossy(&out.stderr).starts_with(&format!(
+            "antt: `{bad}` is none of FILE, FILE:LINE:COL and FILE:LINE:COL-LINE:COL"
+        )));
+    }
+
+    std::fs::remove_dir_all(&dir).ok();
+}

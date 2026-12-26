@@ -40,6 +40,14 @@ pub struct Document {
     /// The provider lists `S256`. When it lists nothing it may still take PKCE:
     /// the list is not part of this specification but of RFC 8414.
     pub pkce_s256: bool,
+    /// The provider names itself in the redirect back (RFC 9207, section 3):
+    /// then give `issuer` to `oauth::check_redirect`.
+    pub iss_parameter: bool,
+    /// Where the claims about the person are read (OpenID Connect Core 1.0,
+    /// section 5.3), when the provider has such a place.
+    pub userinfo_endpoint: Option<String>,
+    /// Where a token is given back (RFC 7009), when the provider takes one.
+    pub revocation_endpoint: Option<String>,
 }
 
 /// Where the document of `issuer` is (section 4.1), or `None` when it is not an
@@ -55,7 +63,8 @@ pub fn url(issuer: &str) -> Option<String> {
 ///
 /// The `issuer` in it has to be the one asked for, byte for byte (section
 /// 4.3), so one provider cannot speak for another. Microsoft's `common`
-/// document fails here, as its issuer is a pattern: use `providers::MICROSOFT`.
+/// document names a pattern, `https://login.microsoftonline.com/{tenantid}/v2.0`:
+/// ask for that text and check the tokens with `id_token::Issuer::PerTenant`.
 pub fn read(text: &str, issuer: &str) -> Result<Document, Refused> {
     if text.len() > MAX_DOCUMENT {
         return Err(Refused::Malformed);
@@ -68,6 +77,7 @@ pub fn read(text: &str, issuer: &str) -> Result<Document, Refused> {
         address if is_https(address) => Ok(address.to_string()),
         _ => Err(Refused::Address),
     };
+    let optional_address = |name| document.get(name).map(|_| address(name)).transpose();
     let lists = |name, wanted: &str| Ok(list(&document, name)?.is_some_and(|l| l.contains(&wanted)));
     let signs = lists("id_token_signing_alg_values_supported", "RS256")? || lists("id_token_signing_alg_values_supported", "ES256")?;
     if !signs || !lists("response_types_supported", "code")? {
@@ -87,6 +97,13 @@ pub fn read(text: &str, issuer: &str) -> Result<Document, Refused> {
         jwks_uri: address("jwks_uri")?,
         client_auth,
         pkce_s256: lists("code_challenge_methods_supported", "S256")?,
+        iss_parameter: match document.get("authorization_response_iss_parameter_supported") {
+            None => false,
+            Some(Value::Bool(sent)) => *sent,
+            Some(_) => return Err(Refused::Malformed),
+        },
+        userinfo_endpoint: optional_address("userinfo_endpoint")?,
+        revocation_endpoint: optional_address("revocation_endpoint")?,
     })
 }
 

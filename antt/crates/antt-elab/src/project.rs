@@ -152,23 +152,24 @@ pub fn check_module_segment(segment: &str) -> Result<(), String> {
 
 /// [`check_module_name`]'s test of `seg`, one segment of `name`, which holds no dot. The error quotes `name`.
 fn check_segment(name: &str, seg: &str) -> Result<(), String> {
+    let shown = written_out(name);
     if seg.is_empty() {
-        return Err(format!("`{name}` has an empty segment"));
+        return Err(format!("`{shown}` has an empty segment"));
     }
     if seg == "deriving" {
         return Err(format!(
-            "`{name}`: `deriving` cannot be a module name segment: it is a reserved word"
+            "`{shown}`: `deriving` cannot be a module name segment: it is a reserved word"
         ));
     }
     if seg.contains(antt_text::atoms::HOLE) {
         return Err(format!(
-            "`{name}`: `◌` cannot stand in a module name (it marks an operator's argument place)"
+            "`{shown}`: `◌` cannot stand in a module name (it marks an operator's argument place)"
         ));
     }
     // (the loader takes the longest beginning of a `use` path that is a module, and would take `a.b.*` for this one)
     if seg == "*" {
         return Err(format!(
-            "`{name}`: `*` cannot be a module name segment (`from a.b use *` brings every name of the module `a.b`)"
+            "`{shown}`: `*` cannot be a module name segment (`from a.b use *` brings every name of the module `a.b`)"
         ));
     }
     // a segment is a run of the lexer's name characters, so that an `import` can write it, minus
@@ -179,7 +180,7 @@ fn check_segment(name: &str, seg: &str) -> Result<(), String> {
         .find(|&c| matches!(c, '/' | '\\' | ':') || !crate::token::is_name_char(c))
     {
         return Err(format!(
-            "`{name}` is not a module name: the character U+{:04X} cannot stand in a segment (a segment is written like any name, with no white space and none of `( ) {{ }} ; , @ \" « »`, and may not contain `/`, `\\` or `:`): modules are named by dotted path below the library's `src/`, `Data.Vec` for `src/Data/Vec.antt`",
+            "`{shown}` is not a module name: the character U+{:04X} cannot stand in a segment (a segment is written like any name, with no white space and none of `( ) {{ }} ; , @ \" « »`, and may not contain `/`, `\\` or `:`): modules are named by dotted path below the library's `src/`, `Data.Vec` for `src/Data/Vec.antt`",
             c as u32
         ));
     }
@@ -187,7 +188,7 @@ fn check_segment(name: &str, seg: &str) -> Result<(), String> {
     if (seg == "_" || seg.starts_with('?'))
         && let Err(why) = crate::names::Name::atom(seg)
     {
-        return Err(format!("`{name}` is not a module name: {why}"));
+        return Err(format!("`{shown}` is not a module name: {why}"));
     }
     Ok(())
 }
@@ -236,8 +237,19 @@ pub fn unreadable_name(name: &std::ffi::OsStr) -> Option<String> {
 pub(crate) type Look<'a> = dyn FnMut(&Path) -> Option<std::fs::FileType> + 'a;
 
 /// What stands at `p`; a link there is not followed.
+/// `Ok(None)` only when the system reports that nothing lies at `p` (`NotFound` / `NotADirectory`);
+/// `Err` when the system could not look (e.g. `PermissionDenied`, `ELOOP`, path too long).
+pub(crate) fn look_at(p: &Path) -> Result<Option<std::fs::FileType>, std::io::Error> {
+    match p.symlink_metadata() {
+        Ok(it) => Ok(Some(it.file_type())),
+        Err(e) if nothing_is_there(&e) => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// What stands at `p`; a link there is not followed.
 pub(crate) fn what_is_at(p: &Path) -> Option<std::fs::FileType> {
-    p.symlink_metadata().ok().map(|it| it.file_type())
+    look_at(p).ok().flatten()
 }
 
 /// What a check goes by at a path: what stands there, of a folder only whether it is a link; and whether a link leads to a file.
@@ -259,23 +271,67 @@ impl Looked {
         Looked(Some(Default::default()))
     }
 
-    /// [`what_is_at`] `path`, looked at for `module`.
-    pub(crate) fn at(&self, module: &str, path: &Path) -> Option<std::fs::FileType> {
-        let it = what_is_at(path);
+    fn note(&self, module: &str, path: &Path, it: Option<std::fs::FileType>) {
         if let Some(all) = &self.0 {
             let now = Some(stood(path, it));
             let mut all = all.lock().unwrap_or_else(PoisonError::into_inner);
             let first = (all.entry(path.into())).or_insert_with(|| (module.into(), now));
             first.1.take_if(|it| Some(*it) != now);
         }
+    }
+
+    /// [`what_is_at`] `path`, looked at for `module`.
+    pub(crate) fn at(&self, module: &str, path: &Path) -> Option<std::fs::FileType> {
+        let it = what_is_at(path);
+        self.note(module, path, it);
         it
     }
 
     /// Whether anything stands at the place of the file of the module `name`. `None`: it has no such place.
-    pub(crate) fn a_file_of(&self, name: &str, project: &Project) -> Option<bool> {
-        let look = &mut |at: &Path| self.at(name, at);
-        let path = project.path_by(&project.module_named(name)?, look)?;
-        Some(look(&path).is_some())
+    /// `Some(Err(why))`: the file system could not say whether a file stands there.
+    pub(crate) fn a_file_of(&self, name: &str, project: &Project) -> Option<Result<bool, String>> {
+        let m = project.module_named(name)?;
+        let src = project.libraries[m.library].src()?;
+        if m.name.is_empty() {
+            let root = src.join(format!("{ROOT_FILE}.antt"));
+            return Some(match look_at(&root) {
+                Ok(it) => {
+                    self.note(name, &root, it);
+                    Ok(it.is_some())
+                }
+                Err(e) => {
+                    self.note(name, &root, None);
+                    Err(format!("cannot inspect {}: {e}", root.display()))
+                }
+            });
+        }
+        if let Err(why) = check_module_name(&m.name) {
+            panic!(
+                "Project::path_of was given an invalid module name: {why}. Make ModuleRefs with Project::resolve, which checks the name."
+            );
+        }
+        let [beside, inside] = Project::places_below(src, &m.name);
+        match look_at(&beside) {
+            Ok(Some(it)) => {
+                self.note(name, &beside, Some(it));
+                return Some(Ok(true));
+            }
+            Ok(None) => self.note(name, &beside, None),
+            Err(e) => {
+                self.note(name, &beside, None);
+                return Some(Err(format!("cannot inspect {}: {e}", beside.display())));
+            }
+        }
+        Some(match look_at(&inside) {
+            Ok(it) => {
+                self.note(name, &inside, it);
+                Ok(it.is_some())
+            }
+            Err(e) => {
+                self.note(name, &inside, None);
+                Err(format!("cannot inspect {}: {e}", inside.display()))
+            }
+        })
     }
 
     /// Notes what `other` has noted.
@@ -670,8 +726,10 @@ impl Project {
                 _ => return None,
             };
             Some(format!(
-                "library `{name}` cannot be mounted at `{}` for library `{}`: {why}",
-                it.at, by.name
+                "library `{}` cannot be mounted at `{}` for library `{}`: {why}",
+                written_out(name),
+                written_out(&it.at),
+                written_out(&by.name),
             ))
         })
     }
@@ -789,8 +847,30 @@ impl Project {
             .src()
             .filter(|_| !m.name.is_empty())?;
         let [beside, inside] = Self::places_below(src, &m.name);
-        let both = look(&beside).is_some() && look(&inside).is_some();
-        (both && !look(inside.parent()?).is_some_and(|it| it.is_symlink())).then(|| {
+        let mut check = |p: &Path| -> Result<Option<std::fs::FileType>, String> {
+            let seen = look(p);
+            if let Err(e) = look_at(p) {
+                return Err(format!("cannot inspect {}: {e}", p.display()));
+            }
+            Ok(seen)
+        };
+        let parent = inside.parent()?;
+        let parent_link = match check(parent) {
+            Ok(it) => it.is_some_and(|it| it.is_symlink()),
+            Err(why) => return Some(why),
+        };
+        let has_beside = match check(&beside) {
+            Ok(it) => it.is_some(),
+            Err(why) => return Some(why),
+        };
+        if parent_link {
+            return None;
+        }
+        let has_inside = match check(&inside) {
+            Ok(it) => it.is_some(),
+            Err(why) => return Some(why),
+        };
+        (has_beside && has_inside).then(|| {
             let (beside, inside) = (beside.display(), inside.display());
             format!(
                 "it has two files, {beside} and {inside}: remove one, or rename the second if it is a module of its own (none is called `{ROOT_FILE}`)"
@@ -819,7 +899,11 @@ impl Project {
         };
         for seg in folders.split('.').filter(|s| !s.is_empty()) {
             folder.push(seg);
-            if look(&folder).is_some_and(|it| it.is_symlink()) {
+            let seen = look(&folder);
+            if let Err(e) = look_at(&folder) {
+                return Some(format!("cannot inspect {}: {e}", folder.display()));
+            }
+            if seen.is_some_and(|it| it.is_symlink()) {
                 return Some(format!(
                     "its file would be reached through {}, a symbolic link: no folder of modules is a link (a module's file stands at its real place under the source root)",
                     folder.display()
@@ -829,7 +913,12 @@ impl Project {
         if let Some(why) = self.has_two_files(m, look) {
             return Some(why);
         }
-        match look(&file)? {
+        let seen = look(&file);
+        if let Err(e) = look_at(&file) {
+            return Some(format!("cannot inspect {}: {e}", file.display()));
+        }
+        let meta = seen?;
+        match meta {
             it if it.is_file() || it.is_symlink() && file.is_file() => None,
             it if it.is_symlink() => Some(format!(
                 "{} is a symbolic link that leads to no file",
@@ -998,13 +1087,18 @@ impl Project {
         let file = normalize(&self.file);
         let folder = file.parent().unwrap_or(&file);
         // (the folder in which the file was named, and the one that holds it if that name is a link)
-        let on_disk = [
-            resolved(&self.file.with_file_name(".")),
-            resolved(&self.file).with_file_name(""),
-        ];
+        let Ok(dir_on_disk) = std::fs::canonicalize(self.file.with_file_name(".")) else {
+            return Vec::new();
+        };
+        let Ok(file_on_disk) = std::fs::canonicalize(&self.file) else {
+            return Vec::new();
+        };
+        let on_disk = [dir_on_disk, file_on_disk.with_file_name("")];
         let outside = |l: &Library| {
             l.src().is_some_and(|src| {
-                let leads_to = resolved(src);
+                let Ok(leads_to) = std::fs::canonicalize(src) else {
+                    return false;
+                };
                 !normalize(src).starts_with(folder)
                     && !on_disk.iter().any(|folder| leads_to.starts_with(folder))
             })
@@ -1740,5 +1834,94 @@ mod tests {
         // a common prefix is not nesting
         let apart = of(&[("a", "s", &[]), ("b", "s2", &[])]);
         apart.held_together().expect("disjoint roots");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn no_module_file_and_has_two_files_follow_look_snapshot() {
+        use std::sync::atomic::{AtomicU64, Ordering};
+
+        struct Temp(PathBuf);
+        impl Drop for Temp {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let root = std::env::temp_dir().join(format!(
+            "antt-e291-look-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let temp = Temp(root.clone());
+        let src = temp.0.join("src");
+        let sub = src.join("sub");
+        std::fs::create_dir_all(&sub).expect("create src/sub");
+        std::fs::write(sub.join("M.antt"), "").expect("write M.antt");
+        std::fs::write(sub.join("Lib.antt"), "").expect("write Lib.antt");
+        let beside = src.join("sub.antt");
+        std::fs::write(&beside, "").expect("write sub.antt");
+        let link = temp.0.join("a_link");
+        std::os::unix::fs::symlink(&sub, &link).expect("create symlink");
+        let symlink_ft = std::fs::symlink_metadata(&link)
+            .expect("stat symlink")
+            .file_type();
+
+        let project = Project {
+            file: temp.0.join(PROJECT_FILE),
+            libraries: vec![Library::of_files("a", src.clone(), vec![])],
+            native_extensions: Vec::new(),
+            axioms: Vec::new(),
+            mounts: Vec::new(),
+            unread: Vec::new(),
+        };
+
+        // Case 1: look reports src/sub as a symlink even though disk has a real folder.
+        let mut look_link = |p: &Path| {
+            if p == sub {
+                Some(symlink_ft)
+            } else {
+                what_is_at(p)
+            }
+        };
+        let why = project
+            .no_module_file(
+                &ModuleRef {
+                    library: 0,
+                    name: "sub.M".into(),
+                },
+                &mut look_link,
+            )
+            .expect("snapshot symlink should refuse");
+        assert!(why.contains("symbolic link"), "{why}");
+
+        // Case 2: has_two_files sees src/sub as a symlink from look, so returns None.
+        assert_eq!(
+            project.has_two_files(
+                &ModuleRef {
+                    library: 0,
+                    name: "sub".into(),
+                },
+                &mut look_link,
+            ),
+            None
+        );
+
+        // Case 3: look reports src/sub.antt absent even though it exists on disk.
+        let mut look_absent = |p: &Path| {
+            if p == beside { None } else { what_is_at(p) }
+        };
+        assert_eq!(
+            project.has_two_files(
+                &ModuleRef {
+                    library: 0,
+                    name: "sub".into(),
+                },
+                &mut look_absent,
+            ),
+            None
+        );
     }
 }

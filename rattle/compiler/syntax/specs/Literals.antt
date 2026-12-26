@@ -98,7 +98,8 @@ hex_byte high low = if ltb high 16 && ltb low 16 then Some (16 * high + low) els
 unfoldable pub byte_value : (between_quotes : Text) → Option ℕ
 byte_value text =
     let at = get_or_zero text in
-    if length text == 1 then Some (at 0)
+    if length text == 1
+    then (if at 0 == b'\t' || at 0 == b'\n' || at 0 == b'\r' then None else Some (at 0))
     else if length text == 2 && at 0 == b'\\' then escaped (at 1)
     else if length text == 4 && at 0 == b'\\' && at 1 == b'x'
     then hex_byte (digit_value (at 2)) (digit_value (at 3))

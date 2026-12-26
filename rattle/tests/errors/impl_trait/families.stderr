@@ -10,7 +10,7 @@ error: `{associated type}` doesn't implement `Send`
 37 |     send(giver(&1).give(1u8));
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^
 
-error: a borrowed value doesn't live long enough
+error[short-lived-value]: a borrowed value doesn't live long enough
   --> families.rs:43:1
    |
 43 | }
@@ -20,13 +20,13 @@ note: the borrow is at families.rs:42:11
 42 |     giver(&local).give(1u8)
    |           ^^^^^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> families.rs:46:17
    |
 46 |     let given = giver(from).give(1u8);
    |                 ^^^^^^^^^^^
 
-error: a borrowed value doesn't live long enough
+error[short-lived-value]: a borrowed value doesn't live long enough
   --> families.rs:53:1
    |
 53 | }

@@ -34,7 +34,7 @@ error: this call passes a value that foreign code can't take, or whose type is g
 33 |     pointer(Holder(value));
    |     ^^^^^^^^^^^^^^^^^^^^^^
 
-error: a borrowed value doesn't live long enough
+error[short-lived-value]: a borrowed value doesn't live long enough
   --> pointers.rt:39:1
    |
 39 | }
@@ -44,7 +44,7 @@ note: the borrow is at pointers.rt:38:13
 38 |     pointer(&local)
    |             ^^^^^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> pointers.rt:42:5
    |
 42 |     pointer()

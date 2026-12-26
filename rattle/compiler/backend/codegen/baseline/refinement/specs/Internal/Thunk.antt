@@ -293,7 +293,11 @@ mod _ (plan : Plan) where
 
   abbrev pub LeaveThunk : Fragment
   LeaveThunk =
-      GiveResult returning ▹ Is (Lea Rsp (above Rbp 8)) ▹ Is (Mov Rbp (Mem (above Rbp 0))) ▹ Is Ret
+      GiveResult returning
+      ▹ Is (Lea Rsp (above Rbp 0))
+      ▹ Is (Mov Rbp (Mem (above Rsp 0)))
+      ▹ Is (Lea Rsp (above Rsp 8))
+      ▹ Is Ret
 
   abbrev pub CallDirectly : FunctionId → Fragment
   CallDirectly id =

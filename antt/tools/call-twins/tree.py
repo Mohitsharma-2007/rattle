@@ -27,7 +27,13 @@ except ImportError:  # run by its path
     from antt_words import MARKS, RESERVED
     from twins import after_the_header
 
+if len(sys.argv) != 3:
+    sys.exit(__doc__)
 src, dst = sys.argv[1:3]
+# DST is removed whole below, so it must not be SRC, hold SRC, or stand inside SRC.
+src_at, dst_at = os.path.realpath(src), os.path.realpath(dst)
+if os.path.commonpath([src_at, dst_at]) in (src_at, dst_at):
+    sys.exit("tree.py: DST must stand apart from SRC: " + dst)
 Z = "data ZZ0 : Type 0 where\n  zz0c : ZZ0\n  zz1c : ZZ0\n\nzzdd : ZZ0 → ZZ0\nzzdd x = x\n\n"
 HEAD = "let zz00 : ZZ0 = unfold zzdd in zz0c in "
 

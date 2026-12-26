@@ -11,8 +11,8 @@ from Rattle.ids.specs.Tests use passes
 from Rattle.machine.types use Size
 use Rattle.simplify.crate.needs {𝓁} as goal
 from Rattle.simplify.specs.Lemmas.Walking.Words.Limbing use
-    Flags-rule, Rule-turned, Valued-borrowed_sum, Valued-borrowed_twice, Valued-carried,
-    Valued-carry_after, Valued-step, Valued-step_carry, Valued-summed, Valued-taken,
+    Flags-rule, Less-added, Less-made, Rule-turned, Valued-borrowed_sum, Valued-borrowed_twice,
+    Valued-carried, Valued-carry_after, Valued-step, Valued-step_carry, Valued-summed, Valued-taken,
     Valued-taken_twice, Valued-tested
 from Rattle.simplify.specs.Lemmas.Walking.Words.PairSteps use Rule-bits
 from Rattle.simplify.specs.Rules.Gathering use Joins
@@ -60,7 +60,7 @@ walk-arith-limbs-borrowed_twice-returns known = λ j.
       known.in-Reg.reg known.in-Reg-y.reg known.step_carry.result
       (rw known.in_ok-x.is at known.below-x.ensures.value)
       (rw known.in_ok-y.is at known.below-y.ensures.value)
-      (rw known.in_ok-d.is at known.made_by-d.ensures.value)
+      (rw known.in_ok-d.is at known.less_by-d.ensures.value)
       (known.alike.ensures.value (passes _ (true_of_not _ (first_of (grind_qf, grind usual)))))
       (known.alike-2.ensures.value (passes _ (true_of_not _ (first_of (grind_qf, grind usual)))))
       (known.is_bit.ensures.value (passes _ (true_of_not _ (first_of (grind_qf, grind usual)))))
@@ -101,6 +101,20 @@ walk-arith-limbs-carry_after-returns known =
     Valued-carry_after known.args.w.old _ _ known.args.dest known.args.a known.args.b known.args.c
       known.range.result _ _ known.both.ensures.value known.value.ensures.value
       known.range.ensures.value.0
+
+pub walk-arith-limbs-less_by-returns-in-Some : goal.walk-arith-limbs-less_by-returns-in-Some-goal
+walk-arith-limbs-less_by-returns-in-Some known =
+    Less-made _ _ known.args.d known.in-Some.field-0
+      (rw known.in-Some.is at known.made_by.ensures.value)
+
+pub walk-arith-limbs-less_by-returns : goal.walk-arith-limbs-less_by-returns-goal
+walk-arith-limbs-less_by-returns known =
+    let ex = known.is_exact.ensures.value in
+    let exact = ex.0 (passes _ (true_of_not _ (first_of (grind_qf, grind usual)))) in
+    rw known.imm.ensures.value
+      (Less-added _ _ known.args.d known.in_ok-of.field-0 known.known_of-k.result known.neg.result
+        (rw known.in_ok-of.is at known.made_by-of.ensures.value) known.known_of-k.ensures.value
+        exact ex.2 known.neg.ensures.value)
 
 pub walk-arith-limbs-rule-returns-in-Some-2 : goal.walk-arith-limbs-rule-returns-in-Some-2-goal
 walk-arith-limbs-rule-returns-in-Some-2 known =
@@ -169,7 +183,7 @@ pub walk-arith-limbs-taken_twice-returns : goal.walk-arith-limbs-taken_twice-ret
 walk-arith-limbs-taken_twice-returns known =
     Valued-taken_twice known.args.w.old _ known.args.dest known.args.d known.args.c
       known.in_ok-of.field-0 known.in-Reg.reg known.in-Reg-c.reg known.both.result
-      (rw known.in_ok-of.is at known.made_by-of.ensures.value)
+      (rw known.in_ok-of.is at known.less_by-of.ensures.value)
       (known.is_bit.ensures.value (passes _ (true_of_not _ (first_of (grind_qf, grind usual)))))
       known.in-Reg.is known.in-Reg-c.is known.both.ensures.value
 

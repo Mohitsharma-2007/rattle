@@ -94,7 +94,7 @@ fn decode(s: &str) -> Result<String, Refusal> {
 }
 
 /// Whether one name may be served on any system.
-fn allowed(name: &str) -> bool {
+pub(crate) fn allowed(name: &str) -> bool {
     if name.is_empty() || name == "." || name == ".." || name.len() > MAX_NAME {
         return false;
     }

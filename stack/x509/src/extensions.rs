@@ -92,6 +92,11 @@ impl ExtendedKeyUsage<'_> {
     pub fn allows_server_auth(&self) -> bool {
         self.purposes.iter().any(|&p| p == oid::SERVER_AUTH || p == oid::ANY_EXTENDED_KEY_USAGE)
     }
+
+    /// `id-kp-clientAuth`, or `anyExtendedKeyUsage`.
+    pub fn allows_client_auth(&self) -> bool {
+        self.purposes.iter().any(|&p| p == oid::CLIENT_AUTH || p == oid::ANY_EXTENDED_KEY_USAGE)
+    }
 }
 
 /// `nameConstraints`: the names a CA may and may not issue for.

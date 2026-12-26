@@ -328,7 +328,7 @@ fn has_imports(item: syntax::Item<'_>) -> bool {
 fn generics_of(item: syntax::Item<'_>, only_levels: bool) -> Vec<String> {
     let generics = match item.kind() {
         syntax::ItemKind::Function(it) => it.generics(),
-        syntax::ItemKind::Struct(it) => it.generics(),
+        syntax::ItemKind::Struct(it) | syntax::ItemKind::Union(it) => it.generics(),
         syntax::ItemKind::Enum(it) => it.generics(),
         syntax::ItemKind::Trait(it) => it.generics(),
         syntax::ItemKind::Impl(it) => it.generics(),

@@ -119,6 +119,13 @@ pub fn entry(plan: &Plan, function: ItemId) -> Option<Code> {
     adapter.finish()
 }
 
+/// The image has the routine that gives a foreign static's address, since it knows where the word with that is.
+pub fn address(routine: Symbol) -> Code {
+    let mut asm = Assembler::new();
+    asm.refer(Jump, routine);
+    asm.finish_short()
+}
+
 /// What a function that Microsoft's convention lets call it has to leave as it found it, and our
 /// code doesn't: `rdi`, `rsi` and the low 128 bits of `xmm6` to `xmm15`. Our own code and the foreign
 /// code that it calls may change any of them, and the assembler can name no `xmm8` to `xmm14`, so

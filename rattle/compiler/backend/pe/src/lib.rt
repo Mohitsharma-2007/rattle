@@ -3,7 +3,7 @@
 
 //! Writes a Windows executable: a PE32+ image for x86-64, console subsystem.
 //!
-//! It is the counterpart of the ELF writer in the linker, for the Windows target of `rfcs/0000-windows-target.md`.
+//! It is the counterpart of the ELF writer in the linker, for the Windows target of `rfcs/0190-windows-target.md`.
 //! Nothing calls it yet. The format is Microsoft's "PE Format" specification
 //! (<https://learn.microsoft.com/en-us/windows/win32/debug/pe-format>), and each constant and header says which
 //! of its sections it follows.

@@ -1,0 +1,22 @@
+4
+0: explicit panic
+1: {}
+2: {name} {{}}
+3: Ada
+4: Ada made this
+5: the number 7
+6: the code Some(Code(3))
+7: Ada and {}
+8: Ada and 1
+9: {}
+10: Ada
+11:   Ada
+12: assertion failed: no
+13: {name}
+14: internal error: entered unreachable code: {}
+15: internal error: entered unreachable code: 15
+16: internal error: entered unreachable code: "Ada"
+17: {from} a macro
+18: {passed}
+19: {renamed}
+20: {number} is odd

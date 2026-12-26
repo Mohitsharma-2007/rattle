@@ -59,16 +59,25 @@ impl<K, S> HashSet<K, S> {
         self.0.is_empty()
     }
 
-    pub fn capacity(&self) -> usize {
+    pub fn capacity(&self) -> usize
+        ensures { specs.raw.size self.now.field-0.raw ≤ result }
+    {
         self.0.capacity()
     }
 
-    pub fn iter(&self) -> Iter<'_, K> {
+    pub fn iter(&self) -> Iter<'_, K>
+        ensures { result ≡ specs.counted.firsts (specs.raw.entries self.now.field-0.raw) }
+        ensures fits { length result < 2 ^ 64 }
+    {
         self.0.keys()
     }
 
     #[partial]
-    pub fn drain(&mut self) -> Drain<'_, K> {
+    pub fn drain(&mut self) -> Drain<'_, K>
+        ensures entries { result ≡ specs.raw.entries self.old.field-0.raw }
+        ensures empty { specs.raw.IsEmpty self.new.field-0.raw }
+        ensures fits { length result < 2 ^ 64 }
+    {
         self.0.drain_firsts()
     }
 
@@ -87,6 +96,7 @@ impl<K, S> HashSet<K, S> {
     pub fn contains<Q: LooseEquivalent<K>>(&self, key: Q) -> bool
     where
         S: BuildHasher,
+        ensures { result ≡ true → 0 < specs.raw.size self.now.field-0.raw }
     {
         self.get(key).is_some()
     }
@@ -96,6 +106,9 @@ impl<K, S> HashSet<K, S> {
     pub fn get<Q: LooseEquivalent<K>>(&self, key: Q) -> Option<&K>
     where
         S: BuildHasher,
+        ensures {
+            elim result [ Some key ↦ specs.raw.Has self.now.field-0.raw (key.now, tt) | None ↦ Unit {0} ]
+        }
     {
         let hasher = &self.0.hasher;
         Some(
@@ -113,6 +126,12 @@ impl<K, S> HashSet<K, S> {
     pub fn take<Q: LooseEquivalent<K>>(&mut self, key: Q) -> Option<K>
     where
         S: BuildHasher,
+        ensures {
+            elim result [
+              | Some own ↦ specs.raw.Loses (own, tt) self.old.field-0.raw self.new.field-0.raw
+              | None ↦ self.new.field-0.raw ≡ self.old.field-0.raw
+            ]
+        }
     {
         let hasher = &self.0.hasher;
         Some(
@@ -128,19 +147,40 @@ impl<K, S> HashSet<K, S> {
 }
 
 impl<K: Drop, S> HashSet<K, S> {
-    pub fn clear(&mut self) {
+    pub fn clear(&mut self)
+        ensures { specs.raw.IsEmpty self.new.field-0.raw }
+        ensures drops {
+            specs.vec.All (specs.raw.entries self.old.field-0.raw) (λ entry. K-Drop.dropped entry.0)
+        }
+    {
         self.0.clear();
     }
 
     #[partial]
-    pub fn retain<F: FnMut(&K) -> bool + Unconditional + Drop>(&mut self, mut keep: F) {
-        self.0.retain(|key: &K, _: &mut ()| keep(key));
+    pub fn retain<F: FnMut(&K) -> bool + Unconditional + Drop>(&mut self, mut keep: F)
+        ensures {
+            specs.visiting.InAnyOrder (specs.vec.Retains F-FnMut.post keep)
+              (specs.counted.firsts (specs.raw.entries self.old.field-0.raw))
+                (specs.counted.firsts (specs.raw.entries self.new.field-0.raw))
+        }
+    {
+        self.0.retain(move |key: &K, _value: &mut ()| -> bool
+            ensures { F-FnMut.post keep key result after.keep }
+        {
+            keep(key)
+        });
     }
 
     #[partial]
     pub fn remove<Q: LooseEquivalent<K>>(&mut self, key: Q) -> bool
     where
         S: BuildHasher,
+        ensures {
+            elim result [
+              | true ↦ (own : K) × specs.raw.Loses (own, tt) self.old.field-0.raw self.new.field-0.raw
+              | false ↦ self.new.field-0.raw ≡ self.old.field-0.raw
+            ]
+        }
     {
         self.take(key).is_some()
     }
@@ -165,7 +205,9 @@ impl<K: LooseHash + LooseEq, S: BuildHasher> HashSet<K, S> {
 
 impl<K: LooseHash + LooseEq + Drop, S: BuildHasher> HashSet<K, S> {
     #[partial]
-    pub fn reserve(&mut self, additional: usize) {
+    pub fn reserve(&mut self, additional: usize)
+        ensures { specs.raw.Reorders self.old.field-0.raw self.new.field-0.raw }
+    {
         let hasher = &self.0.hasher;
         self.0
             .raw
@@ -173,7 +215,9 @@ impl<K: LooseHash + LooseEq + Drop, S: BuildHasher> HashSet<K, S> {
     }
 
     #[partial]
-    pub fn try_reserve(&mut self, additional: usize) -> Result<(), AllocError> {
+    pub fn try_reserve(&mut self, additional: usize) -> Result<(), AllocError>
+        ensures { specs.raw.Reorders self.old.field-0.raw self.new.field-0.raw }
+    {
         let hasher = &self.0.hasher;
         self.0
             .raw
@@ -181,7 +225,14 @@ impl<K: LooseHash + LooseEq + Drop, S: BuildHasher> HashSet<K, S> {
     }
 
     #[partial]
-    pub fn insert(&mut self, key: K) -> bool {
+    pub fn insert(&mut self, key: K) -> bool
+        ensures {
+            elim result [
+              | true ↦ specs.raw.Adds (key, tt) self.old.field-0.raw self.new.field-0.raw
+              | false ↦ self.new.field-0.raw ≡ self.old.field-0.raw
+            ]
+        }
+    {
         let hasher = &self.0.hasher;
         match self.0.raw.entry_by(
             key,
@@ -197,7 +248,15 @@ impl<K: LooseHash + LooseEq + Drop, S: BuildHasher> HashSet<K, S> {
     }
 
     #[partial]
-    pub fn replace(&mut self, key: K) -> Option<K> {
+    pub fn replace(&mut self, key: K) -> Option<K>
+        ensures {
+            elim result [
+              | Some own ↦
+                  specs.raw.Replaces (own, tt) (key, tt) self.old.field-0.raw self.new.field-0.raw
+              | None ↦ specs.raw.Adds (key, tt) self.old.field-0.raw self.new.field-0.raw
+            ]
+        }
+    {
         let hasher = &self.0.hasher;
         let is_equal = |key: &K, own: &K| LoosePartialEq::eq(key, own);
         Some(
@@ -209,12 +268,16 @@ impl<K: LooseHash + LooseEq + Drop, S: BuildHasher> HashSet<K, S> {
     }
 
     #[partial]
-    pub fn shrink_to_fit(&mut self) {
+    pub fn shrink_to_fit(&mut self)
+        ensures { specs.raw.Reorders self.old.field-0.raw self.new.field-0.raw }
+    {
         self.shrink_to(0);
     }
 
     #[partial]
-    pub fn shrink_to(&mut self, capacity: usize) {
+    pub fn shrink_to(&mut self, capacity: usize)
+        ensures { specs.raw.Reorders self.old.field-0.raw self.new.field-0.raw }
+    {
         let hasher = &self.0.hasher;
         self.0
             .raw
@@ -297,6 +360,10 @@ impl<K, S: Drop> IntoIterator for HashSet<K, S> {
     type Item = K;
     type IntoIter = IntoIter<K>;
 
+    ghost into_iter_gives = {
+        λ set made. (made ≡ specs.raw.entries set.field-0.raw) × length made < 2 ^ 64
+    };
+
     fn into_iter(self) -> IntoIter<K> {
         let HashSet(map) = self;
         map.into_firsts()
@@ -306,6 +373,12 @@ impl<K, S: Drop> IntoIterator for HashSet<K, S> {
 impl<'a, K, S> IntoIterator for &'a HashSet<K, S> {
     type Item = &'a K;
     type IntoIter = Iter<'a, K>;
+
+    ghost into_iter_gives = {
+        λ set made.
+          (made ≡ specs.counted.firsts (specs.raw.entries set.now.field-0.raw))
+            × length made < 2 ^ 64
+    };
 
     fn into_iter(self) -> Iter<'a, K> {
         self.iter()

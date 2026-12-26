@@ -15,8 +15,10 @@ from RattleDescriptions.Callable {𝓁} use header_at, row_at
 from RattleDescriptions.Calls use Floor, alive_floor, needs_for, panic
 from RattleDescriptions.Function {𝓁} use permissions_if
 from RattleDescriptions.Io {𝓁} use AtTheEnd, with_ends
+from RattleDescriptions.Io.Launched use started_in
 from RattleDescriptions.Io.Sessions use
     AlwaysInSessions, Log, Throughout, all_calls, no_calls, then_call
+from RattleDescriptions.Io.Started use EnvironmentIsFixed
 from RattleDescriptions.Io.Tokens {𝓁} use is_claimed
 from RattleDescriptions.Linking.Main use
     OnlyIf, allowed_to_main, also_within, effects_of_main, main_callable, main_is_confined
@@ -29,7 +31,7 @@ from RattleLanguage.Syntax use Ty, u8
 from RattleLanguage.Types use Declarations, scalar
 from RattleLanguage.Value use Value, fits, no_values
 from RattleOwnership.Builtin {𝓁} use HasBuiltins
-from RattleOwnership.Model use Model, nil, number_of
+from RattleOwnership.Model use Model, end_of, nil, number_of
 from RattleOwnership.Needs use Home, Needs
 from RattleOwnership.References use scalar_model
 from RattleOwnership.Setting {𝓁} use
@@ -73,7 +75,7 @@ from std.Bool use Bool, false, true
 from std.List use List, [], ◌∷◌
 from std.Logic use Lift, inr, ◌⊎◌
 from std.Option use Option, none, some
-from std.Path use refl, subst, sym, ◌≡◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 lowered : (always : Log → Type κ) (log : Log)
     → Throughout (λ it. Lift {κ, 𝓁} (always it)) log
@@ -173,9 +175,13 @@ may_roam _ (about_io _ _) _ _ = tt
 mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ (builtins : HasBuiltins) (host : Host)
     (valid : IsValidTarget host.target) (crates : List Crate) (globals : Globals) (id : ℕ)
     (wanted : MainMarks) (launch : Launch) (measure : Measure) (limit : ℕ) (may : Builtin → Bool)
-    (is_let : AreCovered (allowed_to_main {𝓁} wanted) may) where
+    (is_let : AreCovered (allowed_to_main {𝓁} wanted) may)
+    (is_unmarked : end_of launch.started ≡ 0) where
   abbrev started : Model
   started = launch.started
+
+  is_fixed : (run : ℕ → Model) → started_in run ≡ started → EnvironmentIsFixed run
+  is_fixed _ e = ap end_of e ∙ is_unmarked
 
   abbrev main_contract : MainClauses {κ, μ} → Contract
   main_contract clauses =
@@ -217,8 +223,8 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ (builtins : HasBuiltins) (host : Hos
         may_call_main);
     pre = λ _ _. entailed (
         forget
-        ⨾ observed_always (λ _.
-          (record { lower = (within_limit limit, has_all) }, when_true wanted.is_total, is_let, tt))
+        ⨾ observed_always (λ _. (record { lower = (within_limit limit, has_all, tt) },
+            when_true wanted.is_total, is_let, tt))
         ⨾ add_emp);
     post = λ _ _ v ⦃typed⦄.
         forget
@@ -242,9 +248,9 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ (builtins : HasBuiltins) (host : Hos
           (first_floor measure limit).level home,
         may_call_main);
     pre = λ _ _. entailed (
-        forget
-        ⨾ observed_always (λ _.
-          (record { lower = (within_limit limit, has_all) }, when_true wanted.is_total, is_let, tt))
+        first _
+        ⨾ observed_mono (λ run e. (record { lower = (within_limit limit, has_all, is_fixed run e) },
+            when_true wanted.is_total, is_let, tt))
         ⨾ add_emp);
     post = λ _ _ v ⦃typed⦄. by do
       from [ "started", "post" ]
@@ -285,9 +291,10 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ (builtins : HasBuiltins) (host : Hos
               (in_sessions (always started)))
       finish [ "started", "own" ] (
           mono
-            (observed_mono λ _ e. ((record { lower = (within_limit limit, refl, has_all) },
-                λ now kept. subst (λ it. steps_of it (about_io always ensures) now) e kept),
-              when_true wanted.is_total, is_let, tt))
+            (observed_mono λ run e.
+              ((record { lower = (within_limit limit, refl, has_all, is_fixed run e) },
+                  λ now kept. subst (λ it. steps_of it (about_io always ensures) now) e kept),
+                when_true wanted.is_total, is_let, tt))
             itself
           ⨾ add_emp);
     post = λ _ _ v ⦃typed⦄ events. by do

@@ -152,6 +152,22 @@ impl<T> LinkedList<T> {
         tie(&mut self.nodes, len, links.previous, node);
     }
 
+    pub fn push_front_mut<'a>(&'a mut self, value: T) -> &'a mut T
+        ensures value { result.old ≡ value }
+        ensures writes_back { self.new ≡ result.new ∷ self.old }
+    {
+        self.push_front(value);
+        self.front_mut().unwrap()
+    }
+
+    pub fn push_back_mut<'a>(&'a mut self, value: T) -> &'a mut T
+        ensures value { result.old ≡ value }
+        ensures writes_back { self.new ≡ self.old ++ [ result.new ] }
+    {
+        self.push_back(value);
+        self.back_mut().unwrap()
+    }
+
     pub fn pop_back(&mut self) -> Option<T>
         ensures last { result ≡ specs.vec.get_elem? self.old (length self.old - 1) }
         ensures rest { self.new ≡ take (length self.old - 1) self.old }

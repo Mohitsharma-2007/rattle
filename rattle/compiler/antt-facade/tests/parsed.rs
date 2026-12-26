@@ -15,6 +15,14 @@ fn spelling_leaves_no_trace() {
             "elim (f a) [ None ↦ ⊤ ]",
             "(elim (f (a)) [\n None ↦ (⊤)\n])",
         ),
+        (
+            "elim t [ some x ↦ x | none ↦ 0 ]",
+            "elim t [ (some (x)) ↦ x | none ↦ 0 ]",
+        ),
+        (
+            "elim t [ some _ ↦ λ z. z | none ↦ λ z. z ]",
+            "elim t [ (some _) ↦ λ z. z | none ↦ λ z. z ]",
+        ),
     ] {
         assert_ne!(Parsed::new(one).kind(0), 0, "{one}");
         assert_eq!(Parsed::new(one), Parsed::new(other));

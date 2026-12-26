@@ -38,7 +38,7 @@ impl App for Dial {
             "turn" => {
                 if let Some(n) = number(detail, "value") {
                     *value = n as i64;
-                    let _ = emit("value-change", Value::Object(vec![("value".into(), Value::Number(n))]));
+                    let _ = emit("value-change", Value::Object(vec![("value".into(), Value::Number(n))].into()));
                 }
             }
             _ => {}

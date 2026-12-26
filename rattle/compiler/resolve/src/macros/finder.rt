@@ -106,6 +106,12 @@ impl<'d> Finder<'d> {
             };
             reached = target?.id();
         }
+        // A path that starts with `$crate` already names the form that its macro needs.
+        if let Some((_, origin)) = path.first()
+            && !matches!(origin, Origin::Crate(_))
+        {
+            reached = names.macro_of_edition(self.module, reached);
+        }
         self.note_read(reached);
         Ok(reached)
     }

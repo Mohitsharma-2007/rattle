@@ -71,27 +71,41 @@ impl<'a, T, D: DynDrop> FromSized<&'a RwLock<T>> for RefRwLock<'a, D> {
 impl<'a, D> RefRwLock<'a, D> {
     #[partial]
     #[inline]
-    pub fn read(self) -> LockResult<RwLockReadGuardDyn<'a, D>> {
+    pub fn read(self) -> LockResult<RwLockReadGuardDyn<'a, D>>
+        ensures never_fails { elim result [ Ok _ ↦ ⊤ | Err _ ↦ ⊥ ] }
+    {
         Ok(self.0.read())
     }
 
     #[partial]
-    pub fn try_read(self) -> TryLockResult<RwLockReadGuardDyn<'a, D>> {
+    pub fn try_read(self) -> TryLockResult<RwLockReadGuardDyn<'a, D>>
+        ensures only_busy {
+            elim result [ Ok _ ↦ ⊤ | Err error ↦ error ≡ types.lang-rust-sync-errors-TryLockError.WouldBlock ]
+        }
+    {
         self.0.try_read().map_err(|_| TryLockError::WouldBlock)
     }
 
     #[partial]
     #[inline]
-    pub fn write(self) -> LockResult<RwLockWriteGuardDyn<'a, D>> {
+    pub fn write(self) -> LockResult<RwLockWriteGuardDyn<'a, D>>
+        ensures never_fails { elim result [ Ok _ ↦ ⊤ | Err _ ↦ ⊥ ] }
+    {
         Ok(self.0.write())
     }
 
     #[partial]
-    pub fn try_write(self) -> TryLockResult<RwLockWriteGuardDyn<'a, D>> {
+    pub fn try_write(self) -> TryLockResult<RwLockWriteGuardDyn<'a, D>>
+        ensures only_busy {
+            elim result [ Ok _ ↦ ⊤ | Err error ↦ error ≡ types.lang-rust-sync-errors-TryLockError.WouldBlock ]
+        }
+    {
         self.0.try_write().map_err(|_| TryLockError::WouldBlock)
     }
 
-    pub fn is_poisoned(self) -> bool {
+    pub fn is_poisoned(self) -> bool
+        ensures { result ≡ false }
+    {
         false
     }
 

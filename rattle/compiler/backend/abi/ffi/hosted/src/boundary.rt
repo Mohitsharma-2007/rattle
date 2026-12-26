@@ -30,6 +30,8 @@ pub enum ExportError {
 #[derive(Drop)]
 pub struct Boundary {
     pub(crate) imports: Vec<Name>,
+    /// The imports whose address the objects ask for.
+    pub(crate) statics: Vec<Name>,
     /// Each comes with the function that C enters it by.
     pub(crate) exports: Vec<(Name, ItemId)>,
     /// A library has none.
@@ -46,6 +48,7 @@ impl Boundary {
         let is_library = !exports.is_empty() && !defines(objects, main);
         let boundary = Boundary {
             imports: adapters::imported_names(objects),
+            statics: adapters::static_names(objects),
             exports,
             main: if is_library { None } else { Some(main) },
             destroy_all: adapters::thread_end(objects),
@@ -54,10 +57,11 @@ impl Boundary {
         Ok(boundary)
     }
 
-    /// The boundary of a program that foreign code never calls.
+    /// The boundary of a program that foreign code never calls, and that names no foreign static.
     pub fn importing(imports: Vec<Name>, main: ItemId) -> Boundary {
         Boundary {
             imports,
+            statics: Vec::new(),
             exports: Vec::new(),
             main: Some(main),
             destroy_all: None,

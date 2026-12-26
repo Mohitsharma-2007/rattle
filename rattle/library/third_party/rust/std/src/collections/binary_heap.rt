@@ -6,6 +6,7 @@ mod drain;
 mod methods;
 pub(crate) mod sifting;
 
+use crate::alloc::{Allocator, Global};
 use crate::fmt::{self, Debug, Formatter};
 use crate::vec::{self, Vec};
 use core::clone::ExactClone;
@@ -15,35 +16,56 @@ use core::slice;
 use core::slice::sort::{ByOrd, sift_down, sort_heap};
 use sifting::{is_cheaper_to_rebuild, lower_root, raise};
 
+pub use crate::vec::IntoIter;
 pub use drain::Drain;
 pub use methods::PeekMut;
 
 pub type Iter<'a, T> = slice::Iter<'a, T>;
-pub type IntoIter<T> = vec::IntoIter<T>;
 
 /// The greatest element comes out first. Equal ones may not come out in the order that they went in.
 #[keyed_by(Ord)]
-pub struct BinaryHeap<T: Ord> {
-    elements: Vec<T>,
+pub struct BinaryHeap<T: Ord, A: Allocator = Global> {
+    elements: Vec<T, A>,
 
     ghost order: { specs.binary_heap.IsHeap T-Ord.cmp elements },
 }
 
-impl<T: Ord> Model for BinaryHeap<T> {
+impl<T: Ord, A: Allocator> Model for BinaryHeap<T, A> {
     ghost Value = { List T };
     ghost BinaryHeap = { λ elements. elements };
     ghost facts = { λ items. 2 * length items < specs.vec.address_space target × specs.vec.All {0} items T-facts };
 }
 
-unsafe impl<#[may_dangle] T: Drop + Ord> Drop for BinaryHeap<T> {
+unsafe impl<#[may_dangle] T: Drop + Ord, A: Allocator + Drop> Drop for BinaryHeap<T, A> {
     ghost dropped = { λ elements. specs.vec.All elements T-Drop.dropped };
 
     #[inline]
     fn drop(&mut self)
-        total_if { specs.vec.All self (T-Drop.drop-total_if this-call) }
-        panics_only_if { specs.vec.Any self (λ value. T-Drop.drop-allows this-call value panic) }
+        total_if {
+            specs.vec.All self (T-Drop.drop-total_if this-call)
+            × specs.vec.Always (A-Allocator.allocate-total_if this-call) (A-Allocator.deallocate-total_if this-call)
+                (A-Allocator.allocate_zeroed-total_if this-call) (A-Allocator.reallocate-total_if this-call)
+            × ((alloc : A) → A-Drop.drop-total_if this-call alloc)
+        }
+        panics_only_if {
+            specs.vec.Any self (λ value. T-Drop.drop-allows this-call value panic)
+            ⊎ specs.vec.Sometimes (A-Allocator.allocate-allows this-call)
+                (A-Allocator.deallocate-allows this-call)
+                (A-Allocator.allocate_zeroed-allows this-call) (A-Allocator.reallocate-allows this-call)
+            ⊎ ((alloc : A) × A-Drop.drop-allows this-call alloc panic)
+        }
         spec defaults {
-            record { ends = λ bounds _ x _. (bounds.0).0 x; panics = λ cause. inl (inl (cause.1, cause.3)) }
+            record {
+                -- `T: Ord` brings five entries, which stand between `T: Drop` and the allocator.
+                ends = λ bounds. (λ _ x _. (bounds.0).0 x, bounds.1.1.1.1.1.1.0, (bounds.1.1.1.1.1.1.1.0).0);
+                panics = λ cause. elim cause [
+                    | inl it ↦ inl (inl (it.1, it.3))
+                    | inr more ↦ elim more [
+                        | inl it ↦ inr (inr (inr (inr (inr (inr (inl it))))))
+                        | inr it ↦ inr (inr (inr (inr (inr (inr (inr (inl (inl it))))))))
+                    ]
+                ];
+            }
         };
 }
 
@@ -59,9 +81,27 @@ impl<T: Ord> BinaryHeap<T> {
     {
         BinaryHeap { elements: Vec::with_capacity(capacity) }
     }
+}
+
+impl<T: Ord, A: Allocator> BinaryHeap<T, A> {
+    pub fn new_in(alloc: A) -> BinaryHeap<T, A>
+        ensures { result ≡ [] }
+    {
+        BinaryHeap { elements: Vec::new_in(alloc) }
+    }
+
+    pub fn with_capacity_in(capacity: usize, alloc: A) -> BinaryHeap<T, A>
+        ensures { result ≡ [] }
+    {
+        BinaryHeap { elements: Vec::with_capacity_in(capacity, alloc) }
+    }
+
+    pub fn allocator(&self) -> &A {
+        self.elements.allocator()
+    }
 
     /// The least element is first.
-    pub fn into_sorted_vec(self) -> Vec<T>
+    pub fn into_sorted_vec(self) -> Vec<T, A>
         ensures { specs.cmp.Perm self result × specs.cmp.IsSorted T-Ord.cmp result }
     {
         let BinaryHeap { mut elements } = self;
@@ -118,7 +158,7 @@ impl<T: Ord> BinaryHeap<T> {
         self.elements.as_slice().iter()
     }
 
-    pub fn into_vec(self) -> Vec<T>
+    pub fn into_vec(self) -> Vec<T, A>
         ensures { result ≡ self }
     {
         let BinaryHeap { elements } = self;
@@ -126,18 +166,18 @@ impl<T: Ord> BinaryHeap<T> {
     }
 }
 
-impl<T: Ord> IntoIterator for BinaryHeap<T> {
+impl<T: Ord, A: Allocator> IntoIterator for BinaryHeap<T, A> {
     type Item = T;
-    type IntoIter = IntoIter<T>;
+    type IntoIter = IntoIter<T, A>;
 
     ghost into_iter_gives = { λ it made. made ≡ it };
 
-    fn into_iter(self) -> IntoIter<T> {
+    fn into_iter(self) -> IntoIter<T, A> {
         self.into_vec().into_iter()
     }
 }
 
-impl<'a, T: Ord> IntoIterator for &'a BinaryHeap<T> {
+impl<'a, T: Ord, A: Allocator> IntoIterator for &'a BinaryHeap<T, A> {
     type Item = &'a T;
     type IntoIter = Iter<'a, T>;
 
@@ -148,18 +188,18 @@ impl<'a, T: Ord> IntoIterator for &'a BinaryHeap<T> {
     }
 }
 
-impl<T: Ord + Debug> Debug for BinaryHeap<T> {
+impl<T: Ord + Debug, A: Allocator> Debug for BinaryHeap<T, A> {
     #[partial]
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         f.debug_list().entries(self.iter()).finish()
     }
 }
 
-impl<T: Ord + Clone + ExactClone> Clone for BinaryHeap<T> {
+impl<T: Ord + Clone + ExactClone, A: Allocator + Copy> Clone for BinaryHeap<T, A> {
     ghost is_clone = { λ original clone. specs.clone.IsEquality T-Clone.is_clone → clone ≡ original };
     ghost exact = { specs.clone.given T-Clone.exact λ keys _ _ it. it keys };
 
-    fn clone(&self) -> BinaryHeap<T> {
+    fn clone(&self) -> BinaryHeap<T, A> {
         BinaryHeap { elements: self.elements.clone() }
     }
 }
@@ -172,7 +212,7 @@ impl<T: Ord> Default for BinaryHeap<T> {
     }
 }
 
-impl<'a, T: Ord + Copy + 'a> Extend<&'a T> for BinaryHeap<T> {
+impl<'a, T: Ord + Copy + 'a, A: Allocator> Extend<&'a T> for BinaryHeap<T, A> {
     ghost extend_one_gives = { λ before item after. specs.cmp.Perm after (item.now ∷ before) };
 
     #[partial]
@@ -185,12 +225,12 @@ impl<'a, T: Ord + Copy + 'a> Extend<&'a T> for BinaryHeap<T> {
         self.extend(items.into_iter().copied());
     }
 
-    fn extend_one(collection: &mut BinaryHeap<T>, item: &'a T) {
+    fn extend_one(collection: &mut BinaryHeap<T, A>, item: &'a T) {
         collection.push(*item);
     }
 }
 
-impl<T: Ord + Drop> Extend<T> for BinaryHeap<T> {
+impl<T: Ord + Drop, A: Allocator> Extend<T> for BinaryHeap<T, A> {
     ghost extend_one_gives = { λ before item after. specs.cmp.Perm after (item ∷ before) };
 
     #[partial]
@@ -205,7 +245,7 @@ impl<T: Ord + Drop> Extend<T> for BinaryHeap<T> {
         mend_from(self.elements.as_mut_slice(), start);
     }
 
-    fn extend_one(collection: &mut BinaryHeap<T>, item: T) {
+    fn extend_one(collection: &mut BinaryHeap<T, A>, item: T) {
         collection.push(item);
     }
 }
@@ -232,19 +272,19 @@ impl<T: Ord + Drop, const N: usize> From<[T; N]> for BinaryHeap<T> {
     }
 }
 
-impl<T: Ord> From<Vec<T>> for BinaryHeap<T> {
+impl<T: Ord, A: Allocator> From<Vec<T, A>> for BinaryHeap<T, A> {
     ghost from_gives = { λ elements heap. specs.cmp.Perm heap elements };
 
-    fn from(mut elements: Vec<T>) -> BinaryHeap<T> {
+    fn from(mut elements: Vec<T, A>) -> BinaryHeap<T, A> {
         make_heap(elements.as_mut_slice());
         BinaryHeap { elements }
     }
 }
 
-impl<T: Ord> From<BinaryHeap<T>> for Vec<T> {
+impl<T: Ord, A: Allocator> From<BinaryHeap<T, A>> for Vec<T, A> {
     ghost from_gives = { λ heap elements. elements ≡ heap };
 
-    fn from(heap: BinaryHeap<T>) -> Vec<T> {
+    fn from(heap: BinaryHeap<T, A>) -> Vec<T, A> {
         heap.into_vec()
     }
 }
@@ -252,7 +292,7 @@ impl<T: Ord> From<BinaryHeap<T>> for Vec<T> {
 // ---- The steps, on a vector whose order may be broken
 
 #[inline]
-fn push_on<T: Ord>(heap: &mut Vec<T>, value: T)
+fn push_on<T: Ord, A: Allocator>(heap: &mut Vec<T, A>, value: T)
     ensures contents { specs.cmp.Perm heap.new (value ∷ heap.old) }
     ensures order {
         specs.binary_heap.IsHeap T-Ord.cmp heap.old → specs.binary_heap.IsHeap T-Ord.cmp heap.new
@@ -264,7 +304,7 @@ fn push_on<T: Ord>(heap: &mut Vec<T>, value: T)
 }
 
 #[inline]
-fn pop_from<T: Ord>(heap: &mut Vec<T>) -> Option<T>
+fn pop_from<T: Ord, A: Allocator>(heap: &mut Vec<T, A>) -> Option<T>
     ensures contents { specs.binary_heap.Takes heap.old result heap.new }
     ensures order {
         specs.binary_heap.IsHeap T-Ord.cmp heap.old
@@ -327,7 +367,7 @@ fn raise_in_front<T: Ord>(elements: &mut [T], place: usize)
 
 #[partial]
 #[never_panics]
-pub(crate) fn push_each<T, I: Iterator<Item = T> + Drop>(elements: &mut Vec<T>, items: I)
+pub(crate) fn push_each<T, A: Allocator, I: Iterator<Item = T> + Drop>(elements: &mut Vec<T, A>, items: I)
     ensures { length elements.old ≤ length elements.new × (take (length elements.old) elements.new ≡ elements.old) }
 {
     elements.reserve(items.size_hint().0);

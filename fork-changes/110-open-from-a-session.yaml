@@ -1,0 +1,17 @@
+# Copyright 2026 Open Rattle contributors
+# SPDX-License-Identifier: Apache-2.0
+
+files:
+  - {"path": "rattle/library/std/README.md", "change": "edited", "why": "Explain how a thread opens a file with a PathSession, and what that asks of a claim (#110)"}
+  - {"path": "rattle/library/std/proofs/Lib.antt", "change": "edited", "why": "Give the prover the proof of PathSession's openat (#110)"}
+  - {"path": "rattle/library/std/proofs/System/Fs.antt", "change": "edited", "why": "Include SessionOpening in the filesystem proofs (#110)"}
+  - {"path": "rattle/library/std/proofs/System/Fs/Opening.antt", "change": "edited", "why": "Share two lemmas on what openat answers with PathSession (#110)"}
+  - {"path": "rattle/library/std/specs/Allows.antt", "change": "edited", "why": "Limit the methods of PathSession that open a file to openat (#110)"}
+  - {"path": "rattle/library/std/specs/Lemmas/Numbers.antt", "change": "edited", "why": "Show that an openat in a started session keeps the numbers of descriptors right (#110)"}
+  - {"path": "rattle/library/std/specs/System/Files.antt", "change": "edited", "why": "Let a session that began with a start open one file (#110)"}
+  - {"path": "rattle/library/std/specs/System/Fs/Clauses.antt", "change": "edited", "why": "Say what an openat on a PathSession gives, and that a failed one gives the session back (#110)"}
+  - {"path": "rattle/library/std/src/fs/file/calls.rt", "change": "edited", "why": "Open a file with a PathSession's token, and give the token back if that fails (#110)"}
+  - {"path": "rattle/library/std/src/fs/path.rt", "change": "edited", "why": "Give the error of a failed call by itself, for a method that returns the session beside it (#110)"}
+  - {"path": "rattle/library/third_party/rust/std/src/fs/file.rt", "change": "edited", "why": "Let PathSession::create use the flags of File::create (#110)"}
+  - {"path": "rattle/tests/programs/README.md", "change": "edited", "why": "Describe the creators example, its trusted specifications and what it claims (#110)"}
+  - {"path": "rattle/tests/programs/printers/proofs/Lib.antt", "change": "edited", "why": "Prove that a printer's session opens no file after its start (#110)"}

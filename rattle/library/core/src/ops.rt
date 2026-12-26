@@ -9,6 +9,7 @@
 
 mod add;
 mod assign;
+mod async_calls;
 mod bits;
 mod borrowed;
 mod borrowed_bits;
@@ -30,6 +31,7 @@ pub use assign::{
     AddAssign, BitAndAssign, BitOrAssign, BitXorAssign, DivAssign, MulAssign, RemAssign, ShlAssign,
     ShrAssign, SubAssign,
 };
+pub use async_calls::{AsyncFn, AsyncFnMut, AsyncFnOnce};
 pub use bits::{BitAnd, BitOr, BitXor, Not};
 pub use bounds::{Bound, RangeBounds};
 pub use div::Div;

@@ -18,6 +18,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent.parent
 BACKEND = HERE.parent.parent / "rattle/compiler/backend/windows/src"
+KNOWN = HERE.parent.parent / "rattle/compiler/backend/abi/ffi/foreign/src/windows/known_imports.rt"
 DLLS = {
     "kernel32.dll": "kernel32", "api-ms-win-core-synch-l1-2-0.dll": "synch", "ws2_32.dll": "ws2_32",
     "iphlpapi.dll": "iphlpapi", "bcryptprimitives.dll": "bcryptprimitives",
@@ -27,13 +28,18 @@ DLLS = {
 # a callback that Windows runs in the process, a thread that Windows itself starts, thread-local storage, or a
 # thread's exit code. See `docs/COVERAGE.md`.
 NOT_COVERED = {
+    "CopyFileExW": "copies a whole file inside the call and can call the program back; the model has no callback",
     "EnumSystemLocalesEx": "calls a program callback inside the call; the model has no callback",
     "GenerateConsoleCtrlEvent": "sends a console control event; the model does not cover console control",
     "GetExitCodeThread": "gives a thread's exit code; the model does not keep exit codes",
+    "GetProcAddress": "gives a function of a library by its name; the model has no loader",
+    "LoadLibraryExW": "loads a library, whose start code runs inside the call; the model has no loader",
     "SetConsoleCtrlHandler": "registers a program callback that Windows runs on a thread it starts; no callback, no such thread",
+    "SetStdHandle": "changes what GetStdHandle gives; in the model that answer stays the same",
     "TlsAlloc": "thread-local storage; the model has no TLS",
     "TlsGetValue": "thread-local storage; the model has no TLS",
     "TlsSetValue": "thread-local storage; the model has no TLS",
+    "WSADuplicateSocketW": "describes a socket for a second WSASocketW to open; the model does not tie the two calls",
 }
 
 
@@ -49,7 +55,7 @@ def quoted(text, start):
 
 
 def reachable():
-    known = quoted(read(BACKEND / "known_imports.rt"), "pub const KNOWN_IMPORTS")
+    known = quoted(read(KNOWN), "pub const KNOWN_IMPORTS")
     found = {name: DLLS[dll] for dll, name in zip(known[::2], known[1::2])}
     routines = read(BACKEND / "routines.rt")
     for start, dll in (("pub const IMPORTS", "kernel32"), ("pub const SYNCH_IMPORTS", "synch")):

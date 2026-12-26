@@ -136,6 +136,32 @@ impl<T: Drop, I: Iterator<Item = T>> Peeking<I, T> {
     {
         if T::eq(self.peek()?, expected) { Self::next(self) } else { None }
     }
+
+    /// An item that `f` gives back is the next one again.
+    pub fn next_if_map<R, F: FnOnce(T) -> Result<R, T> + Unconditional + Drop>(&mut self, f: F) -> Option<R> {
+        let kept = match Self::next(self) {
+            Some(item) => match f(item) {
+                Ok(value) => return Some(value),
+                Err(item) => Some(item),
+            },
+            None => None,
+        };
+        self.peeked = Some(kept);
+        None
+    }
+
+    /// The item stays the next one, with what `f` wrote to it, if `f` gives `None`.
+    pub fn next_if_map_mut<R, F: FnOnce(&mut T) -> Option<R> + Unconditional + Drop>(&mut self, f: F) -> Option<R> {
+        let kept = match Self::next(self) {
+            Some(mut item) => match f(&mut item) {
+                Some(value) => return Some(value),
+                None => Some(item),
+            },
+            None => None,
+        };
+        self.peeked = Some(kept);
+        None
+    }
 }
 
 impl<T, I: Iterator<Item = T>> Iterator for Peeking<I, T> {

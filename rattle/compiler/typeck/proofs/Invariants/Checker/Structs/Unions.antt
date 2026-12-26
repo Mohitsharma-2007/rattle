@@ -1,0 +1,15 @@
+-- Copyright 2026 Open Rattle contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod Unions {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ◌-◌
+use Rattle.typeck.crate.given {𝓁} as goal
+from Rattle.typeck.specs.Ids use Grows, HasExpr
+
+abbrev pub checker-structs-unions-impl-Checker-use_uniquely :
+    goal.checker-structs-unions-impl-Checker-use_uniquely-given {0}
+checker-structs-unions-impl-Checker-use_uniquely = record {
+  loop-self =
+      λ now. Grows now.self-initial.old.cx now.self.old.cx × HasExpr now.self.old.cx now.current;
+}

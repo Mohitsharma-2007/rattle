@@ -1,0 +1,124 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Every operation on lanes at every width: the output says which are written, and why the others aren't.
+
+use crate::{A, B, RESULT, Tables};
+use machine::{FloatUn, Width};
+use mid::{BinOp, Cond, FloatCond, FloatOp, Inst, LaneOp, VectorOp};
+use mid_func::operand::reg;
+
+const WIDTHS: [(u32, Width); 4] = [(8, Width::W8), (16, Width::W16), (32, Width::W32), (64, Width::W64)];
+
+const NUMBERS: [(&str, BinOp); 14] = [
+    ("Add", BinOp::Add),
+    ("Sub", BinOp::Sub),
+    ("Mul", BinOp::Mul),
+    ("MulHigh", BinOp::MulHigh),
+    ("And", BinOp::And),
+    ("Or", BinOp::Or),
+    ("Xor", BinOp::Xor),
+    ("Shl", BinOp::Shl),
+    ("Shr", BinOp::Shr),
+    ("Sar", BinOp::Sar),
+    ("Rol", BinOp::Rol),
+    ("Deposit", BinOp::Deposit),
+    ("Extract", BinOp::Extract),
+    ("MulHighSigned", BinOp::MulHighSigned),
+];
+
+const FLOATS: [(&str, FloatOp); 10] = [
+    ("Add", FloatOp::Add),
+    ("Sub", FloatOp::Sub),
+    ("Mul", FloatOp::Mul),
+    ("Div", FloatOp::Div),
+    ("Sqrt", FloatOp::Of { op: FloatUn::Sqrt }),
+    ("Trunc", FloatOp::Of { op: FloatUn::Trunc }),
+    ("Floor", FloatOp::Of { op: FloatUn::Floor }),
+    ("Ceil", FloatOp::Of { op: FloatUn::Ceil }),
+    ("Round", FloatOp::Of { op: FloatUn::Round }),
+    ("RoundEven", FloatOp::Of { op: FloatUn::RoundEven }),
+];
+
+const VECTORS: [(&str, VectorOp); 39] = [
+    ("AndNot", VectorOp::AndNot),
+    ("Shl", VectorOp::Shl),
+    ("Shr", VectorOp::Shr),
+    ("Sar", VectorOp::Sar),
+    ("ZipLow", VectorOp::ZipLow),
+    ("ZipHigh", VectorOp::ZipHigh),
+    ("Pack", VectorOp::Pack),
+    ("PackSigned", VectorOp::PackSigned),
+    ("Narrow", VectorOp::Narrow),
+    ("MulWide", VectorOp::MulWide),
+    ("MulAdd", VectorOp::MulAdd),
+    ("SumAbs", VectorOp::SumAbs),
+    ("Tops", VectorOp::Tops),
+    ("IntToFloat", VectorOp::IntToFloat),
+    ("ShlBy", VectorOp::ShlBy),
+    ("ShrBy", VectorOp::ShrBy),
+    ("SarBy", VectorOp::SarBy),
+    ("AddClamped", VectorOp::AddClamped),
+    ("SubClamped", VectorOp::SubClamped),
+    ("AddClampedSigned", VectorOp::AddClampedSigned),
+    ("SubClampedSigned", VectorOp::SubClampedSigned),
+    ("ExtendLow", VectorOp::ExtendLow),
+    ("ExtendHigh", VectorOp::ExtendHigh),
+    ("MulHighSigned", VectorOp::MulHighSigned),
+    ("Magnitude", VectorOp::Magnitude),
+    ("FloatToInt", VectorOp::FloatToInt),
+    ("Quotient", VectorOp::Quotient),
+    ("WidenFloatLow", VectorOp::WidenFloatLow),
+    ("WidenFloatHigh", VectorOp::WidenFloatHigh),
+    ("NarrowFloats", VectorOp::NarrowFloats),
+    ("IntToDoubleLow", VectorOp::IntToDoubleLow),
+    ("IntToDoubleHigh", VectorOp::IntToDoubleHigh),
+    ("DoublesToInts", VectorOp::DoublesToInts),
+    ("Rol", VectorOp::Rol),
+    ("MulAddBytes", VectorOp::MulAddBytes),
+    ("MulLongLow", VectorOp::MulLongLow),
+    ("MulLongHigh", VectorOp::MulLongHigh),
+    ("SpreadLow", VectorOp::SpreadLow),
+    ("SpreadHigh", VectorOp::SpreadHigh),
+];
+
+fn show(t: &mut Tables, name: &str, op: LaneOp) {
+    let (mut written, mut reasons) = (String::new(), Vec::<&'static str>::new());
+    for (bits, w) in WIDTHS {
+        match t.refusal_of(Inst::Lanes { op, w, dst: RESULT, lhs: reg(A), rhs: reg(B) }) {
+            None => written.push_str(&format!(" {bits}")),
+            Some(why) => {
+                if reasons.last() != Some(&why) {
+                    reasons.push(why);
+                }
+            }
+        }
+    }
+    let written = if written.is_empty() { " none" } else { written.as_str() };
+    let refused = if reasons.is_empty() { String::new() } else { format!("; refused: {}", reasons.join(", ")) };
+    println!("{name}: written{written}{refused}");
+}
+
+pub fn show_all(t: &mut Tables) {
+    for (name, op) in NUMBERS {
+        show(t, &format!("each {name}"), LaneOp::Each { op });
+    }
+    show(t, "test", LaneOp::Test { cond: Cond::Ult });
+    for (name, op) in FLOATS {
+        show(t, &format!("floats {name}"), LaneOp::Float { op });
+        show(t, &format!("lowest float {name}"), LaneOp::Lowest { op });
+    }
+    show(t, "test of floats", LaneOp::FloatTest { cond: FloatCond::Lt });
+    for (name, op) in VECTORS {
+        show(t, &format!("lanes {name}"), LaneOp::Vector { op });
+    }
+    show(t, "pick", LaneOp::Pick { low: 1, high: 2 });
+    show(t, "pick of no lane", LaneOp::Pick { low: 4, high: 0 });
+    show(t, "shift and", LaneOp::ShiftAnd { left: true, count: 3 });
+    show(t, "choose the less", LaneOp::Choose { cond: Cond::Slt });
+    show(t, "choose the equal", LaneOp::Choose { cond: Cond::Eq });
+    show(t, "lookup", LaneOp::Lookup { high: false });
+    show(t, "slide", LaneOp::Slide { skip: 3 });
+    show(t, "slide beyond both words", LaneOp::Slide { skip: 9 });
+    show(t, "choose floats", LaneOp::FloatChoose { greater: false });
+}

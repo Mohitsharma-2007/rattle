@@ -4,7 +4,8 @@ Desktop windows for [`ui-state`](../ui-state/README.md) apps ([#261](https://git
 The app runs in the program itself as native code, with files, threads and sockets at hand, and the system's own web
 view shows it. No browser is bundled, nothing is compiled to WebAssembly and no port is opened.
 
-**macOS only for now.** On Windows and Linux the crate builds and `run` answers `Err(Error::Unsupported)`.
+**macOS, and part of it on Windows.** Windows opens windows, runs their apps, changes the windows and closes them; what
+it leaves out so far is [listed below](#on-windows). On Linux the crate builds and `run` answers `Err(Error::Unsupported)`.
 
 ```rust
 fn main() -> Result<(), ui_desktop::Error> {
@@ -20,6 +21,15 @@ fn main() -> Result<(), ui_desktop::Error> {
 STACK_OUT=/tmp/desktop stack/test.sh ui-desktop
 cd /tmp/desktop && rustc --edition 2024 -L . --extern ui=libui.rlib --extern ui_state=libui_state.rlib \
   --extern ui_desktop=libui_desktop.rlib PATH/TO/stack/ui-desktop/examples/counter.rs && ./counter
+```
+
+On Windows, in PowerShell:
+
+```powershell
+$env:STACK_OUT = "$env:TEMP\desktop"; powershell -NoProfile -File stack\test.ps1 ui-desktop
+cd $env:TEMP\desktop
+rustc --edition 2024 -L . --extern ui=libui.rlib --extern ui_state=libui_state.rlib `
+  --extern ui_desktop=libui_desktop.rlib PATH\TO\stack\ui-desktop\examples\counter.rs; .\counter
 ```
 
 | Setting | What |
@@ -157,7 +167,9 @@ whose app asked. A panel closes without an answer when that window's page starts
 
 ## Work that takes a while, and calls to a server
 
-A handler that waits holds up its page. `task::start` runs the work on a thread of its own and returns; when it is
+A handler that blocks holds up its page. What the page itself is to answer, a handler awaits with
+[`js::call_async`](../ui-web/README.md#call-javascript-with-typed-answers) in a future that it spawns; the window goes on
+meanwhile. For any other work, `task::start` runs the work on a thread of its own and returns; when it is
 done, the app gets an event with the name you give, on its root element, and takes the answer. That is how an app calls
 a server function of [`rpc`](../rpc/README.md), which blocks until the server answered
 ([#1160](https://github.com/openrattleorg/rattle/issues/1160)):
@@ -320,15 +332,54 @@ still cancel a submit or a link, and a slow handler holds up the page, as it doe
 If the user quits the program instead (Command-Q, the Dock, logging out), macOS ends the process: the app's state is
 dropped first, no window is asked, and `run` does not return.
 
-The calls to AppKit and WebKit are in [`foreign::webview`](../foreign/README.md); this crate has no `unsafe`. Both
-frameworks, the Objective-C runtime and the declarations in that module are trusted. These are tests, not proofs.
+The calls to AppKit and WebKit, and on Windows to WebView2, are in [`foreign::webview`](../foreign/README.md); this
+crate has no `unsafe`. Those libraries, the Objective-C runtime and the declarations in that module are trusted. These
+are tests, not proofs.
+
+## On Windows
+
+The web view is WebView2, which is part of Windows 11. The program looks for it when `run` is called, and nothing of it
+is shipped or linked: without it, or with one that does not start, `run` answers `Err(Error::NoWebView)`. It keeps its
+files in `%LOCALAPPDATA%\PROGRAM NAME\WebView2`.
+
+| Not there yet | What happens |
+|---|---|
+| Menus and the tray icon | Nothing is shown |
+| Shortcuts that work in every program | Refused with `Failed` |
+| `picture`, `Offscreen`, panels for files, permissions | An error or `Unsupported`, as on Linux |
+
+Windows chooses where a window opens; without a title bar that is the top left of the main screen. With `position` it
+moves from there at once, which can be seen. `alert` shows WebView2's own dialog, and a file input is left to WebView2
+too (not tried).
+
+A point is a pixel at a scale of 100%. A size counts with the scale of the screen that the window is on, a place with
+that of the main screen, wherever the window is. A new size or place ends the maximized state. For a window that is
+minimized or fills the screen, it waits until the window is back. But a full screen window with a place on another
+screen goes to that screen at once and fills it.
+
+A window that does not have the keyboard when it fills the screen isn't brought to the front, so the taskbar can cover
+its edge until the user clicks it. The title bar is as dark or light as the system, or as `set_color_scheme` says;
+before Windows 11 it may stay light (not tried). A window that is not `visible` changes too, but WebView2 doesn't tell
+its page, so its app does not hear of a new size or scheme.
+
+With some AMD drivers the pointer stands still while a window fills the screen, though it works: seen on a Radeon RX
+7800 XT, and other WebView2 and Chromium apps have it too. Starting the program with
+`WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--disable-direct-composition` avoids it.
+
+A program that ends before its first page is there takes up to half a second longer, with its windows gone: WebView2
+starts a process asleep and wakes it from this program. On a very slow computer that can be too short, and the process
+stays, asleep, until the user logs out.
+
+A `child` window stays in front of the one that opens it and closes with it, but does not move with it. WebView2 says
+that the user asked for a page, not that it was by a click on a link: for a few seconds after a click or a key, a script
+of the page can open the browser too.
 
 ## What it doesn't do yet
 
-Windows and Linux; a texture of the graphics card as the target
-([#346](https://github.com/openrattleorg/rattle/issues/346)). A file input, `alert` and a link with
-`target="_blank"` to one of the app's own pages do nothing. Work on another thread tells the app once, when it is done:
-it can't yet report how far it is, and it can't be stopped.
+Linux, and [the rest of Windows](#on-windows); a texture of the graphics card as the target
+([#346](https://github.com/openrattleorg/rattle/issues/346)). A link with `target="_blank"` to one of the app's own
+pages does nothing, and on macOS neither do a file input and `alert`. Work on another thread tells the app once, when it
+is done: it can't yet report how far it is, and it can't be stopped.
 
 ## Tests
 
@@ -337,11 +388,16 @@ stack/test.sh ui-desktop
 stack/controls.py ui-desktop    # and foreign
 python3 -B stack/ui-desktop/test.py          # macOS
 python3 -B stack/ui-desktop/native.py        # macOS
+python -B stack/ui-desktop/click.py          # Windows; shows windows and takes the mouse for a second
 ```
 
-The first tests every answer to the window without one, on any system. The last opens real windows, off the screen.
+The first tests every answer to the window without one, on any system. `click.py` opens a real window on Windows with
+[examples/click.rs](examples/click.rs), clicks its button twice with the mouse and closes it by its X. Before that the
+page tries to leave for another site, which must not get a request, and a message from the app must not pass for a click
+of the user. `test.py` opens real windows on macOS, off the screen. In both,
 [examples/window.rs](examples/window.rs) resizes its own and turns it from light to dark or back, and the test checks
-what the app heard. Then comes one (`--show` puts it on the screen) with [examples/check.rs](examples/check.rs), where a script in the page clicks, types and submits,
+what the app heard. [examples/ticks.rs](examples/ticks.rs) has a timer that ticks by itself, stops with its component
+and starts again. Then comes one (`--show` puts it on the screen) with [examples/check.rs](examples/check.rs), where a script in the page clicks, types and submits,
 runs a script of the app, loads assets, chooses items of the menu bar and of the tray icon's menu, registers, presses
 and gives back a shortcut, asks for one that another program holds, opens a second window that is resized, moved, zoomed and refuses to close once, puts itself in a frame, tries to leave for another
 site, goes to another page and back, and then has the app quit. Then it runs

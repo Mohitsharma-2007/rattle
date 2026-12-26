@@ -7,9 +7,12 @@
 //! and reads errors from the status and the XML `Code` element.
 //!
 //! Path-style addressing is used: the URL is
-//! `http://endpoint/bucket/encoded-key`, not `bucket.endpoint/key`.
+//! `https://endpoint/bucket/encoded-key`, not `bucket.endpoint/key`.
 //!
-//! The properties it keeps, tested in `tests.rs`: an empty key, a control
+//! The properties it keeps, tested in `tests.rs`: `Store::new` speaks https
+//! only, to a server whose certificate chains to the roots it was given, and
+//! sends nothing to another one; plain http is spoken only by a store made
+//! with `Store::plain_http`; an empty key, a control
 //! character or a `.` or `..` segment is refused before anything is sent;
 //! keys are percent-encoded as SigV4 requires; errors carry the status and the XML
 //! `Code`; bodies and keys have size limits; secrets never appear in
@@ -17,10 +20,11 @@
 
 use crate::encode::{encode_path, encode_query, encode_segment};
 use crate::error::{Error, ServerError};
-use crate::sigv4::{self, Credentials, Date};
+use crate::sigv4::{self, Credentials, Date, Header};
 use client::request::Request;
 use client::url::Url;
-use client::{Options, Response};
+use client::{Options, Response, Roots};
+use std::sync::Arc;
 
 /// The largest object key we accept, in bytes. S3 keys are up to 1024
 /// bytes; we refuse longer ones before building a URL.
@@ -37,11 +41,11 @@ pub const MAX_ERROR_BODY: usize = 64 * 1024;
 /// Where and how to reach the object store.
 #[derive(Clone)]
 pub struct Config {
-    /// The endpoint host, e.g. `"s3.amazonaws.com"` or `"localhost:9000"`
-    /// for a fake server. No scheme; `http://` is assumed (for TLS,
-    /// `client` needs roots, which this crate can't name yet).
+    /// The endpoint: a host and an optional port, e.g.
+    /// `"s3.us-east-1.amazonaws.com"` or `"localhost:9000"`. No scheme and
+    /// no path: `Store::new` and `Store::plain_http` say which scheme is used.
     pub endpoint: String,
-    /// The AWS region, e.g. `"us-east-1"`.
+    /// The region that the service signs for, e.g. `"us-east-1"`.
     pub region: String,
     /// The bucket name.
     pub bucket: String,
@@ -67,19 +71,29 @@ impl std::fmt::Debug for Config {
 /// A client for one bucket on one endpoint.
 pub struct Store {
     config: Config,
+    /// `tls` holds the roots of a store that speaks https, and is `None` for plain http.
     options: Options,
 }
 
 impl Store {
-    /// Creates a store with the default options (30 s timeout, 16 KiB head,
-    /// 100 headers, 10 MiB body).
-    pub fn new(config: Config) -> Store {
+    /// A store that speaks https: the certificate of the server has to be for
+    /// the endpoint's host and chain to one of `roots`, or nothing is sent.
+    /// The options are the default ones (30 s timeout, 16 KiB head, 100
+    /// headers, 10 MiB body); `with_options` changes them.
+    pub fn new(config: Config, roots: Arc<Roots>) -> Store {
+        Store { config, options: Options { tls: Some(roots), ..Options::default() } }
+    }
+
+    /// A store that speaks plain http: anyone on the way can read and change
+    /// the objects. For a server on this machine or a private network only.
+    pub fn plain_http(config: Config) -> Store {
         Store { config, options: Options::default() }
     }
 
-    /// Creates a store with explicit options.
-    pub fn with_options(config: Config, options: Options) -> Store {
-        Store { config, options }
+    /// The same store with these limits. `options.tls` is ignored: the scheme
+    /// and the roots stay as the store was made.
+    pub fn with_options(self, options: Options) -> Store {
+        Store { config: self.config, options: Options { tls: self.options.tls, ..options } }
     }
 
     /// The full path for an object: `/bucket/encoded-key`.
@@ -111,8 +125,13 @@ impl Store {
     /// Parses the URL and returns it with the authority (the `Host` header
     /// value) for signing.
     fn parse_url(&self, path: &str) -> Result<(String, String), Error> {
-        let url_text = format!("http://{}{}", self.config.endpoint, path);
-        let url = Url::parse(&url_text).map_err(|_| Error::BadHeader("the URL could not be parsed"))?;
+        let endpoint = &self.config.endpoint;
+        if endpoint.contains(['/', '?', '#']) {
+            return Err(Error::BadEndpoint("holds a scheme, a path or a query; give the host and an optional port"));
+        }
+        let scheme = if self.options.tls.is_some() { "https" } else { "http" };
+        let url_text = format!("{scheme}://{endpoint}{path}");
+        let url = Url::parse(&url_text).map_err(|_| Error::BadEndpoint("is not a host and an optional port"))?;
         Ok((url_text, url.authority()))
     }
 
@@ -121,6 +140,7 @@ impl Store {
         &self,
         method: &str,
         path: &str,
+        headers: &[Header],
         body: &[u8],
         date: &Date,
     ) -> Result<Response, Error> {
@@ -131,14 +151,14 @@ impl Store {
             method,
             path,
             "",
-            &[],
+            headers,
             body,
             date,
             &self.config.region,
             &self.config.service,
             &authority,
         );
-        let request = Request::new(method, &url_text)
+        let mut request = Request::new(method, &url_text)
             .map_err(|_| Error::BadHeader("the URL could not be built"))?
             .header("x-amz-date", &signed.amz_date)
             .map_err(|_| Error::BadHeader("x-amz-date"))?
@@ -147,19 +167,18 @@ impl Store {
             .header("Authorization", &signed.authorization)
             .map_err(|_| Error::BadHeader("Authorization"))?
             .body(body);
-        let response = client::send(&request, &self.options).map_err(|e| {
-            Error::Client(match e {
-                client::Error::BadUrl(_) => "the URL is not valid",
-                client::Error::BadRequest(_) => "the request is not valid",
-                client::Error::Connect(_) => "could not connect",
-                client::Error::Timeout => "timed out",
-                client::Error::Io(_) => "the connection failed",
-                client::Error::Malformed(_) => "the answer is malformed",
-                client::Error::TooLarge(_) => "the answer is too large",
-                // A client that speaks TLS has one more kind.
-                #[allow(unreachable_patterns)]
-                _ => "the connection could not be secured",
-            })
+        for header in headers {
+            request = request.header(&header.name, &header.value).map_err(|_| Error::BadHeader("a name that is not one to set"))?;
+        }
+        let response = client::send(&request, &self.options).map_err(|e| match e {
+            client::Error::BadUrl(_) => Error::Client("the URL is not valid"),
+            client::Error::BadRequest(_) => Error::Client("the request is not valid"),
+            client::Error::Connect(_) => Error::Client("could not connect"),
+            client::Error::Timeout => Error::Client("timed out"),
+            client::Error::Io(_) => Error::Client("the connection failed"),
+            client::Error::Malformed(_) => Error::Client("the answer is malformed"),
+            client::Error::TooLarge(_) => Error::Client("the answer is too large"),
+            client::Error::Tls(why) => Error::Tls(why),
         })?;
         if (200..300).contains(&response.status) {
             Ok(response)
@@ -171,17 +190,28 @@ impl Store {
     /// GET an object. Returns the body.
     pub fn get(&self, key: &str, date: &Date) -> Result<Vec<u8>, Error> {
         let path = self.object_path(key)?;
-        let response = self.send_signed("GET", &path, b"", date)?;
+        let response = self.send_signed("GET", &path, &[], b"", date)?;
         Ok(response.body)
     }
 
     /// PUT an object. `body` is the object content.
     pub fn put(&self, key: &str, body: &[u8], date: &Date) -> Result<(), Error> {
+        self.put_with(key, body, &[], date)
+    }
+
+    /// PUT an object with `headers` that the store keeps and sends with the
+    /// object, such as `Content-Type`, `Cache-Control` or `x-amz-meta-note`.
+    /// Each is signed. One that this client writes itself, one named twice,
+    /// and a value that a server could read as another one (a control byte, a
+    /// byte outside ASCII, two spaces in a row) are refused before anything is
+    /// sent.
+    pub fn put_with(&self, key: &str, body: &[u8], headers: &[Header], date: &Date) -> Result<(), Error> {
+        let headers = checked_headers(headers)?;
         if body.len() > MAX_BODY {
             return Err(Error::TooLarge("the object body"));
         }
         let path = self.object_path(key)?;
-        self.send_signed("PUT", &path, body, date)?;
+        self.send_signed("PUT", &path, &headers, body, date)?;
         Ok(())
     }
 
@@ -189,14 +219,14 @@ impl Store {
     /// `ETag`).
     pub fn head(&self, key: &str, date: &Date) -> Result<Vec<(String, String)>, Error> {
         let path = self.object_path(key)?;
-        let response = self.send_signed("HEAD", &path, b"", date)?;
+        let response = self.send_signed("HEAD", &path, &[], b"", date)?;
         Ok(response.headers)
     }
 
     /// DELETE an object.
     pub fn delete(&self, key: &str, date: &Date) -> Result<(), Error> {
         let path = self.object_path(key)?;
-        self.send_signed("DELETE", &path, b"", date)?;
+        self.send_signed("DELETE", &path, &[], b"", date)?;
         Ok(())
     }
 
@@ -208,7 +238,7 @@ impl Store {
         }
         check_date(date)?;
         let path = self.object_path(key)?;
-        let (_, authority) = self.parse_url(&path)?;
+        let (url, authority) = self.parse_url(&path)?;
         let params = sigv4::presign(
             &self.config.credentials,
             "GET",
@@ -221,8 +251,28 @@ impl Store {
             expires,
         );
         let query = encode_query(&params);
-        Ok(format!("http://{}{}?{}", self.config.endpoint, path, query))
+        Ok(format!("{url}?{query}"))
     }
+}
+
+/// The headers as they are signed and sent: names in lower case, values trimmed.
+fn checked_headers(headers: &[Header]) -> Result<Vec<Header>, Error> {
+    let mut checked: Vec<Header> = Vec::with_capacity(headers.len());
+    for header in headers {
+        let header = Header::new(&header.name, &header.value);
+        if ["authorization", "x-amz-date", "x-amz-content-sha256"].contains(&header.name.as_str()) {
+            return Err(Error::BadHeader("a name that is not one to set"));
+        }
+        if checked.iter().any(|other| other.name == header.name) {
+            return Err(Error::BadHeader("a name that is there twice"));
+        }
+        // SigV4 signs a run of spaces as one space, so two could be signed as another value than the one sent.
+        if !header.value.bytes().all(|b| (b' '..=b'~').contains(&b)) || header.value.contains("  ") {
+            return Err(Error::BadHeader("a value that is not plain ASCII with single spaces"));
+        }
+        checked.push(header);
+    }
+    Ok(checked)
 }
 
 /// Refuses a date that does not exist, before it is signed and sent.

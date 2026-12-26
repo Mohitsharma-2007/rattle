@@ -1,10 +1,10 @@
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> impl_under_binder.rt:17:5
    |
 17 |     lend(short)
    |     ^^^^^^^^^^^
 
-error: this has to work for every lifetime, and doesn't
+error[not-every-lifetime]: this has to work for every lifetime, and doesn't
   --> impl_under_binder.rt:31:5
    |
 31 |     always_lasts();

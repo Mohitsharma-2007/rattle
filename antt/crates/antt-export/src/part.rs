@@ -105,7 +105,8 @@ impl<'g> Part<'g> {
             if whole {
                 out.u8(3 - u8::from(body(g, item) == Some(DefBody::Assumed)));
                 let (mut binders, mut beside) = (Vec::new(), Vec::new());
-                for m in messages::<Named>(g, item) {
+                let ms = messages::<Named>(g, item).expect("Part::of refused a withheld item");
+                for m in ms {
                     out.extend_from_slice(&Sha256::digest(&m.message).0);
                     out.bytes(&m.message);
                     binders.extend(m.binders);

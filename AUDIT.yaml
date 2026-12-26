@@ -1,5 +1,7 @@
 schema: audit
 document: AUDIT
+row_shapes:
+  lanes: [id, paths, inspect]
 purpose: Lanes over every source area with what each lane inspects; open findings only, each bound to TODO, MISTAKES
   and a lane.
 release_readiness:
@@ -24,6 +26,37 @@ lanes:
   - x86-model
   inspect:
   - processor and Linux model changes match documented behavior and keep their tests
+- id: arm64-model
+  paths:
+  - arm64-model
+  inspect:
+  - ARM64 instruction semantics match Arm's manual and real hardware, and a wrong rule planted in them fails
+- id: ptx-model
+  paths:
+  - ptx-model
+  inspect:
+  - PTX semantics match the vendor's manual and the recorded runs, and a wrong rule planted in them fails
+- id: win-model
+  paths:
+  - win-model
+  inspect:
+  - the Windows functions and structures match Microsoft's documentation, and its lists match the model
+- id: stack
+  paths:
+  - stack
+  inspect:
+  - code that reads untrusted bytes (network, files, HTML, tokens) has a limit, a refusal and a planted bug its tests catch
+  - secrets, sessions and access rules fail closed; no crate takes an outside dependency
+- id: site
+  paths:
+  - site
+  inspect:
+  - the page loads nothing from another host but GitHub's public numbers, and every claim on it has a source
+- id: tools
+  paths:
+  - tools
+  inspect:
+  - scripts that run with a maintainer's or a publishing token ask for no more than they use and print no secret
 - id: skills
   paths:
   - skills
@@ -32,6 +65,10 @@ lanes:
 - id: repo
   paths:
   - .github
+  - docs
+  - fork-changes
+  - reviews
+  - rfcs
   - README.md
   - CONTRIBUTING.yaml
   - NOTICE

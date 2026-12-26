@@ -1,0 +1,52 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! What items are called, and which of them are the foreign functions of `builtins`.
+
+use crate::builtins::Builtin;
+use base::{ItemId, Name};
+use foreign::{Crossing, Role};
+use mir_library::Bodies;
+use std::collections::HashMap;
+
+#[derive(Drop)]
+pub struct Names {
+    all: HashMap<ItemId, Name>,
+    builtins: HashMap<ItemId, Builtin>,
+}
+
+impl Names {
+    /// `crossings` has every crate's. An import is called through its adapter once the function that wraps that is
+    /// inlined, and else through the function.
+    pub fn new(crates: &[Bodies], crossings: &[Crossing]) -> Self {
+        let (mut all, mut builtins) = (HashMap::new(), HashMap::new());
+        for bodies in crates {
+            for function in bodies.functions() {
+                all.insert(function.id, function.name.clone());
+            }
+            for declaration in bodies.declarations() {
+                all.insert(declaration.id, declaration.name.clone());
+            }
+        }
+        for crossing in crossings {
+            let (Role::Import, Some(symbol)) = (crossing.role(), crossing.symbol()) else {
+                continue;
+            };
+            let adapter = object::foreign_id(foreign::adapter_name(crossing.name().as_str()).as_str());
+            all.insert(adapter, symbol.clone());
+            if let Some(builtin) = Builtin::of(symbol.as_str()) {
+                builtins.insert(adapter, builtin);
+                builtins.insert(crossing.function(), builtin);
+            }
+        }
+        Names { all, builtins }
+    }
+
+    pub fn of(&self, id: ItemId) -> &str {
+        self.all.get(&id).map_or("a function of this crate's", |name| name.as_str())
+    }
+
+    pub fn builtin(&self, id: ItemId) -> Option<Builtin> {
+        self.builtins.get(&id).copied()
+    }
+}

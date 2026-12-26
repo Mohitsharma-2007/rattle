@@ -1,0 +1,23 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Writes every form of every instruction that the two x86-64 backends can emit, for
+//! `x86-model/x86-compare`, which runs each on a real processor and on the model.
+
+#![targets("x86_64-linux")]
+#![dialect(Rust)]
+
+#[macro_use]
+mod list;
+mod baseline;
+mod optimizing;
+
+#[cfg(test)]
+mod tests;
+
+/// The text of `forms.tsv`.
+pub fn all() -> String {
+    let mut lines = optimizing::forms().0;
+    lines.push_str(&baseline::forms().0);
+    lines
+}

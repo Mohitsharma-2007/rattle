@@ -1,10 +1,15 @@
 //! The properties the module docs claim: the pure parts on bytes (the parser
 //! of every reply type, the limits, the command writer), then the whole
-//! client over loopback sockets against a scripted fake server, which also
+//! client over loopback and Unix sockets against a scripted fake server, which also
 //! plays the servers that misbehave.
 //!
 //! Each guard is tested in one place only, so that a planted bug in it
 //! (`stack/controls.py`) fails exactly one test.
+
+mod secure;
+mod subscribe;
+#[cfg(unix)]
+mod unix;
 
 use crate::error::Error;
 use crate::resp::{command, Limits, Parser, Value};
@@ -249,6 +254,32 @@ fn the_depth_limit_is_enforced() {
 }
 
 #[test]
+fn the_depth_limit_counts_an_aggregate_before_it_opens() {
+    // The limit is how many aggregates may be open at once: at the limit a
+    // scalar still parses, but no aggregate header does, not even one that
+    // holds nothing.
+    let no_aggregate = Limits { max_depth: 0, ..Limits::default() };
+    let result = parse_all(b":1\r\n", no_aggregate);
+    assert!(result.is_ok(), "{result:?}");
+    for bytes in [b"*0\r\n".to_vec(), b"%0\r\n".to_vec(), b"~0\r\n".to_vec(), b">0\r\n".to_vec(), b"|0\r\n:1\r\n".to_vec()] {
+        let result = parse_all(&bytes, no_aggregate);
+        assert!(matches!(result, Err(Error::TooLarge(_))), "{bytes:?}: {result:?}");
+    }
+
+    // One aggregate may be open: an empty array is fine, an aggregate
+    // inside it is refused whatever it holds.
+    let one = Limits { max_depth: 1, ..Limits::default() };
+    let result = parse_all(b"*0\r\n", one);
+    assert!(result.is_ok(), "{result:?}");
+    let result = parse_all(b"*1\r\n:1\r\n", one);
+    assert!(result.is_ok(), "{result:?}");
+    let result = parse_all(b"*1\r\n*0\r\n", one);
+    assert!(matches!(result, Err(Error::TooLarge(_))), "{result:?}");
+    let result = parse_all(b"*1\r\n%0\r\n", one);
+    assert!(matches!(result, Err(Error::TooLarge(_))), "{result:?}");
+}
+
+#[test]
 fn the_element_count_limit_is_enforced() {
     let limits = Limits { max_elements: 2, ..Limits::default() };
     let too_many = array(&[integer(1), integer(2), integer(3)]);
@@ -461,16 +492,36 @@ fn an_empty_command_is_an_empty_array() {
 
 // ---- the fake server ----
 
+/// What a `Peer` talks through: a socket, or TLS over one (`secure`).
+trait Channel: Read + Write {
+    fn set_timeout(&mut self, timeout: Duration);
+    /// Ends the server's side as one that is gone does: nothing is said first.
+    fn cut(&mut self);
+}
+
+impl Channel for TcpStream {
+    fn set_timeout(&mut self, timeout: Duration) {
+        self.set_read_timeout(Some(timeout)).unwrap();
+    }
+    fn cut(&mut self) {
+        self.shutdown(Shutdown::Write).unwrap();
+    }
+}
+
 /// The server side of one connection, run by a script on its own thread.
 /// The parser stays alive between commands: several commands can arrive in
 /// one write (pipelining), and the bytes past the first command must survive
 /// until the next `read_command`.
 struct Peer {
-    stream: TcpStream,
+    stream: Box<dyn Channel>,
     parser: Parser,
 }
 
 impl Peer {
+    fn new(stream: impl Channel + 'static) -> Peer {
+        Peer { stream: Box::new(stream), parser: Parser::new(Limits::default()) }
+    }
+
     /// Reads one command (an array of bulk strings) and gives its arguments.
     fn read_command(&mut self) -> Vec<Vec<u8>> {
         let mut chunk = [0u8; 4096];
@@ -499,32 +550,82 @@ impl Peer {
         if self.parser.has_pending() {
             return false;
         }
-        self.stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        self.stream.set_timeout(Duration::from_secs(5));
         let mut one = [0u8; 1];
         matches!(self.stream.read(&mut one), Ok(0))
     }
 }
 
+enum FakeAddress {
+    Tcp(u16),
+    #[cfg(unix)]
+    Unix(unix::SocketDir),
+}
+
+#[derive(Clone, Copy)]
+enum SocketKind {
+    Tcp,
+    #[cfg(unix)]
+    Unix,
+}
+
+fn over_sockets(check: impl Fn(SocketKind)) {
+    check(SocketKind::Tcp);
+    #[cfg(unix)]
+    check(SocketKind::Unix);
+}
+
+impl SocketKind {
+    fn start(self, script: impl FnOnce(&mut Peer) + Send + 'static) -> Fake {
+        match self {
+            SocketKind::Tcp => Fake::start(script),
+            #[cfg(unix)]
+            SocketKind::Unix => {
+                let dir = unix::SocketDir::new();
+                let thread = dir.start(script);
+                Fake { address: FakeAddress::Unix(dir), thread }
+            }
+        }
+    }
+}
+
 struct Fake {
-    port: u16,
+    address: FakeAddress,
     thread: JoinHandle<()>,
 }
 
 impl Fake {
     fn start(script: impl FnOnce(&mut Peer) + Send + 'static) -> Fake {
+        Fake::raw(|stream| script(&mut Peer::new(stream)))
+    }
+
+    /// A server whose script gets the socket itself.
+    fn raw(script: impl FnOnce(TcpStream) + Send + 'static) -> Fake {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         let thread = std::thread::spawn(move || {
             let (stream, _) = listener.accept().unwrap();
             stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
             let _ = stream.set_nodelay(true);
-            script(&mut Peer { stream, parser: Parser::new(Limits::default()) });
+            script(stream);
         });
-        Fake { port, thread }
+        Fake { address: FakeAddress::Tcp(port), thread }
     }
 
     fn config(&self) -> Config {
-        Config::new("127.0.0.1", self.port)
+        match &self.address {
+            FakeAddress::Tcp(port) => Config::new("127.0.0.1", *port),
+            #[cfg(unix)]
+            FakeAddress::Unix(_) => Config::new("", 0),
+        }
+    }
+
+    fn connect(&self, config: &Config, options: &Options) -> Result<Connection, Error> {
+        match &self.address {
+            FakeAddress::Tcp(_) => Connection::connect(config, options),
+            #[cfg(unix)]
+            FakeAddress::Unix(dir) => Connection::connect_unix(dir.path(), config, options),
+        }
     }
 
     /// Waits for the script, so that its assertions count.
@@ -542,157 +643,169 @@ fn options() -> Options {
 }
 
 fn connect(fake: &Fake) -> Connection {
-    Connection::connect(&fake.config(), &options()).unwrap()
+    fake.connect(&fake.config(), &options()).unwrap()
 }
 
 // ---- the whole client against it ----
 
 #[test]
 fn a_session_auth_selects_and_runs_commands_in_order() {
-    let fake = Fake::start(|p| {
-        // AUTH
-        let args = p.read_command();
-        assert_eq!(args, vec![b"AUTH".to_vec(), b"pencil".to_vec()]);
-        p.send(&simple("OK"));
-        // SELECT
-        let args = p.read_command();
-        assert_eq!(args, vec![b"SELECT".to_vec(), b"2".to_vec()]);
-        p.send(&simple("OK"));
-        // GET
-        let args = p.read_command();
-        assert_eq!(args, vec![b"GET".to_vec(), b"name".to_vec()]);
-        p.send(&bulk(b"alice"));
-        // SET without expiry
-        let args = p.read_command();
-        assert_eq!(args, vec![b"SET".to_vec(), b"name".to_vec(), b"bob".to_vec()]);
-        p.send(&simple("OK"));
-        // SET with expiry
-        let args = p.read_command();
-        assert_eq!(args, vec![
-            b"SET".to_vec(), b"name".to_vec(), b"bob".to_vec(),
-            b"PX".to_vec(), b"5000".to_vec(),
-        ]);
-        p.send(&simple("OK"));
-        // DEL
-        let args = p.read_command();
-        assert_eq!(args, vec![b"DEL".to_vec(), b"a".to_vec(), b"b".to_vec()]);
-        p.send(&integer(2));
-        // INCR
-        let args = p.read_command();
-        assert_eq!(args, vec![b"INCR".to_vec(), b"counter".to_vec()]);
-        p.send(&integer(43));
-        // EXPIRE
-        let args = p.read_command();
-        assert_eq!(args, vec![b"EXPIRE".to_vec(), b"name".to_vec(), b"60".to_vec()]);
-        p.send(&integer(1));
-        assert!(p.closed());
+    over_sockets(|socket| {
+        let fake = socket.start(|p| {
+            // AUTH
+            let args = p.read_command();
+            assert_eq!(args, vec![b"AUTH".to_vec(), b"pencil".to_vec()]);
+            p.send(&simple("OK"));
+            // SELECT
+            let args = p.read_command();
+            assert_eq!(args, vec![b"SELECT".to_vec(), b"2".to_vec()]);
+            p.send(&simple("OK"));
+            // GET
+            let args = p.read_command();
+            assert_eq!(args, vec![b"GET".to_vec(), b"name".to_vec()]);
+            p.send(&bulk(b"alice"));
+            // SET without expiry
+            let args = p.read_command();
+            assert_eq!(args, vec![b"SET".to_vec(), b"name".to_vec(), b"bob".to_vec()]);
+            p.send(&simple("OK"));
+            // SET with expiry
+            let args = p.read_command();
+            assert_eq!(args, vec![
+                b"SET".to_vec(), b"name".to_vec(), b"bob".to_vec(),
+                b"PX".to_vec(), b"5000".to_vec(),
+            ]);
+            p.send(&simple("OK"));
+            // DEL
+            let args = p.read_command();
+            assert_eq!(args, vec![b"DEL".to_vec(), b"a".to_vec(), b"b".to_vec()]);
+            p.send(&integer(2));
+            // INCR
+            let args = p.read_command();
+            assert_eq!(args, vec![b"INCR".to_vec(), b"counter".to_vec()]);
+            p.send(&integer(43));
+            // EXPIRE
+            let args = p.read_command();
+            assert_eq!(args, vec![b"EXPIRE".to_vec(), b"name".to_vec(), b"60".to_vec()]);
+            p.send(&integer(1));
+            assert!(p.closed());
+        });
+        let config = fake.config().password("pencil").database(2);
+        let mut conn = fake.connect(&config, &options()).unwrap();
+        assert_eq!(conn.get("name").unwrap(), Some(b"alice".to_vec()));
+        conn.set("name", b"bob", None).unwrap();
+        conn.set("name", b"bob", Some(Duration::from_millis(5000))).unwrap();
+        assert_eq!(conn.del(&["a", "b"]).unwrap(), 2);
+        assert_eq!(conn.incr("counter").unwrap(), 43);
+        assert!(conn.expire("name", 60).unwrap());
+        drop(conn);
+        fake.finish();
     });
-    let config = fake.config().password("pencil").database(2);
-    let mut conn = Connection::connect(&config, &options()).unwrap();
-    assert_eq!(conn.get("name").unwrap(), Some(b"alice".to_vec()));
-    conn.set("name", b"bob", None).unwrap();
-    conn.set("name", b"bob", Some(Duration::from_millis(5000))).unwrap();
-    assert_eq!(conn.del(&["a", "b"]).unwrap(), 2);
-    assert_eq!(conn.incr("counter").unwrap(), 43);
-    assert!(conn.expire("name", 60).unwrap());
-    drop(conn);
-    fake.finish();
 }
 
 #[test]
 fn a_sub_millisecond_expiry_is_refused_before_anything_is_sent() {
-    // An expiry under one millisecond would be sent as `PX 0`, which the
-    // server rejects; the client refuses it locally as `BadRequest` and
-    // sends nothing.
-    let fake = Fake::start(|p| {
-        // No command arrives: the client closes without sending.
-        assert!(p.closed());
+    over_sockets(|socket| {
+        // An expiry under one millisecond would be sent as `PX 0`, which the
+        // server rejects; the client refuses it locally as `BadRequest` and
+        // sends nothing.
+        let fake = socket.start(|p| {
+            // No command arrives: the client closes without sending.
+            assert!(p.closed());
+        });
+        let mut conn = connect(&fake);
+        let result = conn.set("key", b"value", Some(Duration::from_micros(500)));
+        assert!(matches!(result, Err(Error::BadRequest(_))), "{result:?}");
+        let result = conn.set("key", b"value", Some(Duration::ZERO));
+        assert!(matches!(result, Err(Error::BadRequest(_))), "{result:?}");
+        assert!(conn.is_usable());
+        drop(conn);
+        fake.finish();
     });
-    let mut conn = connect(&fake);
-    let result = conn.set("key", b"value", Some(Duration::from_micros(500)));
-    assert!(matches!(result, Err(Error::BadRequest(_))), "{result:?}");
-    let result = conn.set("key", b"value", Some(Duration::ZERO));
-    assert!(matches!(result, Err(Error::BadRequest(_))), "{result:?}");
-    assert!(conn.is_usable());
-    drop(conn);
-    fake.finish();
 }
 
 #[test]
 fn get_of_a_missing_key_gives_none() {
-    let fake = Fake::start(|p| {
-        let args = p.read_command();
-        assert_eq!(args, vec![b"GET".to_vec(), b"missing".to_vec()]);
-        p.send(&null_bulk());
-        assert!(p.closed());
+    over_sockets(|socket| {
+        let fake = socket.start(|p| {
+            let args = p.read_command();
+            assert_eq!(args, vec![b"GET".to_vec(), b"missing".to_vec()]);
+            p.send(&null_bulk());
+            assert!(p.closed());
+        });
+        let mut conn = connect(&fake);
+        assert_eq!(conn.get("missing").unwrap(), None);
+        drop(conn);
+        fake.finish();
     });
-    let mut conn = connect(&fake);
-    assert_eq!(conn.get("missing").unwrap(), None);
-    drop(conn);
-    fake.finish();
 }
 
 #[test]
 fn a_server_error_leaves_the_connection_usable() {
-    let fake = Fake::start(|p| {
-        let args = p.read_command();
-        assert_eq!(args, vec![b"GET".to_vec(), b"bad".to_vec()]);
-        p.send(&err("ERR not an integer or out of range"));
-        // The connection is still usable: the next command is answered.
-        let args = p.read_command();
-        assert_eq!(args, vec![b"GET".to_vec(), b"good".to_vec()]);
-        p.send(&bulk(b"fine"));
-        assert!(p.closed());
+    over_sockets(|socket| {
+        let fake = socket.start(|p| {
+            let args = p.read_command();
+            assert_eq!(args, vec![b"GET".to_vec(), b"bad".to_vec()]);
+            p.send(&err("ERR not an integer or out of range"));
+            // The connection is still usable: the next command is answered.
+            let args = p.read_command();
+            assert_eq!(args, vec![b"GET".to_vec(), b"good".to_vec()]);
+            p.send(&bulk(b"fine"));
+            assert!(p.closed());
+        });
+        let mut conn = connect(&fake);
+        let result = conn.get("bad");
+        assert!(matches!(result, Err(Error::Server(m)) if m.contains("not an integer")));
+        assert!(conn.is_usable());
+        assert_eq!(conn.get("good").unwrap(), Some(b"fine".to_vec()));
+        drop(conn);
+        fake.finish();
     });
-    let mut conn = connect(&fake);
-    let result = conn.get("bad");
-    assert!(matches!(result, Err(Error::Server(m)) if m.contains("not an integer")));
-    assert!(conn.is_usable());
-    assert_eq!(conn.get("good").unwrap(), Some(b"fine".to_vec()));
-    drop(conn);
-    fake.finish();
 }
 
 #[test]
 fn a_blob_error_leaves_the_connection_usable() {
-    let fake = Fake::start(|p| {
-        let _ = p.read_command();
-        p.send(b"!21\r\nSYNTAX invalid syntax\r\n");
-        let args = p.read_command();
-        assert_eq!(args, vec![b"GET".to_vec(), b"good".to_vec()]);
-        p.send(&bulk(b"fine"));
-        assert!(p.closed());
+    over_sockets(|socket| {
+        let fake = socket.start(|p| {
+            let _ = p.read_command();
+            p.send(b"!21\r\nSYNTAX invalid syntax\r\n");
+            let args = p.read_command();
+            assert_eq!(args, vec![b"GET".to_vec(), b"good".to_vec()]);
+            p.send(&bulk(b"fine"));
+            assert!(p.closed());
+        });
+        let mut conn = connect(&fake);
+        let result = conn.get("bad");
+        assert!(matches!(result, Err(Error::Server(m)) if m.contains("SYNTAX")));
+        assert!(conn.is_usable());
+        assert_eq!(conn.get("good").unwrap(), Some(b"fine".to_vec()));
+        drop(conn);
+        fake.finish();
     });
-    let mut conn = connect(&fake);
-    let result = conn.get("bad");
-    assert!(matches!(result, Err(Error::Server(m)) if m.contains("SYNTAX")));
-    assert!(conn.is_usable());
-    assert_eq!(conn.get("good").unwrap(), Some(b"fine".to_vec()));
-    drop(conn);
-    fake.finish();
 }
 
 #[test]
 fn an_integer_at_the_extreme_of_i64_is_a_reply_not_an_error() {
-    // `:-9223372036854775808` is a valid RESP integer. Its magnitude does
-    // not fit in a positive i64, so it used to be refused as a protocol
-    // error, which would have destroyed an otherwise healthy connection.
-    let fake = Fake::start(|p| {
-        let args = p.read_command();
-        assert_eq!(args, vec![b"INCR".to_vec(), b"counter".to_vec()]);
-        p.send(&integer(i64::MIN));
-        // The connection is still usable: the next command is answered.
-        let args = p.read_command();
-        assert_eq!(args, vec![b"GET".to_vec(), b"good".to_vec()]);
-        p.send(&bulk(b"fine"));
-        assert!(p.closed());
+    over_sockets(|socket| {
+        // `:-9223372036854775808` is a valid RESP integer. Its magnitude does
+        // not fit in a positive i64, so it used to be refused as a protocol
+        // error, which would have destroyed an otherwise healthy connection.
+        let fake = socket.start(|p| {
+            let args = p.read_command();
+            assert_eq!(args, vec![b"INCR".to_vec(), b"counter".to_vec()]);
+            p.send(&integer(i64::MIN));
+            // The connection is still usable: the next command is answered.
+            let args = p.read_command();
+            assert_eq!(args, vec![b"GET".to_vec(), b"good".to_vec()]);
+            p.send(&bulk(b"fine"));
+            assert!(p.closed());
+        });
+        let mut conn = connect(&fake);
+        assert_eq!(conn.incr("counter").unwrap(), i64::MIN);
+        assert!(conn.is_usable());
+        assert_eq!(conn.get("good").unwrap(), Some(b"fine".to_vec()));
+        drop(conn);
+        fake.finish();
     });
-    let mut conn = connect(&fake);
-    assert_eq!(conn.incr("counter").unwrap(), i64::MIN);
-    assert!(conn.is_usable());
-    assert_eq!(conn.get("good").unwrap(), Some(b"fine".to_vec()));
-    drop(conn);
-    fake.finish();
 }
 
 #[test]
@@ -787,178 +900,194 @@ fn a_server_that_dribbles_bytes_cannot_hold_the_caller() {
 
 #[test]
 fn a_protocol_error_makes_the_connection_unusable() {
-    let fake = Fake::start(|p| {
-        let _ = p.read_command();
-        p.send(b"?not resp at all\r\n");
-        // The client should close; give it a moment.
-        std::thread::sleep(Duration::from_millis(200));
+    over_sockets(|socket| {
+        let fake = socket.start(|p| {
+            let _ = p.read_command();
+            p.send(b"?not resp at all\r\n");
+            assert!(p.closed());
+        });
+        let mut conn = connect(&fake);
+        let result = conn.get("key");
+        assert!(matches!(result, Err(Error::Protocol(_))), "{result:?}");
+        assert!(!conn.is_usable());
+        let result = conn.get("key");
+        assert!(matches!(result, Err(Error::Unusable)), "{result:?}");
+        drop(conn);
+        fake.finish();
     });
-    let mut conn = connect(&fake);
-    let result = conn.get("key");
-    assert!(matches!(result, Err(Error::Protocol(_))), "{result:?}");
-    assert!(!conn.is_usable());
-    let result = conn.get("key");
-    assert!(matches!(result, Err(Error::Unusable)), "{result:?}");
-    drop(conn);
-    fake.finish();
 }
 
 #[test]
 fn a_reply_over_a_limit_makes_the_connection_unusable() {
-    let fake = Fake::start(|p| {
-        let _ = p.read_command();
-        // A bulk string far over the configured limit.
-        p.send(b"$999999999\r\n");
-        std::thread::sleep(Duration::from_millis(200));
+    over_sockets(|socket| {
+        let fake = socket.start(|p| {
+            let _ = p.read_command();
+            // The length alone, which fits the default limit but not the one below: the client does not wait for the bytes.
+            p.send(b"$5\r\n");
+            assert!(p.closed());
+        });
+        let config = fake.config();
+        let options = Options {
+            connect_timeout: Duration::from_secs(5),
+            timeout: Duration::from_secs(5),
+            limits: Limits { max_bulk: 4, ..Limits::default() },
+        };
+        let mut conn = fake.connect(&config, &options).unwrap();
+        let result = conn.get("key");
+        assert!(matches!(result, Err(Error::TooLarge(_))), "{result:?}");
+        assert!(!conn.is_usable());
+        assert_eq!(conn.get("key"), Err(Error::Unusable));
+        drop(conn);
+        fake.finish();
     });
-    let config = fake.config();
-    let options = Options {
-        connect_timeout: Duration::from_secs(5),
-        timeout: Duration::from_secs(5),
-        limits: Limits { max_bulk: 1024, ..Limits::default() },
-    };
-    let mut conn = Connection::connect(&config, &options).unwrap();
-    let result = conn.get("key");
-    assert!(matches!(result, Err(Error::TooLarge(_))), "{result:?}");
-    assert!(!conn.is_usable());
-    drop(conn);
-    fake.finish();
 }
 
 #[test]
 fn a_push_message_is_not_taken_for_a_reply() {
-    // RESP3 allows a push message at any time. It is not the reply to the
-    // command: the client reads past it, and the stream stays in step, so
-    // the next command gets its own reply and not the previous one.
-    let fake = Fake::start(|p| {
-        let args = p.read_command();
-        assert_eq!(args, vec![b"GET".to_vec(), b"k1".to_vec()]);
-        p.send(b">1\r\n+ping\r\n"); // an interleaved push message
-        p.send(&bulk(b"alice"));     // the actual reply
-        let args = p.read_command();
-        assert_eq!(args, vec![b"GET".to_vec(), b"k2".to_vec()]);
-        p.send(&bulk(b"bob"));
-        assert!(p.closed());
+    over_sockets(|socket| {
+        // RESP3 allows a push message at any time. It is not the reply to the
+        // command: the client reads past it, and the stream stays in step, so
+        // the next command gets its own reply and not the previous one.
+        let fake = socket.start(|p| {
+            let args = p.read_command();
+            assert_eq!(args, vec![b"GET".to_vec(), b"k1".to_vec()]);
+            p.send(b">1\r\n+ping\r\n"); // an interleaved push message
+            p.send(&bulk(b"alice"));     // the actual reply
+            let args = p.read_command();
+            assert_eq!(args, vec![b"GET".to_vec(), b"k2".to_vec()]);
+            p.send(&bulk(b"bob"));
+            assert!(p.closed());
+        });
+        let mut conn = connect(&fake);
+        assert_eq!(conn.get("k1").unwrap(), Some(b"alice".to_vec()));
+        assert_eq!(conn.get("k2").unwrap(), Some(b"bob".to_vec()));
+        assert!(conn.is_usable());
+        drop(conn);
+        fake.finish();
     });
-    let mut conn = connect(&fake);
-    assert_eq!(conn.get("k1").unwrap(), Some(b"alice".to_vec()));
-    assert_eq!(conn.get("k2").unwrap(), Some(b"bob".to_vec()));
-    assert!(conn.is_usable());
-    drop(conn);
-    fake.finish();
 }
 
 #[test]
 fn an_attribute_in_front_of_a_reply_is_not_taken_for_it() {
-    // RESP3 "Attributes": metadata, then the command's real reply.
-    let fake = Fake::start(|p| {
-        p.read_command();
-        p.send(b"|1\r\n+ttl\r\n:3600\r\n");
-        p.send(&bulk(b"alice"));
-        assert!(p.closed());
+    over_sockets(|socket| {
+        // RESP3 "Attributes": metadata, then the command's real reply.
+        let fake = socket.start(|p| {
+            p.read_command();
+            p.send(b"|1\r\n+ttl\r\n:3600\r\n");
+            p.send(&bulk(b"alice"));
+            assert!(p.closed());
+        });
+        let mut conn = connect(&fake);
+        assert_eq!(conn.get("k1").unwrap(), Some(b"alice".to_vec()));
+        assert!(conn.is_usable());
+        drop(conn);
+        fake.finish();
     });
-    let mut conn = connect(&fake);
-    assert_eq!(conn.get("k1").unwrap(), Some(b"alice".to_vec()));
-    assert!(conn.is_usable());
-    drop(conn);
-    fake.finish();
 }
 
 #[test]
 fn pipelining_skips_a_push_message_between_replies() {
-    let fake = Fake::start(|p| {
-        let _ = p.read_command();
-        let _ = p.read_command();
-        p.send(&bulk(b"first"));
-        p.send(b">1\r\n+ping\r\n"); // an interleaved push message
-        p.send(&bulk(b"second"));
-        assert!(p.closed());
+    over_sockets(|socket| {
+        let fake = socket.start(|p| {
+            let _ = p.read_command();
+            let _ = p.read_command();
+            p.send(&bulk(b"first"));
+            p.send(b">1\r\n+ping\r\n"); // an interleaved push message
+            p.send(&bulk(b"second"));
+            assert!(p.closed());
+        });
+        let mut conn = connect(&fake);
+        let replies = conn.pipe(&[
+            &[b"GET", b"a"],
+            &[b"GET", b"b"],
+        ]).unwrap();
+        assert_eq!(replies, vec![
+            Value::BulkString(Some(b"first".to_vec())),
+            Value::BulkString(Some(b"second".to_vec())),
+        ]);
+        assert!(conn.is_usable());
+        drop(conn);
+        fake.finish();
     });
-    let mut conn = connect(&fake);
-    let replies = conn.pipe(&[
-        &[b"GET", b"a"],
-        &[b"GET", b"b"],
-    ]).unwrap();
-    assert_eq!(replies, vec![
-        Value::BulkString(Some(b"first".to_vec())),
-        Value::BulkString(Some(b"second".to_vec())),
-    ]);
-    assert!(conn.is_usable());
-    drop(conn);
-    fake.finish();
 }
 
 #[test]
 fn a_reply_of_an_unexpected_type_makes_the_connection_unusable() {
-    // GET answered with a simple string: the helper reports a protocol
-    // error, and a connection that had one is never reused.
-    let fake = Fake::start(|p| {
-        let _ = p.read_command();
-        p.send(&simple("OK"));
-        assert!(p.closed());
+    over_sockets(|socket| {
+        // GET answered with a simple string: the helper reports a protocol
+        // error, and a connection that had one is never reused.
+        let fake = socket.start(|p| {
+            let _ = p.read_command();
+            p.send(&simple("OK"));
+            assert!(p.closed());
+        });
+        let mut conn = connect(&fake);
+        let result = conn.get("key");
+        assert!(matches!(result, Err(Error::Protocol(_))), "{result:?}");
+        assert!(!conn.is_usable());
+        // Every later call says Unusable and sends nothing.
+        let result = conn.get("key");
+        assert!(matches!(result, Err(Error::Unusable)), "{result:?}");
+        drop(conn);
+        fake.finish();
     });
-    let mut conn = connect(&fake);
-    let result = conn.get("key");
-    assert!(matches!(result, Err(Error::Protocol(_))), "{result:?}");
-    assert!(!conn.is_usable());
-    // Every later call says Unusable and sends nothing.
-    let result = conn.get("key");
-    assert!(matches!(result, Err(Error::Unusable)), "{result:?}");
-    drop(conn);
-    fake.finish();
 }
 
 #[test]
 fn pipelining_sends_all_commands_and_reads_all_replies() {
-    let fake = Fake::start(|p| {
-        // Three commands arrive in one write; read them one by one.
-        let args = p.read_command();
-        assert_eq!(args, vec![b"GET".to_vec(), b"a".to_vec()]);
-        let args = p.read_command();
-        assert_eq!(args, vec![b"GET".to_vec(), b"b".to_vec()]);
-        let args = p.read_command();
-        assert_eq!(args, vec![b"INCR".to_vec(), b"counter".to_vec()]);
-        // Reply to all three.
-        p.send(&bulk(b"first"));
-        p.send(&null_bulk());
-        p.send(&integer(7));
-        assert!(p.closed());
+    over_sockets(|socket| {
+        let fake = socket.start(|p| {
+            // Three commands arrive in one write; read them one by one.
+            let args = p.read_command();
+            assert_eq!(args, vec![b"GET".to_vec(), b"a".to_vec()]);
+            let args = p.read_command();
+            assert_eq!(args, vec![b"GET".to_vec(), b"b".to_vec()]);
+            let args = p.read_command();
+            assert_eq!(args, vec![b"INCR".to_vec(), b"counter".to_vec()]);
+            // Reply to all three.
+            p.send(&bulk(b"first"));
+            p.send(&null_bulk());
+            p.send(&integer(7));
+            assert!(p.closed());
+        });
+        let mut conn = connect(&fake);
+        let replies = conn.pipe(&[
+            &[b"GET", b"a"],
+            &[b"GET", b"b"],
+            &[b"INCR", b"counter"],
+        ]).unwrap();
+        assert_eq!(replies, vec![
+            Value::BulkString(Some(b"first".to_vec())),
+            Value::BulkString(None),
+            Value::Integer(7),
+        ]);
+        drop(conn);
+        fake.finish();
     });
-    let mut conn = connect(&fake);
-    let replies = conn.pipe(&[
-        &[b"GET", b"a"],
-        &[b"GET", b"b"],
-        &[b"INCR", b"counter"],
-    ]).unwrap();
-    assert_eq!(replies, vec![
-        Value::BulkString(Some(b"first".to_vec())),
-        Value::BulkString(None),
-        Value::Integer(7),
-    ]);
-    drop(conn);
-    fake.finish();
 }
 
 #[test]
 fn pipelining_keeps_a_server_error_in_its_place() {
-    let fake = Fake::start(|p| {
-        let _ = p.read_command();
-        let _ = p.read_command();
-        p.send(&err("ERR first failed"));
-        p.send(&bulk(b"second ok"));
-        assert!(p.closed());
+    over_sockets(|socket| {
+        let fake = socket.start(|p| {
+            let _ = p.read_command();
+            let _ = p.read_command();
+            p.send(&err("ERR first failed"));
+            p.send(&bulk(b"second ok"));
+            assert!(p.closed());
+        });
+        let mut conn = connect(&fake);
+        let replies = conn.pipe(&[
+            &[b"GET", b"a"],
+            &[b"GET", b"b"],
+        ]).unwrap();
+        assert_eq!(replies.len(), 2);
+        assert!(replies[0].is_error());
+        assert_eq!(replies[1], Value::BulkString(Some(b"second ok".to_vec())));
+        assert!(conn.is_usable());
+        drop(conn);
+        fake.finish();
     });
-    let mut conn = connect(&fake);
-    let replies = conn.pipe(&[
-        &[b"GET", b"a"],
-        &[b"GET", b"b"],
-    ]).unwrap();
-    assert_eq!(replies.len(), 2);
-    assert!(replies[0].is_error());
-    assert_eq!(replies[1], Value::BulkString(Some(b"second ok".to_vec())));
-    assert!(conn.is_usable());
-    drop(conn);
-    fake.finish();
 }
 
 #[test]
@@ -996,59 +1125,90 @@ fn a_pipeline_shares_one_deadline_for_all_its_commands() {
 
 #[test]
 fn hello3_switches_to_resp3() {
-    let fake = Fake::start(|p| {
-        let args = p.read_command();
-        assert_eq!(args, vec![b"HELLO".to_vec(), b"3".to_vec()]);
-        // A RESP3 map reply to HELLO.
-        p.send(b"%7\r\n$6\r\nserver\r\n$5\r\nredis\r\n$7\r\nversion\r\n$5\r\n7.0.0\r\n$5\r\nproto\r\n:3\r\n$2\r\nid\r\n:1\r\n$4\r\nmode\r\n$10\r\nstandalone\r\n$4\r\nrole\r\n$6\r\nmaster\r\n$7\r\nmodules\r\n*0\r\n");
-        let args = p.read_command();
-        assert_eq!(args, vec![b"GET".to_vec(), b"key".to_vec()]);
-        // A RESP3 null reply.
-        p.send(b"_\r\n");
-        assert!(p.closed());
+    over_sockets(|socket| {
+        let fake = socket.start(|p| {
+            let args = p.read_command();
+            assert_eq!(args, vec![b"HELLO".to_vec(), b"3".to_vec()]);
+            // A RESP3 map reply to HELLO.
+            p.send(b"%7\r\n$6\r\nserver\r\n$5\r\nredis\r\n$7\r\nversion\r\n$5\r\n7.0.0\r\n$5\r\nproto\r\n:3\r\n$2\r\nid\r\n:1\r\n$4\r\nmode\r\n$10\r\nstandalone\r\n$4\r\nrole\r\n$6\r\nmaster\r\n$7\r\nmodules\r\n*0\r\n");
+            let args = p.read_command();
+            assert_eq!(args, vec![b"GET".to_vec(), b"key".to_vec()]);
+            // A RESP3 null reply.
+            p.send(b"_\r\n");
+            assert!(p.closed());
+        });
+        let config = fake.config().resp3();
+        let mut conn = fake.connect(&config, &options()).unwrap();
+        // RESP3 null is None, like a RESP2 null bulk string.
+        assert_eq!(conn.get("key").unwrap(), None);
+        drop(conn);
+        fake.finish();
     });
-    let config = fake.config().resp3();
-    let mut conn = Connection::connect(&config, &options()).unwrap();
-    // RESP3 null is None, like a RESP2 null bulk string.
-    assert_eq!(conn.get("key").unwrap(), None);
-    drop(conn);
-    fake.finish();
 }
 
 #[test]
 fn a_server_that_closes_the_connection_gives_an_io_error() {
-    let fake = Fake::start(|p| {
-        let _ = p.read_command();
-        // Close without replying.
-        let _ = p.stream.shutdown(Shutdown::Both);
+    over_sockets(|socket| {
+        let fake = socket.start(|p| {
+            let _ = p.read_command();
+            // Close without replying.
+            p.stream.cut();
+        });
+        let mut conn = connect(&fake);
+        let result = conn.get("key");
+        assert!(matches!(result, Err(Error::Io(_))), "{result:?}");
+        assert!(!conn.is_usable());
+        drop(conn);
+        fake.finish();
     });
-    let mut conn = connect(&fake);
-    let result = conn.get("key");
-    assert!(matches!(result, Err(Error::Io(_))), "{result:?}");
-    assert!(!conn.is_usable());
-    drop(conn);
-    fake.finish();
 }
 
 #[test]
 fn a_password_is_sent_before_hello() {
-    let fake = Fake::start(|p| {
-        // A server with a password refuses anything but `AUTH` first.
-        let args = p.read_command();
-        if args[0] != b"AUTH".to_vec() {
-            p.send(&err("NOAUTH HELLO must be called with the client already authenticated"));
-            return;
-        }
-        p.send(&simple("OK"));
-        let args = p.read_command();
-        assert_eq!(args, vec![b"HELLO".to_vec(), b"3".to_vec()]);
-        p.send(b"%1\r\n$5\r\nproto\r\n:3\r\n");
-        assert!(p.closed());
+    over_sockets(|socket| {
+        let fake = socket.start(|p| {
+            // A server with a password refuses anything but `AUTH` first.
+            let args = p.read_command();
+            if args[0] != b"AUTH".to_vec() {
+                p.send(&err("NOAUTH HELLO must be called with the client already authenticated"));
+                return;
+            }
+            p.send(&simple("OK"));
+            let args = p.read_command();
+            assert_eq!(args, vec![b"HELLO".to_vec(), b"3".to_vec()]);
+            p.send(b"%1\r\n$5\r\nproto\r\n:3\r\n");
+            assert_eq!(p.read_command(), [b"SELECT".to_vec(), b"2".to_vec()]);
+            p.send(&simple("OK"));
+            assert_eq!(p.read_command(), [b"GET".to_vec(), b"name".to_vec()]);
+            p.send(&bulk(b"alice"));
+            assert!(p.closed());
+        });
+        let config = fake.config().password("pencil").resp3().database(2);
+        let mut conn = fake.connect(&config, &options()).unwrap();
+        assert_eq!(conn.get("name").unwrap(), Some(b"alice".to_vec()));
+        drop(conn);
+        fake.finish();
     });
-    let config = fake.config().password("pencil").resp3();
-    let conn = Connection::connect(&config, &options()).unwrap();
-    drop(conn);
-    fake.finish();
+}
+
+#[test]
+fn a_refused_sign_in_keeps_the_code_and_not_the_servers_words() {
+    over_sockets(|socket| {
+        for (reply, kept) in [
+            ("ERR unknown command 'AUTH', with args beginning with: 'pencil' ", "ERR the server refused AUTH"),
+            ("WRONGPASS invalid username-password pair", "WRONGPASS the server refused AUTH"),
+            ("pencil is not a password", "ERR the server refused AUTH"),
+        ] {
+            let fake = socket.start(move |p| {
+                assert_eq!(p.read_command(), vec![b"AUTH".to_vec(), b"pencil".to_vec()]);
+                p.send(&err(reply));
+            });
+            let error = fake.connect(&fake.config().password("pencil"), &options()).err().expect("the server refused");
+            assert_eq!(error, Error::Server(kept.to_string()));
+            assert!(!format!("{error} {error:?}").contains("pencil"), "{error:?}");
+            fake.finish();
+        }
+    });
 }
 
 #[test]

@@ -1,16 +1,16 @@
-error: a generic type may not live long enough
+error[short-lifetime]: a generic type may not live long enough
   --> forwarding.rt:16:47
    |
 16 | fn bad_holds_another_type<T, U>(t: T, u: U) { wants(t, Holder(u)) }
    |                                               ^^^^^^^^^^^^^^^^^^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> forwarding.rt:17:80
    |
 17 | fn bad_holds_another_borrow<'t, 'u>(t: *mut &'t u8, u: *mut &'u u8) { wants(t, Holder(u)) }
    |                                                                                ^^^^^^^^^
 
-error: a borrowed value doesn't live long enough
+error[short-lived-value]: a borrowed value doesn't live long enough
   --> forwarding.rt:22:91
    |
 22 | fn bad_named_is_not_bound<'a>(_v: &'a u8) { let get = |b: &'a u8| *b; let x = 1; get(&x); }
@@ -20,61 +20,61 @@ note: the borrow is at forwarding.rt:22:86
 22 | fn bad_named_is_not_bound<'a>(_v: &'a u8) { let get = |b: &'a u8| *b; let x = 1; get(&x); }
    |                                                                                      ^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> forwarding.rt:23:66
    |
 23 | fn bad_elided_is_not_named<'a>(v: &'a u8) -> &'a u8 { let get = |b: &u8| -> &'a u8 { b }; get(v) }
    |                                                                  ^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> forwarding.rt:23:66
    |
 23 | fn bad_elided_is_not_named<'a>(v: &'a u8) -> &'a u8 { let get = |b: &u8| -> &'a u8 { b }; get(v) }
    |                                                                  ^
 
-error: a generic type may not live long enough
+error[short-lifetime]: a generic type may not live long enough
   --> forwarding.rt:32:76
    |
 32 | fn bad_method<T, X: for<'a> Explains<'a, T, &'a T>>(t: T) -> &'static u8 { X::cast(t) }
    |                                                                            ^^^^^^^^^^
 
-error: a generic type may not live long enough
+error[short-lifetime]: a generic type may not live long enough
   --> forwarding.rt:33:61
    |
 33 | fn bad_supertrait<T, X: for<'a> Explains<'a, T, &'a T>>() { casts::<T, X>() }
    |                                                             ^^^^^^^^^^^^^^^
 
-error: a generic type may not live long enough
+error[short-lifetime]: a generic type may not live long enough
   --> forwarding.rt:34:102
    |
 34 | fn bad_dyn<T, X: for<'a> Tells<'a, T, Why = &'a T>>(x: &X) { let _wider: &dyn for<'a> Tells<'a, T> = x; }
    |                                                                                                      ^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> forwarding.rt:48:34
    |
 48 | fn bad_associated_type(x: &u8) { gives::<_, u8>(x) }
    |                                  ^^^^^^^^^^^^^^^^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> forwarding.rt:49:28
    |
 49 | fn bad_self_type(x: &u8) { gives::<_, Option<&&u8>>(x) }
    |                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-error: a generic type may not live long enough
+error[short-lifetime]: a generic type may not live long enough
   --> forwarding.rt:50:32
    |
 50 | fn bad_with_no_lifetime<T>() { keeps::<Holder<T>>() }
    |                                ^^^^^^^^^^^^^^^^^^^^
 
-error: a generic type may not live long enough
+error[short-lifetime]: a generic type may not live long enough
   --> forwarding.rt:51:35
    |
 51 | fn bad_outlives_itself<U>(u: U) { twice(Holder(u)) }
    |                                   ^^^^^^^^^^^^^^^^
 
-error: a generic type may not live long enough
+error[short-lifetime]: a generic type may not live long enough
   --> forwarding.rt:68:69
    |
 68 | fn bad_omitted_binding<T, X: for<'a> Tells<'a, T, Why = &'a T>>() { passes_open::<T, X>() }

@@ -1,0 +1,8 @@
+first 16
+0
+second 13 true
+first ends with 0 bytes on loan
+Some(17) Some(16)
+48
+[1, 3, 5, 7, 9, 10, 11, 12, 13, 14, 15, 16]
+second ends with 0 bytes on loan

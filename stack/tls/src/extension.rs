@@ -32,6 +32,8 @@
 //! | `server_name` | RFC 6066 section 3 | exactly one entry, of type `host_name`; any other name type is `illegal_parameter`; the name is ASCII letters, digits, `-`, `.` and `_`, 1 to 253 bytes, labels of 1 to 63 bytes, no trailing dot, no IPv4 literal |
 //! | `application_layer_protocol_negotiation` | RFC 7301 section 3.1 | names of 1 to 255 bytes, `<2..2^16-1>` bytes in all |
 //! | `cookie` | 9846 4.3.2 | 1 byte or more |
+//! | `psk_key_exchange_modes` | 9846 4.3.9 | 1 to 255 modes of one byte; a mode that is not known is skipped |
+//! | `pre_shared_key` (the client's) | 9846 4.3.11 | identities of 1 byte or more and binders of 32 to 255 bytes, one of each at least; as many binders as identities, else `illegal_parameter` |
 
 use crate::error::{Error, Result};
 use crate::reader::{check_u16_list, Reader, Writer, U16s};
@@ -47,8 +49,16 @@ pub mod types {
     pub const SUPPORTED_VERSIONS: u16 = 43;
     pub const COOKIE: u16 = 44;
     pub const PSK_KEY_EXCHANGE_MODES: u16 = 45;
+    pub const SIGNATURE_ALGORITHMS_CERT: u16 = 50;
     pub const KEY_SHARE: u16 = 51;
+    /// RFC 9001 section 8.2.
+    pub const QUIC_TRANSPORT_PARAMETERS: u16 = 57;
 }
+
+/// The mode of `psk_key_exchange_modes` with a PSK and a fresh key exchange (section 4.3.9): the only one used here.
+pub const PSK_DHE_KE: u8 = 1;
+/// The shortest binder: the hash with the shortest output has 32 bytes.
+const MIN_BINDER_LEN: usize = 32;
 
 /// One extension: its type and the bytes of its `extension_data`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -496,6 +506,122 @@ pub fn write_cookie(cookie: &[u8]) -> Result<Vec<u8>> {
     Ok(w.finish())
 }
 
+// ---------------------------------------------------------------------------
+// psk_key_exchange_modes (section 4.3.9) and pre_shared_key (section 4.3.11)
+
+/// `PskKeyExchangeMode ke_modes<1..255>`: the modes, one byte each.
+pub fn parse_psk_modes(data: &[u8]) -> Result<&[u8]> {
+    let mut r = Reader::new(data);
+    let modes = r.vec8()?;
+    r.finish()?;
+    if modes.is_empty() {
+        return Err(Error::decode("psk_key_exchange_modes is empty"));
+    }
+    Ok(modes)
+}
+
+pub fn write_psk_modes(modes: &[u8]) -> Result<Vec<u8>> {
+    let mut w = Writer::new();
+    w.vec(1, 1, |w| {
+        w.bytes(modes);
+        Ok(())
+    })?;
+    Ok(w.finish())
+}
+
+/// One `PskIdentity` with its binder: what a client says of one PSK that it offers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PskOffer<'a> {
+    /// The ticket, for a PSK that came with one.
+    pub identity: &'a [u8],
+    pub obfuscated_ticket_age: u32,
+    pub binder: &'a [u8],
+}
+
+/// The ClientHello form of `pre_shared_key`, `OfferedPsks`, checked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OfferedPsks<'a> {
+    identities: &'a [u8],
+    binders: &'a [u8],
+}
+
+impl<'a> OfferedPsks<'a> {
+    /// `PskIdentity identities<7..2^16-1>; PskBinderEntry binders<33..2^16-1>`. That there is a binder for each identity is
+    /// a rule about values (`illegal_parameter`), the rest is syntax.
+    pub fn parse(data: &'a [u8]) -> Result<OfferedPsks<'a>> {
+        let mut r = Reader::new(data);
+        let identities = r.vec16()?;
+        let binders = r.vec16()?;
+        r.finish()?;
+        if identities.is_empty() || binders.is_empty() {
+            return Err(Error::decode("pre_shared_key with no identity or no binder"));
+        }
+        let (mut each, mut offered) = (Reader::new(identities), 0usize);
+        while !each.is_empty() {
+            if each.vec16()?.is_empty() {
+                return Err(Error::decode("an empty PSK identity"));
+            }
+            each.u32()?;
+            offered += 1;
+        }
+        let (mut each, mut bound) = (Reader::new(binders), 0usize);
+        while !each.is_empty() {
+            if each.vec8()?.len() < MIN_BINDER_LEN {
+                return Err(Error::decode("a PSK binder of less than 32 bytes"));
+            }
+            bound += 1;
+        }
+        if offered != bound {
+            return Err(Error::illegal("not one PSK binder for each identity"));
+        }
+        Ok(OfferedPsks { identities, binders })
+    }
+
+    /// The PSKs in the order that the client prefers them.
+    pub fn iter(&self) -> impl Iterator<Item = PskOffer<'a>> + 'a {
+        let (mut identities, mut binders) = (Reader::new(self.identities), Reader::new(self.binders));
+        std::iter::from_fn(move || {
+            if identities.is_empty() {
+                return None;
+            }
+            let identity = identities.vec16().ok()?;
+            let obfuscated_ticket_age = identities.u32().ok()?;
+            Some(PskOffer { identity, obfuscated_ticket_age, binder: binders.vec8().ok()? })
+        })
+    }
+
+    /// How many bytes the list of binders takes with its length field. They are the last bytes of the hello, and what is
+    /// before them is what a binder covers (section 4.3.11.2).
+    pub fn binders_len(&self) -> usize {
+        2 + self.binders.len()
+    }
+}
+
+/// The ClientHello form of `pre_shared_key`.
+pub fn write_offered_psks(offers: &[PskOffer<'_>]) -> Result<Vec<u8>> {
+    let mut w = Writer::new();
+    w.vec(2, 7, |w| {
+        for offer in offers {
+            w.vec(2, 1, |w| {
+                w.bytes(offer.identity);
+                Ok(())
+            })?;
+            w.u32(offer.obfuscated_ticket_age);
+        }
+        Ok(())
+    })?;
+    w.vec(2, 1 + MIN_BINDER_LEN, |w| {
+        for offer in offers {
+            w.vec(1, MIN_BINDER_LEN, |w| {
+                w.bytes(offer.binder);
+                Ok(())
+            })?;
+        }
+        Ok(())
+    })?;
+    Ok(w.finish())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -507,7 +633,7 @@ mod tests {
             (types::SERVER_NAME, 0), (types::SUPPORTED_GROUPS, 10), (types::SIGNATURE_ALGORITHMS, 13),
             (types::ALPN, 16), (types::PRE_SHARED_KEY, 41), (types::EARLY_DATA, 42),
             (types::SUPPORTED_VERSIONS, 43), (types::COOKIE, 44), (types::PSK_KEY_EXCHANGE_MODES, 45),
-            (types::KEY_SHARE, 51),
+            (types::SIGNATURE_ALGORITHMS_CERT, 50), (types::KEY_SHARE, 51),
         ];
         for (got, want) in all {
             assert_eq!(got, want);
@@ -789,5 +915,67 @@ mod tests {
         for bad in [&[][..], &[0, 0], &[0, 1], &[0, 1, 5, 6], &[0, 2, 5]] {
             assert!(parse_cookie(bad).is_err(), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn the_psk_modes_are_one_byte_or_more() {
+        assert_eq!(write_psk_modes(&[PSK_DHE_KE]).unwrap(), [1, 1]);
+        assert_eq!(parse_psk_modes(&[2, 0, 1]).unwrap(), [0, 1]);
+        for bad in [&[][..], &[0], &[2, 1], &[1, 1, 0]] {
+            assert_eq!(parse_psk_modes(bad).unwrap_err().alert(), A::DecodeError, "{bad:?}");
+        }
+        assert!(write_psk_modes(&[]).is_err());
+        assert!(write_psk_modes(&[1; 256]).is_err());
+    }
+
+    #[test]
+    fn offered_psks_are_pairs_of_an_identity_and_a_binder() {
+        let (long, short) = ([8u8; 48], [9u8; 32]);
+        let offers = [
+            PskOffer { identity: b"first", obfuscated_ticket_age: 0x01020304, binder: &long },
+            PskOffer { identity: b"x", obfuscated_ticket_age: u32::MAX, binder: &short },
+        ];
+        let data = write_offered_psks(&offers).unwrap();
+        assert_eq!(data[..13], [0, 18, 0, 5, b'f', b'i', b'r', b's', b't', 1, 2, 3, 4]);
+        assert_eq!(data[13..20], [0, 1, b'x', 255, 255, 255, 255]);
+        assert_eq!(data[20..23], [0, 49 + 33, 48]);
+        let parsed = OfferedPsks::parse(&data).unwrap();
+        assert_eq!(parsed.iter().collect::<Vec<_>>(), offers);
+        assert_eq!(parsed.binders_len(), 2 + 49 + 33);
+        assert_eq!(data.len() - parsed.binders_len(), 20);
+        for cut in 0..data.len() {
+            assert_eq!(OfferedPsks::parse(&data[..cut]).unwrap_err().alert(), A::DecodeError, "cut at {cut}");
+        }
+        let mut longer = data.clone();
+        longer.push(0);
+        assert_eq!(OfferedPsks::parse(&longer).unwrap_err().alert(), A::DecodeError);
+    }
+
+    #[test]
+    fn a_bad_list_of_psks_is_refused() {
+        let build = |identities: &[u8], binders: &[u8]| {
+            let mut out = (identities.len() as u16).to_be_bytes().to_vec();
+            out.extend(identities);
+            out.extend((binders.len() as u16).to_be_bytes());
+            out.extend(binders);
+            out
+        };
+        let one = [0, 1, 7, 0, 0, 0, 0];
+        let binder = [&[32u8][..], &[5; 32]].concat();
+        assert!(OfferedPsks::parse(&build(&one, &binder)).is_ok());
+        let alert = |identities: &[u8], binders: &[u8]| OfferedPsks::parse(&build(identities, binders)).unwrap_err().alert();
+        assert_eq!(alert(&[], &binder), A::DecodeError, "no identity");
+        assert_eq!(alert(&one, &[]), A::DecodeError, "no binder");
+        assert_eq!(alert(&[0, 0, 0, 0, 0, 0], &binder), A::DecodeError, "an empty identity");
+        assert_eq!(alert(&one[..6], &binder), A::DecodeError, "an age that is cut off");
+        assert_eq!(alert(&one, &[&[31u8][..], &[5; 31]].concat()), A::DecodeError, "a short binder");
+        let twice = |bytes: &[u8]| [bytes, bytes].concat();
+        assert_eq!(alert(&twice(&one), &binder), A::IllegalParameter, "a binder is missing");
+        assert_eq!(alert(&one, &twice(&binder)), A::IllegalParameter, "a binder too many");
+        let offer = |identity, binder| write_offered_psks(&[PskOffer { identity, obfuscated_ticket_age: 0, binder }]);
+        assert!(write_offered_psks(&[]).is_err());
+        assert!(offer(b"", &[5; 32]).is_err());
+        assert!(offer(b"x", &[5; 31]).is_err());
+        assert!(offer(b"x", &[5; 256]).is_err());
     }
 }

@@ -1,10 +1,10 @@
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> inferred_lifetimes.rt:15:5
    |
 15 |     short
    |     ^^^^^
 
-error: this has to work for every lifetime, and doesn't
+error[not-every-lifetime]: this has to work for every lifetime, and doesn't
   --> inferred_lifetimes.rt:21:36
    |
 21 | fn for_every_lifetime() -> fn(&u8) {

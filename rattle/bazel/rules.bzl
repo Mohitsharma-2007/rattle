@@ -19,6 +19,7 @@ A crate is identified by its target's name alone, so two crates in one program c
 TODO(crate-ids): give each crate an id apart from its name.
 """
 
+load("@rules_cc//cc:cc_binary.bzl", "cc_binary")
 load(":dev.bzl", "dev_script")
 load(":foreign.bzl", "FOREIGN_ATTRIBUTES", "ForeignInfo", "compile_shims", "foreign_info", "image_library", "link_image")
 load(":limits.bzl", "LIMIT_ATTRIBUTES", "limit_words")
@@ -201,8 +202,8 @@ def _verdict(ctx, options, bodies, listed):
     interfaces = [dep[CrateInfo].interface for dep in ctx.attr.deps] if is_io_harness(ctx) else []
     return prove_and_compile(ctx, _prove(ctx, is_program = True), options + if_io_tests(ctx, interfaces), bodies, interfaces + _profile(ctx), listed)
 
-def _publish(ctx, linked):
-    executable = ctx.actions.declare_file(ctx.label.name)
+def _publish(ctx, linked, name = None):
+    executable = ctx.actions.declare_file(name or ctx.label.name)
     ctx.actions.run_shell(
         # A symbolic link would lead to the next build's file before that one is proved.
         command = 'cp "$1" "$2"',
@@ -274,6 +275,11 @@ def _hosted_binary_impl(ctx):
     executable = _link(ctx, "link", "unproved", _unproved_objects(ctx, crate), [ctx.executable.image])
     return [crate, DefaultInfo(executable = _publish(ctx, executable))]
 
+def _static_library_impl(ctx):
+    crate = ctx.attr.crate[CrateInfo]
+    archive = _link(ctx, "archive", "unproved", _unproved_objects(ctx, crate))
+    return [DefaultInfo(files = depset([_publish(ctx, archive, "lib%s.a" % ctx.label.name)]))]
+
 def _check_axioms(ctx):
     """Foreign code can run with no import, as a constructor does."""
     listed = [crate_name(ctx)] + [path.partition("::")[0] for path in ctx.attr.axioms]
@@ -321,7 +327,7 @@ _LINK_ATTRIBUTES = _STEP_ATTRIBUTES | _FUEL | _LEVEL | {"crate": attr.label(prov
 
 _ATTRIBUTES = _STEP_ATTRIBUTES | _FUEL | FOREIGN_ATTRIBUTES | PROOF_ATTRIBUTES | {
     "const_eval": attr.bool(doc = "Its constants run another crate's `const fn`, or need the layout of another crate's type."),
-    "crate_edition": attr.string(doc = "The edition that its `.rs` files were written for. Before 2024, some temporaries end later.", values = ["", "2015", "2018", "2021", "2024"]),
+    "crate_edition": attr.string(doc = "The edition that its `.rs` files were written for. The Rust dialect's README lists what an older one changes.", values = ["", "2015", "2018", "2021", "2024"]),
     "crate_env": attr.string_dict(doc = "What `env!` and `option_env!` find."),
     "crate_features": attr.string_list(doc = "The features for `cfg` in its `.rs` files."),
     "debug_assertions": attr.bool(doc = "Whether its `.rs` files have them.", default = True),
@@ -365,6 +371,7 @@ _hosted_binary = rule(
     attrs = _LINK_ATTRIBUTES | _RUNTIME_CONFIG | {"image": attr.label(executable = True, cfg = "target")},
     executable = True,
 )
+_static_library = rule(implementation = _static_library_impl, attrs = _LINK_ATTRIBUTES | _RUNTIME_CONFIG)
 _conditional_binary = rule(
     implementation = _conditional_binary_impl,
     attrs = _LINK_ATTRIBUTES | _FALLBACK | _RUNTIME_CONFIG | PROOF_ATTRIBUTES | {"image": attr.label(executable = True, cfg = "target")},
@@ -515,6 +522,23 @@ def rattle_exports(name, crate, tags = [], **kwargs):
 def rattle_join(name, crate, image, stack_size = 0, table_space = 0, foreign_stack = 0, tags = [], **kwargs):
     """Adds a crate's code to an image that links its `rattle_exports`. No verdict covers the result."""
     _hosted_binary(name = name, crate = crate, image = image, tags = tags, **(_sizes(stack_size, table_space, foreign_stack) | kwargs))
+
+def rattle_shared_library(name, crate, linkopts = [], tags = [], **kwargs):
+    """A shared object with `crate` and all the foreign code below it, for C to link or load. No verdict covers it.
+
+    The file is called NAME, as `libparser.so`. The rest is as in `rattle_join`.
+    """
+    exports, image = _identifier(name) + "_exports", _identifier(name) + "_image"
+    rattle_exports(exports, crate, tags = ["manual"])
+    cc_binary(name = image, linkopts = linkopts, linkshared = True, tags = ["manual"], deps = [exports])
+    rattle_join(name, crate, image, tags = tags, **kwargs)
+
+def rattle_static_library(name, crate, stack_size = 0, table_space = 0, foreign_stack = 0, tags = [], **kwargs):
+    """The archive libNAME.a with `crate`'s code, which any linker takes with nothing to join. No verdict covers it.
+
+    It lacks the crate's foreign code, so the program that links it links the crate's `cc_deps` too.
+    """
+    _static_library(name = name, crate = crate, tags = tags, **(_sizes(stack_size, table_space, foreign_stack) | kwargs))
 
 def _harness(name, root, with_tests, proofs, attributes):
     sources = [root, Label("//bazel/harness:protocol.rt")]

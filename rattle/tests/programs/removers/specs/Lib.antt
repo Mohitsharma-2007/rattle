@@ -1,0 +1,51 @@
+-- Copyright 2026 Open Rattle contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The program's calls are a removal of "a" in one session and a removal of "b" in another, in either order.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌≤◌
+pub from Rattle.std.specs.System.Files use Kept
+from Rattle.std.specs.System.Fs.Clauses use Ghost, IsPath, IsStart
+from Rattle.std.specs.System.Fs.Paths use IsRemoval
+from Rattle.std.specs.Lemmas.Fs use Means
+from RattleDenotation.Platform use Exchange
+from RattleDescriptions.Io.Known use HasMade, Session, after
+from RattleDescriptions.Io.Sessions use Log, a_start, history, no_calls, then_call
+from native.List use length
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+
+-- Only sessions 1 and 2 may remove a file. Each name omits the zero at its end.
+abbrev pub names : (session : ℕ) → List (List ℕ)
+names (suc zero) = [ [ 97 ] ]
+names (suc (suc zero)) = [ [ 98 ] ]
+names _ = []
+
+pub data IsNext (session : ℕ) (so_far : List Exchange) (call : Exchange) : Type 0 where
+  starts : so_far ≡ [] → IsStart call → IsNext session so_far call
+  removes : (name : List ℕ)
+      → so_far ≡ [ a_start ]
+      → names session ≡ [ name ]
+      → IsRemoval (name ++ [ 0 ]) call
+      → IsNext session so_far call
+
+abbrev pub EachItsOwn : Log → Type 0
+EachItsOwn no_calls = Unit {0}
+EachItsOwn (then_call earlier session call) =
+    EachItsOwn earlier × IsNext session (history session earlier) call
+
+-- Each has its start and its attempt, which may have failed.
+abbrev pub BothAreDone : Log → Type 0
+BothAreDone log = 2 ≤ length (history 1 log) × 2 ≤ length (history 2 log)
+
+-- ---- One thread
+
+abbrev pub IsClaim {κ} : Ghost {κ} → Type κ
+IsClaim ghost = Means ghost EachItsOwn
+
+abbrev pub IsToRemove : Session → (name : List ℕ) → Type 0
+IsToRemove paths name = (paths.calls ≡ [ a_start ]) × (names paths.id ≡ [ name ]) × IsPath name
+
+-- Its attempt is in the log, whatever Linux answered.
+abbrev pub Removed : Session → (name : List ℕ) → Type 0
+Removed paths name = (call : Exchange) × IsRemoval (name ++ [ 0 ]) call × HasMade (after paths call)

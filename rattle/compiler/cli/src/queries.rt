@@ -1,0 +1,124 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! What `rattle --print` and `rattle --explain` tell about the compiler itself. They run no step.
+
+use crate::arguments::{TARGETS, parse_feature, parse_name, parse_target};
+use crate::explanations::EXPLANATIONS;
+use driver::{Configuration, Platform, Tests};
+
+/// The answer, if that is what the command line asks for. A later word may be an option's value.
+#[unconfined]
+pub fn answer(words: &[String]) -> Option<Result<String, String>> {
+    match words.first()?.as_str() {
+        "--print" => {}
+        "--explain" => return Some(explanation(words.get(1..).unwrap_or(&[]))),
+        _ => return None,
+    }
+    let options = words.get(2..).unwrap_or(&[]);
+    Some(match words.get(1) {
+        Some(it) if it.as_str() == "cfg" => conditions(options),
+        Some(it) if it.as_str() == "target-list" => alone(options, targets()),
+        Some(it) if it.as_str() == "compiler-path" => alone(options, compiler_path()),
+        Some(other) => Err(format!(
+            "error: `--print` takes `target-list`, `cfg` or `compiler-path`, and not `{other}`"
+        )),
+        None => Err(String::from(
+            "error: `--print` needs `target-list`, `cfg` or `compiler-path`",
+        )),
+    })
+}
+
+/// With no code, it lists them.
+fn explanation(words: &[String]) -> Result<String, String> {
+    if words.len() > 1 {
+        return Err(String::from("error: `--explain` takes one code"));
+    }
+    let Some(wanted) = words.first() else {
+        let mut text = String::new();
+        for &(code, _) in EXPLANATIONS {
+            text.push_str(code);
+            text.push('\n');
+        }
+        return Ok(text);
+    };
+    for &(code, text) in EXPLANATIONS {
+        if code == wanted.as_str() {
+            return Ok(String::from(text));
+        }
+    }
+    Err(format!(
+        "error: no error has the code `{wanted}`; `rattle --explain` lists those that have one"
+    ))
+}
+
+fn alone(options: &[String], answer: Result<String, String>) -> Result<String, String> {
+    match options.first() {
+        Some(word) => Err(format!("error: this `--print` doesn't take `{word}`")),
+        None => answer,
+    }
+}
+
+fn targets() -> Result<String, String> {
+    let mut text = String::new();
+    for &(name, _) in TARGETS {
+        text.push_str(name);
+        text.push('\n');
+    }
+    Ok(text)
+}
+
+#[unconfined]
+fn compiler_path() -> Result<String, String> {
+    let path = std::env::current_exe().map_err(|error| {
+        format!("error: can't find the compiler's own path: {error}")
+    })?;
+    let text = path.into_os_string().into_string();
+    let mut text = text.map_err(|_| String::from("error: the compiler's own path isn't UTF-8"))?;
+    text.push('\n');
+    Ok(text)
+}
+
+/// A line for each condition that holds in the crate's `.rs` files.
+fn conditions(options: &[String]) -> Result<String, String> {
+    let (mut krate, mut tests, mut platform) = ("", Tests::Erased, Platform::Linux);
+    let (mut features, mut without_debug_assertions) = (Vec::new(), Vec::new());
+    let mut words = options.iter();
+    while let Some(word) = words.next() {
+        if word.as_str() == "--tests" {
+            tests = Tests::Kept;
+            continue;
+        }
+        if !matches!(word.as_str(), "--crate-name" | "--feature" | "--no-debug-assertions" | "--target") {
+            return Err(format!("error: `--print cfg` doesn't take `{word}`"));
+        }
+        let Some(value) = words.next() else {
+            return Err(format!("error: `{word}` needs a value"));
+        };
+        match word.as_str() {
+            "--crate-name" => krate = parse_name(value.as_str())?,
+            "--feature" => features.push(parse_feature(value.as_str())?),
+            "--target" => platform = parse_target(value.as_str())?,
+            _ => without_debug_assertions.push(parse_name(value.as_str())?),
+        }
+    }
+    if krate.is_empty() && !(features.is_empty() && without_debug_assertions.is_empty()) {
+        return Err(String::from("error: this option names a crate, so it needs `--crate-name`"));
+    }
+
+    let mut configuration = Configuration::without_features(tests);
+    for (owner, name) in features {
+        if owner == krate {
+            configuration.features.push(String::from(name));
+        }
+    }
+    configuration.platform = platform;
+    configuration.has_debug_assertions = !without_debug_assertions.contains(&krate);
+
+    let mut text = String::new();
+    for setting in configuration.settings() {
+        text.push_str(&setting);
+        text.push('\n');
+    }
+    Ok(text)
+}

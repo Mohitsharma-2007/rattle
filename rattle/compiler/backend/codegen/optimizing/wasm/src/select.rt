@@ -1,0 +1,420 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! The instructions that compute one register. Each is written as a value on the stack, of the type that its reader
+//! asks for: a value asked for as an `i32` is the register's low 32 bits, and most sums need no more to compute them.
+
+use crate::code::{
+    Kind, Name, ADD, AND, CLZ, CTZ, DEMOTE, DIV_S, DIV_U, EXTEND_16, EXTEND_16_64, EXTEND_8, EXTEND_8_64, EXTEND_S,
+    F32_OF_I32, F32_OF_I64, F64_OF_I32, F64_OF_I64, FLOAT_ADD, FLOAT_CEIL, FLOAT_DIV, FLOAT_FLOOR, FLOAT_MUL,
+    FLOAT_NEAREST, FLOAT_NEG, FLOAT_SQRT, FLOAT_SUB, FLOAT_TRUNC, MUL, OR, POPCNT, PROMOTE, REM_S, REM_U, ROTL, SELECT,
+    SHL, SHR_S, SHR_U, SUB, XOR,
+};
+use crate::facts::{float_kind, width_bits};
+use crate::helpers::Helper;
+use crate::tests::Use;
+use crate::Writer;
+use machine::{Float, FloatUn, Size, Width};
+use mid::{Addr, BinOp, DivOp, FloatOp, Index, Inst, Operand, Reg, ThreeOp, UnOp};
+
+fn kind_of(s: Size) -> Kind {
+    match s {
+        Size::S32 => Kind::I32,
+        Size::S64 => Kind::I64,
+    }
+}
+
+fn size_bits(s: Size) -> u32 {
+    match s {
+        Size::S32 => 32,
+        Size::S64 => 64,
+    }
+}
+
+fn low_bits(bits: u32) -> u64 {
+    if bits >= 64 { u64::MAX } else { (1u64 << bits) - 1 }
+}
+
+impl Writer<'_> {
+    /// Puts a register or a constant on the stack.
+    #[partial]
+    pub fn push(&mut self, row: u32, operand: Operand, want: Kind) {
+        match operand {
+            Operand::Imm { bits } => self.code.constant(want, bits),
+            Operand::Reg { reg } => match self.folds.source(self.f, row, reg) {
+                Some(source) => self.compute(source, want),
+                None => {
+                    self.code.get(self.homes[reg.id as usize]);
+                    self.code.convert(self.facts.kind(reg), want);
+                }
+            },
+        }
+    }
+
+    /// Puts its low `bits` on the stack, with zeros above them.
+    #[partial]
+    pub fn push_low(&mut self, row: u32, operand: Operand, bits: u32, want: Kind) {
+        if let Operand::Imm { bits: value } = operand {
+            self.code.constant(want, value & low_bits(bits));
+            return;
+        }
+        self.push(row, operand, want);
+        let is_clean = self.facts.bits(operand) <= bits || (bits == 32 && want == Kind::I32);
+        if !is_clean {
+            self.code.constant(want, low_bits(bits));
+            self.code.math(want, AND);
+        }
+    }
+
+    /// Puts a number on the stack whose bits from `bits` on nobody looks at.
+    #[partial]
+    pub fn push_any(&mut self, row: u32, operand: Operand, bits: u32, want: Kind) {
+        if let Operand::Reg { reg } = operand
+            && let Some(source) = self.folds.source(self.f, row, reg)
+            && let Inst::Zext { from, src, .. } | Inst::Sext { from, src, .. } = self.f.insts[source as usize]
+            && width_bits(from) >= bits
+        {
+            self.push_any(source, Operand::Reg { reg: src }, bits, want);
+            return;
+        }
+        self.push(row, operand, want);
+    }
+
+    /// Puts what an instruction computes on the stack.
+    #[partial]
+    pub fn compute(&mut self, row: u32, want: Kind) {
+        let natural = self.compute_natural(row, want);
+        self.code.convert(natural, want);
+    }
+
+    /// The same, in the type that suits the instruction, which it gives.
+    #[partial]
+    fn compute_natural(&mut self, row: u32, want: Kind) -> Kind {
+        match self.f.insts[row as usize] {
+            Inst::Move { src, .. } => {
+                self.push(row, src, want);
+                want
+            }
+            Inst::AssumeFits { src, .. } => {
+                self.push(row, Operand::Reg { reg: src }, want);
+                want
+            }
+            Inst::AssumeIs { bits, .. } => {
+                self.code.constant(want, bits);
+                want
+            }
+            Inst::Bin { op, s, dst, lhs, rhs } => {
+                let is_low = want == Kind::I32 || self.facts.bits_of(dst) <= 32;
+                self.compute_bin(row, op, s, is_low, lhs, rhs)
+            }
+            Inst::Div { op, s, lhs, rhs, .. } => self.compute_div(row, op, s, lhs, rhs),
+            Inst::Un { op, s, src, .. } => self.compute_un(row, op, s, src, want),
+            Inst::Zext { from, src, .. } => {
+                let kind = if want == Kind::I64 && self.facts.bits_of(src) > 32 && from == Width::W64 {
+                    Kind::I64
+                } else {
+                    Kind::I32
+                };
+                self.push_low(row, Operand::Reg { reg: src }, width_bits(from), kind);
+                kind
+            }
+            Inst::Sext { from, to, src, .. } => {
+                let kind = if want == Kind::I32 { Kind::I32 } else { kind_of(to) };
+                self.compute_sext(row, from, kind, src);
+                kind
+            }
+            Inst::Set { test, .. } => {
+                self.push_test(row, test, false, Use::Number);
+                Kind::I32
+            }
+            Inst::Select { test, dst, yes, no } => {
+                let kind = if want == Kind::I64 && self.facts.bits_of(dst) <= 32 { Kind::I32 } else { want };
+                self.push(row, yes, kind);
+                self.push(row, no, kind);
+                self.push_test(row, test, false, Use::Condition);
+                self.code.op(SELECT);
+                kind
+            }
+            Inst::Lea { dst, addr } => {
+                let kind = if want == Kind::I32 || self.facts.bits_of(dst) <= 32 { Kind::I32 } else { Kind::I64 };
+                self.push_sum(row, addr, kind);
+                kind
+            }
+            Inst::Load { w, addr, .. } => {
+                let offset = self.push_place(row, addr);
+                self.code.load(width_bits(w), want, offset);
+                want
+            }
+            Inst::FloatBin { op, f, lhs, rhs, .. } => {
+                self.compute_float(row, op, f, lhs, rhs);
+                float_kind(f)
+            }
+            Inst::FloatNeg { f, src, .. } => {
+                self.push(row, Operand::Reg { reg: src }, float_kind(f));
+                self.code.math(float_kind(f), FLOAT_NEG);
+                float_kind(f)
+            }
+            Inst::IntToFloat { f, s, src, .. } => {
+                self.push(row, Operand::Reg { reg: src }, kind_of(s));
+                self.code.op(match (f, s) {
+                    (Float::F32, Size::S32) => F32_OF_I32,
+                    (Float::F32, Size::S64) => F32_OF_I64,
+                    (Float::F64, Size::S32) => F64_OF_I32,
+                    (Float::F64, Size::S64) => F64_OF_I64,
+                });
+                float_kind(f)
+            }
+            Inst::FloatToInt { f, s, src, .. } => {
+                self.push(row, Operand::Reg { reg: src }, float_kind(f));
+                self.code.help(Helper::ToInteger(f, s));
+                kind_of(s)
+            }
+            Inst::FloatToFloat { to, src, .. } => {
+                let (from, op) = match to {
+                    Float::F32 => (Kind::F64, DEMOTE),
+                    Float::F64 => (Kind::F32, PROMOTE),
+                };
+                self.push(row, Operand::Reg { reg: src }, from);
+                self.code.op(op);
+                float_kind(to)
+            }
+            Inst::Address { at, .. } => {
+                let name = if at == 0 { Name::Pool } else { Name::Item(self.symbols[(at - 1) as usize]) };
+                self.code.address(name, 0);
+                Kind::I32
+            }
+            Inst::Three { op, a, b, c, .. } => self.compute_three(row, op, a, b, c),
+            Inst::Lanes { op, w, lhs, rhs, .. } => self.compute_lanes(row, op, w, lhs, rhs),
+            Inst::Block { .. } => {
+                self.refuse("products and sums of lanes that are rounded once");
+                want
+            }
+            Inst::Nop | Inst::Store { .. } | Inst::Copy { .. } | Inst::Call { .. } | Inst::Havoc { .. } => {
+                self.refuse("an instruction with no result, as a value");
+                want
+            }
+            Inst::Bulk { .. } => {
+                self.refuse("a copy of a length that isn't known, which an earlier pass should have replaced");
+                want
+            }
+        }
+    }
+
+    #[partial]
+    fn push_both(&mut self, row: u32, lhs: Operand, rhs: Operand, kind: Kind) {
+        self.push(row, lhs, kind);
+        self.push(row, rhs, kind);
+    }
+
+    /// `is_low` says that the low 32 bits of the result are enough.
+    #[partial]
+    fn compute_bin(&mut self, row: u32, op: BinOp, s: Size, is_low: bool, lhs: Operand, rhs: Operand) -> Kind {
+        let low = if is_low { Kind::I32 } else { kind_of(s) };
+        let (kind, byte) = match op {
+            BinOp::Add => (low, ADD),
+            BinOp::Sub => (low, SUB),
+            BinOp::Mul => (low, MUL),
+            BinOp::And => (low, AND),
+            BinOp::Or => (low, OR),
+            BinOp::Xor => (low, XOR),
+            BinOp::Shl => (if is_short(rhs) { low } else { kind_of(s) }, SHL),
+            BinOp::Shr => {
+                let is_narrow = self.facts.bits(lhs) <= 32 && is_short(rhs);
+                (if is_narrow { Kind::I32 } else { kind_of(s) }, SHR_U)
+            }
+            BinOp::Sar => (kind_of(s), SHR_S),
+            BinOp::Rol => (kind_of(s), ROTL),
+            BinOp::MulHigh | BinOp::MulHighSigned => return self.compute_high(row, op, s, lhs, rhs),
+            BinOp::Deposit | BinOp::Extract => {
+                self.push_low(row, lhs, size_bits(s), Kind::I64);
+                self.push_low(row, rhs, size_bits(s), Kind::I64);
+                self.code.help(if op == BinOp::Deposit { Helper::Deposit } else { Helper::Extract });
+                return Kind::I64;
+            }
+        };
+        self.push_both(row, lhs, rhs, kind);
+        self.code.math(kind, byte);
+        kind
+    }
+
+    /// The upper half of a product.
+    #[partial]
+    fn compute_high(&mut self, row: u32, op: BinOp, s: Size, lhs: Operand, rhs: Operand) -> Kind {
+        let is_signed = op == BinOp::MulHighSigned;
+        if let Size::S64 = s {
+            self.push_both(row, lhs, rhs, Kind::I64);
+            self.code.help(if is_signed { Helper::MulHighSigned } else { Helper::MulHigh });
+            return Kind::I64;
+        }
+        for operand in [lhs, rhs] {
+            if is_signed {
+                self.push(row, operand, Kind::I32);
+                self.code.op(EXTEND_S);
+            } else {
+                self.push_low(row, operand, 32, Kind::I64);
+            }
+        }
+        self.code.math(Kind::I64, MUL);
+        self.code.i64(32);
+        self.code.math(Kind::I64, SHR_U);
+        Kind::I64
+    }
+
+    #[partial]
+    fn compute_div(&mut self, row: u32, op: DivOp, s: Size, lhs: Operand, rhs: Operand) -> Kind {
+        let is_narrow = self.facts.bits(lhs) <= 32 && self.facts.bits(rhs) <= 32;
+        let (byte, is_signed) = match op {
+            DivOp::Div => (DIV_U, false),
+            DivOp::Rem => (REM_U, false),
+            DivOp::SignedDiv => (DIV_S, true),
+            DivOp::SignedRem => (REM_S, true),
+        };
+        let kind = if is_narrow && !is_signed { Kind::I32 } else { kind_of(s) };
+        self.push_both(row, lhs, rhs, kind);
+        self.code.math(kind, byte);
+        kind
+    }
+
+    #[partial]
+    fn compute_un(&mut self, row: u32, op: UnOp, s: Size, src: Reg, want: Kind) -> Kind {
+        let kind = kind_of(s);
+        let operand = Operand::Reg { reg: src };
+        match op {
+            UnOp::Not => {
+                let kind = if want == Kind::I32 { want } else { kind };
+                self.push(row, operand, kind);
+                self.code.constant(kind, u64::MAX);
+                self.code.math(kind, XOR);
+                kind
+            }
+            UnOp::LeadingZeros | UnOp::TrailingZeros | UnOp::CountOnes => {
+                self.push(row, operand, kind);
+                self.code.math(kind, match op {
+                    UnOp::LeadingZeros => CLZ,
+                    UnOp::TrailingZeros => CTZ,
+                    _ => POPCNT,
+                });
+                kind
+            }
+            UnOp::Reciprocal => {
+                self.push(row, operand, kind);
+                self.code.help(Helper::Reciprocal(s));
+                kind
+            }
+            UnOp::SwapBytes => {
+                self.push(row, operand, Kind::I64);
+                self.code.help(Helper::SwapBytes);
+                if let Size::S32 = s {
+                    self.code.i64(32);
+                    self.code.math(Kind::I64, SHR_U);
+                }
+                Kind::I64
+            }
+            // Memory has no cache that the program could ask to fill.
+            UnOp::Prefetch => {
+                self.push(row, operand, want);
+                want
+            }
+        }
+    }
+
+    #[partial]
+    fn compute_sext(&mut self, row: u32, from: Width, kind: Kind, src: Reg) {
+        if let Some(source) = self.folds.source(self.f, row, src)
+            && let Inst::Load { w, addr, .. } = self.f.insts[source as usize]
+            && w == from
+        {
+            let offset = self.push_place(source, addr);
+            self.code.load_signed(width_bits(w), kind, offset);
+            return;
+        }
+        let operand = Operand::Reg { reg: src };
+        match (from, kind) {
+            (Width::W32, Kind::I64) => {
+                self.push(row, operand, Kind::I32);
+                self.code.op(EXTEND_S);
+            }
+            (Width::W8, _) => {
+                self.push_any(row, operand, 8, kind);
+                self.code.op(if kind == Kind::I64 { EXTEND_8_64 } else { EXTEND_8 });
+            }
+            (Width::W16, _) => {
+                self.push_any(row, operand, 16, kind);
+                self.code.op(if kind == Kind::I64 { EXTEND_16_64 } else { EXTEND_16 });
+            }
+            (_, _) => self.push(row, operand, kind),
+        }
+    }
+
+    #[partial]
+    fn compute_float(&mut self, row: u32, op: FloatOp, f: Float, lhs: Reg, rhs: Reg) {
+        let kind = float_kind(f);
+        let byte = match op {
+            FloatOp::Add => FLOAT_ADD,
+            FloatOp::Sub => FLOAT_SUB,
+            FloatOp::Mul => FLOAT_MUL,
+            FloatOp::Div => FLOAT_DIV,
+            FloatOp::Of { op } => {
+                self.push(row, Operand::Reg { reg: rhs }, kind);
+                match op {
+                    FloatUn::Sqrt => self.code.math(kind, FLOAT_SQRT),
+                    FloatUn::Trunc => self.code.math(kind, FLOAT_TRUNC),
+                    FloatUn::Floor => self.code.math(kind, FLOAT_FLOOR),
+                    FloatUn::Ceil => self.code.math(kind, FLOAT_CEIL),
+                    FloatUn::RoundEven => self.code.math(kind, FLOAT_NEAREST),
+                    FloatUn::Round => self.code.help(Helper::Round(f)),
+                }
+                return;
+            }
+        };
+        self.push(row, Operand::Reg { reg: lhs }, kind);
+        self.push(row, Operand::Reg { reg: rhs }, kind);
+        self.code.math(kind, byte);
+    }
+
+    #[partial]
+    fn compute_three(&mut self, row: u32, op: ThreeOp, a: Reg, b: Reg, c: Reg) -> Kind {
+        if let ThreeOp::Fma { .. } = op {
+            self.refuse("a product and a sum that are rounded once");
+            return Kind::F64;
+        }
+        self.push(row, Operand::Reg { reg: a }, Kind::I64);
+        self.push(row, Operand::Reg { reg: b }, Kind::I64);
+        if let ThreeOp::Sum { less } = op {
+            let byte = if less { SUB } else { ADD };
+            self.code.math(Kind::I64, byte);
+            self.push(row, Operand::Reg { reg: c }, Kind::I64);
+            if self.facts.bits_of(c) > 1 {
+                self.code.i64(1);
+                self.code.math(Kind::I64, AND);
+            }
+            self.code.math(Kind::I64, byte);
+            return Kind::I64;
+        }
+        self.push(row, Operand::Reg { reg: c }, Kind::I64);
+        match op {
+            ThreeOp::Carry { less } => {
+                self.code.help(if less { Helper::Borrow } else { Helper::Carry });
+                Kind::I32
+            }
+            ThreeOp::Divide { rest } => {
+                self.code.help(if rest { Helper::Rest } else { Helper::Quotient });
+                Kind::I64
+            }
+            _ => Kind::I64,
+        }
+    }
+}
+
+/// Whether a shift is by less than 32, which is the same in both types.
+fn is_short(count: Operand) -> bool {
+    matches!(count, Operand::Imm { bits } if bits < 32)
+}
+
+/// The place that a pointer in an operand names.
+pub fn at_pointer(pointer: Operand, disp: i32) -> Option<Addr> {
+    match pointer {
+        Operand::Reg { reg } => Some(Addr { base: mid::Base::Reg { reg }, index: Index::None, disp }),
+        Operand::Imm { .. } => None,
+    }
+}

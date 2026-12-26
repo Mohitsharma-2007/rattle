@@ -1,0 +1,11 @@
+# Copyright 2026 Open Rattle contributors
+# SPDX-License-Identifier: Apache-2.0
+
+load("//tests:defs.bzl", "program_test")
+
+program_test(
+    name = "edition_2018",
+    crate_edition = "2018",
+    output = "expected.txt",
+    deps = ["//library/std"],
+)

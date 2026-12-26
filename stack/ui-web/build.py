@@ -1,36 +1,33 @@
 # Copyright 2026 Open Rattle contributors
 # SPDX-License-Identifier: Apache-2.0
-"""Build the browser counter with rustc, without Cargo or external packages."""
+"""Build the browser counter, without Cargo or external packages."""
 
 from pathlib import Path
 import shutil
-import subprocess
 import sys
 import tempfile
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent))
+import programs  # noqa: E402
 
 
-def build(app, output, *, native=False, server=False):
+def build(app, output, *, native=False, server=False, also=(), options=()):
+    """Build `app` with ui-web and what it needs, and the crates in `also`. rustc gets `options` for `app` alone."""
+    crates = ["ui-web", *also, *(["server"] if native and server else [])]
+    # Rust embeds source locations in panic messages, even after stripping. test.sh names a library's files
+    # from stack/, and the app's file is named in full.
+    options = [f"--remap-path-prefix={HERE.parent}=stack", *options]
+    flags, compiler = "", None
+    if not native:
+        # The page's program is rustc's until Rattle has the browser for a target.
+        flags, compiler = "--target=wasm32-unknown-unknown -Copt-level=z -Cpanic=abort", "rustc"
+        options = ["--crate-type=cdylib", "-Clto", "-Cstrip=symbols", *options]
+    name = Path(app).stem.replace("-", "_")
     with tempfile.TemporaryDirectory() as work:
-        flags = ["rustc", "--edition=2024", "-Dwarnings", "-L", work]
-        if not native:
-            flags.extend(["--target=wasm32-unknown-unknown", "-Copt-level=z", "-Cpanic=abort"])
-        # Rust embeds source locations in panic messages, even after stripping.
-        flags.append(f"--remap-path-prefix={HERE.parent}=stack")
-        folders = ["ui", "ui-state", "json", "ui-web"]
-        if native and server:
-            folders.extend(["http", "http2", "runtime", "server"])
-        for folder in folders:
-            name = folder.replace("-", "_")
-            target = Path(work) / f"lib{name}.rlib"
-            source = HERE.parent / folder / "src/lib.rs"
-            subprocess.run([*flags, "--crate-type=rlib", "--crate-name", name,
-                            source, "-o", target], check=True)
-            flags.extend(["--extern", f"{name}={target}"])
-        if not native:
-            flags.extend(["--crate-type=cdylib", "-Clto", "-Cstrip=symbols"])
-        subprocess.run([*flags, app, "-o", output], check=True)
+        built = programs.build(work, crates, {name: (app, *options)}, flags=flags, compiler=compiler)
+        shutil.copyfile(built[name], output)
+        shutil.copymode(built[name], output)
 
 
 def counter(directory):

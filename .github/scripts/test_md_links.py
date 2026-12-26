@@ -10,7 +10,21 @@ def bad(text, rel="ROADMAP.yaml"):
 
 class Links(unittest.TestCase):
     def test_existing_files_and_anchors_pass(self):
-        self.assertEqual(bad("[a](CONTRIBUTING.yaml) [b](rattle/docs/THREAT_MODEL.md#scope) [c](/README.md)"), [])
+        self.assertEqual(bad("[a](CONTRIBUTING.yaml) [b](rattle/docs/THREAT_MODEL.md#the-machine) [c](/README.md)"), [])
+
+    def test_an_anchor_that_is_no_heading_is_broken(self):
+        self.assertEqual(bad("[a](rattle/docs/THREAT_MODEL.md#no-such-heading) [b](README.md#open-questions)"),
+                         ["rattle/docs/THREAT_MODEL.md#no-such-heading"])
+
+    def test_anchors_are_named_as_github_names_them(self):
+        text = "# One, two: `three`\n## [Linked](x.md) title\n## Twice\n## Twice\n```\n# not a heading\n```\n<a id=\"by-hand\"></a>\n"
+        self.assertEqual(M.anchors(text), {"one-two-three", "linked-title", "twice", "twice-1", "by-hand"})
+
+    def test_the_root_yaml_documents_are_checked(self):
+        files = M.tracked_markdown()
+        self.assertIn("CONTRIBUTING.yaml", files)
+        self.assertIn("ROADMAP.yaml", files)
+        self.assertNotIn(".github/automerge.yaml", files)
 
     def test_relative_to_the_file(self):
         self.assertEqual(bad("[t](THREAT_MODEL.md)", "rattle/docs/x.md"), [])

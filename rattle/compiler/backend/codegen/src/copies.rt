@@ -316,8 +316,9 @@ fn recipe_for(copy: &Named<PackedFunction>) -> Option<recipes::Written>
     }
 }
 
+/// What the last call of a copy names: the function that it stands for, with all of its arguments.
 #[never_panics]
-fn last_name<'a>(mut body: Body<'a>) -> Option<FunctionRef<'a>>
+pub fn last_name<'a>(mut body: Body<'a>) -> Option<FunctionRef<'a>>
     ensures { IfSome result λ name. last_name (body_of body) ≡ some (function_ref_of name) }
 {
     let Some(first) = body.next() else {

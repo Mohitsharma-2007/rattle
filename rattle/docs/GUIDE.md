@@ -107,6 +107,32 @@ A contract never rules out running out of stack, and only [a special limit](../c
 
 Contracts can also describe [IO](../tests/programs/cat/src/main.rt), [locks](../tests/programs/counter/src/main.rt) and [cancellation](../tests/programs/cancel/src/main.rt). See [the notation table](../library/core/README.md#reading-a-contract) for how to read these, and [the contract reference](../compiler/proving/statements/README.md) for the other clauses.
 
+### Checking what a contract leaves out
+
+Two reviewers approve a request. Each cites either the standard rule or an
+exception. Knowing that both approved isn't enough for the caller to decide
+which rule to apply. If the reasons differ, the request needs another review.
+
+| First reason (`x`) | Second reason (`y`) | Required result |
+|---|---|---|
+| Standard | Standard | Standard |
+| Standard | Exception | Review |
+| Exception | Standard | Review |
+| Exception | Exception | Exception |
+
+Suppose the only `ensures` clause says "if the reasons agree, return that
+reason." A function that always returns the first reason satisfies this clause,
+even though it gives the wrong answer in both middle rows. Add a guarantee that
+the result is `Review` when the reasons differ.
+
+Now try adding `requires { x ≡ y }`. Each verified caller would have to prove
+agreement before the call. That excludes both middle rows, so always
+returning the first reason satisfies even the stronger guarantee.
+
+When reviewing a contract, pick a case like `(Standard, Exception)` and ask
+two questions. Does `requires` admit the call? Does `ensures` rule out every
+wrong result for that call?
+
 ### Invariants and models
 
 Types can have contracts too. An invariant is a fact that verified code keeps true for every value of a type, and a model is the mathematical value that stands for it in contracts.
@@ -261,7 +287,7 @@ Dropping a `JoinHandle` detaches its thread, and `Relaxed` atomics behave like a
 
 Pinning is part of the language, so futures are polled through `&pin mut` references, and a field of a pinned value is also pinned if it's marked `pin`. `Pin<&mut T>` and `Pin<Box<T>>` are aliases for `&pin mut T` and `PinBox<T>`.
 
-`async` blocks can have [the same clauses](../tests/programs/blocks/src/main.rt) as an `async fn`. `async` closures are more limited, since they can't have clauses or lend out their captures yet.
+`async` blocks can have [the same clauses](../tests/programs/blocks/src/main.rt) as an `async fn`. `async` closures are more limited, since they can't have clauses or lend out their captures yet. An `AsyncFn(A) -> R` bound takes one, or an `async fn`'s name.
 
 ### SIMD
 
@@ -280,7 +306,7 @@ See the READMEs for [`core`](../library/core/README.md) and [`std`](../library/s
 
 ## What is missing
 
-- **Language features**: There is no `union`, `repr(packed)`, `repr(C)` on enums with fields, `asm!` or `core::arch`. We also don't have procedural macros or build scripts. `cargo rattle` packs crates into archives, but there is no full package manager with an index and dependency resolution yet.
+- **Language features**: There is no `asm!` or `core::arch`. We also don't have procedural macros or build scripts. `cargo rattle` packs crates into archives, but there is no full package manager with an index and dependency resolution yet.
 - **A full standard library**: The library has most of the usual types, but it lacks their rarer methods and can't start a process. `os::linux` only has some system calls, and it doesn't have `mmap` or `io_uring`.
 - **Library contracts**: All but a few modules of the library are proven safe, but most of it doesn't have functional contracts yet. For example, you can't prove anything that depends on what some iterators yield.
 - **Verified FFI**: Calling [a foreign function](../compiler/backend/abi/ffi/README.md#with-a-verdict) takes its contract as an axiom, and no theorem covers the resulting executable. A program that foreign code calls into needs `proved = False`.

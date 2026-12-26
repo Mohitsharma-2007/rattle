@@ -56,7 +56,7 @@ fn name_in<'s>(expr: Expr<'s>) -> Option<Ident<'s>> {
 pub(crate) fn check(definitions: &Definitions, entry: &Declared<'_>) -> Outcome<()> {
     check_all(definitions, entry, entry.item.attributes())?;
     match entry.item.kind() {
-        ItemKind::Struct(it) => check_fields(definitions, entry, it.fields()),
+        ItemKind::Struct(it) | ItemKind::Union(it) => check_fields(definitions, entry, it.fields()),
         ItemKind::Enum(it) => {
             let variants = it.variants();
             for index in 0..variants.len() {

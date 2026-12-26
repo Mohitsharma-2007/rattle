@@ -1,0 +1,495 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! The file: its functions and their numbers, the bytes in memory, the exports.
+
+use base::ItemId;
+use mid_wasm::code::{signed_half, unsigned, Code, Kind, Signature, Step, Written, ADDRESS, CALL, REPORTED};
+use mid_wasm::helpers::Helper;
+use object::{Runtime, Symbol};
+use std::collections::HashMap;
+
+/// Nothing is below this address, so that an address near 0 is never one of a value.
+pub const LOWEST: u64 = 65536;
+/// The size of the part of the stack that is in memory.
+pub const STACK: u64 = 1 << 20;
+/// Two data with fewer zeros than this between them are written as one, since a new one takes some bytes too.
+const SHORT_GAP: u64 = 16;
+const NOBODY: u32 = u32::MAX;
+/// The size of the room for the report.
+pub const REPORT_BYTES: u32 = 4096;
+
+/// What each module exports beside the program's functions: the name, whether it is a memory or a global, and its
+/// number. A page reads the report, which is text in UTF-8, after a call has stopped:
+/// `report_bytes.value` bytes from `report.value` on. It may set the first to 0 then.
+const OWN_EXPORTS: [(&str, u8, u8); 3] =
+    [("memory", 2, 0), ("report", 3, REPORTED as u8 + 1), ("report_bytes", 3, REPORTED as u8)];
+
+/// What a function of the module is.
+#[derive(Clone, Copy)]
+pub enum Function {
+    /// A function of the program.
+    Body(ItemId),
+    /// What a pointer to it calls.
+    Thunk(ItemId),
+    /// One of the runtime's, with how many words it takes and gives.
+    Runtime(Runtime, usize, usize),
+    Helper(Helper),
+    /// What JavaScript calls, by its place in the list of exports.
+    Export(usize),
+}
+
+impl Function {
+    /// A number that no other one has.
+    fn key(self) -> (u8, u128, usize, usize) {
+        match self {
+            Function::Body(id) => (0, id.to_bits() as u128, 0, 0),
+            Function::Thunk(id) => (1, id.to_bits() as u128, 0, 0),
+            Function::Runtime(it, takes, gives) => (2, Symbol::Runtime(it).key(), takes, gives),
+            Function::Helper(it) => (3, it.key() as u128, 0, 0),
+            Function::Export(at) => (4, at as u128, 0, 0),
+        }
+    }
+}
+
+/// What a name in a function's code stands for.
+#[derive(Clone, Copy)]
+pub enum Link {
+    /// A row of the module's functions.
+    Function(u32),
+    Address(u64),
+    /// The lowest address that the stack may use, which is known at the end.
+    StackEnd,
+    Report,
+    /// Nothing reads the name.
+    Unused,
+}
+
+/// A function with what its names stand for.
+#[derive(Drop)]
+struct Placed {
+    signature: u32,
+    locals: Vec<Kind>,
+    code: Code,
+    links: Vec<Link>,
+    /// The number of each type that a call through the table has.
+    signatures: Vec<u32>,
+}
+
+#[derive(Drop)]
+pub struct Module {
+    /// Those that something refers to. The functions in `placed` have the same order.
+    wanted: Vec<Function>,
+    /// For each of them the row of the function that referred to it first, or `NOBODY` if data or an export did.
+    askers: Vec<u32>,
+    /// The row of the function that is being written, or `NOBODY`.
+    writing: u32,
+    rows: HashMap<(u8, u128, usize, usize), u32>,
+    placed: Vec<Placed>,
+    /// A name for each function, for a browser's debugger. It is empty if the file has none.
+    pub names: Vec<String>,
+    signature_numbers: HashMap<Signature, u32>,
+    signatures: Vec<Signature>,
+    /// The functions that something points to. The first is at index 1 of the table.
+    pointed: Vec<u32>,
+    pointers: HashMap<u32, u64>,
+    descriptors: HashMap<ItemId, u64>,
+    /// Where the next datum goes.
+    next: u64,
+    /// What memory holds at the start: addresses, and the bytes there.
+    data: Vec<(u64, Vec<u8>)>,
+    /// Names, with the rows of what they give.
+    exports: Vec<(String, u32)>,
+}
+
+impl Module {
+    pub fn new() -> Module {
+        Module {
+            wanted: Vec::new(),
+            askers: Vec::new(),
+            writing: NOBODY,
+            rows: HashMap::new(),
+            placed: Vec::new(),
+            names: Vec::new(),
+            signature_numbers: HashMap::new(),
+            signatures: Vec::new(),
+            pointed: Vec::new(),
+            pointers: HashMap::new(),
+            descriptors: HashMap::new(),
+            next: LOWEST + REPORT_BYTES as u64,
+            data: Vec::new(),
+            exports: Vec::new(),
+        }
+    }
+
+    /// The row of a function, which has to be placed later if it is new.
+    pub fn function(&mut self, it: Function) -> u32 {
+        let key = it.key();
+        if let Some(&row) = self.rows.get(&key) {
+            return row;
+        }
+        let row = self.wanted.len() as u32;
+        self.askers.push(self.writing);
+        self.wanted.push(it);
+        self.rows.insert(key, row);
+        row
+    }
+
+    /// The next function to write. `place` has to follow.
+    pub fn next_wanted(&mut self) -> Option<Function> {
+        let next = self.wanted.get(self.placed.len()).copied()?;
+        self.writing = self.placed.len() as u32;
+        Some(next)
+    }
+
+    /// The functions through which the one that is being written is reached, from the one that refers to it on.
+    #[partial]
+    pub fn path(&self) -> Vec<Function> {
+        let mut path: Vec<Function> = Vec::new();
+        let mut row = self.writing as usize;
+        while let Some(&asker) = self.askers.get(row)
+            && asker != NOBODY
+        {
+            row = asker as usize;
+            path.push(self.wanted[row]);
+        }
+        path
+    }
+
+    /// Places the function that `next_wanted` gave. `links` has a row for each of its code's names.
+    pub fn place(&mut self, written: Written, links: Vec<Link>) {
+        let Written { signature, locals, code } = written;
+        let mut signatures: Vec<u32> = Vec::new();
+        for it in &code.signatures {
+            signatures.push(self.signature(it));
+        }
+        let signature = self.signature(&signature);
+        self.placed.push(Placed { signature, locals, code, links, signatures });
+        self.writing = NOBODY;
+    }
+
+    /// Gives false if the module has that name already.
+    pub fn export(&mut self, name: &str, row: u32) -> bool {
+        for own in OWN_EXPORTS {
+            if own.0 == name {
+                return false;
+            }
+        }
+        for other in &self.exports {
+            if other.0.as_str() == name {
+                return false;
+            }
+        }
+        self.exports.push((String::from(name), row));
+        true
+    }
+
+    fn signature(&mut self, signature: &Signature) -> u32 {
+        if let Some(&number) = self.signature_numbers.get(signature) {
+            return number;
+        }
+        let number = self.signatures.len() as u32;
+        self.signatures.push(signature.clone());
+        self.signature_numbers.insert(signature.clone(), number);
+        number
+    }
+
+    /// The index in the table of the function in this row.
+    pub fn index_of(&mut self, row: u32) -> u64 {
+        if let Some(&index) = self.pointers.get(&row) {
+            return index;
+        }
+        self.pointed.push(row);
+        let index = self.pointed.len() as u64;
+        self.pointers.insert(row, index);
+        index
+    }
+
+    /// What a pointer to a function of the program holds: the address after 8 bytes with the index of its thunk.
+    pub fn pointer_to(&mut self, id: ItemId) -> u64 {
+        self.descriptor(id).wrapping_add(8)
+    }
+
+    /// The address of those 8 bytes.
+    pub fn descriptor(&mut self, id: ItemId) -> u64 {
+        if let Some(&at) = self.descriptors.get(&id) {
+            return at;
+        }
+        let thunk = self.function(Function::Thunk(id));
+        let index = self.index_of(thunk);
+        let at = self.reserve(8, 8);
+        self.put(at, Vec::from(index.to_le_bytes()));
+        self.descriptors.insert(id, at);
+        at
+    }
+
+    /// Gives a datum its address. Its bytes are zeros until `put` writes them.
+    pub fn reserve(&mut self, size: u64, align: u64) -> u64 {
+        let rest = align.max(1) - 1;
+        // Two values of no size may share an address, as they may in Rust.
+        let at = self.next.saturating_add(rest) & !rest;
+        self.next = at.saturating_add(size);
+        at
+    }
+
+    pub fn put(&mut self, at: u64, bytes: Vec<u8>) {
+        self.data.push((at, bytes));
+    }
+
+    /// The file. The functions that are called most get the shortest numbers.
+    pub fn finish(&mut self) -> Result<Vec<u8>, String> {
+        let floor = self.next.saturating_add(15) & !15;
+        let top = floor.saturating_add(STACK);
+        // The heap asks for its own pages, so memory ends with the stack.
+        let pages = top.saturating_add(65535) >> 16;
+        if pages > 65536 {
+            return Err(String::from("error: the program's data doesn't fit in the memory of WebAssembly"));
+        }
+
+        let order = self.order();
+        let mut numbers: Vec<u32> = vec![0; self.placed.len()];
+        for (number, row) in order.iter().enumerate() {
+            numbers[*row as usize] = number as u32;
+        }
+
+        let mut file: Vec<u8> = vec![0, 0x61, 0x73, 0x6d, 1, 0, 0, 0];
+        let mut types: Vec<u8> = Vec::new();
+        unsigned(&mut types, self.signatures.len() as u64);
+        for signature in &self.signatures {
+            add_signature(&mut types, signature);
+        }
+        add(&mut file, 1, &types);
+
+        let mut functions: Vec<u8> = Vec::new();
+        unsigned(&mut functions, order.len() as u64);
+        for row in &order {
+            unsigned(&mut functions, self.placed[*row as usize].signature as u64);
+        }
+        add(&mut file, 3, &functions);
+
+        if !self.pointed.is_empty() {
+            let size = self.pointed.len() as u64 + 1;
+            let mut table: Vec<u8> = vec![1, 0x70, 1];
+            unsigned(&mut table, size);
+            unsigned(&mut table, size);
+            add(&mut file, 4, &table);
+        }
+
+        let mut memory: Vec<u8> = vec![1, 0];
+        unsigned(&mut memory, pages);
+        add(&mut file, 5, &memory);
+
+        // The stack's top, how much of the report is written, and where it is. Only the last one is a constant.
+        let mut globals: Vec<u8> = vec![3];
+        for (value, can_change) in [(top, 1), (0, 1), (LOWEST, 0)] {
+            globals.push(0x7f);
+            globals.push(can_change);
+            add_address(&mut globals, value);
+        }
+        add(&mut file, 6, &globals);
+
+        let mut exports: Vec<u8> = Vec::new();
+        unsigned(&mut exports, (OWN_EXPORTS.len() + self.exports.len()) as u64);
+        for (name, kind, number) in OWN_EXPORTS {
+            add_name(&mut exports, name);
+            exports.push(kind);
+            exports.push(number);
+        }
+        for (name, row) in &self.exports {
+            add_name(&mut exports, name);
+            exports.push(0);
+            unsigned(&mut exports, numbers[*row as usize] as u64);
+        }
+        add(&mut file, 7, &exports);
+
+        if !self.pointed.is_empty() {
+            let mut elements: Vec<u8> = vec![1, 0];
+            add_address(&mut elements, 1);
+            unsigned(&mut elements, self.pointed.len() as u64);
+            for row in &self.pointed {
+                unsigned(&mut elements, numbers[*row as usize] as u64);
+            }
+            add(&mut file, 9, &elements);
+        }
+
+        let mut bodies: Vec<u8> = Vec::new();
+        unsigned(&mut bodies, order.len() as u64);
+        for row in &order {
+            let body = body_of(&self.placed[*row as usize], &numbers, floor);
+            unsigned(&mut bodies, body.len() as u64);
+            bodies.extend_from_slice(&body);
+        }
+        add(&mut file, 10, &bodies);
+
+        self.add_all_data(&mut file);
+        self.add_names(&mut file, &order);
+
+        let mut marker: Vec<u8> = Vec::new();
+        add_name(&mut marker, "rattle");
+        marker.extend_from_slice(crate::MARKER.as_bytes());
+        add(&mut file, 0, &marker);
+        Ok(file)
+    }
+
+    /// The rows, those with the most calls first.
+    fn order(&self) -> Vec<u32> {
+        let mut uses: Vec<u32> = vec![0; self.placed.len()];
+        for function in &self.placed {
+            for step in &function.code.steps {
+                if step.op == CALL
+                    && let Link::Function(row) = function.links[step.index as usize]
+                {
+                    uses[row as usize] += 1;
+                }
+            }
+        }
+        let mut sorted: Vec<(u32, u32)> = Vec::new();
+        for (row, count) in uses.iter().enumerate() {
+            sorted.push((u32::MAX - *count, row as u32));
+        }
+        sorted.sort();
+        let mut order: Vec<u32> = Vec::new();
+        for (_, row) in &sorted {
+            order.push(*row);
+        }
+        order
+    }
+
+    fn add_all_data(&mut self, file: &mut Vec<u8>) {
+        self.data.sort_by_key(|part| part.0);
+        let mut runs: Vec<(u64, Vec<u8>)> = Vec::new();
+        for (at, bytes) in &self.data {
+            // Memory starts as zeros, so those at the end needn't be written.
+            let Some(last) = bytes.iter().rposition(|byte| *byte != 0) else {
+                continue;
+            };
+            let bytes = &bytes[..last + 1];
+            if let Some((start, run)) = runs.last_mut() {
+                let end = *start + run.len() as u64;
+                if *at >= end && *at - end < SHORT_GAP {
+                    run.resize((*at - *start) as usize, 0);
+                    run.extend_from_slice(bytes);
+                    continue;
+                }
+            }
+            runs.push((*at, Vec::from(bytes)));
+        }
+        if runs.is_empty() {
+            return;
+        }
+        let mut section: Vec<u8> = Vec::new();
+        unsigned(&mut section, runs.len() as u64);
+        for (at, bytes) in &runs {
+            section.push(0);
+            add_address(&mut section, *at);
+            unsigned(&mut section, bytes.len() as u64);
+            section.extend_from_slice(bytes);
+        }
+        add(file, 11, &section);
+    }
+
+    fn add_names(&self, file: &mut Vec<u8>, order: &[u32]) {
+        if self.names.is_empty() {
+            return;
+        }
+        let mut list: Vec<u8> = Vec::new();
+        unsigned(&mut list, order.len() as u64);
+        for (number, row) in order.iter().enumerate() {
+            unsigned(&mut list, number as u64);
+            add_name(&mut list, self.names[*row as usize].as_str());
+        }
+        let mut section: Vec<u8> = Vec::new();
+        add_name(&mut section, "name");
+        section.push(1);
+        unsigned(&mut section, list.len() as u64);
+        section.extend_from_slice(&list);
+        add(file, 0, &section);
+    }
+}
+
+/// A function's locals and instructions, with the numbers and the addresses of what they name.
+fn body_of(function: &Placed, numbers: &[u32], floor: u64) -> Vec<u8> {
+    let mut links: Vec<u64> = Vec::new();
+    for link in &function.links {
+        links.push(match link {
+            Link::Function(row) => numbers[*row as usize] as u64,
+            Link::Address(at) => *at,
+            Link::StackEnd => floor,
+            Link::Report => LOWEST,
+            Link::Unused => 0,
+        });
+    }
+    let mut body: Vec<u8> = Vec::new();
+    add_locals(&mut body, &function.locals);
+    function.code.encode(&mut body, &links, &function.signatures);
+    body.push(0x0b);
+    body
+}
+
+/// Whether an instruction names something.
+pub fn has_name(step: &Step) -> bool {
+    step.op == CALL || step.op == ADDRESS
+}
+
+/// Whether each call names a function, and each address something in memory.
+pub fn is_linked(code: &Code, links: &[Link]) -> bool {
+    for step in &code.steps {
+        let fits = match (step.op, links.get(step.index as usize)) {
+            (CALL, Some(Link::Function(_))) => true,
+            (ADDRESS, Some(Link::Address(_) | Link::StackEnd | Link::Report)) => true,
+            (CALL | ADDRESS, _) => false,
+            (_, _) => true,
+        };
+        if !fits {
+            return false;
+        }
+    }
+    true
+}
+
+fn add_signature(section: &mut Vec<u8>, signature: &Signature) {
+    section.push(0x60);
+    for kinds in [&signature.parameters, &signature.results] {
+        unsigned(section, kinds.len() as u64);
+        for kind in kinds {
+            section.push(kind.byte());
+        }
+    }
+}
+
+/// Writes how many locals of each type follow one another.
+fn add_locals(body: &mut Vec<u8>, locals: &[Kind]) {
+    let mut runs: Vec<(u64, Kind)> = Vec::new();
+    for kind in locals {
+        if let Some(last) = runs.last_mut()
+            && last.1 == *kind
+        {
+            last.0 += 1;
+            continue;
+        }
+        runs.push((1, *kind));
+    }
+    unsigned(body, runs.len() as u64);
+    for (count, kind) in &runs {
+        unsigned(body, *count);
+        body.push(kind.byte());
+    }
+}
+
+/// Writes an address as the expression that a section wants.
+fn add_address(section: &mut Vec<u8>, at: u64) {
+    section.push(0x41);
+    signed_half(section, at);
+    section.push(0x0b);
+}
+
+fn add_name(section: &mut Vec<u8>, name: &str) {
+    unsigned(section, name.len() as u64);
+    section.extend_from_slice(name.as_bytes());
+}
+
+fn add(file: &mut Vec<u8>, id: u8, section: &[u8]) {
+    file.push(id);
+    unsigned(file, section.len() as u64);
+    file.extend_from_slice(section);
+}

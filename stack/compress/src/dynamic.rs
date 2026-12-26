@@ -21,8 +21,8 @@ const NUM_CODE_LEN: usize = 19;
 /// When at least two symbols are used the lengths are complete: their Kraft
 /// sum is exactly one, which RFC 1951 decoders require (a merely satisfied
 /// Kraft inequality leaves code space unassigned and zlib refuses the table).
-/// A single used symbol gets length 1, the one-distance-code case that RFC
-/// 1951 section 3.2.7 allows.
+/// A single used symbol gets length 1, which leaves a gap: see `build_tables`
+/// for the distances.
 ///
 /// This is the package-merge algorithm (Larmore and Hirschberg, 1990): the
 /// lengths cost the fewest bits that `max_len` allows, which is a plain
@@ -186,11 +186,12 @@ pub(crate) fn build_tables(freqs: &Frequencies) -> Tables {
 
     let litlen_lengths = huffman_lengths(&litlen_freq, MAX_CODE_LEN);
     let mut dist_lengths = huffman_lengths(&dist_freq, MAX_CODE_LEN);
-    if dist_freq.iter().all(|&f| f == 0) {
-        // No distance is ever used: one code of length 1, which the
-        // decoder accepts and never calls.
-        dist_lengths = vec![0u8; NUM_DIST];
-        dist_lengths[0] = 1;
+    // Always at least two distance codes, as zlib writes them: RFC 1951 allows a
+    // lone one, but readers of cabinets such as libmspack refuse a code with a gap.
+    for symbol in 0..2 {
+        if dist_lengths.iter().filter(|&&len| len > 0).count() < 2 {
+            dist_lengths[symbol] = 1;
+        }
     }
 
     // Trim to the highest symbol that actually has a code.
@@ -274,13 +275,19 @@ pub(crate) fn dynamic_size_bits(tables: &Tables, freqs: &Frequencies) -> u64 {
 /// 15 bits for the literal/length and distance codes, and at most 7 bits
 /// for the code length code.
 pub(crate) fn dynamic_block(tokens: &[u32], tables: &Tables) -> Vec<u8> {
+    let mut bits = Bits::new(tokens.len() / 2 + 64);
+    dynamic_into(&mut bits, tokens, tables, true);
+    bits.finish()
+}
+
+/// The same block, last or not, after what `bits` holds.
+pub(crate) fn dynamic_into(bits: &mut Bits, tokens: &[u32], tables: &Tables, last: bool) {
     let litlen_codes = canonical_codes(&tables.litlen);
     let dist_codes = canonical_codes(&tables.dist);
     let code_len_codes = canonical_codes(&tables.code_len);
 
     // Write the block.
-    let mut bits = Bits::new(tokens.len() / 2 + 64);
-    bits.put(1, 1); // the last block
+    bits.put(u32::from(last), 1);
     bits.put(2, 2); // dynamic codes
     bits.put((tables.hlit - 257) as u32, 5);
     bits.put((tables.hdist - 1) as u32, 5);
@@ -318,5 +325,4 @@ pub(crate) fn dynamic_block(tokens: &[u32], tables: &Tables) -> Vec<u8> {
 
     // The end-of-block symbol.
     bits.code(litlen_codes[256], tables.litlen[256] as u32);
-    bits.finish()
 }

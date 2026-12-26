@@ -451,7 +451,7 @@ impl Hand {
         within(|| store::make_room(&mut lasting.h, (1 << 18) + 8 * named.len()))?;
         let t = &mut *shared.lock();
         let heights = books::heights(t, p, &named)?;
-        books::enter(t, p, notes)?;
+        within(|| books::enter(t, p, notes))??;
         t.torn = true;
         match packed {
             Some((head, whole)) => {

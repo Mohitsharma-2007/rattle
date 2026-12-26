@@ -136,6 +136,62 @@ macro_rules! dividing {
                 (self.rem_euclid(other), false)
             }
 
+            #[inline]
+            pub const fn wrapping_div_euclid(self, other: $T) -> $T
+                ensures value { result ≡ self / other }
+                ensures nonzero { 0 < other }
+                panics_only_if { other ≡ 0 }
+            {
+                self.div_euclid(other)
+            }
+
+            #[inline]
+            pub const fn strict_div_euclid(self, other: $T) -> $T
+                ensures value { result ≡ self / other }
+                ensures nonzero { 0 < other }
+                panics_only_if { other ≡ 0 }
+            {
+                self.div_euclid(other)
+            }
+
+            #[inline]
+            pub const fn overflowing_div_euclid(self, other: $T) -> ($T, bool)
+                ensures value { result.0 ≡ self / other }
+                ensures overflow { result.1 ≡ false }
+                ensures nonzero { 0 < other }
+                panics_only_if { other ≡ 0 }
+            {
+                (self.div_euclid(other), false)
+            }
+
+            #[inline]
+            pub const fn wrapping_rem_euclid(self, other: $T) -> $T
+                ensures value { result ≡ self % other }
+                ensures nonzero { 0 < other }
+                panics_only_if { other ≡ 0 }
+            {
+                self.rem_euclid(other)
+            }
+
+            #[inline]
+            pub const fn strict_rem_euclid(self, other: $T) -> $T
+                ensures value { result ≡ self % other }
+                ensures nonzero { 0 < other }
+                panics_only_if { other ≡ 0 }
+            {
+                self.rem_euclid(other)
+            }
+
+            #[inline]
+            pub const fn overflowing_rem_euclid(self, other: $T) -> ($T, bool)
+                ensures value { result.0 ≡ self % other }
+                ensures overflow { result.1 ≡ false }
+                ensures nonzero { 0 < other }
+                panics_only_if { other ≡ 0 }
+            {
+                (self.rem_euclid(other), false)
+            }
+
             // ---- Multiples
 
             /// In a clause, `x % 0` is `x`.

@@ -25,21 +25,34 @@
 /x86-model/x86-examples/
 /stack/
 /FORK-CHANGES.yaml
+/fork-changes/
 /FUNCTIONALITY-CHECKLIST.yaml
 /REDTEST-CHECKLIST.yaml
+# Anyone may add an entry; the bot holds a pull request that removes or rewrites one.
+/MISTAKES.yaml
+/NAMING.yaml
 
 # The trusted base. The core-maintainers team, which only the owner can
 # change, is a second code owner on the core and on everything `*` covers:
 # either approval lets another person's PR merge. What could take the repo
-# over stays the owner's alone: CI, tools, this file, MAINTAINERS, the agent
-# rules, the site, the license, build files and toolchain pins. trusted_base.py
-# fails any PR touching those, whoever wrote it (MAINTAINERS, "Core maintainers").
+# over stays the owner's alone: .github/ (CI and this file), tools/ and
+# MAINTAINERS; so do README.md and site/ (below). trusted_base.py fails any PR
+# touching those without the owner's approval, whoever wrote it (MAINTAINERS,
+# "Core maintainers").
 /antt/kernels/                 @noler-projects @openrattleorg/core-maintainers
 /antt/crates/antt-core/        @noler-projects @openrattleorg/core-maintainers
 /antt/crates/antt-elab/        @noler-projects @openrattleorg/core-maintainers
 /antt/crates/antt-terms/       @noler-projects @openrattleorg/core-maintainers
 /antt/crates/antt-formats/     @noler-projects @openrattleorg/core-maintainers
 /antt/crates/antt-native/      @noler-projects @openrattleorg/core-maintainers
+/antt/crates/antt-appendvec/   @noler-projects @openrattleorg/core-maintainers
+/antt/crates/antt-process-sys/ @noler-projects @openrattleorg/core-maintainers
+/antt/crates/antt-values/      @noler-projects @openrattleorg/core-maintainers
+/antt/crates/antt-bytes/       @noler-projects @openrattleorg/core-maintainers
+/antt/crates/antt-cli/         @noler-projects @openrattleorg/core-maintainers
+/antt/crates/antt-ide/         @noler-projects @openrattleorg/core-maintainers
+/antt/crates/antt-meter/       @noler-projects @openrattleorg/core-maintainers
+/antt/crates/antt-text/        @noler-projects @openrattleorg/core-maintainers
 /antt/lib/                     @noler-projects @openrattleorg/core-maintainers
 /antt/tools/                   @noler-projects @openrattleorg/core-maintainers
 /antt/devloop.sh               @noler-projects @openrattleorg/core-maintainers
@@ -56,10 +69,23 @@
 /x86-model/lakefile.lean       @noler-projects @openrattleorg/core-maintainers
 **/lean-toolchain              @noler-projects @openrattleorg/core-maintainers
 **/third_party/                @noler-projects @openrattleorg/core-maintainers
-# Cryptography: a wrong cipher can pass its tests (rfcs/0000-https.md, step 0).
+# Cryptography: a wrong cipher can pass its tests (rfcs/0398-https.md, step 0).
 /stack/crypto/                 @noler-projects @openrattleorg/core-maintainers
 /stack/tls/                    @noler-projects @openrattleorg/core-maintainers
+# The graphics and browser parts.
+/stack/gpu/src/                @noler-projects @openrattleorg/core-maintainers
+/stack/ui-web/src/             @noler-projects @openrattleorg/core-maintainers
+# What the cryptography above is built on: system calls and the event loop.
+/stack/foreign/                @noler-projects @openrattleorg/core-maintainers
+/stack/runtime/                @noler-projects @openrattleorg/core-maintainers
+# What runs the tests and the planted bugs of the stack, and with which compiler.
 /stack/controls.py             @noler-projects @openrattleorg/core-maintainers
+/stack/test.sh                 @noler-projects @openrattleorg/core-maintainers
+/stack/reach.sh                @noler-projects @openrattleorg/core-maintainers
+/stack/rattle.sh               @noler-projects @openrattleorg/core-maintainers
+/stack/rattle-std.sh           @noler-projects @openrattleorg/core-maintainers
+/docs/templates/                 @noler-projects @openrattleorg/core-maintainers
+/rattle/tests/unproved/std_windows/twins/ @noler-projects @openrattleorg/core-maintainers
 /.github/                      @noler-projects
 /tools/                        @noler-projects
 /skills/                       @noler-projects @openrattleorg/core-maintainers

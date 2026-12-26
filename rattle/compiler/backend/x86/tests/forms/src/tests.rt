@@ -1,0 +1,29 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+use crate::{all, baseline, optimizing};
+
+#[test]
+fn the_file_is_what_the_encoders_write() {
+    let file = include_str!("forms.tsv");
+    let mut old = file.lines();
+    for (at, line) in all().lines().enumerate() {
+        assert_eq!(old.next(), Some(line), "forms.tsv, line {}: write it anew", at + 1);
+    }
+    assert_eq!(old.next(), None, "forms.tsv has more lines: write it anew");
+}
+
+/// An instruction that a backend learns has to come into the file too.
+#[test]
+fn every_variant_has_a_form() {
+    for (seen, types) in [
+        (optimizing::forms().1, optimizing::TYPES),
+        (baseline::forms().1, baseline::TYPES),
+    ] {
+        for names in types {
+            for name in *names {
+                assert!(seen.contains(name), "no form of {name}");
+            }
+        }
+    }
+}

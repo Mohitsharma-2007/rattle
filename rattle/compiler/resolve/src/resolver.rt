@@ -219,6 +219,7 @@ pub fn resolve_from<'s>(
     let mut resolver = Resolver::new(definitions, Some(rounds));
     resolver.definitions.set_computed(computed);
     resolver.read_options(sources, dependencies);
+    resolver.definitions.read_configuration(sources);
     for error in unloaded {
         resolver.report_at(None, error);
     }

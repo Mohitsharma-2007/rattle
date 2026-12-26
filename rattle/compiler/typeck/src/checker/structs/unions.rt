@@ -1,0 +1,94 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! The fields of a union. Each is a place behind a raw pointer: `u.k` is `*(&raw const u as *const K)`,
+//! since every field starts where the union does.
+
+ghost { from Rattle.typeck.specs.Ids use Builds, Grows, HasExpr, HasTy };
+ghost { from RattleLemmas.Options use IfSome };
+
+use crate::checker::Checker;
+use crate::{Error, Expr, ExprKind};
+use base::Span;
+use types::{Head, Ty};
+
+impl Checker<'_> {
+    /// `list` is the field's type in the definition, an array of no `K`s.
+    ///
+    /// Reading a field needs `unsafe`. Taking its address doesn't, nor does writing a field that has
+    /// no old value to drop.
+    pub(super) fn union_field(&mut self, span: Span, base: Expr, list: Ty) -> Expr
+        requires { HasExpr self.old.cx base × HasTy self.old.cx list }
+        ensures { Builds self.old.cx self.new.cx result }
+    {
+        let Some((field, _)) = self.cx.as_array(list) else {
+            return self.reject(span, Error::Internal);
+        };
+        let is_written = self.assigned_field == Some(span) && self.is_copy(field);
+        if !is_written && self.raw_path != Some(span) {
+            self.require_unsafe(span);
+        }
+        let whole = self.as_place(base);
+        let pointer = self.pointer_to_field(span, false, whole, field);
+        self.cx.add(ExprKind::Deref(pointer), field, span)
+    }
+
+    fn pointer_to_field(&mut self, span: Span, is_mutable: bool, whole: Expr, field: Ty) -> Expr
+        requires { HasExpr self.old.cx whole × HasTy self.old.cx field }
+        ensures { Builds self.old.cx self.new.cx result }
+    {
+        let head = Head::Pointer { is_mutable };
+        let whole_ty = self.cx.make(head, &[], &[self.cx.ty(whole)]);
+        let address = self.cx.add(ExprKind::Address(whole), whole_ty, span);
+        let field_ty = self.cx.make(head, &[], &[field]);
+        self.cx.add(ExprKind::Cast(address), field_ty, span)
+    }
+
+    /// The union that this place is a field of, if it is one that `union_field` made. A written cast
+    /// is an `ExprKind::Value`, so it can't look the same.
+    pub(crate) fn union_around(&self, place: Expr) -> Option<Expr>
+        requires { HasExpr self.now.cx place }
+        ensures { IfSome result (HasExpr self.now.cx) }
+    {
+        if let ExprKind::Deref(pointer) = self.cx.kind(place)
+            && let ExprKind::Cast(address) = self.cx.kind(pointer)
+            && let ExprKind::Address(whole) = self.cx.kind(address)
+            && let Head::Named(id) = self.cx.head(self.cx.ty(whole))
+            && let Some(variant) = self.cx.definition(id).1.variants().first()
+            && variant.is_union()
+        {
+            return Some(whole);
+        }
+        None
+    }
+
+    /// Makes each union field on the way to a place that is written or borrowed mutably go through a
+    /// `*mut`, so that the union is borrowed the same way. A field starts with a `*const`, since
+    /// nothing tells how it is used before that. What a raw pointer leads to is no part of the union that
+    /// holds the pointer.
+    pub(crate) fn use_uniquely(&mut self, place: Expr)
+        requires { HasExpr self.old.cx place }
+        ensures { Grows self.old.cx self.new.cx }
+    {
+        let mut current = place;
+        loop {
+            if let Some(whole) = self.union_around(current) {
+                let (span, field) = (self.cx.span(current), self.cx.ty(current));
+                let pointer = self.pointer_to_field(span, true, whole, field);
+                self.cx.set_kind(current, ExprKind::Deref(pointer));
+                current = whole;
+                continue;
+            }
+            current = match self.cx.kind(current) {
+                ExprKind::Deref(base)
+                    if matches!(self.cx.head(self.cx.ty(base)), Head::Pointer { .. }) => return,
+                ExprKind::Field(base, _)
+                | ExprKind::Index(base, _)
+                | ExprKind::Deref(base)
+                | ExprKind::OverloadedDeref(base)
+                | ExprKind::OverloadedIndex(base, _) => base,
+                _ => return,
+            };
+        }
+    }
+}

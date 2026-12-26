@@ -143,10 +143,14 @@ mod _ (at : Placement) {this : Activation at.image} {aim : Aim this} {h : Heap} 
           → At aim (pure value) h start t
       leave is_typed code t leaving has_result = assuming λ well_formed _.
           let limits = bounds this & leaving.has_rbp in
-          let top = effective (above Rbp 8) t in
-          let base = effective (above Rbp 0) t in
-          let is_top : top ≡ frame_base this + 8 = omega only limits in
-          let is_base : base ≡ frame_base this = omega only limits in
+          let low = effective (above Rbp 0) t in
+          let lowered = set_register Rsp low t in
+          let base = effective (above Rsp 0) lowered in
+          let restored = set_register Rbp (load 8 base t.bytes) lowered in
+          let top = effective (above Rsp 8) restored in
+          let is_low : low ≡ frame_base this = omega only limits in
+          let is_base : base ≡ frame_base this = omega only (limits, is_low) in
+          let is_top : top ≡ frame_base this + 8 = omega only (limits, is_low) in
           let can_read : (address : ℕ)
               → (frame_base this ≤ address) × (address ≤ frame_base this + 8)
               → CanRead this h address 8 =
@@ -159,21 +163,21 @@ mod _ (at : Placement) {this : Activation at.image} {aim : Aim this} {h : Heap} 
                   ap (λ a. load 8 a t.bytes) is_top
                   ∙ leaving.has_return_address
                   ∙ ap (λ a. load 8 a this.start.cpu.bytes) (bounds this).1 in
-                go code.rest.rest
-                  (subst⁻¹ IsUserAddress is_back this.is_entry.is_call.passes.can_return)
-                  (can_read top (omega only is_top)) refl
-                  (is_out is_typed (load 8 top t.bytes)
-                    (set_register Rsp (top + 8)
-                      (set_register Rbp (load 8 base t.bytes) (set_register Rsp top t)))
-                    leaving.in_frame
-                    (record {
-                      has_result = holds_moves _ has_result λ i _.
-                          result_past_frame this.host.setting (own_signature this.plan)
-                            (entry_core this) t _ _ _ i;
-                      is_back = (is_back, omega only (is_top, limits));
-                      keeps_registers = cc only (leaving.keeps_others,
-                          ap (λ a. load 8 a t.bytes) is_base ∙ leaving.saves_rbp);
-                    })))
+                go code.rest.rest.first tt tt refl (
+                  go code.rest.rest.rest
+                    (subst⁻¹ IsUserAddress is_back this.is_entry.is_call.passes.can_return)
+                    (can_read top (omega only is_top)) refl
+                    (is_out is_typed (load 8 top t.bytes)
+                      (set_register Rsp (top + 8) (set_register Rsp top restored))
+                      leaving.in_frame
+                      (record {
+                        has_result = holds_moves _ has_result λ i _.
+                            result_past_frame this.host.setting (own_signature this.plan)
+                              (entry_core this) t _ _ _ _ i;
+                        is_back = (is_back, omega only (is_top, limits));
+                        keeps_registers = cc only (leaving.keeps_others,
+                            ap (λ a. load 8 a t.bytes) is_base ∙ leaving.saves_rbp);
+                      }))))
 
       by_type : (b : Bool)
           → has_type (the_context this) value this.plan.f.result ≡ b

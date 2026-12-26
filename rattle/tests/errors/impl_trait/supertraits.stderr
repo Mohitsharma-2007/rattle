@@ -1,22 +1,22 @@
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> supertraits.rt:45:1
    |
 45 | fn of_an_argument<'x>(_it: Holder<'x>) -> impl Takes<Holder<'x>> + Copy where Holder<'x>: Lends<'x> {
    | ^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> supertraits.rt:49:1
    |
 49 | fn of_a_type<'x>(it: Holder<'x>) -> impl Gives<Out = Holder<'x>> + Copy where Holder<'x>: Lends<'x> {
    | ^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> supertraits.rt:54:1
    |
 54 | fn holds_a_borrow(byte: &u8) -> impl Extends + Copy {
    | ^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
    --> supertraits.rt:103:5
     |
 103 |     hide(f)(byte)

@@ -2,12 +2,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Nothing can walk the stack, so a backtrace has no frames. These types let an error that carries one compile.
+//! The environment decides, as in Rust, whether `capture` tries at all.
 
+use crate::env;
 use crate::fmt::{self, Debug, Display, Formatter};
 
 #[derive(Drop)]
 pub struct Backtrace {
-    was_forced: bool,
+    /// Something asked for frames, and there are none to give.
+    was_tried: bool,
 }
 
 #[derive(Debug, Drop, PartialEq, Eq)]
@@ -19,20 +22,24 @@ pub enum BacktraceStatus {
 
 impl Backtrace {
     pub const fn disabled() -> Backtrace {
-        Backtrace { was_forced: false }
+        Backtrace { was_tried: false }
     }
 
-    /// It is disabled, whatever the environment says.
+    /// It is disabled unless the environment asks for backtraces. Otherwise it is what `force_capture` gives.
     pub fn capture() -> Backtrace {
-        Backtrace::disabled()
+        if is_enabled() {
+            Backtrace::force_capture()
+        } else {
+            Backtrace::disabled()
+        }
     }
 
     pub fn force_capture() -> Backtrace {
-        Backtrace { was_forced: true }
+        Backtrace { was_tried: true }
     }
 
     pub fn status(&self) -> BacktraceStatus {
-        if self.was_forced {
+        if self.was_tried {
             BacktraceStatus::Unsupported
         } else {
             BacktraceStatus::Disabled
@@ -40,9 +47,21 @@ impl Backtrace {
     }
 }
 
+/// `RUST_LIB_BACKTRACE` counts before `RUST_BACKTRACE`. Any text but `0` asks for backtraces, even an empty one.
+/// A value that isn't UTF-8 counts as unset.
+fn is_enabled() -> bool {
+    match env::var("RUST_LIB_BACKTRACE") {
+        Ok(value) => value.as_str() != "0",
+        Err(_) => match env::var("RUST_BACKTRACE") {
+            Ok(value) => value.as_str() != "0",
+            Err(_) => false,
+        },
+    }
+}
+
 impl Debug for Backtrace {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        f.write_str(if self.was_forced {
+        f.write_str(if self.was_tried {
             "<unsupported>"
         } else {
             "<disabled>"
@@ -52,7 +71,7 @@ impl Debug for Backtrace {
 
 impl Display for Backtrace {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        f.write_str(if self.was_forced {
+        f.write_str(if self.was_tried {
             "unsupported backtrace"
         } else {
             "disabled backtrace"

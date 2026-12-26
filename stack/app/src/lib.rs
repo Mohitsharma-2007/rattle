@@ -8,7 +8,8 @@
 //! bundle [DIR] [--out OUT]` writes the files to put on a host, the assets
 //! under their hashed names. `app package PROGRAM` makes a built desktop
 //! program into a macOS app, signed, with a disk image if asked, or with
-//! `--deb` or `--rpm` into a package for Linux (issue #355).
+//! `--deb` or `--rpm` into a package for Linux, or with `--msi` for Windows
+//! (issue #355).
 //! `app completions SHELL` prints the script that completes all this in
 //! bash, zsh or fish. `app doctor` says which tools a build with `ui`
 //! needs and this machine lacks (issue #1161).
@@ -16,9 +17,10 @@
 //! Owns: reading the command line (`args`), the starter app (`template`),
 //! pointing a page at the hashed assets (`page`), what a change in the
 //! folder means for the open page (`watch`), what goes into a macOS app
-//! (`package`) and into a Linux package (`deb`, `rpm`), the shell completions
-//! (`complete`), what a build needs (`doctor`), and doing each command on
-//! the disk and the socket (`run`). Never absorbs: hashing and copying the
+//! (`package`), a Linux package (`deb`, `rpm`) and a Windows one (`msi`, in the
+//! formats `compound` and `cabinet`), the shell completions (`complete`), what a
+//! build needs (`doctor`), and doing each command on the disk and the socket
+//! (`run`). Never absorbs: hashing and copying the
 //! assets (`assets`), serving files (`files`), or the socket (`server`).
 //!
 //! An app's folder has its pages at the top (`index.html` and any other
@@ -39,7 +41,8 @@
 //! - `serve` reloads hot (`watch`, issue #263): each page it sends carries
 //!   the reload script and can't be kept by the browser; `/__app/changes`
 //!   streams one event per change: `style` for a style sheet, `markup` for
-//!   a page, and `reload` for anything else or a file that came or went;
+//!   a page, and `reload` for anything else or a file that came or went, or
+//!   that changed after the page was read and before it asked;
 //!   dot files and the `dist` folder are not watched;
 //! - `bundle` rewrites each `src` and `href` of a page that names a file of
 //!   `assets/` (with or without a leading `/` or `./`) to its hashed name, and
@@ -56,15 +59,21 @@
 //! - `deb` and `rpm` give the same bytes for the same input, and refuse a
 //!   program that is not for Linux, a path outside its folder, and a path given
 //!   twice; a `.rpm` owns only the folders that are its own;
+//! - `msi` gives the same bytes for the same input too, and refuses a program
+//!   that is not for Windows, and a name, a path or two paths that Windows can't
+//!   hold; a build replaces the one before it, and never a newer version;
 //! - `completions` offers every command and option that `args` takes, and no
 //!   other: one table makes all three scripts, and a test reads it back;
 //! - `doctor` tries the compiler rather than trust its version alone, names
 //!   a way to get each missing tool, and fails only for a tool a build needs.
 
 pub mod args;
+pub mod cabinet;
 pub mod complete;
+pub mod compound;
 pub mod deb;
 pub mod doctor;
+pub mod msi;
 pub mod package;
 pub mod page;
 pub mod rpm;

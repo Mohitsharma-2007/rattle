@@ -26,6 +26,7 @@ from RattleLanguage.Syntax use stack_overflow, table_overflow
 from RattleLanguage.Value use Provenance, Value
 from RattleMachine.Machine use runs_out
 from RattleTableAssembly.Listings use number_of
+from RattleTableAssembly.Compile use frame_bytes
 from RattleTableAssembly.Machine use
     Activation, IsFixed, IsWellFormed as IsSound, Registers, Stack, changed
 from RattleTableAssembly.Proofs.Registers use changed-other, changed-same
@@ -162,7 +163,7 @@ mod _ (it : Entry) where
   activation = record {
     caller = it.caller;
     address_of = λ name. it.linked.address (Runtime (Table (number_of name)));
-    first_frame = it.caller.scratch_address - 8;
+    first_frame = it.caller.scratch_address - frame_bytes;
     handler = 0;
     IsSafe = Goes;
   }

@@ -1098,6 +1098,10 @@ impl El<'_, '_> {
         self.lifts.owed.len()
     }
 
+    pub fn forget_owed_from(&mut self, first: usize) {
+        self.lifts.owed.truncate(first);
+    }
+
     /// For a signature that stands without its body: asks about the first of the dropped texts, and forgets the rest.
     pub fn ask_the_first_dropped(&mut self, so_many: usize) -> Res {
         self.lifts.owed.truncate(so_many);

@@ -5,17 +5,18 @@
 //! in `encode` as SigV4 requires; and GET, PUT, HEAD, DELETE of an object
 //! over `client` in `Store`, with path-style addressing.
 //!
-//! The properties it keeps, tested in `tests.rs`: the signatures match two
+//! `Store::new` takes the roots to trust and speaks https only.
+//! `Store::plain_http` is the one way to plain http: use it for a server on
+//! this machine or a private network, never across the internet.
+//!
+//! The properties it keeps, tested in `tests.rs`: nothing is sent to a server
+//! whose certificate does not chain to those roots; the signatures match two
 //! examples of the Amazon S3 documentation; an empty key, a control
 //! character or a `.` or `..` segment is refused before anything is sent;
 //! keys are percent-encoded; errors are read from the status and the XML `Code`
 //! element; bodies and keys have size limits; secrets never appear in
 //! `Debug` output or in any error. The date is given by the caller, never
 //! read from the clock.
-//!
-//! Plain `http://` only: this crate has no way yet to name the roots that
-//! `client` needs for TLS. Use it on a private network, never across the
-//! internet.
 //!
 //! Like `ui`, these files are Rattle's Rust dialect (`.rs`), so rustc builds
 //! them today; contracts come when a file is renamed to `.rt`.

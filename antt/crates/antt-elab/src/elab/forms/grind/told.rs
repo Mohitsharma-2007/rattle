@@ -187,17 +187,21 @@ impl Worded for FailsAt {
             let goes_on = if self.values.is_empty() { "`" } else { "`," };
             to.words(", where it asks for `").term(part).words(goes_on);
         }
-        for (i, TermAt { term, value }) in self.values.iter().enumerate() {
+        // The words name twelve values, or thirteen where that is all of them; `values` has every one.
+        let named = match self.values.len() {
+            ..=13 => self.values.len(),
+            _ => 12,
+        };
+        for (i, TermAt { term, value }) in self.values.iter().take(named).enumerate() {
             to.words(if i == 0 { " at `" } else { ", `" })
                 .term(term)
                 .words("` = `")
                 .term(value)
                 .words("`");
         }
-        if self.more > 0 {
-            to.words(", and ")
-                .number(self.more as u64)
-                .words(" more terms");
+        let more = self.more + self.values.len() - named;
+        if more > 0 {
+            to.words(", and ").number(more as u64).words(" more terms");
         }
         if let Some(shut) = &self.shut {
             to.clause(shut);

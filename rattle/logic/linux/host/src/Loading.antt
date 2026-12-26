@@ -18,7 +18,7 @@ from RattleDescriptions.Io.Inputs {𝓁} use
     AreStrings, InputBounds, bounds_type, bytes_type, bytes_value, input_offsets, input_uses,
     inputs_type, pointers_type, pointers_value
 from RattleDescriptions.Io.Launched use started_in
-from RattleDescriptions.Io.Started use started_with
+from RattleDescriptions.Io.Started use started_by, started_with
 from RattleGuarantees.Guarantee use main_call
 from RattleGuarantees.Verified use with_statics
 from RattleLanguage.Bytes use Bytes, overwrite, range
@@ -62,11 +62,14 @@ from RattleSpecs.Proofs.SepAssertion {𝓁} use along, itself, second, ◌⨾◌
 from RattleSpecs.Proofs.SepObtaining use obtain
 from RattleSpecs.Proofs.SepScript {𝓁} use begin, by, finish, have, update, ◌>>=◌, ◌>>◌
 from RattleStatements.Io.Inputs {𝓁} use inputs_start
+from RattleStatements.Io.Started use is_unmarked
 from RattleStatements.Linking.Launching {𝓁} use
     KnownLoader, LoadsWithInputs, load_before, loads_alone, starts_somewhere
 from RattleStatements.Linking.Loading {𝓁} use
     HaveOwnIds, all_encode, all_laid_out, blank, have_room, have_values, load_if_defined
 from RattleStatements.Linking.Statics {𝓁} use bound_in, is_there_with, there_with
+from RattleTriples.Memory {𝓁} use Granted
+from RattleTriples.Permissions use usual_permissions
 from native.Bool use eqb, leb, ltb
 from native.List use length
 from std.Bool use Bool, cond, false, not, true, ◌&&◌
@@ -356,14 +359,15 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ (P : Program)
         ap (or_else p) (sym k.2)
           ∙ ap (first_of P placement id) {x = k.0 + 0} {y = k.0} (omega only tt))
 
-  pub input_statics_start : (inputs : Inputs)
+  pub input_statics_start : (inputs : Inputs) (is_confined : Bool)
       → AreStrings inputs
+      → (Granted usual_permissions → is_confined ≡ false)
       → P.declarations ≡ S.declarations
       → Defines input_bounds_id inputs_type
-      → observed (λ π. started_in π ≡ started_with inputs)
+      → observed (λ π. started_in π ≡ started_by is_confined (started_with inputs))
           ∗ statics_bytes P placement (input_statics inputs)
         ⇛ mean (fstatics [ (input_bounds_id, InputBounds, nil) ])
-  input_statics_start inputs are_strings same_types is_defined = by do
+  input_statics_start inputs is_confined are_strings if_granted same_types is_defined = by do
     begin [ "seen", "statics" ]
     have [ "statics" ] [ "bytes", "pointers", "bounds", "rest" ]
         (along (statics_bytes P placement) (same_statics inputs))
@@ -390,8 +394,9 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ (P : Program)
         static_points P placement (bounds_static inputs) same_types
           (bounds_first P placement inputs k.0 k.1 j.0 j.1))
     update [ "seen", "bounds", "bytes", "pointers" ] [ "static" ] (
-        inputs_start is_defined inputs q start (first_of P placement input_pointers_id j.0)
-          (half whole) (half whole) (half whole) are_strings)
+        inputs_start is_defined inputs is_confined q start
+          (first_of P placement input_pointers_id j.0) (half whole) (half whole) (half whole)
+          are_strings if_granted)
     finish [ "static", "rest" ] itself
 
 abbrev pub known_linux_loader : KnownLoader
@@ -405,11 +410,12 @@ known_linux_loader = record {
   gives_no_body = λ ⦃R⦄ ⦃S⦄ _ _ _. (tt, (tt, tt));
   fits = inputs_fit;
   loads = load_with_inputs;
-  starts = λ P placement inputs is_given same_types sees.
+  is_unmarked = is_unmarked;
+  starts = λ P placement inputs is_confined if_granted is_given same_types sees.
       let are_strings = all is_string (inputs.arguments ++ inputs.environment) in
-      input_statics_start P placement inputs
-        (both_true are_strings (ltb (length (input_bytes inputs)) (2 ^ 31)) is_given).0 same_types
-        (sees.defines refl);
+      input_statics_start P placement inputs is_confined
+        (both_true are_strings (ltb (length (input_bytes inputs)) (2 ^ 31)) is_given).0 if_granted
+        same_types (sees.defines refl);
   uses_hold = λ _ _ _ sees found. (sees.defines refl, (record { found = found.0 }, tt));
   uses_are_listed = λ it. ((((((it.built_in.1).1).1).1).1).0, (tt, tt));
 }

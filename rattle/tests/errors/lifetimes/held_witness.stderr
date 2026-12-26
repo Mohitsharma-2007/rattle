@@ -1,10 +1,10 @@
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> held_witness.rt:20:86
    |
 20 | fn shortens_an_item<'a>(long: AroundProjects<&'static u8>) -> AroundProjects<&'a u8> {
    |                                                                                      ^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> held_witness.rt:27:81
    |
 27 | fn shortens_a_named_item<'a>(long: NamesProjects<'static>) -> NamesProjects<'a> {

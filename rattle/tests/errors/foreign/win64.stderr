@@ -40,7 +40,7 @@ error: this call passes a value that foreign code can't take, or whose type is g
 37 |     pointer(Holder(value));
    |     ^^^^^^^^^^^^^^^^^^^^^^
 
-error: a borrowed value doesn't live long enough
+error[short-lived-value]: a borrowed value doesn't live long enough
   --> win64.rt:43:1
    |
 43 | }

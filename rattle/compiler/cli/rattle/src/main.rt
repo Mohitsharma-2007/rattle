@@ -19,6 +19,7 @@ mod hosted;
 mod ids;
 mod inputs;
 mod interpret;
+mod lint;
 mod notes;
 mod proofs;
 mod proved;
@@ -26,7 +27,7 @@ mod sources;
 mod testing;
 
 use cli::arguments::{Arguments, Level, Step, USAGE};
-use cli::disk;
+use cli::{disk, queries};
 use pool::{Pool, Started};
 use std::io::Write;
 use std::process::ExitCode;
@@ -64,7 +65,10 @@ fn run() -> Result<(), String>
     };
     let words: Vec<String> = words.skip(1).collect();
     if asks_for_help(&words) {
-        return print_usage();
+        return print(&format!("{USAGE}\n"));
+    }
+    if let Some(answer) = queries::answer(&words) {
+        return print(&answer?);
     }
 
     // A Windows program gets paths with `\`, and the loader reads only `/`.
@@ -96,6 +100,7 @@ fn run() -> Result<(), String>
 
     match arguments.step {
         Step::Expand => expand::run(&arguments, &pool),
+        Step::Lint => lint::run(&arguments, &pool),
         Step::Logic => proofs::logic(&arguments),
         Step::Contracts => proofs::contracts(&arguments, &pool),
         Step::Theorem => proofs::theorem(&arguments, &pool),
@@ -121,7 +126,8 @@ fn run() -> Result<(), String>
         | Step::Mir
         | Step::Object
         | Step::Imports
-        | Step::Link => { cli::compile(&arguments, &pool) }
+        | Step::Link
+        | Step::Archive => { cli::compile(&arguments, &pool) }
         Step::TestList => testing::list(&arguments, &pool),
     }
 }
@@ -134,7 +140,7 @@ fn asks_for_help(words: &[String]) -> bool {
 
 #[never_panics]
 #[unconfined]
-fn print_usage() -> Result<(), String> {
-    let outcome = std::io::stdout().write_all(format!("{USAGE}\n").as_bytes());
-    outcome.map_err(|error| format!("error: can't print the usage: {error}"))
+fn print(text: &str) -> Result<(), String> {
+    let outcome = std::io::stdout().write_all(text.as_bytes());
+    outcome.map_err(|error| format!("error: can't print this: {error}"))
 }

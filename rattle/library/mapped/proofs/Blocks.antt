@@ -1,0 +1,186 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The two functions that ask the host.
+from RattleGenerated.Prelude use ThisTarget
+mod Blocks {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, ◌%◌, ◌<◌, ◌≤◌
+use Rattle.mapped.crate.contracts {𝓁} as private
+use Rattle.mapped.crate.goals {𝓁} as goals
+use Rattle.mapped.crate.src
+from Rattle.core.specs.Lemmas.Steps.ByHand {𝓁} use
+    naming_pointer, naming_size, nth_number, nth_pointer, starred_result
+from Rattle.core.specs.Lemmas.Steps.Fallible {𝓁} use may_map_pages, may_unmap_pages
+from Rattle.core.specs.Lemmas.Steps.Listed {𝓁} use implementing_listed
+from Rattle.core.specs.Lemmas.Unsafe.Allocator.Numbers {𝓁} use is_positive
+from Rattle.core.specs.Lemmas.Unsafe.Zeroed {𝓁} use no_zero_bytes, zero_bytes
+from Rattle.core.specs.Lemmas.Written use asked_possible, fact_among
+from Rattle.core.specs.Unsafe.Span use IsSpan
+from RattleAssertions.Assertion {𝓁} use Resources, emp, ◌∗◌
+from RattleContracts.Steps {𝓁, 𝓁} use leaving
+from RattleDenotation.Operations use on_memory, plain
+from RattleDescriptions.Linking.HostFacts {𝓁} use Supports, SupportsMapping
+from RattleDescriptions.Use {𝓁} use of_the_host
+from RattleLanguage.MemoryOp use MemoryOp
+from RattleLanguage.Value use Pointer, Value, no_provenance, ptr
+from RattleMemory.Memory use pages
+from RattleOwnership.Atom {𝓁} use has_allocation
+from RattleOwnership.Formula {𝓁} use fatom
+from RattleOwnership.Meaning {𝓁} use mean
+from RattleOwnership.Place {𝓁} use raw_bytes
+from RattleOwnership.Place.Alignments use IsAlignment
+from RattleOwnership.Setting {𝓁} use
+    Setting, the_base, the_declarations, the_lifetimes, the_machine, the_notes
+from RattleSep.Obtaining use learn
+from RattleSep.Operations.Allocation {𝓁} use map_pages_rule, unmap_pages_rule
+from RattleSep.Operations.Requests {𝓁} use requesting
+from RattleSep.Places.Alignments use as_alignment, less_aligned, multiple_of_multiple
+from RattleSep.Places.Typing use raw_pointer_typed, unit_typed
+from RattleSep.Statements.Copies {𝓁} use past_copies
+from RattleSep.Statements.Effects {𝓁} use maps_pages, performing, unmaps_pages
+from RattleSep.Statements.Scalars use space_at_least
+from RattleSep.Statements.Steps {𝓁} use assigning, branching, receiving, returning
+from RattleSpecs.Contract {𝓁} use the_logic
+from RattleSpecs.Proofs.SepAssertion {𝓁} use along, alone, itself, mono, second, ◌⨾◌
+from RattleSpecs.Proofs.SepDerived {𝓁} use either, on_left, on_right
+from RattleSpecs.Proofs.SepObtaining use obtain
+from RattleSpecs.Proofs.SepQuantifiers use for_each, for_each_beside, give, there_is
+from RattleSpecs.Proofs.SepScript {𝓁} use have, ◌>>=◌, ◌>>◌
+from RattleSpecs.Proofs.SepTriple {𝓁} use strengthen
+from RattleSpecs.Proofs.SepTripleStarting use from_each
+from RattleStatements.Proofs.Calls {𝓁} use known_by
+from RattleStatements.Proofs.HostFacts {𝓁} use host_mapping
+from RattleTriples.Fold use Allows
+from RattleTriples.Memory {𝓁} use bytes_at
+from RattleTriples.Rule {𝓁} use Claim
+from RattleTriples.Triple {𝓁} use Triple
+from native.Nat use mod_self
+from std.List use [], ◌∷◌
+from std.Option use none, some
+from std.Path use refl, ◌≡◌
+from RattleAssertions.Shares use whole
+
+abbrev null : Pointer
+null = record { address = 0; provenance = no_provenance }
+
+-- A page's start suits each alignment up to 4096.
+on_each : {address page align : ℕ}
+    → page % 4096 ≡ 0
+    → address % page ≡ 0
+    → IsAlignment align
+    → align ≤ 4096
+    → address % align ≡ 0
+on_each {address} {page} divides on_a_page it small =
+    less_aligned address it (as_alignment (12, refl)) small
+      (multiple_of_multiple address 4096 page divides on_a_page)
+
+mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
+  unmapping :
+      {c : Claim} (p : Pointer) (size : ℕ)
+      ⦃allowed : Allows c.fold (on_memory (MemoryOp.unmap_pages p size))⦄
+      → p.address % S.declarations.target.page_size ≡ 0
+      → Triple c
+          (raw_bytes p size ∗ mean (fatom (has_allocation pages p size)))
+          (requesting (plain (MemoryOp.unmap_pages p size)))
+          λ _. emp
+  unfolding raw_bytes
+  unmapping p size on_a_page =
+      strengthen
+        (for_each_beside _ _ λ b. for_each_beside _ _ λ _.
+          there_is (λ xs. bytes_at whole p size xs ∗ mean (fatom (has_allocation pages p size))) b)
+        (from_each λ xs. unmap_pages_rule p size xs on_a_page)
+
+  pub impl-Blocks-map-by_hand : goals.impl-Blocks-map
+  impl-Blocks-map-by_hand G B x uses _ _ =
+      let fact = fact_among G B.callees goals.impl-Blocks-map-uses uses in
+      let instance mapping = host_mapping (fact (of_the_host 4 SupportsMapping) refl) in
+      let host = fact (of_the_host 0 Supports) refl in
+      implementing_listed src.impl-Blocks-map [] private.impl-Blocks-map-contract none B x
+        (known_by G B.callees goals.impl-Blocks-map-uses uses) refl refl
+        λ allocates g τ t _ _. do
+          let instance allocating = allocates
+          let space = space_at_least S.declarations.target
+          let size = nth_number g.0.models 1
+          let align = nth_number g.0.models 2
+          have [ "pre" ] [ "arguments", "requires", "_" ] (mono (second _) itself)
+          _ ← naming_size _ _ G 1 "arguments" refl
+          align_fits ← naming_size _ _ G 2 "arguments" refl
+          asked ← learn [ "requires" ] (asked_possible _)
+          assigning refl
+          _ ← branching refl λ is_empty. do
+            let no_size : 0 ≡ size = grind
+            let is_zero : size ≡ 0 = grind
+            let p : Pointer = record { address = align; provenance = no_provenance }
+            let span : IsSpan p size align =
+              record { aligned = mod_self align; not_null = is_positive asked.1.0; in_space = omega }
+            past_copies refl
+            assigning refl
+            returning refl
+            leaving [] refl (
+                starred_result G _ _ _ (ptr p) (λ _. tt) (
+                  no_zero_bytes p
+                  ⨾ along (zero_bytes p) no_size
+                  ⨾ alone
+                  ⨾ mono itself (give is_zero ⨾ on_left _)
+                  ⨾ give span
+                  ⨾ on_right _))
+          assigning refl
+          align_test ← branching refl λ _. do
+            past_copies refl
+            returning refl
+            leaving [] refl (starred_result G _ _ _ (ptr null) (λ _. tt) (give refl ⨾ on_left _))
+          let small : align ≤ 4096 = grind only align_test
+          past_copies refl
+          performing [] "pages" refl maps_pages
+              (map_pages_rule size ⦃allowed = may_map_pages B.wanted _⦄)
+              (elim [
+                | none ↦ do
+                  receiving refl refl (raw_pointer_typed _ omega)
+                  past_copies refl
+                  returning refl
+                  leaving [] refl
+                      (starred_result G _ _ _ (ptr null) (λ _. tt) (give refl ⨾ on_left _))
+                | some p ↦ do
+                  placed ← obtain "pages" itself
+                  let span : IsSpan p size align = record {
+                    aligned = on_each host.aligns_pages placed.aligned asked.1.0 small;
+                    not_null = placed.not_null;
+                    in_space = placed.fits;
+                  }
+                  receiving refl refl (raw_pointer_typed p (omega only placed.fits))
+                  past_copies refl
+                  returning refl
+                  leaving [ "pages" ] refl (
+                      starred_result G _ _ _ (ptr p) (λ _. tt) (
+                        mono itself (give placed.aligned ⨾ on_right _)
+                        ⨾ give span
+                        ⨾ on_right _))
+              ])
+
+  pub impl-Blocks-unmap-by_hand : goals.impl-Blocks-unmap
+  impl-Blocks-unmap-by_hand G B x uses _ _ =
+      let fact = fact_among G B.callees goals.impl-Blocks-unmap-uses uses in
+      let instance mapping = host_mapping (fact (of_the_host 4 SupportsMapping) refl) in
+      implementing_listed src.impl-Blocks-unmap [] private.impl-Blocks-unmap-contract none B x
+        (known_by G B.callees goals.impl-Blocks-unmap-uses uses) refl refl
+        λ allocates g τ t _ _. do
+          let instance allocating = allocates
+          let p = nth_pointer g.0.values 1
+          let size = nth_number g.0.models 2
+          have [ "pre" ] [ "arguments", "_", "bytes", "pages" ] (mono (second _ ⨾ second _) itself)
+          naming_pointer 1 refl λ h. h
+          _ ← naming_size _ _ G 2 "arguments" refl
+          _ ← naming_size _ _ G 3 "arguments" refl
+          assigning refl
+          has_size ← branching refl λ _. do
+            returning refl
+            leaving [] refl (starred_result G _ _ _ Value.unit (λ _. tt) itself)
+          let not_empty : 0 < size = grind
+          have [ "pages" ] [ "pages" ]
+              (either (for_each λ is_empty. absurd (omega only (is_empty, not_empty))) itself)
+          on_a_page ← obtain "pages" itself
+          past_copies refl
+          _ ← performing [ "bytes", "pages" ] "_" refl unmaps_pages
+              (unmapping p size ⦃allowed = may_unmap_pages B.wanted _ _⦄ on_a_page)
+          receiving refl refl unit_typed
+          returning refl
+          leaving [] refl (starred_result G _ _ _ Value.unit (λ _. tt) itself)

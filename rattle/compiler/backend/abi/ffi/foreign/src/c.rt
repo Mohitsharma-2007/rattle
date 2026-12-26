@@ -137,6 +137,8 @@ impl<'a> Search<'a> {
                 ..value.child(0)?
             }),
             Form::Container => self.found.push(value.child(0)?),
+            // C passes a union by the classes of all its fields, and MIR's struct holds only the largest.
+            Form::Fixed(_, definition) if holds_union(definition) => return None,
             Form::Fixed(item, definition) => {
                 if !value.children().is_empty() || self.opened.insert(item.id()) {
                     self.add_fields(position, item, definition);
@@ -214,6 +216,10 @@ impl<'a> Type<'a> {
             _ => Form::Other,
         }
     }
+}
+
+fn holds_union(definition: &Definition) -> bool {
+    matches!(definition.variants().first(), Some(only) if only.is_union())
 }
 
 fn named_form(item: &Item) -> Form<'_> {

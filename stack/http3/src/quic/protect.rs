@@ -279,6 +279,11 @@ impl Unmasked {
     pub fn key_phase(&self) -> Option<bool> {
         (self.header[0] & 0x80 == 0).then_some(self.header[0] & 0x04 != 0)
     }
+
+    /// The whole packet number, as `Keys::open` takes it. Nothing has proved it yet.
+    pub fn number(&self, largest: Option<u64>) -> u64 {
+        number::restore(self.cut_number, self.number_len, largest)
+    }
 }
 
 /// The bits of a first byte that header protection covers.

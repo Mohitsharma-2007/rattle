@@ -9,6 +9,7 @@ from Rattle.core.specs.Lemmas.Traits.Clone use append-clones
 from Rattle.core.specs.Lemmas.Traits.CmpLoops use lengths_differ
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_back, at_front
 use Rattle.std.crate.needs {𝓁} as needs
+from Rattle.std.crate.proofs.Collections.Deque.Lending {𝓁} use set_last
 from Rattle.std.crate.proofs.Collections.Deque.Stretches {𝓁} use popped_last
 from Rattle.std.crate.proofs.Collections.Linked.Nodes use
     lends_first, lends_last, links_stay, on_nodes, same_lists, tied, value_changes
@@ -35,6 +36,11 @@ pub collections-linked_list-impl-LinkedList-T-push_back-returns :
     needs.collections-linked_list-impl-LinkedList-T-push_back-returns-goal
 collections-linked_list-impl-LinkedList-T-push_back-returns _ known =
     same_lists (grind on_nodes) λ i below. grind on_nodes
+
+pub collections-linked_list-impl-LinkedList-T-push_back_mut-returns-clause-writes_back :
+    needs.collections-linked_list-impl-LinkedList-T-push_back_mut-returns-clause-writes_back-goal
+collections-linked_list-impl-LinkedList-T-push_back_mut-returns-clause-writes_back _ known =
+    grind (lengths, set_last known.args.self.old known.args.value known.unwrap.result.new)
 
 pub collections-linked_list-impl-LinkedList-T-2-pop_front-returns-clause-rest :
     needs.collections-linked_list-impl-LinkedList-T-2-pop_front-returns-clause-rest-goal

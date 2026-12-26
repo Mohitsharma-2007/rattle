@@ -9,6 +9,8 @@ pub mod Heap
 pub mod HeapFacts
 pub mod Sinking
 pub mod Mending
+pub mod LooseHeap
+pub mod LooseSets
 pub mod Merging
 pub mod Deque
 pub mod Linked

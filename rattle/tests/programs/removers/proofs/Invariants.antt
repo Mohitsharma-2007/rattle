@@ -1,0 +1,11 @@
+-- Copyright 2026 Open Rattle contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+from Rattle.removers.crate.given use main-given
+from Rattle.removers.specs use EachItsOwn
+from Rattle.std.specs.Lemmas.Fs use ghost_for
+
+abbrev pub main {𝓁} : main-given {𝓁}
+main = record { PathSession-ghosts = record { allows = ghost_for EachItsOwn } }

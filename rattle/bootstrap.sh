@@ -16,12 +16,32 @@
 
 set -euo pipefail
 
-given=${1:+$(realpath "$1")}
+usage() {
+  printf 'Usage: %s [EXISTING_COMPILER]\n' "$0"
+}
+
+if [[ $# -eq 1 && ( $1 == -h || $1 == --help ) ]]; then
+  usage
+  exit 0
+fi
+if (( $# > 1 )); then
+  usage >&2
+  exit 2
+fi
+
+given=
+if (( $# == 1 )); then
+  if [[ ! -f $1 || ! -x $1 ]]; then
+    printf 'Error: not an executable compiler file: %s\n' "$1" >&2
+    exit 2
+  fi
+  given=$(realpath -- "$1")
+fi
+
 cd "$(dirname "$0")"
 source bootstrap/steps.sh
 
 rm -rf build/stage{1..5}
-[ "$given" ] || rm -f build/rattle
 mkdir -p build/stage{1..5}
 
 # antt trusts its cache, and two builds that share one overwrite each other's modules.
@@ -29,7 +49,7 @@ export ANTT_CACHE_DIR=$PWD/build/stage1/antt-cache
 
 echo "Stage 0"
 # With a compiler given, antt has little to do, so it isn't worth optimizing fully.
-build_antt ${given:+--config profile.release.lto=false --config profile.release.codegen-units=16}
+build_antt antt ${given:+--config profile.release.lto=false --config profile.release.codegen-units=16}
 generate_sources
 bootstrap/mounts/generate.sh
 

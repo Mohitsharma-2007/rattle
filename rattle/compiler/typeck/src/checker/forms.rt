@@ -412,6 +412,9 @@ impl<'src> Checker<'src> {
         let (ItemKind::Function(declared), None) = (function.kind(), function.constant()) else {
             return None;
         };
+        if declared.is_address() {
+            return None;
+        }
 
         let (signature, parts) = self.cx.instantiate_function(function, declared.ty(), types);
         let first_parameter = parts.as_slice().get(1).copied();

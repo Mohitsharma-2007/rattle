@@ -30,6 +30,25 @@ impl<T, F: FnOnce() -> T + Unconditional + Drop> LazyCell<T, F> {
             }
         }
     }
+
+    /// It makes the value if there is none, as `force` does.
+    #[partial]
+    pub fn force_mut(this: &mut LazyCell<T, F>) -> &mut T {
+        LazyCell::force(this);
+        this.value.get_mut().unwrap()
+    }
+}
+
+impl<T, F> LazyCell<T, F> {
+    /// It doesn't make the value.
+    pub fn get(this: &LazyCell<T, F>) -> Option<&T> {
+        this.value.get()
+    }
+
+    /// It doesn't make the value.
+    pub fn get_mut(this: &mut LazyCell<T, F>) -> Option<&mut T> {
+        this.value.get_mut()
+    }
 }
 
 impl<T, F: FnOnce() -> T + Unconditional + Drop> Deref for LazyCell<T, F> {

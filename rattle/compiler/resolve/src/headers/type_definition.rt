@@ -25,15 +25,19 @@ use crate::error::{Outcome, at};
 use crate::headers::{finish, scope_of, stage_of};
 use crate::scope::{Bounds, Scope};
 use crate::terms::{intern, intern_bound};
-use crate::{Definitions, Error, ImplError};
+use crate::{Definitions, Error, Feature, ImplError};
 use base::{ItemId, Name, checked};
+use field_order::{SimpleTypes, extent_of};
 use forms::check_forms;
-use repr::{align_of, check_repr, check_transparent, fixes_layout, keeps_order, tag_of};
+use repr::{
+    align_of, check_packed, check_repr, check_transparent, fixes_layout, keeps_order, tag_of,
+};
+pub use repr::{OwnLayout, own_layout};
 use syntax::{Bound, FieldKind, Fields, ItemKind as Written};
 use types::proved::Inference;
 use types::{
     Definition, DropUse, Field, Form, Generics, Head, IntTy, Interner, Item, ItemKind, LangItem,
-    Origin, ProofView, Scalar, Ty, Variance, Variant, Visibility,
+    Origin, ProofView, Scalar, Ty, UNION_ROOM, Variance, Variant, Visibility,
 };
 
 /// The type with its parameters and no variants, which is enough to mention it.
@@ -142,15 +146,12 @@ pub(crate) fn type_with_fields<'a>(
         variants: Vec::new(),
     };
     let tag = tag_of(entry)?;
-    let discriminants = builder.push_all(types, source, entry, tag)?;
+    let is_outline = !matches!(item.kind(), ItemKind::Type(it) if !it.variants().is_empty());
+    let discriminants = builder.push_all(types, source, entry, tag, is_outline)?;
 
     builder.mark_default(marked_default(definitions, entry)?);
 
-    check_repr(
-        entry,
-        tag.is_none() && !discriminants.is_empty(),
-        &builder.variants,
-    )?;
+    check_repr(entry, !discriminants.is_empty(), &builder.variants)?;
 
     let (table, mut it) = with_bounds(builder, types, entry, &written, &keys)?;
     it.set_discriminants(tag, discriminants);
@@ -278,7 +279,7 @@ fn any_is_unnamable(items: &types::Items, traits: &[ItemId]) -> bool {
 
 pub(crate) fn has_ghost_fields(item: syntax::Item<'_>) -> bool {
     match item.kind() {
-        Written::Struct(it) => has_a_ghost(it.fields()),
+        Written::Struct(it) | Written::Union(it) => has_a_ghost(it.fields()),
         Written::Enum(it) => {
             let variants = it.variants();
             for index in 0..variants.len() {
@@ -414,7 +415,7 @@ fn declare_generics<'a>(
     ensures has { IfOk result (HasSubjects types.new.table) }
 {
     let (generics, predicates) = match source {
-        WrittenType::Struct(it) => (it.generics(), it.predicates()),
+        WrittenType::Struct(it) | WrittenType::Union(it) => (it.generics(), it.predicates()),
         WrittenType::Enum(it) => (it.generics(), it.predicates()),
     };
 
@@ -464,6 +465,7 @@ fn definition<'a>(
 
     let count = scope.generic_count();
     let is_enum = matches!(entry.item.kind(), Written::Enum(_));
+    check_packed(entry)?;
     let (has_repr, align) = (fixes_layout(entry)?, align_of(entry)?);
     let is_transparent = repr::transparent(entry)?.is_some();
     let definition = Definition::new(
@@ -524,6 +526,7 @@ struct Variants<'a> {
 #[derive(Clone, Copy)]
 pub(crate) enum WrittenType<'s> {
     Struct(syntax::Struct<'s>),
+    Union(syntax::Struct<'s>),
     Enum(syntax::Enum<'s>),
 }
 
@@ -532,6 +535,7 @@ impl<'s> WrittenType<'s> {
     pub(crate) fn of(item: syntax::Item<'s>) -> Option<Self> {
         match item.kind() {
             Written::Struct(it) => Some(WrittenType::Struct(it)),
+            Written::Union(it) => Some(WrittenType::Union(it)),
             Written::Enum(it) => Some(WrittenType::Enum(it)),
             _ => None,
         }
@@ -546,6 +550,7 @@ impl<'a> Variants<'a> {
         source: WrittenType<'a>,
         entry: &Declared<'a>,
         tag: Option<IntTy>,
+        is_outline: bool,
     ) -> Outcome<Vec<(u32, Ty)>>
         requires ready { IsReady self.old.scope types.old }
         requires variants { HasVariants self.old.table.table self.old.variants }
@@ -564,6 +569,10 @@ impl<'a> Variants<'a> {
                     entry.item.attributes(),
                     false,
                 )?;
+                return Ok(Vec::new());
+            }
+            WrittenType::Union(it) => {
+                self.push_union(types, it, entry, is_outline)?;
                 return Ok(Vec::new());
             }
             WrittenType::Enum(it) => it.variants(),
@@ -685,6 +694,103 @@ impl<'a> Variants<'a> {
             complete_in,
         ));
         Ok(())
+    }
+
+    /// A field of type `K` becomes a `[K; 0]`, which gives the union its alignment and its marker traits.
+    /// The last field is room for the largest one. All of them begin where the union does.
+    ///
+    /// The types that it holds have no fields yet when it is only an outline, so then the room is that
+    /// of the first field, and the resolver asks again.
+    fn push_union(
+        &mut self,
+        types: &mut Inference,
+        written: syntax::Struct<'a>,
+        entry: &Declared<'a>,
+        is_outline: bool,
+    ) -> Outcome<()>
+        requires ready { IsReady self.old.scope types.old }
+        requires variants { HasVariants self.old.table.table self.old.variants }
+        ensures keeps { Declares self.old.scope self.new.scope types.old types.new }
+        ensures variants { HasVariants self.new.table.table self.new.variants }
+        ensures grows { Grows self.old.table.table self.new.table.table }
+        ensures traits { KeepsTraits self.old.table.table self.new.table.table }
+    {
+        let complete_in = self.complete_in(entry.item.attributes());
+        let unknown = (written.name().span(), Error::Unsupported(Feature::UnionField));
+        let Fields::Named(list) = written.fields() else {
+            return Err(unknown);
+        };
+        let Some(first) = list.get(0) else {
+            return Err(unknown);
+        };
+
+        let mut fields: Vec<Field> = Vec::new();
+        let mut held = SimpleTypes::new();
+        let FieldKind::Real { ty: first, .. } = first.kind() else {
+            return Err(unknown);
+        };
+        let mut largest = self.field_type(types, first)?;
+        let mut size = Some(0u64);
+        let mut is_known = true;
+        for index in 0..list.len() {
+            check_absent(list.element(index).attributes())?;
+            let FieldKind::Real {
+                is_pinned: false,
+                name,
+                ty: source,
+            } = list.element(index).kind()
+            else {
+                return Err(unknown);
+            };
+            let visibility = self
+                .visibility(list.element(index).visibility(), false)
+                .ok_or((source.span(), Error::InvalidVisibility))?;
+            let position = checked::to_u32(index);
+            let name = field_name(name, position, source.span(), &fields)?;
+            let ty = self.field_type(types, source)?;
+
+            let own = self.size_of(ty, &mut held);
+            if size == Some(0) {
+                (largest, size) = (ty, own);
+            } else if own != Some(0) {
+                is_known &= ty == largest || (own.is_some() && size.is_some());
+                if own > size {
+                    (largest, size) = (ty, own);
+                }
+            }
+
+            let none = self.table.add(Head::Number(0), &[], &[]);
+            let empty = self.table.add(Head::Array, &[], &[ty, none]);
+            push_field(Field::new(name, position, visibility, false, empty), &mut fields);
+        }
+        if !is_known && !is_outline {
+            return Err(unknown);
+        }
+
+        let room = self.table.add(Head::MaybeUninit, &[], &[largest]);
+        push_field(
+            Field::new(
+                Name::new(UNION_ROOM),
+                checked::to_u32(list.len()),
+                Visibility::Public,
+                false,
+                room,
+            ),
+            &mut fields,
+        );
+        self.variants.push(Variant::new(
+            Name::new(written.name().as_str()),
+            Form::Braces,
+            fields,
+            false,
+        ).with_complete_in(complete_in));
+        Ok(())
+    }
+
+    fn size_of(&self, ty: Ty, held: &mut SimpleTypes) -> Option<u64> {
+        let definitions = self.scope.definitions();
+        let extent = extent_of(definitions.items(), definitions.krate(), self.table.table(), ty, held);
+        Some(extent?.size)
     }
 
     fn complete_in(&self, attributes: Attributes<'_>) -> Visibility {

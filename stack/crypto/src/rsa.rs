@@ -1,5 +1,5 @@
 //! RSA signature verification: PKCS#1 v1.5 and PSS (RFC 8017), with SHA-256, SHA-384
-//! and SHA-512. Verification only: there is no private-key operation, no key
+//! and SHA-512. Verification only: signing is [`crate::rsa_sign`], and there is no key
 //! generation and no encryption.
 //!
 //! # Public data only, so clarity before constant time
@@ -124,9 +124,9 @@ impl Hash {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PublicKey {
     /// The modulus, 64-bit limbs, least significant first, with no zero limb at the top.
-    n: Vec<u64>,
+    pub(crate) n: Vec<u64>,
     /// The number of bytes of the modulus.
-    byte_len: usize,
+    pub(crate) byte_len: usize,
     /// The number of bits of the modulus.
     bits: usize,
     e: u32,
@@ -176,7 +176,7 @@ impl PublicKey {
 
     /// `base ^ e mod n` for `base < n`, by Montgomery products and square-and-multiply
     /// from the top bit of `e`. `e` is public, so the loop branches on its bits.
-    fn pow_e(&self, base: &[u64]) -> Vec<u64> {
+    pub(crate) fn pow_e(&self, base: &[u64]) -> Vec<u64> {
         let k = self.n.len();
         let r2 = self.r_squared();
         let x = self.mont_mul(&pad(base, k), &r2);
@@ -194,7 +194,7 @@ impl PublicKey {
     }
 
     /// `R^2 mod n` for `R = 2^(64 k)`, by doubling 1 mod n `2 * 64 * k` times.
-    fn r_squared(&self) -> Vec<u64> {
+    pub(crate) fn r_squared(&self) -> Vec<u64> {
         let k = self.n.len();
         let mut a = vec![0u64; k];
         a[0] = 1;
@@ -213,9 +213,20 @@ impl PublicKey {
         a
     }
 
-    /// The Montgomery product `a * b / R mod n` for `a, b < n` (the CIOS method of
-    /// Koc, Acar and Kaliski, 1996): the result is below `n`.
+    /// The Montgomery product `a * b / R mod n` for `a, b < n`: the result is below `n`.
     fn mont_mul(&self, a: &[u64], b: &[u64]) -> Vec<u64> {
+        let k = self.n.len();
+        let t = self.mont_sum(a, b);
+        let mut out = t[..k].to_vec();
+        if t[k] != 0 || !less(&out, &self.n) {
+            sub_in_place(&mut out, &self.n);
+        }
+        out
+    }
+
+    /// `a * b / R mod n` for `a, b < n`, or that plus `n`, in `k + 1` limbs (the CIOS method
+    /// of Koc, Acar and Kaliski, 1996). No branch and no address depends on `a` or `b`.
+    pub(crate) fn mont_sum(&self, a: &[u64], b: &[u64]) -> Vec<u64> {
         let k = self.n.len();
         // t has k + 2 limbs: the running sum stays below 2n * 2^64 at every step.
         let mut t = vec![0u64; k + 2];
@@ -243,31 +254,31 @@ impl PublicKey {
             t[k] = cur as u64;
             t[k + 1] = 0;
         }
-        let mut out = t[..k].to_vec();
-        if t[k] != 0 || !less(&out, &self.n) {
-            sub_in_place(&mut out, &self.n);
-        }
-        out
+        t.truncate(k + 1);
+        t
     }
 }
 
 /// Checks a PKCS#1 v1.5 signature (RSASSA-PKCS1-v1_5-VERIFY, RFC 8017, 8.2.2) of `message`.
 pub fn verify_pkcs1_v15(key: &PublicKey, hash: Hash, message: &[u8], signature: &[u8]) -> Result<(), Error> {
     let em = key.recover(signature)?;
-    // The encoded message that `message` would give, built whole (RFC 8017, 9.2).
+    let expected = encode_pkcs1_v15(key, hash, message);
+    if em == expected { Ok(()) } else { Err(Error::VerificationFailed) }
+}
+
+/// The encoded message `00 01 FF..FF 00 DigestInfo` of `message` (EMSA-PKCS1-v1_5, RFC 8017, 9.2).
+/// It always fits: a key has at least 256 bytes, and the longest `DigestInfo` has 83.
+pub(crate) fn encode_pkcs1_v15(key: &PublicKey, hash: Hash, message: &[u8]) -> Vec<u8> {
     let prefix = hash.digest_info_prefix();
     let digest = hash.digest(message);
     let t_len = prefix.len() + digest.len();
-    if key.byte_len < t_len + 11 {
-        return Err(Error::VerificationFailed);
-    }
     let mut expected = Vec::with_capacity(key.byte_len);
     expected.extend_from_slice(&[0x00, 0x01]);
     expected.resize(key.byte_len - t_len - 1, 0xFF);
     expected.push(0x00);
     expected.extend_from_slice(prefix);
     expected.extend_from_slice(&digest);
-    if em == expected { Ok(()) } else { Err(Error::VerificationFailed) }
+    expected
 }
 
 /// Checks a PSS signature (RSASSA-PSS-VERIFY, RFC 8017, 8.1.2 and 9.1.2) of `message`
@@ -331,7 +342,7 @@ fn mgf1(hash: Hash, seed: &[u8], len: usize) -> Vec<u8> {
 
 // ---- Numbers: little-endian 64-bit limbs, written for reading, not for speed.
 
-fn limbs_from_be(bytes: &[u8]) -> Vec<u64> {
+pub(crate) fn limbs_from_be(bytes: &[u8]) -> Vec<u64> {
     let mut limbs = vec![0u64; bytes.len().div_ceil(8)];
     for (i, &b) in bytes.iter().rev().enumerate() {
         limbs[i / 8] |= u64::from(b) << (8 * (i % 8));
@@ -343,12 +354,12 @@ fn limbs_from_be(bytes: &[u8]) -> Vec<u64> {
     limbs
 }
 
-fn limbs_to_be(limbs: &[u64], len: usize) -> Vec<u8> {
+pub(crate) fn limbs_to_be(limbs: &[u64], len: usize) -> Vec<u8> {
     (0..len).rev().map(|i| limbs.get(i / 8).map_or(0, |l| (l >> (8 * (i % 8))) as u8)).collect()
 }
 
 /// `a` with zero limbs added at the top, up to `k` limbs (`a` has at most `k`).
-fn pad(a: &[u64], k: usize) -> Vec<u64> {
+pub(crate) fn pad(a: &[u64], k: usize) -> Vec<u64> {
     let mut out = a.to_vec();
     out.resize(k, 0);
     out
@@ -454,14 +465,14 @@ mod tests {
         // Wycheproof's `rsa_signature_{2048_sha256,3072_sha384,4096_sha512}` (the small file;
         // `the_whole_wycheproof_files_pass` runs all of them). One case has the NULL missing from
         // the DigestInfo, which the standard allows a verifier to accept: this one never does.
-        let n = run_wycheproof(include_str!("../testdata/wycheproof/rsa_pkcs1_v15.txt"), false, &["MissingNull"]);
+        let n = run_wycheproof(include_str!("testdata/wycheproof/rsa_pkcs1_v15.txt"), false, &["MissingNull"]);
         assert!(n >= 90, "{n} cases");
     }
 
     #[test]
     fn wycheproof_pss_vectors() {
         // `rsa_pss_{2048_sha256_mgf1_32,2048_sha384_mgf1_48,4096_sha512_mgf1_64}`.
-        let n = run_wycheproof(include_str!("../testdata/wycheproof/rsa_pss.txt"), true, &[]);
+        let n = run_wycheproof(include_str!("testdata/wycheproof/rsa_pss.txt"), true, &[]);
         assert!(n >= 35, "{n} cases");
     }
 
@@ -480,7 +491,7 @@ mod tests {
     fn made_keys_of_odd_sizes_and_small_exponents() {
         let mut key: Option<(PublicKey, usize)> = None;
         let (mut keys, mut checked, mut forged, mut damaged) = (0, 0, 0, 0);
-        for line in include_str!("../testdata/rsa_made.txt").lines().filter(|l| !l.starts_with('#')) {
+        for line in include_str!("testdata/rsa_made.txt").lines().filter(|l| !l.starts_with('#')) {
             let f: Vec<&str> = line.split(' ').collect();
             match f[0] {
                 "key" => {
@@ -549,7 +560,7 @@ mod tests {
 
     /// The first made key, with its PKCS#1 signature and its PSS signature with a salt as long as the hash.
     fn first_made(hash: &str) -> (PublicKey, Vec<u8>, Vec<u8>) {
-        let text = include_str!("../testdata/rsa_made.txt");
+        let text = include_str!("testdata/rsa_made.txt");
         let mut lines = text.lines().filter(|l| !l.starts_with('#'));
         let f: Vec<&str> = lines.next().unwrap().split(' ').collect();
         let key = PublicKey::from_components(&unhex(&even_length(f[2])), &unhex(&even_length(f[3]))).unwrap();

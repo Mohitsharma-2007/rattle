@@ -1,28 +1,28 @@
-error: a generic type may not live long enough
+error[short-lifetime]: a generic type may not live long enough
   --> deep_promises.rt:17:30
    |
 17 | fn bad_far_down<T: Deep>() { lasts::<<Far<T> as Deep>::Free>() }
    |                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-error: a generic type may not live long enough
+error[short-lifetime]: a generic type may not live long enough
   --> deep_promises.rt:27:39
    |
 27 | fn bad_named_by_a_callee<T: Deep>() { needs_more::<Next<T>>() }
    |                                       ^^^^^^^^^^^^^^^^^^^^^^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> deep_promises.rt:32:78
    |
 32 | fn bad_under_a_binder<'b, T: Holds>(x: &'b u8, y: &u8) -> &'b u8 { beside(x, T::Lender::at(y)) }
    |                                                                              ^^^^^^^^^^^^^^^^
 
-error: a generic type may not live long enough
+error[short-lifetime]: a generic type may not live long enough
   --> deep_promises.rt:43:59
    |
 43 | fn bad_while_a_binder_ends<'b, T: Loose<'b>>(x: &'b u8) { for_looser::<T>(x) }
    |                                                           ^^^^^^^^^^^^^^^^^^
 
-error: a generic type may not live long enough
+error[short-lifetime]: a generic type may not live long enough
   --> deep_promises.rt:51:1
    |
 51 | impl<'a, T: Round> BadKept for Borrows<'a, T> { type Value = <T::Keeper as Other>::Other; }

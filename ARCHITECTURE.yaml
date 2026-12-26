@@ -4,7 +4,7 @@ document: ARCHITECTURE
 enforcement:
   stack-crates-are-std-only:
   - gate:stack/test.sh
-  - workflow:.github/workflows/stack-cloud.yml
+  - workflow:.github/workflows/stack-cloud.yml::Build the image (runs the notes tests inside)
   every-stack-test-has-a-control:
   - gate:stack/controls.py
   - test:.github/scripts/test_stack_controls.py::test_each_control_changes_a_crate_that_its_test_is_built_from
@@ -16,7 +16,7 @@ enforcement:
   upstream-changes-are-listed:
   - gate:.github/scripts/fork_changes.py
   - test:.github/scripts/test_fork_changes.py::test_missing_row
-  - workflow:.github/workflows/antt.yml
+  - workflow:.github/workflows/antt.yml::The quick checks of the whole tree (tree_checks.py)
 body:
   stack-crates-are-std-only: Each crate under stack/ builds with rustc alone, uses only std, keeps its tests in tests.rs and treats warnings as errors.
   every-stack-test-has-a-control: Every stack test is proved able to fail by a planted bug in stack/controls.py that makes exactly that test fail.

@@ -32,3 +32,12 @@ errors_test(
     expected = "refused.stderr",
     deps = ["//library/core"],
 )
+
+program_test(
+    name = "flow_results",
+    srcs = ["flow_results.rt"],
+    const_eval = True,
+    output = "flow_results.stdout",
+    root = "flow_results.rt",
+    deps = ["//library/std"],
+)

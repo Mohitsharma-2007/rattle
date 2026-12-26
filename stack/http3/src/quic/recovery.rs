@@ -155,8 +155,7 @@ pub enum Timeout {
     Probe(Space),
 }
 
-/// Loss detection and congestion control of a connection on one path. After a
-/// Retry packet, or on a new path, start with a new one.
+/// Loss detection and congestion control of a connection on one path at a time.
 #[derive(Clone, Debug)]
 pub struct Recovery {
     side: Side,
@@ -175,6 +174,8 @@ pub struct Recovery {
     is_blocked: bool,
     ce: [u64; 3],
     sent_count: u64,
+    /// The first place of a packet on the path in use.
+    path_start: u64,
     /// The places of acknowledged packets that were sent after one that still
     /// waits.
     acked: BTreeSet<u64>,
@@ -198,6 +199,7 @@ impl Recovery {
             is_blocked: false,
             ce: [0; 3],
             sent_count: 0,
+            path_start: 0,
             acked: BTreeSet::new(),
         }
     }
@@ -254,6 +256,23 @@ impl Recovery {
         self.set_timer(now);
     }
 
+    /// The peer is on another network (RFC 9000 section 9.4): nobody knows its round-trip
+    /// time and window. What went to the last one can still be acknowledged or lost, but
+    /// says nothing about this one.
+    pub fn on_new_path(&mut self, max_datagram: u64, now: u64) {
+        self.rtt = Rtt::new(INITIAL_RTT);
+        self.congestion = Congestion::new(max_datagram);
+        self.path_start = self.sent_count;
+        self.probes = 0;
+        self.set_timer(now);
+    }
+
+    /// The packet with `next_number` was sent for `places`: it isn't missed if it is lost,
+    /// and tells nothing about the path in use.
+    pub fn on_probe_sent(&mut self, space: Space) {
+        self.spaces[space as usize].next += 1;
+    }
+
     /// The packet with `next_number` was sent.
     pub fn on_sent(&mut self, space: Space, size: u64, content: Content, now: u64) {
         let packets = &mut self.spaces[space as usize];
@@ -306,16 +325,19 @@ impl Recovery {
             packets.waiting.remove(&it.number);
             self.acked.insert(it.order);
         }
-        if newest.number == largest && acked.iter().any(|it| it.content == Content::AckEliciting) {
+        let is_here = |it: &Sent| it.order >= self.path_start;
+        if is_here(&newest) && newest.number == largest && acked.iter().any(|it| it.content == Content::AckEliciting) {
             let delay = if self.is_confirmed { delay.min(self.max_ack_delay) } else { delay };
             self.rtt.update(now.saturating_sub(newest.time), delay, now);
         }
         if let Some(ce) = ce.filter(|it| *it > self.ce[space as usize]) {
             self.ce[space as usize] = ce;
-            self.congestion.on_congestion(newest.time, now);
+            if is_here(&newest) {
+                self.congestion.on_congestion(newest.time, now);
+            }
         }
         let lost = self.take_lost(space, now);
-        for it in acked.iter().filter(|it| it.content != Content::Free) {
+        for it in acked.iter().filter(|it| it.content != Content::Free && it.order >= self.path_start) {
             self.congestion.on_acked(it.size, it.time);
         }
         if self.is_address_validated() {
@@ -358,6 +380,15 @@ impl Recovery {
         self.set_timer(now);
     }
 
+    /// A client starts over after a Retry packet (section 6.3), but for the packet
+    /// numbers (RFC 9000 section 17.2.5.3).
+    pub fn on_retry(&mut self, max_datagram: u64, now: u64) {
+        let next = self.spaces[Space::Initial as usize].next;
+        *self = Recovery::new(self.side, max_datagram, INITIAL_RTT);
+        self.spaces[Space::Initial as usize].next = next;
+        self.set_timer(now);
+    }
+
     /// Whether the peer is sure of this side's address. A server counts as sure
     /// that a client is, and a client learns it from the Handshake space.
     fn is_address_validated(&self) -> bool {
@@ -384,7 +415,8 @@ impl Recovery {
         for it in &lost {
             packets.waiting.remove(&it.number);
         }
-        let in_flight = lost.iter().filter(|it| it.content != Content::Free);
+        let path_start = self.path_start;
+        let in_flight = lost.iter().filter(|it| it.content != Content::Free && it.order >= path_start);
         in_flight.clone().for_each(|it| self.congestion.forget(it.size));
         if let Some(last) = in_flight.map(|it| it.time).max() {
             self.congestion.on_congestion(last, now);

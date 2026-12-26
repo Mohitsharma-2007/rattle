@@ -3,8 +3,9 @@
 
 //! Telling types apart at run time.
 //!
-//! Every `'static` type is `Any`, unless it is or has as an argument a function pointer, a closure or a
-//! `dyn` that binds lifetimes, as `dyn Fn(&u8)` does, has one trait twice, or fixes a generic associated type.
+//! Every `'static` type is `Any`, unless it is or has as an argument a function pointer, an `async` block, a
+//! generic function's closure or a `dyn` that binds lifetimes, as `dyn Fn(&u8)` does, has one trait twice, or
+//! fixes a generic associated type.
 //! Generic code has to ask for `T: Any`, since an id is made from that bound's witness.
 //!
 //! An id also goes by the impls that a type holds, as `Peekable<I>` holds `I`'s `Iterator`. So the type isn't

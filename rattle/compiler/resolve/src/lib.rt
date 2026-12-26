@@ -43,7 +43,7 @@ pub use collect::{Source, Unread};
 pub use constant::integer_bits;
 pub use definitions::Definitions;
 pub use error::{Error, Feature, ForeignError, ImplError, LevelError};
-pub use headers::declared_uses;
+pub use headers::{OwnLayout, declared_uses, own_layout};
 pub use interface::{HiddenMarker, HiddenMarkers, Interface, MadeItems};
 pub use macros::transcript::Transcript;
 pub use macros::whereabouts::{Breaks, Surroundings, Whereabouts};

@@ -67,6 +67,7 @@ class Repo:
         self.write("antt/crates/antt-lsp/src/lib.rs", "pub fn f() {}\n")
         self.write("antt/crates/antt-core/src/lib.rs", "pub fn core() {}\n")
         self.write("rattle/examples/hello.rt", "fn main() {}\n")
+        self.write("docs/sealed.rs", "#![forbid(unsafe_code)]\npub fn f() {}\n")
         self.write("rattle/examples/run.py", "print(1)\n", mode=0o755)
         self.write("REDTEST-CHECKLIST.yaml", "rows: []\n")
         self.write(".github/workflows/ci.yml", "name: ci\n")
@@ -103,7 +104,9 @@ class Repo:
         return c
 
 
-class Gate(unittest.TestCase):
+class Judging(unittest.TestCase):
+    """One repository, and what the gate says of a change to it."""
+
     @classmethod
     def setUpClass(cls):
         cls.repo = Repo()
@@ -123,6 +126,8 @@ class Gate(unittest.TestCase):
         self.assertEqual(verdict, "hold")
         self.assertEqual(reasons, [reason])
 
+
+class Gate(Judging):
     # ----- positive controls -----
 
     def test_clean_prose_merges(self):
@@ -247,8 +252,13 @@ class Gate(unittest.TestCase):
         self.held("binary", edits={"docs/a.md": "windows\r\nline\r\n"})
 
     def test_each_invisible_class_is_held(self):
-        for ch in ("\u202e", "\u2066", "\u200b", "\u200d", "\ufeff", "\U000e0041", "\ue000", "\x1b"):
+        for ch in ("\u202e", "\u2066", "\u200b", "\u200d", "\ufeff", "\U000e0041", "\ue000", "\x1b",
+                   "\ufe0f", "\ufe00", "\U000e0100", "\U000e01ef", "\u034f", "\u180b"):
             self.held("invisible", edits={"docs/a.md": f"safe{ch}text\n"})
+
+    def test_a_decomposed_accent_is_no_invisible_mark(self):
+        # U+0301 is a combining mark (Mn) like the hidden ones, but it draws: it is the acute accent on e.
+        self.assertEqual(self.judge({"docs/a.md": "cafe\u0301\n"}), ("auto", []))
 
     def test_non_ascii_in_code_is_held(self):
         self.held("non-ascii", edits={"rattle/examples/x.rt": "let \u0430 = 1\n"})
@@ -278,6 +288,13 @@ class Gate(unittest.TestCase):
         self.held("opaque", edits={"rattle/examples/x.rt": "let x = 1; " * 60 + "\n"})
         self.held("opaque", edits={"docs/a.md": "![x](data:" + "QUJD" * 40 + ")\n"})
         self.held("opaque", edits={"rattle/examples/x.rt": "let k = \"" + "QUJD" * 40 + "\"\n"})
+
+    def test_a_ruled_line_or_a_long_path_is_not_a_blob(self):
+        path = "rattle/compiler/driver/tests/fixtures/programs/standard-library/collections/ordered/maps/entries/occupied-and-vacant-ones2/"
+        self.assertGreater(len(path), 119)
+        for line in ("// " + "-" * 200, "// " + "=" * 200, "// " + path):
+            self.assertEqual(self.judge({"rattle/examples/a.rt": line + "\n"}), ("auto", []), line)
+        self.held("opaque", edits={"rattle/examples/a.rt": "// " + "aB3/xY9+Zq0k" * 12 + "\n"})
 
     def test_generated_checklist_may_have_long_lines(self):
         self.assertEqual(self.judge({"REDTEST-CHECKLIST.yaml": "rows: [" + "a, " * 300 + "]\n"}),
@@ -312,7 +329,13 @@ class Gate(unittest.TestCase):
         self.assertIn("moved", G.TRANSIENT)
 
     def test_new_link_host_is_held(self):
-        self.held("link", edits={"docs/a.md": "Buy at https://spam.example/x\n"})
+        self.held("link", edits={"docs/a.md": "Buy at https://spam.shop/x\n"})
+
+    def test_a_host_that_nobody_can_own_is_fine(self):
+        for host in ("example.com", "api.example.org", "shop.test", "a.invalid", "localhost", "127.0.0.1"):
+            self.assertEqual(self.judge({"docs/a.md": f"Call http://{host}/x\n"}), ("auto", []), host)
+        for host in ("example.com.shop", "notexample.com", "127.0.0.1.shop"):
+            self.held("link", edits={"docs/a.md": f"Call http://{host}/x\n"})
 
     def test_known_link_host_is_fine(self):
         self.assertEqual(self.judge({"docs/a.md": "See https://openrattle.org/docs\n"}), ("auto", []))
@@ -322,12 +345,48 @@ class Gate(unittest.TestCase):
                      "\"axioms\": [\"x\"]", "antt check --unproved"):
             self.held("axiom", edits={"rattle/examples/x.rt": line + "\n"})
 
+    def test_a_line_of_rust_that_a_ban_on_unsafe_code_does_not_see_is_held(self):
+        for line in ("macro_rules! m { () => { unsafe { f() } } }", "#[unsafe(no_mangle)]", "#[no_mangle]",
+                     "// unsafe is fine here", "#![allow(unsafe_code)]", 'include!("notes.md");',
+                     '#[path = "notes.md"] mod notes;', '#[path="notes.md"] mod notes;'):
+            self.held("unsafe", edits={"docs/x.rs": line + "\n"})
+
+    def test_a_crate_that_no_longer_forbids_unsafe_code_is_held(self):
+        self.held("unsafe", edits={"docs/sealed.rs": "pub fn f() {}\n"})
+        self.held("unsafe", edits={"docs/sealed.rs": None})
+
+    def test_rust_with_no_unsafe_code_is_fine(self):
+        self.assertEqual(self.judge({"docs/sealed.rs": "#![forbid(unsafe_code)]\npub fn g() {}\n",
+                                     "docs/a.md": "This is unsafe.\n"}), ("auto", []))
+
+    def test_a_comparison_with_a_path_is_no_path_attribute(self):
+        for line in ('assert!(got.path == "/v1/logs");', 'if path== other {}'):
+            self.assertEqual(self.judge({"docs/x.rs": line + "\n"}), ("auto", []))
+
     def test_ci_must_be_finished_and_green(self):
         pending = [dict(GOOD_CHECKS[0], status="in_progress", conclusion=None)] + GOOD_CHECKS[1:]
         failed = GOOD_CHECKS + [{"name": "host-tests", "status": "completed", "conclusion": "failure",
                                  "app": "github-actions"}]
         for checks in ([], pending, failed, GOOD_CHECKS[1:]):
             self.held("ci", edits={"docs/a.md": "a\n"}, checks=checks)
+
+    def test_a_cancelled_older_run_does_not_hold(self):
+        old = dict(GOOD_CHECKS[0], conclusion="cancelled", started="2026-12-24T01:00:00Z")
+        new = dict(GOOD_CHECKS[0], started="2026-12-24T02:00:00Z")
+        self.assertEqual(G.without_replaced([old, new, GOOD_CHECKS[1]]), [new, GOOD_CHECKS[1]])
+        other = dict(new, app="somebody-else")
+        self.assertEqual(G.without_replaced([old, other]), [old, other])  # another app's run replaces nothing
+
+    def test_a_failed_newest_run_holds(self):
+        good = dict(GOOD_CHECKS[0], started="2026-12-24T01:00:00Z")
+        for last in ("failure", "cancelled"):
+            bad = dict(good, conclusion=last, started="2026-12-24T02:00:00Z")
+            self.held("ci", edits={"docs/a.md": "a\n"}, checks=G.without_replaced([good, bad, GOOD_CHECKS[1]]))
+
+    def test_a_newer_run_of_that_name_does_not_hide_a_failure(self):
+        bad = dict(GOOD_CHECKS[0], conclusion="failure", started="2026-12-24T01:00:00Z")
+        new = dict(GOOD_CHECKS[0], started="2026-12-24T02:00:00Z")
+        self.held("ci", edits={"docs/a.md": "a\n"}, checks=G.without_replaced([bad, new, GOOD_CHECKS[1]]))
 
     def test_foreign_check_is_ignored(self):
         fake = [dict(GOOD_CHECKS[0], app="someone-else"), GOOD_CHECKS[1]]
@@ -389,12 +448,153 @@ class Gate(unittest.TestCase):
         files = self.repo.change({".github/workflows/ci.yml": "x\n"})
         self.assertEqual(G.ci_reasons(GOOD_PR, files, self.repo.ctx()), {"owned"})
 
+    def test_ci_approval_refused_for_every_owned_path(self):
+        # .github/ is not the only owned path: tools/, the site and root files are too, and a
+        # first-time contributor's CI run must not be approved for them either.
+        for path in ("tools/maintainer/land-pr.sh", "site/index.md", "MAINTAINERS", "GC.yaml", "LICENSE"):
+            files = self.repo.change({path: "x\n"})
+            self.assertEqual(G.ci_reasons(GOOD_PR, files, self.repo.ctx()), {"owned"}, path)
+
     def test_ci_caps(self):
         files = self.repo.change({"rattle/examples/x.rt": "fn main() {}\n"})
         ctx = self.repo.ctx(author_ci_today=POLICY["first_time_ci_per_author_per_day"])
         self.assertEqual(G.ci_reasons(GOOD_PR, files, ctx), {"rate"})
         ctx = self.repo.ctx(repo_ci_today=POLICY["first_time_ci_per_day"])
         self.assertEqual(G.ci_reasons(GOOD_PR, files, ctx), {"rate"})
+
+
+
+class Approval(Judging):
+    """What a core maintainer's approval of the head answers, and what it never does."""
+
+    TEAM = "@o " + T.CORE_TEAM
+    OWNERS = CODEOWNERS.replace("* @o", "* " + TEAM).replace("antt-core/ @o", "antt-core/ " + TEAM)
+
+    def approved(self, edits, owner=False, **kw):
+        return self.judge(edits, pr={"approved_by_core": "ann", "approved_by_owner": owner, **kw.pop("pr", {})},
+                          owners=G.owner_rules(self.OWNERS), **kw)
+
+    def test_an_approval_at_the_head_lets_an_owned_path_merge(self):
+        edits = {"arm64-model/a.txt": "a\n"}
+        self.assertEqual(self.judge(edits, owners=G.owner_rules(self.OWNERS)), ("hold", ["owned"]))
+        self.assertEqual(self.approved(edits), ("auto", []))
+
+    def test_an_approval_answers_what_asks_a_person_to_look(self):
+        self.assertEqual(self.approved({"docs/a.md": "See https://news.shop/x\n", "stack/x/Cargo.toml": "[package]\n"}),
+                         ("auto", []))
+
+    def test_the_owners_own_paths_need_the_owner_too(self):
+        edits = {".github/workflows/ci.yml": "name: other\n"}
+        self.assertEqual(self.approved(edits), ("hold", ["owned"]))
+        self.assertEqual(self.approved(edits, owner=True), ("auto", []))
+
+    def test_no_approval_answers_what_a_machine_found(self):
+        edits = {"docs/a.md": "a\n"}
+        self.assertEqual(self.approved(edits, checks=GOOD_CHECKS[:1]), ("hold", ["ci"]))
+        self.assertEqual(self.approved(edits, main_red=True), ("hold", ["main-red"]))
+        self.assertEqual(self.approved(edits, pr={"changes_requested": True}), ("hold", ["objection"]))
+        self.assertEqual(self.approved(edits, pr={"open_threads": 1}), ("hold", ["threads"]))
+        self.assertEqual(self.approved({"docs/a.md": "a\u202eb\n"}), ("hold", ["invisible"]))
+        self.assertEqual(self.approved({"antt/crates/antt-lsp/src/lib.rs": "pub fn z() {}\n"}), ("hold", ["untested"]))
+
+    def test_proved_code_waits_for_its_proof_run_whoever_approved(self):
+        for path in ("rattle/library/std/src/a.rt", "rattle/compiler/cli/proofs/A.antt"):
+            self.assertEqual(self.approved({path: "fn a() {}\n"}), ("hold", ["unproved"]), path)
+
+    def review(self, who, state="APPROVED", head="x"):
+        return {"user": {"login": who}, "state": state, "commit_id": head}
+
+    def test_an_approval_of_an_older_commit_does_not_free_an_owned_path(self):
+        self.assertIsNone(G.core_approval([self.review("Ann", head="older")], {"ann"}, {"ada"}, "x"))
+        self.assertEqual(G.core_approval([self.review("Ann", head="older"), self.review("Ann")], {"ann"}, {"ada"}, "x"), "ann")
+
+    def test_a_strangers_approval_frees_nothing(self):
+        self.assertIsNone(G.core_approval([self.review("bob")], {"ann"}, {"ada"}, "x"))
+
+    def test_nobody_approves_their_own_work(self):
+        self.assertIsNone(G.core_approval([self.review("Ann")], {"ann"}, {"ada", "ann"}, "x"))
+
+    def test_an_approval_that_was_taken_back_frees_nothing(self):
+        for later in ("CHANGES_REQUESTED", "DISMISSED"):
+            self.assertIsNone(G.core_approval([self.review("ann"), self.review("ann", later)], {"ann"}, set(), "x"))
+        self.assertEqual(G.core_approval([self.review("ann"), self.review("ann", "COMMENTED")], {"ann"}, set(), "x"), "ann")
+
+
+class SharedLists(Judging):
+    def go(self, new):
+        old = "lessons:\n  a:\n    guards: [x.py]\n"
+        files = [{"path": "MISTAKES.yaml", "status": "M", "old_mode": "100644", "new_mode": "100644",
+                  "old": old.encode(), "data": new.encode()}]
+        return self.judge(files=files, owners=G.owner_rules("* @o\n/MISTAKES.yaml\n"))
+
+    def test_a_new_lesson_merges(self):
+        self.assertEqual(self.go("lessons:\n  a:\n    guards: [x.py]\n  b:\n    cause: " + "word " * 200 + "\n"), ("auto", []))
+
+    def test_a_lesson_that_loses_its_guard_is_held(self):
+        self.assertEqual(self.go("lessons:\n  a:\n    guards: []\n"), ("hold", ["list"]))
+
+
+class Conflicts(unittest.TestCase):
+    """conflicts() and conflict_text(): in which files a pull request conflicts, and whose move that is."""
+
+    def setUp(self):
+        self.repo = Repo()
+        self.addCleanup(self.repo.tmp.cleanup)
+        self.repo.write("FORK-CHANGES.yaml", "files:\n  - one\n")
+        git(self.repo.dir, "add", "-A")
+        git(self.repo.dir, "commit", "-qm", "the list")
+
+    def both(self, ours, theirs):
+        """main and a pull request branch that each wrote some files; the files they conflict in."""
+        git(self.repo.dir, "checkout", "-q", "-B", "pr", "main")
+        for path, text in theirs.items():
+            self.repo.write(path, text)
+        git(self.repo.dir, "add", "-A")
+        git(self.repo.dir, "commit", "-qm", "pr")
+        git(self.repo.dir, "checkout", "-q", "main")
+        for path, text in ours.items():
+            self.repo.write(path, text)
+        git(self.repo.dir, "add", "-A")
+        git(self.repo.dir, "commit", "-qm", "main moved")
+        return G.conflicts("main", "pr", cwd=self.repo.dir)
+
+    def test_the_files_that_conflict_are_named_and_no_others(self):
+        found = self.both({"FORK-CHANGES.yaml": "files:\n  - one\n  - ours\n", "docs/guide.md": "# Ours\n",
+                           "docs/new.md": "ours\n"},
+                          {"FORK-CHANGES.yaml": "files:\n  - one\n  - theirs\n", "docs/guide.md": "# Theirs\n",
+                           "rattle/examples/hello.rt": "fn main() { }\n"})
+        self.assertEqual(found, ["FORK-CHANGES.yaml", "docs/guide.md"])
+
+    def test_a_pull_request_that_merges_cleanly_has_none(self):
+        self.assertEqual(self.both({"docs/new.md": "ours\n"}, {"docs/guide.md": "# Theirs\n"}), [])
+
+    def test_a_commit_that_is_not_there_is_an_error_not_a_clean_merge(self):
+        with self.assertRaises(subprocess.CalledProcessError):
+            G.conflicts("main", "no-such-branch", cwd=self.repo.dir)
+
+    def test_a_conflict_in_code_is_the_authors_move(self):
+        text = G.conflict_text(["FORK-CHANGES.yaml", "stack/client/src/lib.rs"])
+        self.assertIn("- `FORK-CHANGES.yaml`\n- `stack/client/src/lib.rs`\n", text)
+        self.assertIn("your move", text)
+        self.assertNotIn("don't need to do anything", text)
+
+    def test_a_conflict_in_the_lists_alone_needs_no_move_of_the_author(self):
+        text = G.conflict_text(["FORK-CHANGES.yaml", "REDTEST-CHECKLIST.yaml"])
+        self.assertIn("a maintainer can land this as it is, and you don't need to do anything", text)
+        self.assertNotIn("your move", text)
+
+    def test_a_file_name_that_is_not_plain_is_counted_and_not_shown(self):
+        odd = ["docs/@everyone.md", "docs/`x` [y](https://example.invalid).md", "-rf", "docs/a b.md"]
+        text = G.conflict_text(odd + ["docs/guide.md"])
+        self.assertIn("- `docs/guide.md`\n- and 4 more\n", text)
+        for name in odd:
+            self.assertNotIn(name, text)
+        self.assertIn("your move", text)
+
+    def test_a_long_list_is_cut(self):
+        text = G.conflict_text([f"docs/{n:02}.md" for n in range(25)])
+        self.assertIn("- `docs/09.md`\n- and 15 more\n", text)
+        self.assertNotIn("docs/10.md", text)
 
 
 class Blobless(unittest.TestCase):

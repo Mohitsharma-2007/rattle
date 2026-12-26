@@ -1,12 +1,12 @@
 # Resolving a shared dependency
 
 [resolver.json](resolver.json) gives clients the same inputs and expected results
-for [package resolution](../../../rfcs/0000-packages.md#versions). Each case
+for [package resolution](../../../rfcs/0157-packages.md#versions). Each case
 starts with a fresh index, cache, and program. Different cases may assign
 different bytes to the same example URL. No downloads are needed.
 
 1. Start with `manifest` as the program's `Rattle.json` and request `add` by name.
-2. Read `index` as a schema 1 [package index](../../../rfcs/0000-package-index.md).
+2. Read `index` as a schema 1 [package index](../../../rfcs/0554-package-index.md).
    Each key names a package. Its array holds the records in file order.
 3. On success, compare the whole resulting `Rattle.json` with `lock` as JSON,
    ignoring object key order. This check does not read `Rattle.lock.json`.

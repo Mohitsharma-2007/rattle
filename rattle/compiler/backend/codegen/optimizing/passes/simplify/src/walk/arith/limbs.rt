@@ -9,8 +9,8 @@ ghost { from Rattle.machine.types use Size };
 ghost { from Rattle.mid.types use BinOp, Operand };
 ghost {
   from Rattle.simplify.specs.Rules.Limbing use
-    Alike, Flagged, LimbFlags, LimbRule, LimbTested, Made, Parts, Step as Step_, StepCarry, StepOf,
-    SumCarry
+    Alike, Flagged, Less, LimbFlags, LimbRule, LimbTested, Made, Parts, Step as Step_, StepCarry,
+    StepOf, SumCarry
 };
 ghost { from Rattle.simplify.specs.Walk.Conditions use LiveTest };
 ghost { from Rattle.simplify.specs.Walk.Conditions.FlagArms use IsBit };
@@ -31,7 +31,8 @@ use crate::walk::words::exact::checked;
 use crate::walk::words::pairs::steps;
 use machine::{Size, Width};
 use mid::{BinOp, Cond, Inst, Operand, Reg, Test, ThreeOp};
-use mid_func::operand::same;
+use mid_func::operand::{imm, same};
+use support::word;
 
 /// Two operands, of a test or of an operation.
 #[derive(Clone, Copy)]
@@ -62,6 +63,25 @@ fn made_by(w: &Walk, op: BinOp, a: Operand) -> Option<Two>
         } if own == op => Some(Two { x: lhs, y: rhs }),
         _ => None,
     }
+}
+
+/// The parts of a difference. A line that takes away a number adds what gives 2^64 with it.
+fn less_by(w: &Walk, d: Operand) -> Option<Two>
+    requires { WalkOk w.now × Live (out_of w.now) d }
+    ensures { Less (out_of w.now) (values_of w.now) d result }
+{
+    if let Some(of) = made_by(w, BinOp::Sub, d) {
+        return Some(of);
+    }
+    let of = made_by(w, BinOp::Add, d)?;
+    let k = w.t.values.known_of(of.y);
+    if !k.is_exact() {
+        return None;
+    }
+    Some(Two {
+        x: of.x,
+        y: imm(word::neg(k.lo)),
+    })
 }
 
 /// The operands of the test `x < y` that set the flag.
@@ -283,15 +303,26 @@ fn taken(w: &mut Walk, dest: Dest, a: Operand, sum: Operand) -> Option<Operand>
     Some(both(w, dest, true, x, of.x, flag))
 }
 
-/// `(a - b) - c`, where `c` is the carry of a step.
+/// Whether a test made the bit, and a line above asked if `x` is below `y`. So the difference is the
+/// second limb of a long one.
+fn follows_test(w: &Walk, of: Two, bit: Operand) -> bool
+    requires { WalkOk w.now × Live (out_of w.now) bit }
+{
+    below(w, bit).is_some() && was_tested(w, of.x, of.y)
+}
+
+/// `(a - b) - c`, where `c` is the carry of a step or of the first limb.
 fn taken_twice(w: &mut Walk, dest: Dest, d: Operand, c: Operand) -> Option<Operand>
     requires {
         WalkOk w.old × Aimed (out_of w.old) dest × Live (out_of w.old) d × Live (out_of w.old) c
     }
     ensures { LimbRule w.old w.new dest Size.S64 BinOp.Sub d c result }
 {
-    let of = made_by(w, BinOp::Sub, d)?;
-    if !is_bit(w, c) || !is_carry(w, c) {
+    let of = less_by(w, d)?;
+    if !is_bit(w, c) {
+        return None;
+    }
+    if !is_carry(w, c) && !follows_test(w, of, c) {
         return None;
     }
     let Operand::Reg { reg: x } = of.x else {
@@ -416,7 +447,7 @@ fn borrowed_twice(
 {
     let x = below(w, first)?;
     let y = below(w, second)?;
-    let d = made_by(w, BinOp::Sub, y.x)?;
+    let d = less_by(w, y.x)?;
     if !alike(w, d.x, x.x) {
         return None;
     }

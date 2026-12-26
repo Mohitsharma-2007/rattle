@@ -2,7 +2,7 @@
 //! contracts: the examples of RFC 4180 section 2, every split of the
 //! input, round trips, the limits and the malformed input.
 
-use crate::{Error, ErrorKind, Limits, Reader, Record, Writer};
+use crate::{ColumnError, Error, ErrorKind, Limits, Reader, Record, Writer};
 
 /// A generous limit set for tests that are not about limits.
 fn loose() -> Limits {
@@ -251,33 +251,92 @@ fn a_field_that_is_not_utf8_is_refused() {
     assert_eq!(err.line, 1);
 }
 
-#[test]
-fn the_header_row_is_kept_and_lookup_is_by_name() {
-    let limits = loose();
-    let mut reader = Reader::new(b',', limits).with_header();
-    let mut rest: &[u8] = b"name,city,note\r\nAda,London,\"1+1\"\r\nBob,Paris,\r\n";
+/// Read all of `input` with its first record as the names.
+fn read_named(input: &[u8]) -> (Reader, Vec<Record>) {
+    let mut reader = Reader::new(b',', loose()).with_header();
     let mut records = Vec::new();
+    let mut rest = input;
     while !rest.is_empty() {
         let (used, record) = reader.feed(rest).unwrap();
         rest = &rest[used..];
-        if let Some(record) = record {
-            records.push(record);
-        }
+        records.extend(record);
     }
-    if let Some(record) = reader.finish().unwrap() {
-        records.push(record);
+    records.extend(reader.finish().unwrap());
+    (reader, records)
+}
+
+/// The fields of `record` under `names`, `None` where the record has none.
+fn named<'a>(reader: &Reader, record: &'a Record, names: &[&str]) -> Vec<Option<&'a str>> {
+    names.iter().map(|name| record.get(reader.column(name).unwrap()).map(String::as_str)).collect()
+}
+
+#[test]
+fn a_column_is_found_by_its_name_wherever_it_moves() {
+    for input in [&b"name,city\r\nAda,London\r\n"[..], b"city,name\r\nLondon,Ada\r\n"] {
+        let (reader, records) = read_named(input);
+        assert_eq!(records.len(), 1, "the header row is not returned as a record");
+        assert_eq!(named(&reader, &records[0], &["name", "city"]), [Some("Ada"), Some("London")]);
     }
-    assert_eq!(reader.header(), Some(&["name".to_string(), "city".to_string(), "note".to_string()][..]));
-    assert_eq!(records.len(), 2, "the header row is not returned as a record");
-    assert_eq!(reader.get(&records[0], "name"), Some("Ada"));
-    assert_eq!(reader.get(&records[0], "city"), Some("London"));
-    assert_eq!(reader.get(&records[0], "note"), Some("1+1"));
-    assert_eq!(reader.get(&records[1], "note"), Some(""));
-    assert_eq!(reader.get(&records[0], "missing"), None);
-    // Without with_header there is no header to look up.
-    let plain = Reader::new(b',', limits);
-    assert_eq!(plain.header(), None);
-    assert_eq!(plain.get(&records[0], "name"), None);
+}
+
+#[test]
+fn a_name_that_is_not_there_is_an_error_that_says_which() {
+    let (reader, _) = read_named(b"name,city\n");
+    assert_eq!(reader.column("note"), Err(ColumnError::Missing("note".to_string())));
+}
+
+#[test]
+fn names_are_compared_exactly() {
+    let (reader, _) = read_named(b"Name, city \n");
+    assert_eq!(reader.column("Name"), Ok(0));
+    assert_eq!(reader.column(" city "), Ok(1));
+    for near in ["name", "city", "Name "] {
+        assert_eq!(reader.column(near), Err(ColumnError::Missing(near.to_string())));
+    }
+}
+
+#[test]
+fn a_repeated_name_is_an_error_only_when_it_is_asked_for() {
+    let (reader, records) = read_named(b"id,x,,x,\n1,2,3,4,5\n");
+    assert_eq!(reader.column("x"), Err(ColumnError::Repeated("x".to_string())));
+    assert_eq!(reader.column(""), Err(ColumnError::Repeated(String::new())));
+    assert_eq!(named(&reader, &records[0], &["id"]), [Some("1")]);
+}
+
+#[test]
+fn a_short_row_lacks_the_field_and_a_long_row_keeps_the_rest() {
+    let (reader, records) = read_named(b"a,b,c\n1\n1,,3,4\n");
+    assert_eq!(named(&reader, &records[0], &["a", "b", "c"]), [Some("1"), None, None]);
+    assert_eq!(named(&reader, &records[1], &["a", "b", "c"]), [Some("1"), Some(""), Some("3")]);
+    assert_eq!(records[1], ["1", "", "3", "4"], "the field without a name is still in the record");
+}
+
+#[test]
+fn an_empty_file_has_no_names() {
+    for input in [&b""[..], b"\xef\xbb\xbf"] {
+        let (reader, records) = read_named(input);
+        assert_eq!(records, Vec::<Record>::new());
+        assert_eq!(reader.header(), None);
+        assert_eq!(reader.column("name"), Err(ColumnError::NoHeader));
+    }
+}
+
+#[test]
+fn there_are_no_names_before_the_first_record_ends_or_without_with_header() {
+    let mut reader = Reader::new(b',', loose()).with_header();
+    reader.feed(b"name").unwrap();
+    assert_eq!(reader.column("name"), Err(ColumnError::NoHeader));
+    reader.finish().unwrap();
+    assert_eq!(reader.column("name"), Ok(0), "a file of names alone, with no line break");
+    let mut plain = Reader::new(b',', loose());
+    plain.feed(b"name\n").unwrap();
+    assert_eq!(plain.column("name"), Err(ColumnError::NoHeader));
+}
+
+#[test]
+fn a_byte_order_mark_is_not_part_of_the_first_name() {
+    let (reader, _) = read_named(b"\xef\xbb\xbfname,city\n");
+    assert_eq!(reader.column("name"), Ok(0));
 }
 
 #[test]

@@ -42,7 +42,7 @@ pub use callees::Neighbors;
 pub use code::optimize::{NoBackend, ProvedBackend};
 pub use code::{covers_signature, has_few_terms};
 pub use compare::{check_origins, executable_for};
-pub use copies::{Room, have_values};
+pub use copies::{Room, have_values, last_name};
 pub use copies::later::{Shared, asked_by};
 pub use copies::used::Usable;
 pub use declarations::Declarations;
@@ -56,7 +56,7 @@ pub use linked::{executable_beside, executable_with_copies, link_pieces, link_wi
 pub use locals::check_locals;
 pub use output::{define_body, define_pointee, define_thunk};
 pub use piece::{check_compiled, compile_piece, compile_piece_with, draft_piece};
-pub use program::{Program, Seen, link_hosted, link_program, runtime_config};
+pub use program::{Program, Seen, link_archive, link_hosted, link_program, runtime_config};
 pub use recipe::{define_recipe, define_tables, is_scope};
 pub use separate::{Context, Definitions, Series, compile, declare, own_declarations};
 pub use unit::{Named, Part, Unit, without_body};

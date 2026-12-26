@@ -4,16 +4,23 @@
 -- The goals of what holds a position in a map.
 from RattleGenerated.Prelude use ThisTarget
 mod Entries {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ
 use Rattle.std.crate.needs {𝓁} as needs
 from Rattle.std.crate.proofs.Collections.Hashed.Hashes use with_no_more
 from Rattle.std.crate.proofs.Collections.Hashed.Places use
     from_gives, read, still_at, taken, then_lent, to_gives, written
+from Rattle.std.crate.proofs.Collections.Ordered.Lists {𝓁} use set_same
 from Rattle.std.specs.Collections.Hashed use IsFor
-from Rattle.std.specs.Collections.RawMap use entries
+from Rattle.std.specs.Collections.RawMap use
+    Adds, Puts, Raw, Reorders, Replaces, Writes, entries, index_of
 from Rattle.std.specs.Lemmas.Distinct use after_seeking
 from Rattle.std.specs.Lemmas.Hashed use no_key
+from RattleOwnership.References use MutValue
+from native.List use set
+from std.List use Permᴰ
+use std.List.Permᴰ
 from std.Logic use inl, inr
-from std.Path use ap, refl, subst, ◌∙◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 pub collections-hash_map-entry-impl-OccupiedEntry-a-K-V-S-key-returns :
     needs.collections-hash_map-entry-impl-OccupiedEntry-a-K-V-S-key-returns-goal
@@ -148,3 +155,79 @@ pub collections-hash_map-loose-impl-OccupiedEntry-a-K-V-into_mut-returns :
     needs.collections-hash_map-loose-impl-OccupiedEntry-a-K-V-into_mut-returns-goal
 collections-hash_map-loose-impl-OccupiedEntry-a-K-V-into_mut-returns _ it =
     rw (it.fields_of-self.is, ← it.end-value-field-1) (_, it.at_mut.ensures.writes)
+
+mod _ {K V : Type 0} where
+  -- A borrowed entry is written, and its borrow ends.
+  then_replaces : {before after : K × V} {slot : ℕ} {old new : Raw K V} (lent now : MutValue (Raw K V))
+      → lent ≡ record { old = old; new = new }
+      → Writes slot before after lent.old now.old
+      → now.new ≡ lent.new
+      → now.new ≡ now.old
+      → Replaces before after old new
+  then_replaces {slot = slot} lent _ is writes goes_on ends =
+      (index_of lent.old slot, grind only (is, writes.was_at), grind only (is, writes.sets, goes_on, ends))
+
+  -- An entry is put in a map that has made room, and the borrow of its value ends with no change.
+  then_adds : {entry put after : K × V} {number slot : ℕ} {old middle new : Raw K V} (lent : MutValue (Raw K V))
+      → Reorders old lent.old
+      → lent.new ≡ new
+      → put ≡ entry
+      → Puts number put slot lent.old middle
+      → Writes slot put after middle lent.new
+      → after ≡ put
+      → Adds entry old new
+  then_adds {put = put} {slot = slot} {middle = middle} lent reorders goes_on is puts writes same =
+      let stays : entries lent.new ≡ entries middle =
+        writes.sets ∙ ap (set (entries middle) (index_of middle slot)) same
+        ∙ set_same (entries middle) (index_of middle slot) put writes.was_at in
+      rw (← goes_on, ← is, stays) (Permᴰ.trans (Permᴰ.cons refl reorders) puts.moves)
+
+pub collections-hash_map-loose-impl-OccupiedEntry-a-K-V-key-returns :
+    needs.collections-hash_map-loose-impl-OccupiedEntry-a-K-V-key-returns-goal
+collections-hash_map-loose-impl-OccupiedEntry-a-K-V-key-returns _ it =
+    rw it.fields_of-self.is (it.used.result.now.1, it.used.ensures.value)
+
+pub collections-hash_map-loose-impl-OccupiedEntry-a-K-V-get-returns :
+    needs.collections-hash_map-loose-impl-OccupiedEntry-a-K-V-get-returns-goal
+collections-hash_map-loose-impl-OccupiedEntry-a-K-V-get-returns _ it =
+    rw it.fields_of-self.is (it.used.result.now.0, it.used.ensures.value)
+
+pub lang-rust-collections-hash_map-impl-HashMap-K-V-S-4-insert-returns :
+    needs.lang-rust-collections-hash_map-impl-HashMap-K-V-S-4-insert-returns-goal
+lang-rust-collections-hash_map-impl-HashMap-K-V-S-4-insert-returns _ it =
+    elim it.match-entry.branch [
+      | inl way ↦
+          let is = rw way.in-Occupied.is at it.entry.ensures.value in
+          let (own, writes) = way.insert.ensures.writes in
+          rw way.value-is
+            (own, then_replaces way.in-Occupied.field-0.0 way.borrow-insert.new.0 is writes
+              way.insert.ensures.goes_on.1 way.drop-entry.lower)
+      | inr way ↦
+          let (is, reorders, goes_on) = rw way.in-Vacant.is at it.entry.ensures.value in
+          let (_, _, puts, writes, same) = way.insert-in-Vacant.ensures.value in
+          rw way.value-is
+            (then_adds {old = it.args.self.old.field-0.raw} way.in-Vacant.field-0.0 reorders goes_on
+              (ap (λ key. (key, it.args.value)) is) puts writes (ap (λ value. (way.in-Vacant.field-0.1, value)) (way.end-value ∙ same)))
+    ]
+
+pub lang-rust-collections-hash_set-impl-HashSet-K-S-4-insert-returns :
+    needs.lang-rust-collections-hash_set-impl-HashSet-K-S-4-insert-returns-goal
+lang-rust-collections-hash_set-impl-HashSet-K-S-4-insert-returns _ it =
+    elim it.match-entry_by.branch [
+      | inl way ↦
+          let (is, _, _) = rw way.in-Occupied.is at it.entry_by.ensures.value in
+          rw (way.value-is, it.end-self) (grind only (is, way.drop-_entry.lower))
+      | inr way ↦
+          let (goes_on, is, _, _, rehashes) = rw way.in-Vacant.is at it.entry_by.ensures.value in
+          let (_, _, puts, writes, same) = way.insert.ensures.value in
+          rw (way.value-is, it.end-self)
+            (then_adds {old = it.args.self.old.field-0.raw} way.in-Vacant.field-0.0 rehashes.moves goes_on
+              (ap (λ key. (key, tt)) is) puts writes refl)
+    ]
+
+pub lang-rust-collections-hash_set-impl-HashSet-K-S-4-replace-returns-in_err-replace_by :
+    needs.lang-rust-collections-hash_set-impl-HashSet-K-S-4-replace-returns-in_err-replace_by-goal
+lang-rust-collections-hash_set-impl-HashSet-K-S-4-replace-returns-in_err-replace_by _ it =
+    let (_, added) = rw it.in_err-replace_by.is at it.replace_by.ensures.value in
+    let (_, _, _, _, rehashes, puts) = added in
+    rw it.end-self (Permᴰ.trans (Permᴰ.cons refl rehashes.moves) puts.moves)

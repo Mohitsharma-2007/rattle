@@ -279,16 +279,20 @@ pub fn presign(
     // everything else in the query string.
     let host_header = Header::new("host", host);
 
-    // Build the query parameters that go into the canonical request.
+    let mut result = vec![
+        Param { key: "X-Amz-Algorithm".into(), value: ALGORITHM.into() },
+        Param { key: "X-Amz-Credential".into(), value: credential },
+        Param { key: "X-Amz-Date".into(), value: amz_date },
+        Param { key: "X-Amz-Expires".into(), value: expires.to_string() },
+        Param { key: "X-Amz-SignedHeaders".into(), value: "host".into() },
+    ];
+
+    // The caller's own parameters are signed too, but not returned: they are in the URL already.
     let mut all_params: Vec<Param> = query
         .iter()
         .map(|(k, v)| Param { key: k.clone(), value: v.clone() })
         .collect();
-    all_params.push(Param { key: "X-Amz-Algorithm".into(), value: ALGORITHM.into() });
-    all_params.push(Param { key: "X-Amz-Credential".into(), value: credential });
-    all_params.push(Param { key: "X-Amz-Date".into(), value: amz_date.clone() });
-    all_params.push(Param { key: "X-Amz-Expires".into(), value: expires.to_string() });
-    all_params.push(Param { key: "X-Amz-SignedHeaders".into(), value: "host".into() });
+    all_params.extend(result.iter().cloned());
 
     let query_string = encode_query(&all_params);
     let (canonical, _signed) = canonical_request(method, uri, &query_string, &[host_header], UNSIGNED_PAYLOAD);
@@ -296,12 +300,6 @@ pub fn presign(
     let key = signing_key(credentials.secret(), &date_stamp, region, service);
     let signature = hex_digest(&hmac_sha256(&key, to_sign.as_bytes()));
 
-    // Return only the X-Amz-* parameters; the caller merges them with the
-    // original query.
-    let mut result: Vec<Param> = all_params
-        .into_iter()
-        .filter(|p| p.key.starts_with("X-Amz-"))
-        .collect();
     result.push(Param { key: "X-Amz-Signature".into(), value: signature });
     result
 }

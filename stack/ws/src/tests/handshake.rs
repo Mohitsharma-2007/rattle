@@ -414,3 +414,85 @@ fn nothing_a_client_caller_gives_can_split_the_request_or_replace_a_field() {
     assert!(!text.contains("Sec-WebSocket-Protocol"), "no protocol line when none is offered");
     assert_eq!(text.matches("\r\n").count(), 8, "{text}");
 }
+
+/// The request that a server makes of the `CONNECT` of HTTP/2 (RFC 8441 section 5.1): the method, `:authority` as
+/// `Host`, the `:protocol` field, and the fields of the example.
+fn connect(protocol: Option<&str>, fields: &[(&str, &str)]) -> Request {
+    let mut headers = vec![("host".to_string(), "server.example.com".to_string())];
+    headers.extend(protocol.map(|p| (":protocol".to_string(), p.to_string())));
+    headers.extend(fields.iter().map(|(n, v)| (n.to_string(), v.to_string())));
+    Request { method: "CONNECT".to_string(), path: "/chat".to_string(), query: None, version: (1, 1), headers }
+}
+
+const OVER_HTTP2: [(&str, &str); 4] = [
+    ("sec-websocket-protocol", "chat, superchat"),
+    ("sec-websocket-extensions", "permessage-deflate"),
+    ("sec-websocket-version", "13"),
+    ("origin", "http://www.example.com"),
+];
+
+#[test]
+fn the_connect_of_http2_is_accepted_and_answered_without_key_upgrade_or_connection() {
+    let request = connect(Some("websocket"), &OVER_HTTP2);
+    let handshake = accept(&request, &["superchat"]).unwrap();
+    assert_eq!(handshake.origin(), Some("http://www.example.com"));
+    assert_eq!(handshake.offered_protocols(), ["chat", "superchat"]);
+    assert_eq!(handshake.protocol(), Some("superchat"));
+    assert!(!handshake.deflate());
+    // The answer is the `101` that a server sends as 200, with nothing of the upgrade of HTTP/1.1.
+    let (status, headers) = answer_of(&handshake);
+    assert_eq!(status, 101);
+    assert_eq!(headers, [("Sec-WebSocket-Protocol".to_string(), "superchat".to_string())]);
+    // The extension goes the same way as for a `GET`.
+    let handshake = crate::handshake::accept_deflate(&request, &[]).unwrap();
+    assert!(handshake.deflate());
+    let (_, headers) = answer_of(&handshake);
+    assert_eq!(headers.len(), 1);
+    assert_eq!(headers[0].0, "Sec-WebSocket-Extensions");
+    assert!(headers[0].1.starts_with("permessage-deflate"));
+    // A key says nothing here, whatever it is and however often it comes.
+    let keys = [&OVER_HTTP2[..], &[("sec-websocket-key", "no key"), ("sec-websocket-key", "at all")]].concat();
+    assert!(accept(&connect(Some("websocket"), &keys), &[]).is_ok());
+}
+
+#[test]
+fn every_other_condition_holds_for_the_connect_of_http2() {
+    let but = |name: &str, instead: &[(&str, &str)]| {
+        let kept: Vec<(&str, &str)> = OVER_HTTP2.iter().copied().filter(|(n, _)| *n != name).collect();
+        assert_eq!(kept.len() + 1, OVER_HTTP2.len());
+        connect(Some("websocket"), &[&kept[..], instead].concat())
+    };
+    assert!(malformed(&but("sec-websocket-version", &[])));
+    assert!(malformed(&but("sec-websocket-version", &[("sec-websocket-version", "13"), ("sec-websocket-version", "13")])));
+    assert_eq!(accept(&but("sec-websocket-version", &[("sec-websocket-version", "12")]), &[]), Err(Refusal::Version));
+    assert!(malformed(&but("origin", &[("origin", "http://a.example"), ("origin", "http://b.example")])));
+    assert!(malformed(&but("sec-websocket-protocol", &[("sec-websocket-protocol", "a b")])));
+    assert!(malformed(&but("sec-websocket-extensions", &[("sec-websocket-extensions", "\"open")])));
+    // Bytes after the head would be read as frames: a length is refused as for a `GET`.
+    assert!(malformed(&connect(Some("websocket"), &[&OVER_HTTP2[..], &[("content-length", "5")]].concat())));
+    // No host.
+    let mut request = connect(Some("websocket"), &OVER_HTTP2);
+    request.headers.remove(0);
+    assert!(malformed(&request));
+    // And with none of that it is taken.
+    assert!(accept(&but("origin", &[]), &[]).is_ok());
+}
+
+#[test]
+fn a_connect_is_a_handshake_only_with_the_protocol_field_of_websocket() {
+    assert_eq!(accept(&connect(None, &OVER_HTTP2), &[]), Err(Refusal::NotGet));
+    assert_eq!(accept(&connect(Some("webtransport"), &OVER_HTTP2), &[]), Err(Refusal::NotGet));
+    assert_eq!(accept(&connect(Some("WebSocket"), &OVER_HTTP2), &[]), Err(Refusal::NotGet));
+    // The field does not make a `GET` the other handshake: it still needs its `Upgrade`, `Connection` and key.
+    let mut get = connect(Some("websocket"), &OVER_HTTP2);
+    get.method = "GET".to_string();
+    assert!(malformed(&get));
+    // Nor any other method.
+    get.method = "POST".to_string();
+    assert_eq!(accept(&get, &[]), Err(Refusal::NotGet));
+    // No request of HTTP/1.1 can carry the field: its name is not a token.
+    for line in [":protocol: websocket", ":protocol:websocket"] {
+        let text = format!("CONNECT /chat HTTP/1.1\r\nHost: server.example.com\r\n{line}\r\nSec-WebSocket-Version: 13\r\n\r\n");
+        assert!(parse(text.as_bytes()).is_err(), "{line}");
+    }
+}
