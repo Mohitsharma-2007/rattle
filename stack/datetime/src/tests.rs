@@ -238,7 +238,7 @@ fn a_zone_file_that_is_wrong_anywhere_is_refused() {
     assert_eq!(Zone::tzif(&leaps), Err(ZoneError::LeapSeconds));
     let rule = tzif(&[], &YORK_TYPES, YORK_CHARS, 0, "EST5EDT,M3.2.0");
     assert_eq!(Zone::tzif(&rule), Err(ZoneError::BadRule));
-    for text in ["", "E5", "EST", "EST5EDT,M13.2.0,M11.1.0", "EST5EDT,M3.0.0,M11.1.0", "EST5EDT,M3.2.7,M11.1.0", "EST5EDT,J60,M11.1.0", "EST5x"] {
+    for text in ["", "E5", "EST", "EST5EDT,M13.2.0,M11.1.0", "EST5EDT,M3.0.0,M11.1.0", "EST5EDT,M3.2.7,M11.1.0", "EST5x"] {
         assert_eq!(Zone::posix(text), Err(ZoneError::BadRule), "{text:?}");
     }
     // An empty footer leaves the last listed type in force.
@@ -323,6 +323,140 @@ fn rules_whose_daylight_overlaps_or_repeats_a_change_stay_in_daylight_all_year()
             assert_eq!(local(&zone, t), daylight, "{text} at {t}");
         }
     }
+}
+
+/// Midnight UTC at the start of a date.
+fn midnight(year: i64, month: u32, day: u32) -> i64 {
+    Date::new(year, month, day).unwrap().days() * 86_400
+}
+
+/// That `rule` goes from standard to daylight time, or back, exactly at `t`.
+fn changes_at(rule: &str, t: i64, to_daylight: bool) {
+    let zone = Zone::posix(rule).unwrap();
+    assert_eq!((zone.at(t - 1).dst, zone.at(t).dst), (!to_daylight, to_daylight), "{rule} at {t}");
+}
+
+#[test]
+fn jn_never_counts_29_february_and_n_does() {
+    for (day, leap, other) in [
+        ("J59", (2, 28), (2, 28)),
+        ("J60", (3, 1), (3, 1)),
+        ("J060", (3, 1), (3, 1)),
+        ("58", (2, 28), (2, 28)),
+        ("59", (2, 29), (3, 1)),
+        ("60", (3, 1), (3, 2)),
+    ] {
+        for (year, (month, of_month)) in [(2024, leap), (2023, other)] {
+            let t = midnight(year, month, of_month);
+            changes_at(&format!("STD0DST,{day}/0,J300"), t, true);
+            // The end is read in daylight time, an hour ahead.
+            changes_at(&format!("STD0DST,J1,{day}/1"), t, false);
+        }
+    }
+}
+
+#[test]
+fn every_jn_and_n_day_of_a_leap_year_and_another_matches_a_plain_count() {
+    for year in [2023, 2024] {
+        // Every day of the year and the 1 January after it, with the count of
+        // days before it, and its number if 29 February is left out.
+        let mut days = Vec::new();
+        let mut julian = 0;
+        for month in 1..=12 {
+            for day in 1..=crate::calendar::days_in_month(year, month) {
+                let leap_day = (month, day) == (2, 29);
+                julian += u32::from(!leap_day);
+                days.push((midnight(year, month, day), days.len(), (!leap_day).then_some(julian)));
+            }
+        }
+        assert_eq!((days.len(), julian), (if year == 2024 { 366 } else { 365 }, 365));
+        days.push((midnight(year + 1, 1, 1), days.len(), None));
+        let rules = (1..=365).map(|n| (format!("J{n}"), None, Some(n)));
+        let rules = rules.chain((0..=365).map(|n| (n.to_string(), Some(n), None)));
+        for (text, counted, julian) in rules {
+            // Daylight time from 00:00 to 11:00 UTC of the one day.
+            let zone = Zone::posix(&format!("STD0DST,{text}/0,{text}/12")).unwrap();
+            // The year before has its day 365 on 1 January of this one if it has 365 days.
+            let spills = counted == Some(365) && !is_leap(year - 1);
+            for &(t, count, number) in &days[..days.len() - 1] {
+                let named = counted == Some(count) || julian.is_some() && julian == number;
+                let expected = named || spills && count == 0;
+                for (t, dst) in [(t - 1, false), (t, expected), (t + 39_599, expected), (t + 39_600, false)] {
+                    assert_eq!(zone.at(t).dst, dst, "{text} in {year} at {t}");
+                }
+            }
+            if counted == Some(365) && !is_leap(year) {
+                changes_at(&format!("STD0DST,{text}/0,{text}/12"), days[365].0, true);
+            }
+        }
+    }
+}
+
+#[test]
+fn jn_and_n_days_take_a_time_of_any_sign_and_mix_with_each_other_and_with_m() {
+    // The time defaults to 02:00 and may be negative or past a day.
+    changes_at("STD0DST,J60,J300", midnight(2024, 3, 1) + 7200, true);
+    changes_at("STD0DST,59,J300", midnight(2024, 2, 29) + 7200, true);
+    changes_at("STD0DST,J60/-1,J300", midnight(2024, 2, 29) + 23 * 3600, true);
+    changes_at("STD0DST,59/49:30:15,J300", midnight(2024, 3, 2) + 3600 + 1815, true);
+    changes_at("STD0DST,J1,59/-167", midnight(2024, 2, 22) + 3600 - 3600, false);
+    changes_at("STD0DST,J1,J60/167", midnight(2024, 3, 7) + 23 * 3600 - 3600, false);
+    for (rule, start, end) in [
+        ("EST5EDT,M3.2.0,J300", (3, 10), (10, 27)),
+        ("EST5EDT,59,M11.1.0", (2, 29), (11, 3)),
+        ("EST5EDT,J60,300", (3, 1), (10, 27)),
+    ] {
+        changes_at(rule, midnight(2024, start.0, start.1) + 7 * 3600, true);
+        changes_at(rule, midnight(2024, end.0, end.1) + 6 * 3600, false);
+    }
+    // South of the equator, daylight time spans the new year.
+    let south = "AEST-10AEDT,J274,90/3";
+    for year in [2023, 2024] {
+        changes_at(south, midnight(year, 10, 1) - 8 * 3600, true);
+    }
+    changes_at(south, midnight(2023, 4, 1) - 8 * 3600, false);
+    changes_at(south, midnight(2024, 3, 31) - 8 * 3600, false);
+    assert!(Zone::posix(south).unwrap().at(midnight(2024, 1, 1)).dst);
+}
+
+#[test]
+fn a_jn_or_n_change_at_the_turn_of_the_year_is_found_in_the_next_or_last_year() {
+    // 00:00 on 1 January east of Greenwich is still December in UTC, and
+    // 23:00 on 31 December west of it is already January.
+    changes_at("NZST-12NZDT,J1/0,J100", midnight(2024, 1, 1) - 12 * 3600, true);
+    changes_at("NZST-12NZDT,J100,0/0", midnight(2024, 1, 1) - 13 * 3600, false);
+    changes_at("AAA12BBB,J365/23,J100", midnight(2024, 1, 1) + 11 * 3600, true);
+    changes_at("AAA12BBB,J100,J365/23", midnight(2024, 1, 1) + 10 * 3600, false);
+    // Daylight time all year, as RFC 8536 writes it.
+    let always = Zone::posix("EST5EDT,0/0,J365/25").unwrap();
+    for t in (midnight(1999, 1, 1)..midnight(2030, 1, 1)).step_by(3600) {
+        assert!(always.at(t).dst, "{t}");
+    }
+    // The start named by 2022 is on 1 January 2023, and its end on 1 January
+    // 2024: just before that end, the start two years back is the one that holds.
+    let late = "AAA12BBB,J365/25,365/2";
+    assert!(Zone::posix(late).unwrap().at(midnight(2024, 1, 1) + 13 * 3600 - 1).dst);
+    // Day 365 of the leap year 2024 is its 31 December: one day of standard time.
+    changes_at(late, midnight(2024, 12, 31) + 13 * 3600, false);
+    changes_at(late, midnight(2025, 1, 1) + 13 * 3600, true);
+}
+
+#[test]
+fn a_jn_or_n_day_out_of_range_or_badly_written_is_refused() {
+    let long = format!("J{}", "9".repeat(100_000));
+    for day in ["J0", "J366", "366", "J", "", "-1", "+1", "J-1", "J+1", "j60", "J0060", "0059", "J60.", "60J", "JJ60", "J 60", "J60/", "59/168", "99999999999999999999", &long] {
+        for rule in [format!("EST5EDT,{day},J300"), format!("EST5EDT,J60,{day}")] {
+            assert_eq!(Zone::posix(&rule), Err(ZoneError::BadRule), "{:?}", &rule[..rule.len().min(40)]);
+        }
+    }
+}
+
+#[test]
+fn a_zone_file_footer_may_name_days_of_the_year() {
+    let file = tzif(&[], &YORK_TYPES, YORK_CHARS, 0, "EST5EDT,J60,300");
+    let zone = Zone::tzif(&file).unwrap();
+    let t = midnight(2024, 3, 1) + 7 * 3600;
+    assert_eq!((zone.offset(t - 1).seconds(), zone.offset(t).seconds()), (-18_000, -14_400));
 }
 
 #[test]
