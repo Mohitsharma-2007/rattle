@@ -24,6 +24,7 @@ mod popover;
 mod progress;
 mod pull_to_refresh;
 mod resizable_panels;
+mod rich_text;
 mod right_to_left;
 mod roving;
 mod scroll_area;
