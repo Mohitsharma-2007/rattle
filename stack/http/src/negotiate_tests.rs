@@ -79,6 +79,21 @@ fn accept_parameters_must_match_the_offer() {
 }
 
 #[test]
+fn a_charset_matches_without_case_and_other_parameters_exactly() {
+    // RFC 9110 section 8.3.2: charset names are case-insensitive.
+    let accept = parse("application/json;charset=UTF-8");
+    assert_eq!(media_weight(&accept, "application/json;charset=utf-8"), w(1000));
+    assert_eq!(media_weight(&accept, "application/json;Charset=\"Utf-8\""), w(1000));
+    assert_eq!(media_weight(&accept, "application/json;charset=utf-16"), w(0));
+    let accept = parse("text/html;charset=UTF-8, */*;q=0.1");
+    assert_eq!(media_weight(&accept, "text/html;charset=utf-8"), w(1000));
+    // Section 8.3.1 leaves the case of any other value to its parameter.
+    let accept = parse("application/json;profile=\"A\"");
+    assert_eq!(media_weight(&accept, "application/json;profile=\"A\""), w(1000));
+    assert_eq!(media_weight(&accept, "application/json;profile=\"a\""), w(0));
+}
+
+#[test]
 fn the_rfc_accept_encoding_example_handles_identity_and_wildcard() {
     let accept = parse("gzip, identity;q=0.5, *;q=0");
     assert_eq!(encoding_weight(&accept, "gzip"), w(1000));

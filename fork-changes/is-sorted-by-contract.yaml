@@ -1,0 +1,11 @@
+# Copyright 2026 Open Rattle contributors
+# SPDX-License-Identifier: Apache-2.0
+
+files:
+  - {"path": "rattle/library/core/src/slice/sortedness.rt", "change": "edited", "why": "A contract for `is_sorted_by` of a slice (#1808)"}
+  - {"path": "rattle/library/core/proofs/Invariants.antt", "change": "edited", "why": "Names the invariant of `is_sorted_by` (#1808)"}
+  - {"path": "rattle/library/core/proofs/Invariants/Splitting.antt", "change": "edited", "why": "The invariant of `is_sorted_by`: the function said yes so far (#1808)"}
+  - {"path": "rattle/library/core/proofs/Lib.antt", "change": "edited", "why": "Names the proofs of `InOrder` (#1808)"}
+  - {"path": "rattle/library/core/proofs/Sequences/Slice.antt", "change": "edited", "why": "Names the module `InOrder` (#1808)"}
+  - {"path": "rattle/library/core/README.md", "change": "edited", "why": "`is_sorted_by` of a slice has a contract now (#1808)"}
+  - {"path": "rattle/tests/library/sequences/BUILD.bazel", "change": "edited", "why": "Runs `asked_neighbors` (#1808)"}

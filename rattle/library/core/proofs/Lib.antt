@@ -1233,6 +1233,14 @@ pub from Rattle.core.crate.proofs.Sequences.Slice.Index {𝓁} use
     slice-index-impl-SliceIndex-a-mut-T-for-RangeToInclusive-usize-index,
     slice-index-impl-SliceIndex-a-mut-T-for-usize-get,
     slice-index-impl-SliceIndex-a-mut-T-for-usize-index, slice-index-to_mut
+pub from Rattle.core.crate.proofs.Sequences.Slice.InOrder {𝓁} use
+    slice-sortedness-impl-RefSlice-a-T-is_sorted_by-loop-later-preserved,
+    slice-sortedness-impl-RefSlice-a-T-is_sorted_by-returns-clause-asks,
+    slice-sortedness-impl-RefSlice-a-T-is_sorted_by-returns-clause-tests,
+    slice-sortedness-impl-RefSlice-a-T-is_sorted_by-returns-else-split_first-clause-asks,
+    slice-sortedness-impl-RefSlice-a-T-is_sorted_by-returns-else-split_first-clause-tests,
+    slice-sortedness-impl-RefSlice-a-T-is_sorted_by-returns-then-not-is_in_order-clause-asks,
+    slice-sortedness-impl-RefSlice-a-T-is_sorted_by-returns-then-not-is_in_order-clause-tests
 pub from Rattle.core.crate.proofs.Sequences.Slice.Lender {𝓁} use
     slice-disjoint-lender-impl-Lender-a-T-give_back-by_hand,
     slice-disjoint-lender-impl-Lender-a-T-lend-by_hand,

@@ -54,8 +54,9 @@ pub from Rattle.core.crate.invariants.Blocks {𝓁} use
     cmp-blocks-partial_order, cmp-blocks-pass_equal, cmp-blocks-pass_unequal,
     lang-rust-blocks-contains, lang-rust-blocks-any_descends, lang-rust-blocks-is_sorted_from
 pub from Rattle.core.crate.invariants.Splitting {𝓁} use
-    HasGrouped, slice-boundaries-count_groups, slice-boundaries-first_break,
-    slice-boundaries-first_match, slice-boundaries-last_break, slice-boundaries-last_match
+    HasGrouped, HasPassed, slice-boundaries-count_groups, slice-boundaries-first_break,
+    slice-boundaries-first_match, slice-boundaries-last_break, slice-boundaries-last_match,
+    slice-sortedness-impl-RefSlice-a-T-is_sorted_by
 pub from Rattle.core.crate.invariants.Chunks {𝓁} use
     slice-back_chunks-RChunks-is_parametric, slice-iter-Chunks-is_parametric,
     slice-iter-Windows-is_parametric, slice-disjoint-pairs-PairsMut-is_parametric,

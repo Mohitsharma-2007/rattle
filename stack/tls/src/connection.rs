@@ -22,6 +22,28 @@
 //! `Finished` has been checked (a choice: RFC 9846 Appendix A.2 would allow it, but the client is not yet
 //! authenticated and `write` takes nothing until then).
 //!
+//! # Resumption (sections 4.3.11 and 4.7.1; `ticket` has the keys and the lifetimes)
+//!
+//! With `ServerConfig::tickets` set, one `NewSessionTicket` follows the `Finished` of a client whose hello named
+//! `psk_dhe_ke` in `psk_key_exchange_modes` (section 4.3.9: no ticket for a client that could not use it), and a
+//! client that comes back with it, with `psk_dhe_ke` among its modes, gets a short flight: ServerHello (with `pre_shared_key` and a
+//! `key_share`: there is always a fresh key exchange), EncryptedExtensions, Finished. The rules, in the order in which
+//! they are applied to a hello that a full handshake could answer too:
+//!
+//! 1. No tickets at all, issued or taken, while `client_auth` is not `Off`: a resumed handshake cannot ask for a
+//!    certificate (section 4.4.2), so it would let a client in that nobody has looked at. And none over QUIC.
+//! 2. Only the first PSK of the hello is looked at, and only if the hello has `psk_dhe_ke`. `psk_ke` alone is never
+//!    taken. `early_data` is ignored: there is no 0-RTT, and none is announced in a ticket.
+//! 3. A ticket that does not open is no ticket: the full handshake follows, and nothing tells the client why.
+//! 4. The binder of a ticket that opens is checked, in constant time, over the transcript up to the hello without
+//!    its binders (after a HelloRetryRequest: the first hello and the request too). A wrong one is `decrypt_error`
+//!    (section 4.3.11: "MUST abort").
+//! 5. Then the session has to be alive, for the server name of this hello and for the hash of the suite that was
+//!    chosen; if not, the full handshake follows.
+//!
+//! The application protocol is chosen anew in each handshake (the RFC binds it to a session only for early data).
+//! `is_resumed` says which handshake it was. A resumed connection has no `client_certificate`, by rule 1.
+//!
 //! One HelloRetryRequest at most (section 4.2.4): the transcript starts again as `message_hash || 00 00 20 ||
 //! Hash(ClientHello1)` (section 4.4.1), then the request, then the second hello; the compatibility record
 //! (Appendix E.4) follows the request and not the ServerHello then; no cookie is sent.
@@ -44,13 +66,14 @@
 //! | State | Event | Result |
 //! |---|---|---|
 //! | `Start` | a `ClientHello` | `negotiate::first_hello`, then the flight, or a HelloRetryRequest |
+//! | `Start`, `RetryWait` | a `ClientHello` with a ticket of ours and a wrong binder | `decrypt_error` |
 //! | `RetryWait` | a `ClientHello` | `second_hello`: the first again but for the share, else `illegal_parameter` |
 //! | `WaitCertificate` | `Certificate` | its chain is kept, and judged with the `CertificateVerify` |
 //! | `WaitCertificate` | an empty `Certificate` | `WaitFinished`, or `certificate_required` if the server lets nobody in without one |
 //! | `WaitCertificate` | `Certificate` with a request context / with an extension in an entry | `illegal_parameter` / `unsupported_extension` |
 //! | `WaitCertificateVerify` | `CertificateVerify` in a scheme that was not in the request | `illegal_parameter` |
 //! | `WaitCertificateVerify` | `CertificateVerify` | the verifier's verdict on the chain and the signature: `WaitFinished`, or its alert (`CertError::alert`) |
-//! | `WaitFinished` | `Finished`, right `verify_data` | `Connected`; read keys: the client's application keys |
+//! | `WaitFinished` | `Finished`, right `verify_data` | `Connected`; read keys: the client's application keys; a `NewSessionTicket` is written if there are tickets |
 //! | `WaitFinished` | `Finished` with a wrong value (section 4.5.3) | `decrypt_error` |
 //! | `WaitFinished` | `Finished` that is not 32 bytes | `decode_error` |
 //! | `Connected` | application data | queued for `read` |
@@ -84,7 +107,7 @@
 //!   written as it is, and a longer one only makes a longer flight).
 //! * Every sum is of constants below 2^20 and of lengths of buffers that exist, in `usize`.
 //!
-//! Nothing here branches on a secret value. The `Finished` check is `FinishedKey::verify`, constant time; the
+//! Nothing here branches on a secret value. The `Finished` check and that of a binder are `FinishedKey::verify`, constant time; the
 //! all-zero X25519 result is refused by `crypto::x25519::shared_secret` (section 7.4.2).
 //!
 //! Status: plain Rust, tested with a client written for the tests and against `openssl s_client`. Not proved,
@@ -101,9 +124,10 @@ use crate::handshake::{self, types as handshake_types, Message};
 use crate::negotiate::{self, Choice, Outcome, Policy};
 use crate::quic::Layer;
 use crate::recordlayer::{Event, RecordLayer};
-use crate::schedule::{EarlySecret, FinishedKey, Hash, TrafficSecret, Transcript};
+use crate::schedule::{EarlySecret, FinishedKey, Hash, MainSecret, Psk, TrafficSecret, Transcript};
 use crate::server::{self, CertificateEntryOut, ServerHelloOut};
 use crate::suite::Suite;
+use crate::ticket::{self, Tickets};
 
 /// A source of random bytes, per connection (see [`SystemRandom`]; the tests script one).
 pub trait Random: Send {
@@ -186,14 +210,19 @@ pub struct ServerConfig {
     pub limits: Limits,
     /// Whether the clients are asked for a certificate, who judges it, and whether one without is let in.
     pub client_auth: ClientAuth,
+    /// Session tickets (`ticket`): with `Some`, a client is given a ticket after its handshake and may come back with it
+    /// for a handshake without certificates. `None`: no ticket is issued and none is taken. Whatever is here, there are
+    /// no tickets while `client_auth` is not `Off`, and none over QUIC (see "Resumption" in the module doc).
+    pub tickets: Option<Arc<Tickets>>,
 }
 
 impl ServerConfig {
-    /// A server with this chain and key, no ALPN, the limits of `Limits::default()` and no question to
-    /// the client for a certificate. Start from this and set the fields that differ: a field that is added later then
+    /// A server with this chain and key, no ALPN, the limits of `Limits::default()`, no question to
+    /// the client for a certificate and no session tickets. Start from this and set the fields that differ: a field that is added later then
     /// changes nothing for the caller.
     pub fn new(chain: Vec<Vec<u8>>, signer: Box<dyn Signer>) -> ServerConfig {
-        ServerConfig { chain, alpn: Vec::new(), signer, limits: Limits::default(), client_auth: ClientAuth::Off }
+        let (limits, client_auth) = (Limits::default(), ClientAuth::Off);
+        ServerConfig { chain, alpn: Vec::new(), signer, limits, client_auth, tickets: None }
     }
 }
 
@@ -232,7 +261,27 @@ struct Pending {
     server_name: Option<String>,
     /// The client's certificate, once the verifier has said yes to it.
     client_certificate: Option<Vec<u8>>,
+    /// The handshake stands on the PSK of a ticket.
+    resumed: bool,
+    /// What the ticket for the client will be made from, if it gets one.
+    ticket: Option<TicketPlan>,
 }
+
+/// What a ticket is made from once the client's `Finished` has come.
+struct TicketPlan {
+    main: MainSecret,
+    /// When the session began, if this connection resumed one: its tickets end with it.
+    first: Option<u64>,
+}
+
+/// The session that a hello resumes: the key of its ticket, with a binder that has been checked.
+struct Resumed {
+    psk: Psk,
+    first: u64,
+}
+
+/// The `ticket_nonce` of the one ticket of a connection.
+const TICKET_NONCE: [u8; 1] = [0];
 
 enum State {
     Start,
@@ -247,6 +296,7 @@ enum State {
         alpn: Option<Vec<u8>>,
         server_name: Option<String>,
         client_certificate: Option<Vec<u8>>,
+        resumed: bool,
     },
 }
 
@@ -465,6 +515,12 @@ impl ServerConnection {
         }
     }
 
+    /// Whether the handshake resumed a session: the client came with a ticket of ours, and no certificate was sent.
+    /// False until the handshake is done.
+    pub fn is_resumed(&self) -> bool {
+        matches!(self.state, State::Connected { resumed: true, .. })
+    }
+
     /// The cipher suite of the connection, once the handshake is done.
     pub fn cipher_suite(&self) -> Option<Suite> {
         matches!(self.state, State::Connected { .. }).then(|| self.layer.suite())
@@ -640,10 +696,11 @@ impl ServerConnection {
         self.layer.check_client_hello(&hello)?;
         match outcome {
             Outcome::Proceed(choice) => {
+                let resumed = self.resumption(&config, &hello, message, &choice)?;
                 self.transcript
                     .add(message.as_bytes())
                     .map_err(|_| internal("the transcript refused a ClientHello"))?;
-                self.flight(&config, &hello, &choice)
+                self.flight(&config, &hello, &choice, resumed)
             }
             Outcome::Retry(group) => self.retry(message, &hello, negotiate::choose_suite(&hello, &policy)?, group),
         }
@@ -679,12 +736,72 @@ impl ServerConnection {
         let second = ClientHello::parse_message(message.as_bytes())?;
         let policy = self.policy(&config);
         let choice = negotiate::second_hello(&first, &second, &policy)?;
+        // (the binders of a second hello are over the first hello and our request too: the transcript has them)
+        let resumed = self.resumption(&config, &second, message, &choice)?;
         self.transcript.add(message.as_bytes()).map_err(|_| internal("the transcript refused a ClientHello"))?;
-        self.flight(&config, &second, &choice)
+        self.flight(&config, &second, &choice, resumed)
+    }
+
+    /// Whether this server has session tickets at all: it is set up for them, asks no client who it is, and is not
+    /// the TLS of a QUIC connection (see "Resumption" in the module doc).
+    fn tickets<'c>(&self, config: &'c ServerConfig) -> Option<&'c Tickets> {
+        match config.client_auth {
+            ClientAuth::Off if !self.layer.is_quic() => config.tickets.as_deref(),
+            _ => None,
+        }
+    }
+
+    /// The session that `hello` resumes, if it does (section 4.3.11). `hello` is one that a full handshake can answer,
+    /// and the transcript holds what came before `message`, which it was read from. `Ok(None)` is that full handshake:
+    /// for a hello that offers no PSK, or none with a key exchange, and for a ticket that does not open or may not be
+    /// used. The one refusal is a ticket of ours with a wrong binder.
+    fn resumption(
+        &self,
+        config: &ServerConfig,
+        hello: &ClientHello<'_>,
+        message: &Message,
+        choice: &Choice<'_>,
+    ) -> Result<Option<Resumed>> {
+        let Some(tickets) = self.tickets(config) else { return Ok(None) };
+        let (Some(offered), Some(modes)) = (hello.pre_shared_key, hello.psk_modes) else { return Ok(None) };
+        // A PSK with no key exchange (`psk_ke`) is never taken: the keys would follow from the ticket alone.
+        if !modes.contains(&extension::PSK_DHE_KE) {
+            return Ok(None);
+        }
+        // One ticket is looked at, the one that the client prefers: what a stranger can make us do is one opening.
+        let Some(offer) = offered.iter().next() else { return Ok(None) };
+        let Some(opened) = tickets.open(offer.identity) else { return Ok(None) };
+        // The binder first: until it has checked out, nothing says that the sender knows the key of the ticket, and
+        // nothing else of the ticket is looked at.
+        let Some(covered) = hello.before_binders(message.as_bytes()) else {
+            return Err(internal("a hello with a PSK and no binders"));
+        };
+        let binder_key = EarlySecret::with_psk(&opened.psk).binder_key();
+        if !binder_key.verify(&self.transcript.hash_with(covered), offer.binder) {
+            return Err(Error::new(AlertDescription::DecryptError, "the binder of the PSK does not check out"));
+        }
+        if !tickets.is_usable(&opened, choice.server_name, choice.cipher_suite.hash()) {
+            return Ok(None);
+        }
+        Ok(Some(Resumed { psk: opened.psk, first: opened.first }))
     }
 
     /// The flight, made whole before any of it is written. The transcript holds everything up to the hello.
-    fn flight(&mut self, config: &ServerConfig, hello: &ClientHello<'_>, choice: &Choice<'_>) -> Result<()> {
+    ///
+    /// With `resumed` the PSK of the ticket starts the key schedule and stands in for the certificate: the flight has no
+    /// `Certificate` and no `CertificateVerify` (section 4.5), and the key exchange is made all the same.
+    fn flight(
+        &mut self,
+        config: &ServerConfig,
+        hello: &ClientHello<'_>,
+        choice: &Choice<'_>,
+        resumed: Option<Resumed>,
+    ) -> Result<()> {
+        // A resumed handshake cannot ask who the client is (section 4.4.2), so a server that asks resumes nothing.
+        // `resumption` sees to that; this is the same rule again, where the certificates would be left out.
+        if resumed.is_some() && config.client_auth.verifier().is_some() {
+            return Err(internal("a resumed session on a server that asks for certificates"));
+        }
         let mut server_random = [0u8; 32];
         let mut secret = [0u8; 32];
         self.random.fill(&mut server_random).map_err(|_| internal("no random bytes"))?;
@@ -698,10 +815,15 @@ impl ServerConnection {
             legacy_session_id_echo: hello.legacy_session_id,
             cipher_suite: choice.cipher_suite.id(),
             key_share: Some(KeyShareEntry { group: choice.group, key_exchange: &public }),
-            pre_shared_key: None,
+            // (the first identity is the one that `resumption` looks at)
+            pre_shared_key: resumed.as_ref().map(|_| 0),
         })?;
         self.transcript.add(&server_hello).map_err(|_| internal("the transcript refused a ServerHello"))?;
-        let handshake = EarlySecret::without_psk().into_handshake(&shared);
+        let early = match &resumed {
+            Some(resumed) => EarlySecret::with_psk(&resumed.psk),
+            None => EarlySecret::without_psk(),
+        };
+        let handshake = early.into_handshake(&shared);
         let hash = self.transcript.hash();
         let client_secret = handshake.client_traffic(&hash);
         let server_secret = handshake.server_traffic(&hash);
@@ -718,20 +840,24 @@ impl ServerConnection {
             extensions.push(Extension { kind: types::QUIC_TRANSPORT_PARAMETERS, data });
         }
         let mut flight = vec![server::write_encrypted_extensions(&extensions)?];
-        if let Some(verifier) = config.client_auth.verifier() {
-            flight.push(certificate_request(verifier)?);
+        if resumed.is_none() {
+            if let Some(verifier) = config.client_auth.verifier() {
+                flight.push(certificate_request(verifier)?);
+            }
+            let entries: Vec<CertificateEntryOut<'_>> =
+                config.chain.iter().map(|c| CertificateEntryOut { cert_data: c, extensions: &[] }).collect();
+            flight.push(server::write_certificate(&[], &entries)?);
         }
-        let entries: Vec<CertificateEntryOut<'_>> =
-            config.chain.iter().map(|c| CertificateEntryOut { cert_data: c, extensions: &[] }).collect();
-        flight.push(server::write_certificate(&[], &entries)?);
         for message in &flight {
             self.transcript.add(message).map_err(|_| internal("the transcript refused a message"))?;
         }
-        let signed = server::certificate_verify_input(true, &self.transcript.hash());
-        let signature = config.signer.sign(&signed).map_err(|_| internal("the signer failed"))?;
-        let verify = server::write_certificate_verify(choice.signature_algorithm, &signature)?;
-        self.transcript.add(&verify).map_err(|_| internal("the transcript refused a message"))?;
-        flight.push(verify);
+        if resumed.is_none() {
+            let signed = server::certificate_verify_input(true, &self.transcript.hash());
+            let signature = config.signer.sign(&signed).map_err(|_| internal("the signer failed"))?;
+            let verify = server::write_certificate_verify(choice.signature_algorithm, &signature)?;
+            self.transcript.add(&verify).map_err(|_| internal("the transcript refused a message"))?;
+            flight.push(verify);
+        }
         let finished = server::write_finished(&server_secret.finished_key().verify_data(&self.transcript.hash()))?;
         self.transcript.add(&finished).map_err(|_| internal("the transcript refused a message"))?;
         flight.push(finished);
@@ -754,6 +880,10 @@ impl ServerConnection {
         }
         self.layer.set_write_keys(&application_server);
         self.write_secret = Some(application_server);
+        let first = resumed.as_ref().map(|resumed| resumed.first);
+        // Section 4.3.9: no ticket for a client that could not come back with it, since only `psk_dhe_ke` is taken.
+        let comes_back = hello.psk_modes.is_some_and(|modes| modes.contains(&extension::PSK_DHE_KE));
+        let ticket = self.tickets(config).filter(|_| comes_back).map(|_| TicketPlan { main, first });
         let pending = Pending {
             key: client_secret.finished_key(),
             hash,
@@ -761,6 +891,8 @@ impl ServerConnection {
             alpn: choice.alpn.map(|a| a.to_vec()),
             server_name: choice.server_name.map(String::from),
             client_certificate: None,
+            resumed: resumed.is_some(),
+            ticket,
         };
         self.state = match config.client_auth {
             ClientAuth::Off => State::WaitFinished(pending),
@@ -833,11 +965,36 @@ impl ServerConnection {
         self.layer.set_read_keys(&pending.application)?;
         self.read_secret = Some(pending.application);
         self.layer.set_ccs_window(false);
+        if let Some(plan) = &pending.ticket {
+            self.issue_ticket(message, plan, pending.server_name.as_deref())?;
+        }
         self.state = State::Connected {
             alpn: pending.alpn,
             server_name: pending.server_name,
             client_certificate: pending.client_certificate,
+            resumed: pending.resumed,
         };
+        Ok(())
+    }
+
+    /// One `NewSessionTicket` (section 4.7.1), under the application keys, as the first thing after the handshake. Its
+    /// PSK comes from the whole handshake, the client's `Finished` included, so it is of this connection alone. If
+    /// there is no ticket to give (no clock, no random bytes, a session that is over), none is sent, and the
+    /// connection is as good without.
+    fn issue_ticket(&mut self, finished: &Message, plan: &TicketPlan, server_name: Option<&str>) -> Result<()> {
+        let config = Arc::clone(&self.config);
+        let Some(tickets) = self.tickets(&config) else { return Ok(()) };
+        self.transcript.add(finished.as_bytes()).map_err(|_| internal("the transcript refused a message"))?;
+        let psk = plan.main.resumption(&self.transcript.hash()).psk(&TICKET_NONCE);
+        let mut age_add = [0u8; 4];
+        if self.random.fill(&mut age_add).is_err() {
+            return Ok(());
+        }
+        let hash = self.layer.suite().hash();
+        let Some((lifetime, sealed)) = tickets.issue(&psk, hash, plan.first, server_name) else { return Ok(()) };
+        let message = ticket::write_new_session_ticket(lifetime, u32::from_be_bytes(age_add), &TICKET_NONCE, &sealed)?;
+        self.layer.write_handshake(&message)?;
+        self.sent_records += 1;
         Ok(())
     }
 }
@@ -915,6 +1072,14 @@ pub(crate) mod harness {
 
     pub(crate) fn chain() -> Vec<Vec<u8>> {
         vec![vec![0x30, 3, 1, 2, 3], vec![0x30, 2, 9, 9]]
+    }
+
+    /// A server with session tickets of an hour, and the clock that they read.
+    pub(crate) fn config_with_tickets() -> (ServerConfig, crate::ticket::harness::Hands) {
+        let (tickets, hands) = crate::ticket::harness::tickets();
+        let mut config = config();
+        config.tickets = Some(Arc::new(tickets));
+        (config, hands)
     }
 
     pub(crate) fn config() -> ServerConfig {

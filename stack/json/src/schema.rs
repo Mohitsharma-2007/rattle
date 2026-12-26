@@ -274,9 +274,6 @@ fn check_schema(root: &Value, schema: &Value, ptr: &str, depth: usize) -> Result
                 let Value::Array(names) = value else {
                     return Err(refused(&at, "required must be an array of strings"));
                 };
-                if names.is_empty() {
-                    return Err(refused(&at, "required must not be an empty array"));
-                }
                 let mut seen: Vec<&str> = Vec::new();
                 for name in names {
                     let Value::String(s) = name else {
