@@ -449,6 +449,19 @@ class Running(unittest.TestCase):
         self.assertTrue(any(a.startswith("tiny=%s," % (self.package / "src" / "lib.rt"))
                             for a in args))
 
+    def test_a_cycle_between_crates_is_refused_before_building(self):
+        write(self.package, {
+            "Rattle.json": '{"name": "tiny", "version": "0.1.0", "crates": {"a": {"path": ".", "deps": ["b"]}, "b": {"path": ".", "deps": ["a"]}}}',
+            "src/lib.rt": "pub fn f() {}\n",
+            "benches/fib.rt": "fn main() {}\n"})
+        code, out, err = self.bench("--no-run")
+        self.assertEqual(code, 1, out + err)
+        self.assertEqual(out, "")
+        self.assertIn("the crates need each other in a circle: a -> b -> a", err)
+        self.assertNotIn("Traceback", err)
+        self.assertEqual(self.calls("build"), [])
+        self.assertFalse((self.package / "target").exists())
+
     def test_no_run_builds_and_never_runs_nor_saves(self):
         self.benches(fib="fn main() {}\n", sort="fn main() {}\n")
         code, out, _ = self.bench("--no-run")

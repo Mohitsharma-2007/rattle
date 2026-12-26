@@ -297,6 +297,15 @@ fn unsupported_keywords_are_refused() {
 }
 
 #[test]
+fn an_empty_required_asks_for_nothing() {
+    // Draft 2020-12 validation, section 6.5.3: the same as leaving it out.
+    let s = schema(r##"{"type":"object","properties":{"a":{"type":"string"}},"required":[]}"##);
+    assert_eq!(validate(&s, "{}"), vec![]);
+    assert_eq!(validate(&s, r##"{"a":"x"}"##), vec![]);
+    assert_eq!(validate(&s, r##"{"a":1}"##).len(), 1);
+}
+
+#[test]
 fn malformed_schemas_are_refused() {
     assert_eq!(refused("5").why, "schema document must be an object");
     assert_eq!(refused(r##"{"type":5}"##).why, "type must be a string or an array of strings");
@@ -307,7 +316,6 @@ fn malformed_schemas_are_refused() {
     assert_eq!(refused(r##"{"enum":"x"}"##).why, "enum must be a non-empty array");
     assert_eq!(refused(r##"{"required":"a"}"##).why, "required must be an array of strings");
     assert_eq!(refused(r##"{"required":[1]}"##).why, "required must be an array of strings");
-    assert_eq!(refused(r##"{"required":[]}"##).why, "required must not be an empty array");
     assert_eq!(refused(r##"{"required":["a","a"]}"##).why, "required lists a property twice");
     assert_eq!(refused(r##"{"properties":5}"##).why, "properties must be an object of schemas");
     assert_eq!(refused(r##"{"properties":{"a":5}}"##).why, "not a schema: expected an object or a boolean");

@@ -7,10 +7,21 @@ use antt_elab::matter::scope::Finding;
 use antt_elab::project::{Library, Mount, Project};
 use antt_elab::session::{CheckOptions, check_library};
 use antt_terms::with_large_stack;
+use std::path::PathBuf;
+
+/// A folder that is removed when this goes, also if the test panics.
+struct Scratch(PathBuf);
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        _ = std::fs::remove_dir_all(&self.0);
+    }
+}
 
 fn check_errors(name: &str, source: &str) -> Vec<ElabError> {
     let dir = std::env::temp_dir().join(format!("antt-r131-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
+    let _scratch = Scratch(dir.clone());
     let write = |file: &str, text: &str| {
         let at = dir.join(file);
         std::fs::create_dir_all(at.parent().expect("a folder")).expect("made");
@@ -96,7 +107,6 @@ v = zero
         }
         (checked.unusable, out)
     });
-    let _ = std::fs::remove_dir_all(&dir);
     assert!(
         unusable.is_empty(),
         "unexpected unusable files: {unusable:?}"

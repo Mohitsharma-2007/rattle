@@ -13,12 +13,15 @@ from Rattle.core.specs.Lemmas.Steps.ByHand {𝓁} use
     with_plain
 from Rattle.core.specs.Lemmas.Steps.Entering {𝓁} use entered, passed_on
 from Rattle.core.specs.Lemmas.Steps.Invoking use invoking
-from Rattle.core.specs.Lemmas.Written use with_clause
+from Rattle.core.specs.Lemmas.Written use fact_among, with_clause
+from Rattle.core.specs.Unsafe.Slot.Owning use decode
 use Rattle.std.contracts {𝓁} as contracts
 use Rattle.std.crate.contracts {𝓁} as private_contracts
 use Rattle.std.crate.goals {𝓁} as goals
 from Rattle.std.crate.proofs.Shared.ArcLaws {𝓁} use handle_subtype, handle_twice
-from Rattle.std.crate.proofs.Shared.ArcParts {𝓁} use its_pointer, none_in, option_type, some_in
+from Rattle.std.crate.proofs.Shared.ArcParts {𝓁} use
+    atomics_of, its_pointer, none_in, option_type, some_in
+from Rattle.std.crate.proofs.Shared.ObjectLayout {𝓁} use block_bounds, is_block
 from Rattle.std.crate.proofs.Shared.ArcSteps {𝓁} use outlasts
 from Rattle.std.crate.proofs.Shared.WeakLaws {𝓁} use
     Counts, Observer, counts_in, observer_in, observer_out, observer_value
@@ -28,14 +31,16 @@ from Rattle.std.specs.Owners.Arc {𝓁} use arc_to, flasts, fweak, weak_definiti
 use Rattle.std.types {𝓁} as types
 from RattleAssertions.Assertion {𝓁} use Assertion, Resources, emp, ◌∗◌, ◌⊢◌
 from RattleAssertions.Derived {𝓁} use ◌or◌
-from RattleAssertions.Quantifiers use truth
+from RattleAssertions.Quantifiers use exists, truth
 from RattleAssertions.Shares use whole
 from RattleContracts.Steps use implementing
 from RattleContracts.Steps {𝓁, 𝓁} use leaving
 from RattleContracts.Witness {𝓁} use unpinned
 from RattleDescriptions.DataType {𝓁} use fields_use, fixed_in, parameter_in
 from RattleDescriptions.Heads use TypeHead
-from RattleLanguage.Types use Concrete, Declarations
+from RattleDescriptions.Linking.HostFacts {𝓁} use SupportsAtomicPointers
+from RattleDescriptions.Use {𝓁} use of_the_host
+from RattleLanguage.Types use Concrete, Declarations, to_args
 from RattleLanguage.Value use Pointer, Value, no_provenance, ptr
 from RattleOwnership.Alive {𝓁} use alive
 from RattleOwnership.Builtin {𝓁} use field_names
@@ -57,7 +62,7 @@ from RattleOwnership.Tokens use Token
 from RattleOwnership.Values use first_value
 from RattleSep.Obtaining use learn
 from RattleSep.Places.Laws {𝓁} use points_place, points_room
-from RattleSep.Places.Typing use place_non_null
+from RattleSep.Places.Typing use declared_variants, place_non_null
 from RattleSep.Script {𝓁} use both_twice
 from RattleSep.Statements.Accesses {𝓁} use loading_from
 from RattleSep.Statements.Copies {𝓁} use converting, past_copies
@@ -84,7 +89,7 @@ from RattleTypes.Rules.Ownership {𝓁} use Shares, look, pack, unpack
 from RattleTyping.Givens use use_among
 from std.List use [], ◌∷◌
 from std.Option use none
-from std.Path use refl, sym, ◌≡◌
+from std.Path use ap, refl, sym, ◌≡◌
 
 abbrev weak_head : TypeHead
 weak_head = types.sync-arc-weak-Weak-head
@@ -110,7 +115,7 @@ for_weaks _ _ _ each _ (sub_args sub_fixed (sub_args below sub_nothing)) = each 
 mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ (it : Defines weak_head.id (as_weak S.declarations))
     (Self : Concrete) (m : Model) where
   weak_in : (T : Name) (p : Pointer)
-      → mean (fweak (concrete_of T) T p) ⊢ own (AnyWeak Self T) m (arc_to Self p)
+      → mean (fweak (concrete_of T) T m p) ⊢ own (AnyWeak Self T) m (arc_to Self p)
   weak_in T p = choosing _ (p, refl) itself ⨾ pack m (arc_to Self p) it Self (weak_arguments Self T)
 
   weak_out : (T : Name) (v : Value)
@@ -124,8 +129,9 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ (it : Defines weak_head.id (as_weak 
           along (λ c. mean ((weak_meaning c Self U).owned m v)) (same_concrete below)
           ⨾ for_each λ z. choosing _ z (
               either (on_left _) (
-                (for_each λ is_place. choosing _ is_place (for_each λ y.
-                  choosing _ y (mono (handle_subtype (concrete_of T) T y.0 z.0 y.1 below) itself)))
+                (for_each λ w. choosing _ w (for_each λ is_pair. choosing _ is_pair (
+                  for_each λ is_place. choosing _ is_place (for_each λ y.
+                    choosing _ y (mono (handle_subtype (concrete_of T) T w z.0 y.0 below) itself)))))
                 ⨾ on_right _)))
 
   weak_shares : (T U : Name) (ϝ κ β : Lifetime) (l : Pointer)
@@ -145,34 +151,43 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ (it : Defines weak_head.id (as_weak 
       let again = weak_in U p ⨾ along (own (AnyWeak Self U) m) is
       have [ "readable" ] [ "readable" ] (along (readable Self β l) (sym is))
       cases "weak" itself do
+        is_nil ← obtain "weak" itself
         is_last ← obtain "weak" itself
         have [] [ "nothing" ] itself
         update [ "opened", "weak", "nothing" ] [ "_", "_", "alive" ] (
             lend_one G emp σ (fown (AnyWeak Self U) m v) ftrue (⊑_refl {α = β})
-              (first _ ⨾ give is_last ⨾ on_left _ ⨾ again))
+              (first _ ⨾ give is_last ⨾ give is_nil ⨾ on_left _ ⨾ again))
         finish [ "readable", "alive" ]
-            (mono (choosing _ p (alone ⨾ mono itself (give is_last ⨾ on_left _))) itself)
+            (mono (choosing _ p (alone ⨾ mono itself (give is_last ⨾ give is_nil ⨾ on_left _))) itself)
+      w ← obtain "weak" itself
+      is_pair ← obtain "weak" itself
       is_place ← obtain "weak" itself
       y ← obtain "weak" itself
       have [ "weak" ] [ "handle", "mine", "atom", "ticket" ]
-          (mono (handle_twice c U y.0 p y.1) itself ⨾ assoc _ _ _)
+          (mono (handle_twice c U w p y.0) itself ⨾ assoc _ _ _)
       update [ "opened", "atom", "ticket", "handle" ] [ "atom", "_", "alive" ] (
-          lend_one _ _ _ (fown (AnyWeak Self U) m v) (flasts y.1.block (halved_times (suc y.2)))
+          lend_one _ _ _ (fown (AnyWeak Self U) m v) (flasts y.0.block (halved_times (suc y.1)))
             (⊑_refl {α = β})
-            (assoc' _ _ _ ⨾ comm _ _ ⨾ choosing _ is_place (choosing _ y itself) ⨾ on_right _ ⨾ again))
+            (assoc' _ _ _
+              ⨾ comm _ _
+              ⨾ choosing _ w (choosing _ is_pair (choosing _ is_place (choosing _ y itself)))
+              ⨾ on_right _
+              ⨾ again))
       update [ "atom", "alive" ] [ "included", "alive" ]
-          (outlasts β y.1.block (halved_times (suc y.2)) G σ lasts)
+          (outlasts β y.0.block (halved_times (suc y.1)) G σ lasts)
       have [ "readable", "mine", "included" ] [ "all" ] itself
       finish [ "all", "alive" ] (
           mono
             (choosing _ p
-              (mono itself (choosing _ is_place (choosing _ (y.0, y.1) itself) ⨾ on_right _)))
+              (mono itself (
+                choosing _ w (choosing _ is_pair (choosing _ is_place (choosing _ y.0 itself)))
+                ⨾ on_right _)))
             itself);
     begins_pinned = tt;
     twice = some_twice λ p. both_twice (fractured_twice _ _) (
-        either ((some_twice λ _. alone) ⨾ mono (on_left _) (on_left _)) (
-          (some_twice λ _. some_twice λ (x, s).
-            both_twice (handle_twice (concrete_of U) U x p s) (included_twice _ _))
+        either ((some_twice λ _. some_twice λ _. alone) ⨾ mono (on_left _) (on_left _)) (
+          (some_twice λ w. some_twice λ _. some_twice λ _. some_twice λ s.
+            both_twice (handle_twice (concrete_of U) U w p s) (included_twice _ _))
           ⨾ mono (on_right _) (on_right _)));
     shortens =
         mono itself (along (λ c. mean ((weak_meaning c Self U).lent β m l)) (same_concrete below))
@@ -183,14 +198,18 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ (it : Defines weak_head.id (as_weak 
               both_included _ _ _ _ (fractured_included _ _ _) (by do
                 from [ "shorter", "view" ]
                 cases "view" itself (exact [ "view" ] (on_left _))
+                w ← obtain "view" itself
+                is_pair ← obtain "view" itself
                 is_place ← obtain "view" itself
-                y ← obtain "view" itself
+                s ← obtain "view" itself
                 exact [ "shorter", "view" ] (
-                    choosing _ is_place (
-                      choosing _ y (
-                        both_included _ _ _ _
-                          (second _ ⨾ handle_subtype (concrete_of T) T y.0 p y.1 below)
-                          (included_trans _ _ _)))
+                    choosing _ w (
+                      choosing _ is_pair (
+                        choosing _ is_place (
+                          choosing _ s (
+                            both_included _ _ _ _
+                              (second _ ⨾ handle_subtype (concrete_of T) T w p s below)
+                              (included_trans _ _ _)))))
                     ⨾ on_right _)));
   }
 
@@ -206,10 +225,10 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ (it : Defines weak_head.id (as_weak 
           Self T (λ U. weak_shares T U τ.lifetime κ β l) b
 
 mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
-  not_empty : (p : Pointer) (P : Assertion)
+  not_empty : {N : Type 0} (p : Pointer) (P : Assertion)
       → ¬ (p.address ≡ word_range - 1)
-      → truth (p.address ≡ word_range - 1) or P ⊢ P
-  not_empty _ _ differs = either (for_each λ e. absurd (differs e)) itself
+      → (exists λ (_ : N). truth (p.address ≡ word_range - 1)) or P ⊢ P
+  not_empty _ _ differs = either (for_each λ _. for_each λ e. absurd (differs e)) itself
 
   pub sync-arc-weak-impl-Weak-T-new-by_hand : goals.sync-arc-weak-impl-Weak-T-new
   sync-arc-weak-impl-Weak-T-new-by_hand G B x uses _ _ =
@@ -231,9 +250,10 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
           leaving [] refl (
               choosing _ nil (
                 give refl
+                ⨾ give refl
                 ⨾ on_left _
                 ⨾ weak_in weaks (concrete_of (Weak x.T.name)) nil x.T.name p
-                ⨾ with_plain λ _. tt))
+                ⨾ with_clause λ _. refl))
 
   pub sync-arc-weak-impl-Weak-T-of-by_hand : goals.sync-arc-weak-impl-Weak-T-of
   sync-arc-weak-impl-Weak-T-of-by_hand G B x uses _ _ =
@@ -257,11 +277,11 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
           assigning refl
           returning refl
           leaving [ "pre" ] refl (
-              choosing _ nil (
-                give z.1
+              choosing _ (pair (left_of g.0.models) nil) (
+                choosing _ (left_of g.0.models) (give z.1 ⨾ give refl)
                 ⨾ on_right _
-                ⨾ weak_in weaks (concrete_of (Weak T)) nil T z.0
-                ⨾ with_plain λ _. tt))
+                ⨾ weak_in weaks (concrete_of (Weak T)) (pair (left_of g.0.models) nil) T z.0
+                ⨾ with_clause λ _. refl))
 
   pub sync-arc-weak-impl-Weak-T-into_observer-by_hand :
       goals.sync-arc-weak-impl-Weak-T-into_observer
@@ -294,15 +314,17 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
             returning refl
             leaving [] refl
                 (choosing _ (pair (number 0) nil) (none_in G options (Observer T) ⨾ with_plain λ _. tt)))
-          is_place ← obtain "pre" (not_empty p _ (grind only is_real))
+          w ← obtain "pre" (not_empty p _ (grind only is_real))
+          _ ← obtain "pre" itself
+          is_place ← obtain "pre" itself
           assigning refl
           assigning refl
           past_copies refl
           returning refl
           leaving [ "pre" ] refl (
-              choosing _ (pair (number 1) (pair nil nil)) (
-                observer_in observers T nil p is_place
-                ⨾ some_in G options (Observer T) nil _
+              choosing _ (pair (number 1) (pair w nil)) (
+                observer_in observers T w p is_place
+                ⨾ some_in G options (Observer T) w _
                 ⨾ with_plain λ _. tt))
 
   pub sync-arc-weak-impl-Weak-T-counts-by_hand : goals.sync-arc-weak-impl-Weak-T-counts
@@ -313,6 +335,8 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
       let weaks = used contracts.sync-arc-weak-Weak-ownership refl in
       let counts = used contracts.sync-arc-counts-Counts-ownership refl in
       let options = used (fields_use option_type) refl in
+      let fact = fact_among G B.callees listed uses in
+      let instance atomics = atomics_of (fact (of_the_host 1 SupportsAtomicPointers) refl) in
       implementing src.sync-arc-weak-impl-Weak-T-counts [ concrete_of x.T.name ]
         (goal_contract private_contracts.sync-arc-weak-impl-Weak-T-counts-contract none B x)
         K refl refl
@@ -342,13 +366,26 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
           assigning refl
           computing refl every_bit
           assigning refl
-          is_real ← branching refl (λ _. do
+          is_real ← branching refl (λ is_last. do
+            -- No block starts at the last address, so this one was made from no `Arc`.
+            let c = concrete_of T
+            let defined = K.has_types types.sync-arc-ArcInner-head.id _ refl
+            let at_last : p.address ≡ word_range - 1 = grind only is_last
+            is_nil ← obtain "view" (
+                either itself (for_each λ _. for_each λ _. for_each λ is_place.
+                  let it = is_block c p defined refl (declared_variants defined (to_args [ c ]) refl) is_place in
+                  let (small, in_space, _) = block_bounds it in
+                  absurd (omega only (small, in_space, at_last))))
             assigning refl
             past_copies refl
             returning refl
-            leaving [] refl
-                (choosing _ (pair (number 0) nil) (none_in G options (Counts κ T) ⨾ with_plain λ _. tt)))
-          is_place ← obtain "view" (not_empty p _ (grind only is_real))
+            leaving [] refl (
+                choosing _ (pair (number 0) nil) (
+                  none_in G options (Counts κ T)
+                  ⨾ with_clause λ π. ap (decode x.T.decode π) is_nil)))
+          w ← obtain "view" (not_empty p _ (grind only is_real))
+          is_pair ← obtain "view" itself
+          is_place ← obtain "view" itself
           past_copies refl
           assigning refl
           assigning refl
@@ -356,10 +393,10 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
           past_copies refl
           returning refl
           leaving [ "view" ] refl (
-              choosing _ (pair (number 1) (pair nil nil)) (
-                counts_in counts κ T nil _ p is_place
-                ⨾ some_in G options (Counts κ T) nil _
-                ⨾ with_plain λ _. tt))
+              choosing _ (pair (number 1) (pair w nil)) (
+                counts_in counts κ T w _ p is_place
+                ⨾ some_in G options (Counts κ T) w _
+                ⨾ with_clause λ π. ap (decode x.T.decode π) is_pair))
 
   pub sync-arc-weak-impl-Drop-for-Weak-T-drop-by_hand :
       goals.sync-arc-weak-impl-Drop-for-Weak-T-drop
@@ -391,15 +428,17 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
           computing refl every_bit
           assigning refl
           _ ← branching refl (λ is_real. do
-            is_place ← obtain "weak" (not_empty p _ (grind only is_real))
+            w ← obtain "weak" (not_empty p _ (grind only is_real))
+            _ ← obtain "weak" itself
+            is_place ← obtain "weak" itself
             assigning refl
             _ ←
                 invoking τ t
                   (the_callee G B f (record { T = x.T }) (used (calls_function f) refl)
                     (finding G B met))
-                  (passing_in [] [ nil ] [ observer_value T p ]) [ "weak" ] "_" refl ⊑_static
+                  (passing_in [] [ w ] [ observer_value T p ]) [ "weak" ] "_" refl ⊑_static
                   (passed_on B t _ suits) (calls_down B 1)
-                  (observer_in observers T nil p is_place
+                  (observer_in observers T w p is_place
                     ⨾ alone
                     ⨾ with_plain λ _. asking_listed B.wanted permitted refl tt)
             returning refl

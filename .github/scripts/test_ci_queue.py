@@ -379,6 +379,26 @@ class Sweep(unittest.TestCase):
         Q.sweep(REPO, False, **fake)
         self.assertEqual(calls, [["1", "force-cancel"], ["2", "force-cancel"]])
 
+    def test_default_setup_turned_on_again_fails_the_sweep_and_old_runs_are_said(self):
+        new = dict(a_run(1, "dynamic", "main", minutes=5), path="dynamic/github-code-scanning/codeql")
+        old = dict(a_run(3, "dynamic", "main", minutes=60 * 25), path="dynamic/github-code-scanning/codeql")
+        for dry_run in (True, False):
+            self.assertEqual(Q.sweep(REPO, dry_run, **self.fake([new])[1]), 1)
+        said = []
+        fake = self.fake([old])[1]
+        with mock.patch.object(Q, "log", said.append):
+            self.assertEqual(Q.sweep(REPO, False, **fake), 0)
+        self.assertIn("1 old run(s)", "\n".join(said))
+
+    def test_a_run_of_any_workflow_left_queued_for_a_day_fails_the_sweep(self):
+        lost = dict(a_run(5, "schedule", "main", minutes=-60 * 24), status="queued")
+        waiting = dict(a_run(6, "schedule", "main", minutes=-60 * 80), status="queued")
+        said = []
+        fake = self.fake([lost, waiting])[1]
+        with mock.patch.object(Q, "log", said.append):
+            self.assertEqual(Q.sweep(REPO, True, **{**fake, "now": NOW + dt.timedelta(days=4)}), 1)
+        self.assertIn("1 run(s) queued for over", "\n".join(said))
+
     def test_caches_of_closed_pull_requests_are_deleted(self):
         caches = [{"id": 1, "ref": "refs/pull/7/merge"}, {"id": 2, "ref": "refs/pull/8/merge"},
                   {"id": 3, "ref": "refs/heads/main"}, {"id": 4, "ref": "refs/pull/9/head"}]

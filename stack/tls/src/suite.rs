@@ -28,6 +28,13 @@ pub enum Suite {
     Aes128Gcm,
 }
 
+/// The hash of a cipher suite: that of its key schedule. A session is resumed only with a suite of the hash that it began
+/// with (section 4.3.11).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HashAlgorithm {
+    Sha256,
+}
+
 /// The suites over TCP, the preferred one first.
 const OVER_RECORDS: [Suite; 2] = [Suite::ChaCha20Poly1305, Suite::Aes128Gcm];
 /// The suites over QUIC.
@@ -50,6 +57,13 @@ impl Suite {
     /// The suite with this number, if it is one of ours.
     pub fn from_id(id: u16) -> Option<Suite> {
         OVER_RECORDS.into_iter().find(|suite| suite.id() == id)
+    }
+
+    /// The hash of the suite. No arm for "the rest": a suite that is added has to be placed.
+    pub fn hash(self) -> HashAlgorithm {
+        match self {
+            Suite::ChaCha20Poly1305 | Suite::Aes128Gcm => HashAlgorithm::Sha256,
+        }
     }
 
     /// How many records one key may protect. Our own `KeyUpdate` comes before a write that would pass it.
@@ -80,6 +94,7 @@ mod tests {
             (0..=u16::MAX).filter_map(|id| Suite::from_id(id).map(|suite| (id, suite))).collect();
         assert_eq!(known, [(0x1301, Suite::Aes128Gcm), (0x1303, Suite::ChaCha20Poly1305)]);
         assert!(known.iter().all(|(id, suite)| suite.id() == *id));
+        assert!(known.iter().all(|(_, suite)| suite.hash() == HashAlgorithm::Sha256));
     }
 
     #[test]

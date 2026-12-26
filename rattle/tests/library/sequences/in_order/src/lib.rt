@@ -1,0 +1,31 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! What callers know of `is_sorted_by`, with a rule of their own.
+
+ghost { from Rattle.core.specs.Sequences.Search use AllNeighbors };
+ghost { from native.Bool use ltb };
+
+/// Whether each in the row is taller than the one before.
+#[partial]
+pub fn is_rising(heights: &[u32]) -> bool
+    ensures { (result ≡ true) ↔ AllNeighbors ltb heights.now (length heights.now) }
+{
+    heights.is_sorted_by(|left, right| left < right)
+}
+
+/// One alone is in order, whatever the rule says.
+#[partial]
+pub fn one_alone(height: u32) -> bool
+    ensures { result ≡ true }
+{
+    [height].is_sorted_by(|_, _| false)
+}
+
+/// A rule that always refuses finds no order between two.
+#[partial]
+pub fn two_refused(left: u32, right: u32) -> bool
+    ensures { result ≡ false }
+{
+    [left, right].is_sorted_by(|_, _| false)
+}

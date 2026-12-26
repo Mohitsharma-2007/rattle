@@ -35,6 +35,7 @@ Each component is a plain state value, with a `key` method for the keyboard on t
 | [`src/carousel.rs`](src/carousel.rs) | Slides that move on by themselves, but not under the pointer or focus, nor for people who ask for less motion; a slide the user goes to stays |
 | [`src/data_table.rs`](src/data_table.rs) | A table whose column names sort up, down and not at all, with a filter under each; equal rows keep their order, empty cells come last |
 | [`src/tree_view.rs`](src/tree_view.rs) | Names inside names: Right opens or goes in, Left closes or goes out, a letter finds a visible name |
+| [`src/rich_text.rs`](src/rich_text.rs) and [`src/rich_text/`](src/rich_text/) | The document of a rich text editor: paragraphs, headings and lists with bold, italic and links, a selection, undo by the word, compositions, and pasted HTML read down to those. [Not editable in a browser yet](#rich-text) |
 | [`src/toast.rs`](src/toast.rs) | Toasts in a polite region, errors in an assertive one, closing on time, by button or by Escape |
 | [`src/progress.rs`](src/progress.rs) | A read-only progress bar: a value in a range, or no value while it is indeterminate |
 | [`src/loading.rs`](src/loading.rs) | A spinner and a skeleton: announced waits that take no focus |
@@ -78,6 +79,34 @@ The components hold state and markup; the app passes them what happened. For tho
 | Resizable panels | `drag` with the position of the pointer, and `resize` with the room for the panels, without the dividers |
 | Carousel | Pointer and focus going in and out, the time that passed (`tick`), whether the user asks for less motion, and clicks: `press_play`, `previous`, `next`, `show` |
 | Tree view | A click on a name (`click`) or beside it, where the stylesheet draws the open or closed mark (`toggle`) |
+
+## Rich text
+
+`RichText` is an editor without its surface. The app tells it what the user did (`insert_text`, `split` for Enter, `backspace`, `toggle(Mark::Bold)`, `set_kind`, `set_link`, `paste_html`, `undo` ...) and shows its `view`; `document()` is the text to keep.
+
+```rust
+use ui_primitives::rich_text::{Mark, RichText};
+
+let mut editor = RichText::default();
+editor.paste_html("<h1 onclick='x()'>Plan</h1><p>See <a href='javascript:x()'>this</a><script>x()</script>").unwrap();
+editor.toggle(Mark::Bold).unwrap();
+editor.insert_text(" now").unwrap();  // a heading "Plan", and a paragraph "See this now" with "now" in bold
+editor.undo();                        // without " now"
+```
+
+| Rule | What it means |
+|---|---|
+| HTML is read, never kept | The reader builds blocks, bold, italic and links from the few elements it knows. Scripts, styles, frames, SVG and drop-down lists go with their content; of any other element and attribute only the text inside stays. Of a `style` only `font-weight` and `font-style` are read |
+| A link leads where it seems to | `Link::new` is the only way to make one, typed or pasted: `http`, `https` or `mailto`, with a host, and without a user, spaces, backslashes or characters that don't show. A pasted link that fails is its text |
+| One undo is one word | With the spaces after it. So is a run of deleted letters, a whole composition of an input method, or one other edit. A cancelled composition leaves no step |
+| There are limits | A document holds 1,000,000 characters and 20,000 blocks, runs and line breaks, pasted HTML 4 MiB, and an edit past that is refused: it returns `Refused` and leaves the text as it was. Undo keeps 100 steps and 16 MiB, and past that the oldest steps go |
+
+Pass `text/plain` to `paste_text` when `paste_html` is refused or finds nothing. In the middle of a composition, a paste that not even an empty document has room for is refused, and the composition goes on. Any other edit makes the text composed so far final first, also when it is then refused. Positions count characters. When the platform says which range a key deletes, pass that to `delete_range`: `backspace` and `delete` know letters with combining marks, joined emoji and flags, but not the vowel signs of every script.
+
+Not there yet:
+
+- The surface that takes typing in a browser, its shortcuts and its browser tests (the second part of [#1458](https://github.com/openrattleorg/rattle/issues/1458)). Until then the view is not `contenteditable`.
+- Lists inside lists: pasted ones become one level.
 
 ## Right to left
 

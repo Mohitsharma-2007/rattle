@@ -118,6 +118,7 @@ calls! {
 // ICoreWebView2Controller
 calls! {
     6 set_bounds(bounds: Rect) -> Outcome;
+    8 set_zoom(zoom: f64) -> Outcome;
     12 move_focus(reason: i32) -> Outcome;
     23 parent_moved() -> Outcome;
     24 close() -> Outcome;

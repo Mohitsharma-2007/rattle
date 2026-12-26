@@ -4,10 +4,10 @@
 //! The server of this stack speaks one thing: TLS 1.3 (RFC 9846) with the suites of the [`Policy`]
 //! (`TLS_CHACHA20_POLY1305_SHA256`, 0x1303, and over TCP also `TLS_AES_128_GCM_SHA256`, 0x1301), the group X25519
 //! (0x001d), and one signature algorithm that the caller names in [`Policy`] (the one its `Signer` makes;
-//! `ecdsa_secp256r1_sha256`, 0x0403, is the one that `crypto` has). There is no PSK and no
-//! 0-RTT, so `pre_shared_key`, `psk_key_exchange_modes` and `early_data` are ignored
-//! (section 4.2.9: a server may ignore a PSK), and no cookie is sent: this version of the module never asks a
-//! client for one.
+//! `ecdsa_secp256r1_sha256`, 0x0403, is the one that `crypto` has). `pre_shared_key` and
+//! `psk_key_exchange_modes` change nothing here: a hello that offers a PSK is answered as one that offers none, so that
+//! a full handshake can always follow, and `connection` decides afterwards whether the session is resumed. There is no
+//! 0-RTT, so `early_data` is ignored, and no cookie is sent: this version of the module never asks a client for one.
 //!
 //! * [`first_hello`] answers the first `ClientHello` of a connection: [`Outcome::Proceed`] with what to put into
 //!   the `ServerHello` and the rest of the flight, [`Outcome::Retry`] with the group for a `HelloRetryRequest`
@@ -293,10 +293,9 @@ pub(crate) mod harness {
         extension::write_key_share_client(&refs).unwrap()
     }
 
-    /// A hello that offers a pre_shared_key (the last extension), whatever its bytes.
+    /// A hello that offers a pre_shared_key (the last extension) that means nothing to anybody.
     pub(crate) fn with_psk(mut h: Hello) -> Hello {
-        h.set(types::PSK_KEY_EXCHANGE_MODES, vec![1, 1]);
-        h.set(types::PRE_SHARED_KEY, vec![0, 0, 0, 0]);
+        h.offer_psk(b"a ticket");
         h
     }
 
@@ -606,14 +605,12 @@ mod tests {
         let (mut first, second) = a_pair();
         first.set(types::EARLY_DATA, vec![]);
         first.set(PADDING, vec![0; 10]);
-        first.set(types::PSK_KEY_EXCHANGE_MODES, vec![1, 1]);
-        first.set(types::PRE_SHARED_KEY, vec![0, 0, 0, 1]);
+        first.offer_psk(b"a ticket");
         let want = Ok(proceed(0x44, Some(b"h2"), Some("example.com")));
         // early_data gone, padding changed, a new pre_shared_key.
         let mut h = second.clone();
-        h.set(types::PSK_KEY_EXCHANGE_MODES, vec![1, 1]);
         h.set(PADDING, vec![0; 3]);
-        h.set(types::PRE_SHARED_KEY, vec![9, 9, 9, 9, 9]);
+        h.offer_psk(b"another ticket, and so another binder");
         assert_eq!(second_of(&first.message(), &h.message()), want);
         // Padding gone, or added where there was none, early_data kept (the server ignores it), no PSK.
         let mut h = second.clone();

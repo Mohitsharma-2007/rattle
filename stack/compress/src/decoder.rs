@@ -221,6 +221,17 @@ impl Decoder {
         Err(error)
     }
 
+    /// Whether the input so far ends a block of the DEFLATE stream exactly
+    /// at the end of a byte and no output waits. That is so after the
+    /// empty stored block of a sync flush (`00 00 ff ff`), where a sender
+    /// that keeps the stream open ends a message (RFC 7692 section 7.2.1),
+    /// and also before the first block and after any other block that
+    /// happens to end with a byte: it says that nothing is cut in the
+    /// middle, not that a flush was seen.
+    pub fn between_blocks(&self) -> bool {
+        self.state == State::Body && self.error.is_none() && self.inflater.between_blocks() && self.inflater.waiting() == 0
+    }
+
     /// The whole-buffer form: all of `data` through `feed`, then `finish`.
     pub(crate) fn all(mut self, data: &[u8]) -> Result<Vec<u8>, Error> {
         let mut out = Vec::new();

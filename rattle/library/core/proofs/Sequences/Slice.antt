@@ -25,6 +25,7 @@ pub mod Matching
 pub mod Spans
 pub mod Splitting
 pub mod Grouping
+pub mod InOrder
 pub mod Lender
 pub mod Disjoint
 pub mod Loading

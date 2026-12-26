@@ -3,7 +3,8 @@
 """Open a real window with examples/click.rs on Windows and use it as a person does: click its button twice with the
 mouse, then the X in its title bar. First the app sends its page a message, which must not count as a click, and the
 page tries to leave for another site. The window fills the screen before the clicks, and has to stay that way when the
-app calls `focus`. The mouse pointer is taken for a moment and put back.
+app calls `focus`. The mouse pointer is taken for a moment and put back. Then examples/window.rs changes the size and
+the colours of its own window, and has to hear of each.
 
     python -B stack/ui-desktop/click.py
 """
@@ -21,6 +22,7 @@ import threading
 import time
 
 from test import CRATES, HERE
+from test import window as change_window
 
 ON_TOP, KEEP_PLACE_AND_SIZE = -1, 0x3
 MAXIMIZE = 3
@@ -37,9 +39,9 @@ def build(directory):
         subprocess.run([*flags, "--crate-type=rlib", "--crate-name", name, HERE.parent / folder / "src/lib.rs",
                         "-o", target], check=True)
         flags.extend(["--extern", f"{name}={target}"])
-    program = directory / "click.exe"
-    subprocess.run([*flags, HERE / "examples/click.rs", "-o", program], check=True)
-    return program
+    for example in ("click", "window"):
+        subprocess.run([*flags, HERE / f"examples/{example}.rs", "-o", directory / f"{example}.exe"], check=True)
+    return directory / "click.exe"
 
 
 def system():
@@ -155,6 +157,7 @@ def main():
                 late.cancel()
                 running.kill()
                 user.SetCursorPos(before.x, before.y)
+        change_window(work, home)
     finally:
         # WebView2's own processes end a little after the program, and hold their files until then.
         for _ in range(50):

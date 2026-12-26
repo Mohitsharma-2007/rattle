@@ -107,14 +107,14 @@ fn certificate(
 }
 
 /// A root (key 1) and a server certificate (key 9) from it.
-struct Pki {
+pub(super) struct Pki {
     root: Vec<u8>,
     chain: Vec<Vec<u8>>,
 }
 
 impl Pki {
     /// For `redis.example.test` and `127.0.0.1`.
-    fn new() -> Pki {
+    pub(super) fn new() -> Pki {
         Pki::with(&[dns("redis.example.test"), address(&[127, 0, 0, 1])], (FROM, TO), 1)
     }
 
@@ -124,7 +124,7 @@ impl Pki {
         Pki { root, chain: vec![leaf] }
     }
 
-    fn roots(&self) -> Arc<Roots> {
+    pub(super) fn roots(&self) -> Arc<Roots> {
         Arc::new(Roots::from_der([self.root.as_slice()]).unwrap())
     }
 }
@@ -132,9 +132,9 @@ impl Pki {
 // ---- the server's end of TLS ----
 
 /// TLS on the server's side of a socket, as the `Channel` that `Peer` talks through.
-struct Secure {
-    tcp: TcpStream,
-    conn: ServerConnection,
+pub(super) struct Secure {
+    pub(super) tcp: TcpStream,
+    pub(super) conn: ServerConnection,
 }
 
 /// The settings of the server's end, made here only.
@@ -143,7 +143,7 @@ fn server_config(pki: &Pki) -> ServerConfig {
 }
 
 impl Secure {
-    fn new(tcp: TcpStream, pki: &Pki) -> Secure {
+    pub(super) fn new(tcp: TcpStream, pki: &Pki) -> Secure {
         Secure { tcp, conn: ServerConnection::new(Arc::new(server_config(pki)), Box::new(SystemRandom)) }
     }
 
@@ -171,7 +171,7 @@ impl Secure {
     }
 
     /// Runs the handshake; an error if the client leaves or refuses.
-    fn handshake(&mut self) -> io::Result<()> {
+    pub(super) fn handshake(&mut self) -> io::Result<()> {
         // (`Closing`: the client's `Finished` and its `close_notify` came in one read)
         while !matches!(self.conn.status(), Status::Connected { .. } | Status::Closing) {
             if self.step()? == 0 {
@@ -224,7 +224,7 @@ impl Channel for Secure {
 
 /// A server whose first bytes from the client have to be a TLS handshake record: it runs the handshake with
 /// `pki`'s chain and gives the script the secured connection.
-fn serve(pki: Pki, script: impl FnOnce(&mut Peer) + Send + 'static) -> Fake {
+pub(super) fn serve(pki: Pki, script: impl FnOnce(&mut Peer) + Send + 'static) -> Fake {
     Fake::raw(move |tcp| {
         let mut first = [0u8; 1];
         assert_eq!(tcp.peek(&mut first).unwrap(), 1);
@@ -274,12 +274,12 @@ fn over_both(options: Options, script: fn(&mut Peer), check: fn(Connection)) {
 }
 
 /// Reads until the client is gone, however it goes.
-fn wait_for_the_end(p: &mut Peer) {
+pub(super) fn wait_for_the_end(p: &mut Peer) {
     let mut chunk = [0u8; 4096];
     while matches!(p.stream.read(&mut chunk), Ok(n) if n > 0) {}
 }
 
-fn short(timeout: Duration) -> Options {
+pub(super) fn short(timeout: Duration) -> Options {
     Options { timeout, ..options() }
 }
 

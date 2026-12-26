@@ -33,6 +33,7 @@
 //! | `stream` | `TlsStream`: `ClientConnection` over a socket as `Read + Write`: the handshake, `close_notify` on close, an end of the socket without one an error, a deadline for the socket |
 //! | `pem` | certificates and a P-256 private key from PEM text, and the public key that a certificate holds |
 //! | `quic` | `QuicHandshake`: the handshake of `connection` and `client` for QUIC (RFC 9001), without records: bytes by encryption level and traffic secrets out |
+//! | `ticket` | session tickets: `NewSessionTicket`, and `Tickets`, the keys that a server seals its tickets with, how they are made, changed and dropped |
 //! | `recordlayer` | the record layer of one connection: sorting records by type before opening, joining messages, cutting output into records |
 //!
 //! The tests are in a `mod tests` at the bottom of each source file, and in
@@ -58,6 +59,7 @@ pub mod schedule;
 pub mod server;
 pub mod stream;
 pub mod suite;
+pub mod ticket;
 
 pub use error::{Alert, AlertDescription, AlertLevel, Error, Result};
 pub use suite::Suite;
@@ -89,6 +91,8 @@ mod pem_fixtures;
 mod quic_tests;
 #[cfg(test)]
 mod real_hellos;
+#[cfg(test)]
+mod resumption_tests;
 #[cfg(test)]
 mod rfc8448;
 #[cfg(test)]

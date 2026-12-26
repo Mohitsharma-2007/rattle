@@ -25,7 +25,11 @@ use std::os::windows::ffi::OsStrExt;
 use std::path::PathBuf;
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
-use win32::{Class, Id, Limits, Message, Rect, System, function, keep_classes, library, system, wide};
+use std::time::{Duration, Instant};
+use win32::{
+    Change, Class, Id, Limits, Message, Placement, Point, Rect, Screen, System, function, keep_classes, library, system,
+    wide,
+};
 
 const DESTROY: u32 = 0x02;
 const MOVE: u32 = 0x03;
@@ -33,12 +37,24 @@ const SIZE: u32 = 0x05;
 const ACTIVATE: u32 = 0x06;
 const SET_FOCUS: u32 = 0x07;
 const CLOSE: u32 = 0x10;
+const SHOWN: u32 = 0x18;
+const SETTING_CHANGED: u32 = 0x1A;
 const GET_LIMITS: u32 = 0x24;
+const PLACE_CHANGES: u32 = 0x46;
+const SCREENS_CHANGED: u32 = 0x7E;
 const SCALE_CHANGED: u32 = 0x02E0;
 /// To the hidden window: ask the program what it wants done.
 const SETTLE: u32 = 0x8000;
 /// To a window: its view is gone, close it.
 const GONE: u32 = 0x8001;
+/// To a window: it is back, or has another size or place, so it gets what waited (`catch_up`).
+const LATER: u32 = 0x8002;
+const TITLED: u32 = 0x00C0_0000;
+const RESIZABLE_AND_MAXIMIZABLE: u32 = 0x0005_0000;
+/// The parts of a style that a window is without while it fills the screen.
+const FRAME: u32 = TITLED | RESIZABLE_AND_MAXIMIZABLE;
+/// How far, at the most, a corner may be from the top left of the main screen, in points.
+const THE_MOST: f64 = 16384.0;
 
 /// One open window, in `OPEN` from the time it is made until Windows says that it is destroyed.
 struct Open {
@@ -51,6 +67,29 @@ struct Open {
     view: Option<View>,
     /// What to do to the view once it is there.
     waiting: Vec<Act>,
+    /// The last size and place in points that were asked for and that the window does not have yet. `catch_up` gives
+    /// them to it.
+    later_size: Option<(f64, f64)>,
+    later_place: Option<(f64, f64)>,
+    /// Full screen, it has not gone yet to the screen that `later_place` is on.
+    new_place: bool,
+    /// It is to fill the screen.
+    full: bool,
+    /// How it was before it filled the screen; `None` while it does not.
+    before: Option<Before>,
+    /// It is leaving the maximized state, and is not to come out over other windows.
+    keeps_order: bool,
+    /// What `Act::Dark` asked for last.
+    dark: Option<bool>,
+}
+
+/// How a window was before it filled the screen: what Windows needs to maximize it again, its rectangle, and the size
+/// of its page in points at the scale it had.
+struct Before {
+    placement: Placement,
+    all: Rect,
+    page: (f64, f64),
+    scale: f64,
 }
 
 #[derive(Clone)]
@@ -77,6 +116,8 @@ thread_local! {
     /// The event loop is to end, and whether that is because there is no web view.
     static ENDED: Cell<bool> = const { Cell::new(false) };
     static FAILED: Cell<bool> = const { Cell::new(false) };
+    /// By when the process of WebView2 is awake (`Running::drop`), from the time that the first view is asked for.
+    static AWAKE: Cell<Option<Instant>> = const { Cell::new(None) };
 }
 
 /// A program runs, on whatever thread. One at a time in the whole process, since there is one `HIDDEN`.
@@ -167,6 +208,247 @@ fn outer(system: &System, shown: Id, style: u32, (width, height): (f64, f64)) ->
     (frame.right - frame.left, frame.bottom - frame.top)
 }
 
+/// Pixels in a point, on the screen at (0, 0), which is the main one: every corner is counted from it, on every screen.
+/// `1.0` when Windows does not say.
+fn main_scale(system: &System) -> f64 {
+    const THE_MAIN_SCREEN: u32 = 1;
+    const THE_EFFECTIVE_DOTS: i32 = 0;
+    // SAFETY: `point` is a live value, and the flags ask for the monitor that holds it.
+    let monitor = unsafe { (system.monitor_at)(Point { x: 0, y: 0 }, THE_MAIN_SCREEN) };
+    if monitor.is_null() {
+        return 1.0;
+    }
+    let (mut across, mut down) = (0_u32, 0_u32);
+    // SAFETY: `monitor` is one that Windows gave, and both numbers have room for what it writes.
+    if unsafe { (system.screen_dots)(monitor, THE_EFFECTIVE_DOTS, &mut across, &mut down) } < 0 {
+        return 1.0;
+    }
+    f64::from(across.max(1)) / 96.0
+}
+
+/// The rectangle that you see: the frame of the window that the screen shows, in pixels of the whole screen, also for
+/// a hidden window. The one of `window_rect` when Windows does not say.
+fn seen(system: &System, shown: Id) -> Rect {
+    const FRAME_BOUNDS: u32 = 9;
+    let mut seen = Rect::default();
+    // SAFETY: `seen` has room for the rectangle, and Windows fills it for a live window, hidden or not.
+    if unsafe { (system.window_part)(shown, FRAME_BOUNDS, &mut seen, size_of::<Rect>() as u32) } == 0 {
+        return seen;
+    }
+    rect(system.window_rect, shown)
+}
+
+/// Gives a window what was asked for and what it does not have yet, in this order: it leaves full screen, gets its size
+/// and its place, and fills the screen. One that is to stay full screen would no longer fill it with another size or
+/// place, so there these go on waiting, but it goes at once to the screen that its new place is on.
+fn catch_up(system: &System, shown: Id) {
+    if waits(system, shown) {
+        return;
+    }
+    // What is done is taken out before any call: Windows may call `procedure` inside it.
+    let leaves = which(shown, |open| (open.style, if open.full { None } else { open.before.take() }));
+    let Some((style, before)) = leaves else { return };
+    if let Some(before) = before {
+        leave_full(system, shown, style, before);
+    }
+    let waited = which(shown, |open| match open.before {
+        Some(_) => (None, None),
+        None => (open.later_size.take(), open.later_place.take()),
+    });
+    let Some((size, corner)) = waited else { return };
+    if size.is_some() || corner.is_some() {
+        leave_maximized(system, shown);
+    }
+    if let Some(size) = size {
+        resize(system, shown, style, size);
+    }
+    if let Some(corner) = corner {
+        place(system, shown, corner);
+    }
+    if which(shown, |open| open.full) == Some(true) {
+        fill(system, shown, screen_of_new_place(system, shown));
+    }
+}
+
+/// The screen that most of a full screen window will be on at the place it was given since the last call, if it was
+/// given one: the screen of its middle, at the size it has when it is neither full screen nor maximized.
+fn screen_of_new_place(system: &System, shown: Id) -> Option<Id> {
+    const THE_NEAREST: u32 = 2;
+    let place = which(shown, |open| {
+        let new = std::mem::take(&mut open.new_place);
+        let size = open.before.as_ref()?.placement.normal;
+        open.later_place.filter(|_| new).map(|corner| (corner, size))
+    });
+    let ((x, y), Rect { left, top, right, bottom }) = place??;
+    let scale = main_scale(system);
+    let middle = Point {
+        x: (x * scale).round() as i32 + (right - left) / 2,
+        y: (y * scale).round() as i32 + (bottom - top) / 2,
+    };
+    // SAFETY: a call with no pointers.
+    Some(unsafe { (system.monitor_at)(middle, THE_NEAREST) })
+}
+
+/// Has `catch_up` look at a window after the message that Windows is busy with, if it may have something to do.
+fn catch_up_later(system: &System, shown: Id) {
+    let sized = |open: &mut Open| open.later_size.is_some() || open.later_place.is_some();
+    if which(shown, |open| sized(open) || open.full || open.before.is_some()) == Some(true) {
+        // SAFETY: a message with no pointers in it.
+        unsafe { (system.post_message)(shown, LATER, 0, 0) };
+    }
+}
+
+/// Whether a window has to be back before it can get anything: a minimized one would forget it, and one that Windows
+/// hides because its parent is minimized would be shown by it.
+fn waits(system: &System, shown: Id) -> bool {
+    const VISIBLE: i32 = 0x1000_0000;
+    // SAFETY: two calls with no pointers.
+    let (minimized, style) = unsafe { ((system.is_minimized)(shown) != 0, (system.window_style)(shown, STYLE)) };
+    minimized || (style & VISIBLE == 0 && which(shown, |open| open.visible) == Some(true))
+}
+
+/// Which of the numbers that `window_style` reads is the style.
+const STYLE: i32 = -16;
+
+/// Takes the frame off a window, if it still has it, and has it fill `on`, or else the screen that it is on. Its place
+/// in front of or behind other windows stays, and so does the keyboard.
+fn fill(system: &System, shown: Id, on: Option<Id>) {
+    const THE_NEAREST: u32 = 2;
+    const KEEP_ORDER_NEW_FRAME: u32 = 0x0004 | 0x0010 | 0x0020;
+    let mut screen = Screen { size: size_of::<Screen>() as u32, ..Screen::default() };
+    // SAFETY: a call with no pointers.
+    let on = on.unwrap_or_else(|| unsafe { (system.monitor_of)(shown, THE_NEAREST) });
+    // SAFETY: `screen` says its size and is valid for the call.
+    if unsafe { (system.monitor_info)(on, &mut screen) } == 0 {
+        return;
+    }
+    let Rect { left, top, right, bottom } = screen.all;
+    let now = rect(system.window_rect, shown);
+    if which(shown, |open| open.before.is_some()) == Some(true) {
+        if (now.left, now.top, now.right, now.bottom) == (left, top, right, bottom) {
+            return;
+        }
+    } else {
+        let mut placement = Placement { size: size_of::<Placement>() as u32, ..Placement::default() };
+        // SAFETY: `placement` says its size and is valid for the call.
+        if unsafe { (system.placement)(shown, &mut placement) } == 0 {
+            return;
+        }
+        let (page, scale) = (rect(system.client_rect, shown), scale(system, shown));
+        let page = (f64::from(page.right) / scale, f64::from(page.bottom) / scale);
+        _ = which(shown, |open| open.before = Some(Before { placement, all: now, page, scale }));
+        // SAFETY: the window is live and belongs to this thread, and neither call has a pointer.
+        unsafe { (system.set_window_style)(shown, STYLE, (system.window_style)(shown, STYLE) & !(FRAME as i32)) };
+    }
+    // SAFETY: as above.
+    unsafe {
+        (system.set_position)(shown, null_mut(), left, top, right - left, bottom - top, KEEP_ORDER_NEW_FRAME);
+    }
+}
+
+/// Gives a window that filled the screen the frame of its `style`, and the place, the size and the state of `before`.
+fn leave_full(system: &System, shown: Id, style: u32, before: Before) {
+    const NO_SCREEN: u32 = 0;
+    const MAXIMIZED: u32 = 3;
+    const NORMAL_NOT_ACTIVE: u32 = 4;
+    const KEEP_ORDER_NEW_FRAME: u32 = 0x0004 | 0x0010 | 0x0020;
+    const ONLY_NEW_FRAME: u32 = 0x0001 | 0x0002 | KEEP_ORDER_NEW_FRAME;
+    let Before { mut placement, all: Rect { left, top, right, bottom }, page, scale: scale_before } = before;
+    let maximized = placement.show == MAXIMIZED;
+    // SAFETY: the window is live and belongs to this thread, and `placement` is as Windows wrote it, but for how to
+    // show.
+    unsafe {
+        (system.set_window_style)(shown, STYLE, (system.window_style)(shown, STYLE) | (style & FRAME) as i32);
+        let middle = Point { x: (left + right) / 2, y: (top + bottom) / 2 };
+        if maximized || (system.monitor_at)(middle, NO_SCREEN).is_null() {
+            // Windows also finds a place for one whose screen is gone.
+            placement.show = if maximized { MAXIMIZED } else { NORMAL_NOT_ACTIVE };
+            (system.set_placement)(shown, &placement);
+            (system.set_position)(shown, null_mut(), 0, 0, 0, 0, ONLY_NEW_FRAME);
+        } else {
+            // Another program may have maximized it meanwhile.
+            leave_maximized(system, shown);
+            // Not by `placement`: for a window at one side of its screen it has an older place and size. Twice, because
+            // the first may take it to a screen with another scale, which changes its size (`SCALE_CHANGED`).
+            for _ in 0..2 {
+                let (width, height) = (right - left, bottom - top);
+                (system.set_position)(shown, null_mut(), left, top, width, height, KEEP_ORDER_NEW_FRAME);
+            }
+        }
+    }
+    if !maximized && scale(system, shown) != scale_before {
+        resize(system, shown, style, page);
+    }
+}
+
+/// Draws the title bar of a window dark or light, or as the system is with `None`: Windows itself draws it light for
+/// every window that does not ask. Before Windows 11 it may stay light.
+fn paint_bar(system: &System, shown: Id, dark: Option<bool>) {
+    const DARK_FRAME: u32 = 20;
+    let dark = i32::from(dark.unwrap_or_else(|| system_dark(system)));
+    // SAFETY: `dark` is valid for the call, and has the size that is said.
+    unsafe { (system.set_window_part)(shown, DARK_FRAME, &dark, size_of::<i32>() as u32) };
+}
+
+/// Whether the user has programs dark. Light when Windows does not say.
+fn system_dark(system: &System) -> bool {
+    const THIS_USER: isize = 0x8000_0001_u32 as i32 as isize;
+    const NUMBER: u32 = 0x10;
+    let key = wide(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+    let value = wide("AppsUseLightTheme");
+    let (mut light, mut size) = (1_u32, size_of::<u32>() as u32);
+    // SAFETY: both names end in a zero, and `size` is what `light` has room for, in bytes.
+    let failed = unsafe {
+        let (key, value, into) = (key.as_ptr(), value.as_ptr(), (&raw mut light).cast());
+        (system.registry_value)(THIS_USER, key, value, NUMBER, null_mut(), into, &mut size)
+    };
+    failed == 0 && light == 0
+}
+
+/// Leaves the maximized state, so that a new size or place is what the window is left with. Only a window that really
+/// is maximized is told to: for a hidden one the call would show it. The window does not get the keyboard, and stays in
+/// front of or behind other windows as it was: Windows would bring it out over them, so `procedure` says no to that.
+fn leave_maximized(system: &System, shown: Id) {
+    const RESTORED_NOT_ACTIVE: i32 = 4;
+    // SAFETY: a call with no pointers.
+    if unsafe { (system.is_maximized)(shown) } != 0 {
+        _ = which(shown, |open| open.keeps_order = true);
+        // SAFETY: the window is live and belongs to this thread, and it really is maximized.
+        unsafe { (system.show_window)(shown, RESTORED_NOT_ACTIVE) };
+        _ = which(shown, |open| open.keeps_order = false);
+    }
+}
+
+/// Makes the page of `shown` this size in points, at the scale of the screen that it is on, and keeps the corner that
+/// you see where it is.
+fn resize(system: &System, shown: Id, style: u32, (width, height): (f64, f64)) {
+    const NO_ZORDER: u32 = 0x0004;
+    const NOT_ACTIVE: u32 = 0x0010;
+    let at = rect(system.window_rect, shown);
+    let (left, top) = (at.left, at.top);
+    let (width, height) = outer(system, shown, style, (width, height));
+    // SAFETY: the window is live and belongs to this thread, and the flags keep the corner where it is, and do not
+    // change the order or give the window the keyboard.
+    unsafe { (system.set_position)(shown, null_mut(), left, top, width, height, NO_ZORDER | NOT_ACTIVE) };
+}
+
+/// Puts the corner that you see of `shown` at this place, in points of the main screen. The pixels that you do not see
+/// may be others on another screen, so when the corner is not there after the first move, this moves it once more.
+fn place(system: &System, shown: Id, (x, y): (f64, f64)) {
+    const KEEP_SIZE_AND_ORDER: u32 = 0x0001 | 0x0004 | 0x0010;
+    let scale = main_scale(system);
+    let (x, y) = ((x * scale).round() as i32, (y * scale).round() as i32);
+    for _ in 0..2 {
+        let (all, seen) = (rect(system.window_rect, shown), seen(system, shown));
+        if (seen.left, seen.top) == (x, y) {
+            return;
+        }
+        let (left, top) = (all.left + x - seen.left, all.top + y - seen.top);
+        // SAFETY: the window is live and belongs to this thread, and this passes no pointer.
+        unsafe { (system.set_position)(shown, null_mut(), left, top, 0, 0, KEEP_SIZE_AND_ORDER) };
+    }
+}
+
 /// The rectangle that `read`, one of `client_rect` and `window_rect`, has for a window.
 fn rect(read: unsafe extern "system" fn(Id, *mut Rect) -> i32, shown: Id) -> Rect {
     let mut rect = Rect::default();
@@ -177,10 +459,8 @@ fn rect(read: unsafe extern "system" fn(Id, *mut Rect) -> i32, shown: Id) -> Rec
 
 /// Opens `new` as `window`. Its page is loaded once its view is there.
 fn open(system: &System, window: u64, new: &Window) {
-    const TITLED: u32 = 0x00C0_0000;
     const POPUP: u32 = 0x8000_0000;
     const CLOSABLE_AND_MINIMIZABLE: u32 = 0x000A_0000;
-    const RESIZABLE_AND_MAXIMIZABLE: u32 = 0x0005_0000;
     const NOT_OVER_CHILDREN: u32 = 0x0200_0000;
     const ANYWHERE: i32 = i32::MIN;
     const SIZE_ONLY: u32 = 0x02 | 0x04 | 0x10;
@@ -206,8 +486,24 @@ fn open(system: &System, window: u64, new: &Window) {
     // SAFETY: `shown` was made above.
     unsafe { (system.set_position)(shown, null_mut(), 0, 0, width, height, SIZE_ONLY) };
     let (visible, min_size) = (new.visible, new.min_size);
-    let new = Open { window, shown, visible, min_size, style, view: None, waiting: Vec::new() };
+    let new = Open {
+        window,
+        shown,
+        visible,
+        min_size,
+        style,
+        view: None,
+        waiting: Vec::new(),
+        later_size: None,
+        later_place: None,
+        new_place: false,
+        full: false,
+        before: None,
+        keeps_order: false,
+        dark: None,
+    };
     OPEN.with_borrow_mut(|open| open.push(new));
+    paint_bar(system, shown, None);
     if visible {
         const NORMAL: i32 = 1;
         // SAFETY: `shown` was made above.
@@ -229,11 +525,35 @@ fn focus(system: &System, shown: Id) {
     }
 }
 
+/// Puts `shown` in front of the windows of all other programs, or ends that. Neither moves it, changes its size, shows
+/// it or gives it the keyboard. Now and then Windows says yes and does nothing. Asking for the opposite first helps
+/// then, and this tries that once.
+fn on_top(system: &System, shown: Id, on: bool) {
+    const TOP: Id = -1_isize as Id;
+    const NOT_TOP: Id = -2_isize as Id;
+    const EXTENDED_STYLE: i32 = -20;
+    const ON_TOP: i32 = 0x0000_0008;
+    /// It keeps its size and place, and does not become the active window.
+    const ORDER_ONLY: u32 = 0x0001 | 0x0002 | 0x0010;
+    let (wanted, other) = if on { (TOP, NOT_TOP) } else { (NOT_TOP, TOP) };
+    // SAFETY: the window is live and belongs to this thread. None of these calls has a pointer, and the flags keep the
+    // window where it is and as it was.
+    unsafe {
+        (system.set_position)(shown, wanted, 0, 0, 0, 0, ORDER_ONLY);
+        if ((system.window_style)(shown, EXTENDED_STYLE) & ON_TOP != 0) != on {
+            (system.set_position)(shown, other, 0, 0, 0, 0, ORDER_ONLY);
+            (system.set_position)(shown, wanted, 0, 0, 0, 0, ORDER_ONLY);
+        }
+    }
+}
+
 /// Asks for the view of a window, unless WebView2 has not started yet; then `started` does.
 fn make_view(window: u64) {
+    const LONGEST: Duration = Duration::from_millis(500);
     let Some(environment) = ENVIRONMENT.with_borrow(Clone::clone) else { return };
     let Some(shown) = named(window, |open| open.shown) else { return };
     let made = handler(com::CONTROLLER_MADE, window, view_made);
+    AWAKE.set(AWAKE.get().or_else(|| Some(Instant::now() + LONGEST)));
     // SAFETY: `environment` is WebView2's, and the handler has the interface that it wants.
     if unsafe { com::create_controller(environment.id(), shown, made.id()) } < 0 {
         fail();
@@ -272,6 +592,7 @@ fn view_made(window: u64, outcome: usize, controller: Id) {
         Some(View { controller, view })
     });
     let Some(view) = ready else { return fail() };
+    AWAKE.set(Some(Instant::now()));
     if !prepare(system, window, shown, &view) {
         // SAFETY: the controller is live, as `view` has a count on it. It is not in `OPEN`, so nobody else closes it.
         unsafe { com::close(view.controller.id()) };
@@ -462,6 +783,16 @@ fn evaluate(code: &str) -> String {
     json + r#""}"#
 }
 
+/// What the browser's own protocol wants to know to show a page dark or light, or as the system is with `None`.
+fn colour_scheme(dark: Option<bool>) -> String {
+    let scheme = match dark {
+        Some(true) => "dark",
+        Some(false) => "light",
+        None => "",
+    };
+    format!(r#"{{"features":[{{"name":"prefers-color-scheme","value":"{scheme}"}}]}}"#)
+}
+
 fn perform(system: &System, window: u64, act: Act) {
     if let Act::Open(new) = &act {
         return open(system, window, new);
@@ -485,6 +816,55 @@ fn perform(system: &System, window: u64, act: Act) {
             None => _ = named(window, |open| open.waiting.push(Act::Script(code))),
         },
         Act::Focus if visible => focus(system, shown),
+        // SAFETY: this window is live and belongs to this thread. Windows copies the text before this returns.
+        Act::Title(text) => unsafe { _ = (system.set_title)(shown, wide(&text).as_ptr()) },
+        Act::Zoom(zoom) => match view {
+            // SAFETY: the controller is live, as `view` has a count on it, and this passes no pointer.
+            Some(view) => unsafe { _ = com::set_zoom(view.controller.id(), zoom) },
+            // The view is not there yet, so this waits for it, as `Script` does.
+            None => _ = named(window, |open| open.waiting.push(Act::Zoom(zoom))),
+        },
+        Act::Dark(dark) => {
+            _ = named(window, |open| open.dark = dark);
+            paint_bar(system, shown, dark);
+            match view {
+                Some(view) => {
+                    // Only this view hears of it, on every page. The setting of WebView2 itself is for all windows, and
+                    // it is kept on disk.
+                    let (name, values) = (wide("Emulation.setEmulatedMedia"), wide(&colour_scheme(dark)));
+                    // SAFETY: as for `Script`.
+                    unsafe { com::call_protocol(view.view.id(), name.as_ptr(), values.as_ptr(), null_mut()) };
+                }
+                None => _ = named(window, |open| open.waiting.push(Act::Dark(dark))),
+            }
+        }
+        Act::Size(width, height) => {
+            _ = named(window, |open| open.later_size = Some((width, height)));
+            catch_up(system, shown);
+        }
+        Act::Position(x, y) => {
+            let (x, y) = (x.clamp(-THE_MOST, THE_MOST), y.clamp(-THE_MOST, THE_MOST));
+            _ = named(window, |open| (open.later_place, open.new_place) = (Some((x, y)), true));
+            catch_up(system, shown);
+        }
+        Act::FullScreen(full) if visible => {
+            _ = named(window, |open| open.full = full);
+            catch_up(system, shown);
+        }
+        Act::Minimized(yes) if visible => {
+            const MINIMIZE: i32 = 6;
+            const RESTORE: i32 = 9;
+            // SAFETY: this window is live and belongs to this thread. It is restored only when it really is
+            // minimized, so a maximized window that is not minimized keeps its size.
+            unsafe {
+                if yes {
+                    (system.show_window)(shown, MINIMIZE);
+                } else if (system.is_minimized)(shown) != 0 {
+                    (system.show_window)(shown, RESTORE);
+                }
+            }
+        }
+        Act::OnTop(on) => on_top(system, shown, on),
         // SAFETY: a message with no pointers in it.
         Act::AskToClose => _ = unsafe { (system.post_message)(shown, CLOSE, 0, 0) },
         // SAFETY: the window belongs to this thread. `procedure` hears of it before this returns.
@@ -527,6 +907,24 @@ unsafe extern "system" fn procedure(shown: Id, message: u32, first: usize, secon
             }
             let scale = scale(system, shown);
             tell(shown, Happened::Resized(f64::from(page.right) / scale, f64::from(page.bottom) / scale));
+            catch_up_later(system, shown);
+        }
+        SHOWN => {
+            // Its parent may be back.
+            if first != 0 {
+                catch_up_later(system, shown);
+            }
+            // SAFETY: the message as it came. This is what hides and shows a window with its parent.
+            return unsafe { (system.default_procedure)(shown, message, first, second) };
+        }
+        LATER | SCREENS_CHANGED => catch_up(system, shown),
+        SETTING_CHANGED => {
+            // The user may have made programs dark or light.
+            if let Some(dark) = which(shown, |open| open.dark) {
+                paint_bar(system, shown, dark);
+            }
+            // SAFETY: the message as it came.
+            return unsafe { (system.default_procedure)(shown, message, first, second) };
         }
         MOVE => {
             if let Some(view) = view {
@@ -535,9 +933,10 @@ unsafe extern "system" fn procedure(shown: Id, message: u32, first: usize, secon
             }
             // SAFETY: a call with no pointers. A minimized window is said to be far off the screen.
             if unsafe { (system.is_minimized)(shown) } == 0 {
-                let (at, scale) = (rect(system.window_rect, shown), scale(system, shown));
+                let (at, scale) = (seen(system, shown), main_scale(system));
                 tell(shown, Happened::Moved(f64::from(at.left) / scale, f64::from(at.top) / scale));
             }
+            catch_up_later(system, shown);
         }
         ACTIVATE => {
             tell(shown, if first & 0xFFFF == 0 { Happened::Blurred } else { Happened::Focused });
@@ -560,8 +959,19 @@ unsafe extern "system" fn procedure(shown: Id, message: u32, first: usize, secon
                 wake();
             }
         }
+        PLACE_CHANGES => {
+            const KEEP_ORDER: u32 = 0x0004;
+            if which(shown, |open| open.keeps_order) == Some(true) {
+                // SAFETY: with this message, `second` points at a change that is ours to change until this returns.
+                unsafe { (*(second as *mut Change)).flags |= KEEP_ORDER };
+            }
+            // SAFETY: the message as it came, but for the order.
+            return unsafe { (system.default_procedure)(shown, message, first, second) };
+        }
         GET_LIMITS => {
-            if let Some((style, min_size)) = which(shown, |open| (open.style, open.min_size)) {
+            // One that fills the screen is as large as that, whatever its smallest size.
+            let limits = which(shown, |open| open.before.is_none().then_some((open.style, open.min_size)));
+            if let Some((style, min_size)) = limits.flatten() {
                 let (width, height) = outer(system, shown, style, min_size);
                 // SAFETY: with this message, `second` points at limits that are ours to change until this returns.
                 unsafe { (*(second as *mut Limits)).smallest = [width, height] };
@@ -648,7 +1058,8 @@ pub fn run(app: &App<'_>, program: Box<dyn Program>) -> Result<(), Error> {
 }
 
 /// The program that runs. Dropping it closes what is open and puts the thread and the process back as they were, also
-/// when the program panicked.
+/// when the program panics before the first message. Later, Windows or WebView2 has called it, and Rust ends the whole
+/// process when a panic gets that far.
 struct Running {
     system: &'static System,
     scaling: isize,
@@ -670,6 +1081,12 @@ impl Drop for Running {
                 (system.destroy_window)(shown);
             }
             (system.destroy_window)(HIDDEN.swap(null_mut(), Ordering::AcqRel));
+        }
+        // For the first view, a thread of WebView2 in this process makes another process that sleeps, and wakes it a
+        // little later. If this process ended in between, that one would sleep for good. Nothing says when it is awake:
+        // once its window is gone, a view is answered for at once. So this waits, with the windows gone already.
+        if let Some(awake) = AWAKE.take() {
+            std::thread::sleep(awake.saturating_duration_since(Instant::now()));
         }
         ENVIRONMENT.set(None);
         SHARED.set(None);

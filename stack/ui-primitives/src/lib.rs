@@ -3,7 +3,8 @@
 //! select, combobox, number field, calendar, date picker, colour picker,
 //! toggle group, toolbar, navigation menu, sidebar, data table, tree view,
 //! virtual list, scroll area, pull to refresh, resizable panels, carousel,
-//! toast, progress, loading, avatar, badge, separator, breadcrumb and pagination. Each
+//! toast, progress, loading, avatar, badge, separator, breadcrumb,
+//! pagination, and the document of a rich text editor. Each
 //! is a plain state value, with a `key` method for the keyboard on the ones
 //! that are operated, and a view that builds an element tree with the roles,
 //! states and relations a screen reader needs, so an app gets keyboard use,
@@ -43,6 +44,7 @@ pub mod popover;
 pub mod progress;
 pub mod pull_to_refresh;
 pub mod resizable_panels;
+pub mod rich_text;
 pub mod roving;
 pub mod scroll_area;
 pub mod select;

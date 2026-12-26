@@ -104,7 +104,8 @@ fn main() -> Result<(), ui_desktop::Error> {
     let check = std::env::args().any(|word| word == "--check");
     let mut config = Config::new("Panes").size(640.0, 480.0).head("<style>:root { color-scheme: light dark }</style>");
     if check {
-        config = config.visible(false).head(&format!("<script type=\"module\">{CHECK}</script>"));
+        // On Windows, a page that nobody can see is not told of a change.
+        config = config.visible(cfg!(windows)).head(&format!("<script type=\"module\">{CHECK}</script>"));
     }
     assert_eq!(ui_desktop::environment(), None);
     ui_desktop::run::<Panes>(&config, move || first(check))?;

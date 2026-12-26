@@ -1,0 +1,161 @@
+-- Copyright 2026 Open Rattle contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Asking a function about each element of a slice and the next.
+from RattleGenerated.Prelude use ThisTarget
+mod InOrder {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌
+from Rattle.core.crate.invariants {𝓁} use HasPassed
+use Rattle.core.crate.needs {𝓁} as needs
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_drop
+from Rattle.core.specs.Sequences.Search use AllNeighbors
+from Rattle.core.specs.Sequences.Slice use HasAt
+from Rattle.core.specs.Traits.Calls use EachCall, Reaches, at_start, called
+from Rattle.core.specs.Values.Splitting use Misses, OfNeighbors, first_break, upward
+from RattleOwnership.References use RefValue
+from native.List use drop, drop-drop, get_elem?, length, length-drop
+from std.Bool use Bool, false, false≢true, true
+from std.List use List, [], ◌∷◌
+from std.Logic use ◌↔◌
+from std.Option use Option, none, some, some-ne-none
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+mod _ {A : Type 0} (list : List A) (turn : ℕ) {x : A} {ahead : List A}
+    (left : drop turn list ≡ x ∷ ahead) where
+  here : HasAt list turn x
+  here = sym (at_drop list turn) ∙ ap (λ rest. get_elem? rest 0) left
+
+  passed : drop (turn + 1) list ≡ ahead
+  passed = sym (drop-drop 1 turn list) ∙ ap (drop 1) left
+
+  moved : drop (suc turn) list ≡ ahead
+  moved =
+      let same : turn + 1 ≡ suc turn = omega in subst (λ start. drop start list ≡ ahead) same passed
+
+  count : length list ≡ turn + 1 + length ahead
+  count = omega (length-drop turn list, ap length left)
+
+mod _ {A F : Type 0} (post : F → RefValue A × RefValue A → Bool → F → Type 𝓁) (list : List A)
+    (first : F) where
+  abbrev Answers : (result : Bool) → Type 𝓁
+  Answers result =
+      (found : Option ℕ) × (after : F) × first_break post list first found after
+      × ((result ≡ true) ↔ (found ≡ none))
+
+  all_passed : (pairs : ℕ) (f : F)
+      → length list - 1 ≡ pairs
+      → Misses (OfNeighbors post list) false upward first pairs f
+      → Answers true
+  all_passed pairs f is misses = (none, f,
+      subst (λ count. Misses (OfNeighbors post list) false upward first count f) (sym is) misses,
+      (λ _. refl, λ _. refl))
+
+  mod _ (f g : F) (earlier later : RefValue A) (ahead : List A) where
+    abbrev Asked : (answer : Bool) → Type 𝓁
+    Asked answer =
+        HasPassed post list first f earlier (later.now ∷ ahead) × post f (earlier, later) answer g
+
+    neighbors : (turn : ℕ) (answer : Bool)
+        → drop turn list ≡ earlier.now ∷ later.now ∷ ahead
+        → post f (earlier, later) answer g
+        → OfNeighbors post list f turn answer g
+    neighbors turn _ left answer = (earlier.now, later.now, here list turn left,
+        here list (turn + 1) (passed list turn left), answer)
+
+    refused : Asked false → Answers false
+    refused ((turn, misses, left), answer) = (some turn, g,
+        (turn, f, omega (count list turn left), refl, misses, neighbors turn false left answer),
+        (λ e. absurd (false≢true e), λ e. absurd (some-ne-none turn e)))
+
+    agreed : Asked true → HasPassed post list first g later ahead
+    agreed ((turn, misses, left), answer) =
+        (suc turn, (f, misses, neighbors turn true left answer), moved list turn left)
+
+  ended : (f : F) (earlier : RefValue A) → HasPassed post list first f earlier [] → Answers true
+  ended f earlier (turn, misses, left) = all_passed turn f (omega (count list turn left)) misses
+
+  -- What the answers say of a function that always does the same.
+  mod _ (test : A → A → Bool)
+      (does : EachCall post first λ pair answer. answer ≡ test pair.0.now pair.1.now) where
+    reached : (turns : ℕ) (f : F)
+        → Misses (OfNeighbors post list) false upward first turns f
+        → Reaches post first f
+    reached zero _ same = subst (Reaches post first) same.lower at_start
+    reached (suc turn) f (before, misses, (x, y, _, _, call)) =
+        called before (record { now = x }, record { now = y }) true f (reached turn before misses)
+          call
+
+    all_so_far : (turns : ℕ) (f : F)
+        → Misses (OfNeighbors post list) false upward first turns f
+        → (i : ℕ) (x y : A) → i < turns
+        → HasAt list i x
+        → HasAt list (i + 1) y
+        → test x y ≡ true
+    all_so_far zero _ _ _ _ _ below _ _ = absurd (omega only below)
+    all_so_far (suc turn) f (before, misses, (u, v, at_u, at_v, call)) i x y below at_x at_y =
+        let earlier = all_so_far turn before misses i x y in
+        let now =
+          does before (record { now = u }, record { now = v }) true f (reached turn before misses)
+            call in
+        grind (earlier, now, at_u, at_v, below, at_x, at_y)
+
+    tested :
+        (result : Bool) → Answers result → (result ≡ true) ↔ AllNeighbors test list (length list)
+    tested _ (none, f, misses, answers) =
+        (λ _ i x y below. all_so_far (length list - 1) f misses i x y (omega only below),
+          λ _. answers.1 refl)
+    tested _ (some place, g, (turn, f, below, is, misses, (x, y, at_x, at_y, call)), answers) =
+        (λ yes. absurd (some-ne-none place (answers.0 yes)),
+          λ all.
+            let here_true = all place x y (omega only (below, is)) at_x at_y in
+            let here_false =
+              does f (record { now = x }, record { now = y }) false g (reached turn f misses)
+                call in
+            absurd (false≢true (here_false ∙ here_true)))
+
+pub slice-sortedness-impl-RefSlice-a-T-is_sorted_by-loop-later-preserved :
+    needs.slice-sortedness-impl-RefSlice-a-T-is_sorted_by-loop-later-preserved-goal
+slice-sortedness-impl-RefSlice-a-T-is_sorted_by-loop-later-preserved g known =
+    let step = (rw known.in-Some-next.is at known.next.ensures.value).lower in
+    let answer = rw known.if-not-is_in_order.is at known.is_in_order.ensures.value in
+    agreed g.F-FnMut.post _ _ _ _ _ _ _ (rw step at known.loop-later.invariant, answer)
+
+pub slice-sortedness-impl-RefSlice-a-T-is_sorted_by-returns-then-not-is_in_order-clause-asks :
+    needs.slice-sortedness-impl-RefSlice-a-T-is_sorted_by-returns-then-not-is_in_order-clause-asks-goal
+slice-sortedness-impl-RefSlice-a-T-is_sorted_by-returns-then-not-is_in_order-clause-asks g known =
+    let step = (rw known.in-Some-next.is at known.next.ensures.value).lower in
+    let answer = rw known.if-not-is_in_order.is at known.is_in_order.ensures.value in
+    refused g.F-FnMut.post _ _ _ _ _ _ _ (rw step at known.loop-later.invariant, answer)
+
+pub slice-sortedness-impl-RefSlice-a-T-is_sorted_by-returns-then-not-is_in_order-clause-tests :
+    needs.slice-sortedness-impl-RefSlice-a-T-is_sorted_by-returns-then-not-is_in_order-clause-tests-goal
+slice-sortedness-impl-RefSlice-a-T-is_sorted_by-returns-then-not-is_in_order-clause-tests g known
+      test does =
+    tested g.F-FnMut.post _ _ test does false (
+      slice-sortedness-impl-RefSlice-a-T-is_sorted_by-returns-then-not-is_in_order-clause-asks g
+        known)
+
+pub slice-sortedness-impl-RefSlice-a-T-is_sorted_by-returns-clause-asks :
+    needs.slice-sortedness-impl-RefSlice-a-T-is_sorted_by-returns-clause-asks-goal
+slice-sortedness-impl-RefSlice-a-T-is_sorted_by-returns-clause-asks g known =
+    let step = (rw known.in-None-next.is at known.next.ensures.value).lower in
+    ended g.F-FnMut.post _ _ _ _ (rw step.0 at known.loop-later.invariant)
+
+pub slice-sortedness-impl-RefSlice-a-T-is_sorted_by-returns-clause-tests :
+    needs.slice-sortedness-impl-RefSlice-a-T-is_sorted_by-returns-clause-tests-goal
+slice-sortedness-impl-RefSlice-a-T-is_sorted_by-returns-clause-tests g known test does =
+    tested g.F-FnMut.post _ _ test does true
+      (slice-sortedness-impl-RefSlice-a-T-is_sorted_by-returns-clause-asks g known)
+
+pub slice-sortedness-impl-RefSlice-a-T-is_sorted_by-returns-else-split_first-clause-asks :
+    needs.slice-sortedness-impl-RefSlice-a-T-is_sorted_by-returns-else-split_first-clause-asks-goal
+slice-sortedness-impl-RefSlice-a-T-is_sorted_by-returns-else-split_first-clause-asks g known =
+    let is_empty = rw known.in-None.is at known.split_first-earlier.ensures.value in
+    all_passed g.F-FnMut.post _ _ 0 _ (omega is_empty) (record { lower = refl })
+
+pub slice-sortedness-impl-RefSlice-a-T-is_sorted_by-returns-else-split_first-clause-tests :
+    needs.slice-sortedness-impl-RefSlice-a-T-is_sorted_by-returns-else-split_first-clause-tests-goal
+slice-sortedness-impl-RefSlice-a-T-is_sorted_by-returns-else-split_first-clause-tests g known test
+      does =
+    tested g.F-FnMut.post _ _ test does true
+      (slice-sortedness-impl-RefSlice-a-T-is_sorted_by-returns-else-split_first-clause-asks g known)

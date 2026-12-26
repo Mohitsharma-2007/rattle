@@ -225,6 +225,15 @@ def _package_table(t, path):
     return pkg
 
 
+def _read_package_toml(path):
+    """The TOML object at PATH, or die with the file and what is wrong."""
+    try:
+        with open(path, "rb") as f:
+            return tomllib.load(f)
+    except (OSError, ValueError) as e:
+        die("%s cannot be read as TOML: %s" % (path, e))
+
+
 def package_manifest(folder):
     """The package's manifest. `Rattle.json` if the author wrote one; else a
     best-effort one synthesised from rattle.toml + BUILD.bazel, so an existing
@@ -237,8 +246,7 @@ def package_manifest(folder):
     if not rt.exists():
         die("no %s and no rattle.toml in %s — write a %s (a package: its name, version and "
             "crates)" % (MANIFEST, folder, MANIFEST))
-    with open(rt, "rb") as f:
-        t = tomllib.load(f)
+    t = _read_package_toml(rt)
     pkg = _package_table(t, rt)
     crates = {c: {"path": "."} for c in crate_names_from_build(folder)}
     # A package is named by its crate (a package name), not by its repo: the
@@ -686,8 +694,7 @@ def cmd_proof_status(args):
     rt = root / "rattle.toml"
     if not rt.exists():
         die("no rattle.toml in %s" % root)
-    with open(rt, "rb") as f:
-        t = tomllib.load(f)
+    t = _read_package_toml(rt)
     pkg = _package_table(t, rt)
     name = pkg.get("name", ".")
     if type(name) is not str:
@@ -4096,14 +4103,19 @@ def collect_doc_tests(package):
 
 def _crate_closure(name, crates):
     """`name` and the crates of the package below it, the ones that it needs first."""
-    order = []
+    order, active = [], []
 
     def visit(crate):
         if crate in order:
             return
+        if crate in active:
+            die("the crates need each other in a circle: %s"
+                % " -> ".join(active[active.index(crate):] + [crate]))
+        active.append(crate)
         for dep in crates[crate][1]:
             if dep in crates:
                 visit(dep)
+        active.pop()
         order.append(crate)
 
     visit(name)
@@ -4218,6 +4230,8 @@ def run_doc_tests(package, args):
         if todo and unknown:
             die("`%s` depends on %s, which is not a crate of this package or of the compiler's "
                 "std, so its doc tests cannot be built here" % (name, ", ".join(unknown)))
+        if todo:
+            _crate_closure(name, crates)
     totals = [0, 0, 0]
     for name, found in tests.items():
         chosen = chosen_of[name]
@@ -4588,6 +4602,8 @@ def cmd_bench(args):
     if unknown:
         die("the package depends on %s, which is not a crate of this package or of the compiler's "
             "std, so its benchmarks cannot be built here" % ", ".join(unknown))
+    for name in sorted(crates):  # refuse a circle before making the output folder
+        _crate_closure(name, crates)
     folder = own_path(package.joinpath(*_BENCH_FOLDER), package)
     for name, _file in chosen:
         own_file(folder / (name + ".bin"), package)
@@ -4898,6 +4914,8 @@ def _fuzz_build(package, name, file, args, marked=False):
     if unknown:
         die("the package depends on %s, which is not a crate of this package or of the compiler's "
             "std, so its fuzz targets cannot be built here" % ", ".join(unknown))
+    for crate in sorted(crates):  # refuse a circle before building or making the work folder
+        _crate_closure(crate, crates)
     for place in (("fuzz", "corpus", name), ("fuzz", "artifacts", name)):
         own_path(package.joinpath(*place), package)  # said now, and not after a long run
     work = package.joinpath(*_FUZZ_WORK, name)

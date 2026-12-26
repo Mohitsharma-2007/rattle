@@ -29,6 +29,7 @@
 //! | a malformed extension body | `decode_error` (4.3); see `extension` |
 //! | a key share for a group that is not in `supported_groups`, for a group twice, or out of the order of `supported_groups` | `illegal_parameter` (4.3.8) |
 //! | a hello that offers TLS 1.3 and has no `signature_algorithms` or no `supported_groups` without a `pre_shared_key`, or has only one of `supported_groups` and `key_share` | `missing_extension` (9.2) |
+//! | a hello that offers TLS 1.3 and has a `pre_shared_key` and no `psk_key_exchange_modes` | `missing_extension` (4.3.9 says to abort and names no alert) |
 //!
 //! A hello with no `supported_versions` extension, or without 0x0304 in it,
 //! is read and returned: it is not a TLS 1.3 hello, and what to answer
@@ -40,10 +41,11 @@
 //! counted in the list: they appear in `extensions`, and a doubled one is
 //! refused like any other. The extensions that are read into fields are
 //! `supported_versions`, `supported_groups`, `key_share`,
-//! `signature_algorithms`, `server_name`, `application_layer_protocol_negotiation`
-//! and `cookie`. `pre_shared_key` is not read: only its place (last) is
-//! checked, and `pre_shared_key` says whether it was there. The server of this
-//! stack has no resumption and no 0-RTT, and ignores them.
+//! `signature_algorithms`, `server_name`, `application_layer_protocol_negotiation`,
+//! `cookie`, `psk_key_exchange_modes` and `pre_shared_key`. What the PSKs are
+//! worth is not judged here: [`ClientHello::before_binders`] gives the bytes
+//! that a binder covers, and `ticket` and `connection` do the rest.
+//! `early_data` is not read: this stack has no 0-RTT and ignores it.
 //!
 //! # Writing it back
 //!
@@ -55,7 +57,7 @@
 //! the one reading" would state; it is not proved.
 
 use crate::error::{AlertDescription, Error, Result};
-use crate::extension::{self, types, Extensions, KeyShares, Protocols};
+use crate::extension::{self, types, Extensions, KeyShares, OfferedPsks, Protocols};
 use crate::handshake::{self, types as handshake_types};
 use crate::reader::{Reader, U16s, Writer};
 
@@ -83,8 +85,10 @@ pub struct ClientHello<'a> {
     pub server_name: Option<&'a str>,
     pub alpn: Option<Protocols<'a>>,
     pub cookie: Option<&'a [u8]>,
-    /// True if a `pre_shared_key` extension was there (it is last).
-    pub pre_shared_key: bool,
+    /// The bytes of `psk_key_exchange_modes`: one mode each.
+    pub psk_modes: Option<&'a [u8]>,
+    /// The PSKs on offer (the extension is the last one).
+    pub pre_shared_key: Option<OfferedPsks<'a>>,
 }
 
 impl<'a> ClientHello<'a> {
@@ -136,7 +140,8 @@ impl<'a> ClientHello<'a> {
             server_name: None,
             alpn: None,
             cookie: None,
-            pre_shared_key: false,
+            psk_modes: None,
+            pre_shared_key: None,
         };
         if let Some(list) = extensions {
             hello.read_extensions(list)?;
@@ -165,11 +170,12 @@ impl<'a> ClientHello<'a> {
                 types::SERVER_NAME => self.server_name = Some(extension::parse_server_name(e.data)?),
                 types::ALPN => self.alpn = Some(Protocols::parse(e.data)?),
                 types::COOKIE => self.cookie = Some(extension::parse_cookie(e.data)?),
+                types::PSK_KEY_EXCHANGE_MODES => self.psk_modes = Some(extension::parse_psk_modes(e.data)?),
                 types::PRE_SHARED_KEY => {
                     if entries.peek().is_some() {
                         return Err(Error::illegal("pre_shared_key is not the last extension"));
                     }
-                    self.pre_shared_key = true;
+                    self.pre_shared_key = Some(OfferedPsks::parse(e.data)?);
                 }
                 _ => {}
             }
@@ -203,7 +209,11 @@ impl<'a> ClientHello<'a> {
     /// Section 9.2, for a hello that offers TLS 1.3.
     fn check_required_extensions(&self) -> Result<()> {
         let missing = |reason| Error::new(AlertDescription::MissingExtension, reason);
-        if !self.pre_shared_key {
+        if self.pre_shared_key.is_some() {
+            if self.psk_modes.is_none() {
+                return Err(missing("a pre_shared_key without psk_key_exchange_modes"));
+            }
+        } else {
             if self.signature_algorithms.is_none() {
                 return Err(missing("no signature_algorithms"));
             }
@@ -224,6 +234,13 @@ impl<'a> ClientHello<'a> {
             Some(versions) => versions.contains(TLS_1_3),
             None => false,
         }
+    }
+
+    /// The part of `message` that the binders of its PSKs cover: all but the list of binders and its length field (RFC 9846
+    /// section 4.3.11.2). `message` is the whole message that this hello was read from. `None` if it has no PSK.
+    pub fn before_binders<'m>(&self, message: &'m [u8]) -> Option<&'m [u8]> {
+        // (pre_shared_key is the last extension and nothing follows the extensions, so the binders are the last bytes)
+        message.get(..message.len().checked_sub(self.pre_shared_key?.binders_len())?)
     }
 
     /// Writes the body again from what was read.
@@ -282,6 +299,11 @@ impl<'a> ClientHello<'a> {
                 extension::write_alpn(&v)
             }
             types::COOKIE => extension::write_cookie(self.cookie.ok_or_else(mismatch)?),
+            types::PSK_KEY_EXCHANGE_MODES => extension::write_psk_modes(self.psk_modes.ok_or_else(mismatch)?),
+            types::PRE_SHARED_KEY => {
+                let v: Vec<extension::PskOffer<'_>> = self.pre_shared_key.ok_or_else(mismatch)?.iter().collect();
+                extension::write_offered_psks(&v)
+            }
             _ => Ok(raw.to_vec()),
         }
     }
@@ -327,7 +349,7 @@ mod tests {
         let shapes: Vec<(u16, usize)> = key_shares.iter().map(|e| (e.group, e.key_exchange.len())).collect();
         assert_eq!(shapes, [(X25519, 32), (SECP256R1, 65)]);
         assert_eq!(c.cookie, None);
-        assert!(!c.pre_shared_key);
+        assert!(c.pre_shared_key.is_none() && c.psk_modes.is_none());
         assert!(c.offers_tls13());
         assert_eq!(c.to_body().unwrap(), body);
         assert_eq!(c.to_message().unwrap(), h.message());
@@ -470,27 +492,28 @@ mod tests {
         h.remove(types::SIGNATURE_ALGORITHMS);
         h.remove(types::SUPPORTED_GROUPS);
         h.remove(types::KEY_SHARE);
-        h.extensions.push((types::PRE_SHARED_KEY, vec![0; 10]));
+        let without = h.clone();
+        h.offer_psk(b"a ticket");
         let body = h.body();
         let c = ClientHello::parse(&body).unwrap();
-        assert!(c.pre_shared_key && c.offers_tls13());
+        assert!(c.pre_shared_key.is_some() && c.offers_tls13());
+        let mut h = without.clone();
         h.set(types::KEY_SHARE, shares(&[(X25519, 32)]));
-        h.remove(types::PRE_SHARED_KEY);
-        h.extensions.push((types::PRE_SHARED_KEY, vec![0; 10]));
+        h.offer_psk(b"a ticket");
         assert_eq!(alert_of(&h), A::MissingExtension, "a share with no supported_groups");
+        let mut h = without;
         h.set(types::KEY_SHARE, shares(&[]));
-        h.remove(types::PRE_SHARED_KEY);
-        h.extensions.push((types::PRE_SHARED_KEY, vec![0; 10]));
+        h.offer_psk(b"a ticket");
         assert_eq!(alert_of(&h), A::MissingExtension, "key_share without supported_groups");
     }
 
     #[test]
     fn pre_shared_key_must_be_the_last_extension() {
         let mut h = Hello::tls13();
-        h.extensions.push((types::PRE_SHARED_KEY, vec![1, 2, 3]));
+        h.offer_psk(b"a ticket");
         let body = h.body();
         let c = ClientHello::parse(&body).unwrap();
-        assert!(c.pre_shared_key);
+        assert!(c.pre_shared_key.is_some());
         // anywhere else is refused, however many extensions follow
         for place in 0..h.extensions.len() - 1 {
             let mut moved = h.clone();
@@ -498,6 +521,39 @@ mod tests {
             moved.extensions.insert(place, psk);
             assert_eq!(alert_of(&moved), A::IllegalParameter, "at {place}");
         }
+    }
+
+    #[test]
+    fn a_pre_shared_key_is_read_with_its_modes_and_needs_them() {
+        let mut h = Hello::tls13();
+        h.offer_psk(b"a ticket");
+        let (body, message) = (h.body(), h.message());
+        let c = ClientHello::parse(&body).unwrap();
+        assert_eq!(c.psk_modes, Some(&[1u8][..]));
+        let offers: Vec<_> = c.pre_shared_key.unwrap().iter().collect();
+        assert_eq!((offers.len(), offers[0].identity, offers[0].binder), (1, &b"a ticket"[..], &[0u8; 32][..]));
+        assert_eq!(c.to_body().unwrap(), body);
+        // a binder covers all but the last 35 bytes: the length of the list, that of the binder, and the binder
+        assert_eq!(c.before_binders(&message).unwrap(), &message[..message.len() - 35]);
+        h.remove(types::PSK_KEY_EXCHANGE_MODES);
+        assert_eq!(alert_of(&h), A::MissingExtension);
+        // a hello of TLS 1.2 is not held to that
+        h.set(types::SUPPORTED_VERSIONS, extension::write_supported_versions(&[0x0303]).unwrap());
+        assert!(!ClientHello::parse(&h.body()).unwrap().offers_tls13());
+        // without a PSK the modes may stand alone, and there is nothing that a binder would cover
+        let mut h = Hello::tls13();
+        h.set(types::PSK_KEY_EXCHANGE_MODES, vec![2, 0, 1]);
+        let (body, message) = (h.body(), h.message());
+        let c = ClientHello::parse(&body).unwrap();
+        assert_eq!(c.psk_modes, Some(&[0u8, 1][..]));
+        assert_eq!(c.before_binders(&message), None);
+        // syntax
+        h.set(types::PSK_KEY_EXCHANGE_MODES, vec![0]);
+        assert_eq!(alert_of(&h), A::DecodeError);
+        let mut h = Hello::tls13();
+        h.offer_psk(b"a ticket");
+        h.set(types::PRE_SHARED_KEY, vec![0, 0, 0, 0]);
+        assert_eq!(alert_of(&h), A::DecodeError);
     }
 
     #[test]
@@ -597,18 +653,19 @@ mod tests {
 
     #[test]
     fn the_smallest_hello_is_read_and_written_back() {
-        // one suite, an empty session id, and only the two extensions that a TLS 1.3 hello needs when
-        // it has a pre_shared_key: supported_versions (7 bytes) and an empty pre_shared_key (4 bytes)
+        // one suite, an empty session id, and only the extensions that a TLS 1.3 hello needs when it has a
+        // pre_shared_key: supported_versions (7 bytes), psk_key_exchange_modes with one mode (6 bytes) and a
+        // pre_shared_key with one identity of one byte and one binder of 32 (48 bytes)
         let mut h = Hello::tls13();
         h.session_id = vec![];
         h.suites = vec![0x13, 0x01];
         h.extensions.clear();
         h.extensions.push((types::SUPPORTED_VERSIONS, extension::write_supported_versions(&[0x0304]).unwrap()));
-        h.extensions.push((types::PRE_SHARED_KEY, vec![]));
+        h.offer_psk(b"t");
         let body = h.body();
-        assert_eq!(body.len(), 2 + 32 + 1 + 2 + 2 + 1 + 1 + 2 + 7 + 4);
+        assert_eq!(body.len(), 2 + 32 + 1 + 2 + 2 + 1 + 1 + 2 + 7 + 6 + 48);
         let c = ClientHello::parse(&body).unwrap();
-        assert!(c.offers_tls13() && c.pre_shared_key);
+        assert!(c.offers_tls13() && c.pre_shared_key.is_some());
         assert_eq!(c.to_body().unwrap(), body);
         // the same without the extension block is the smallest hello of all, which is not a TLS 1.3 hello
         h.extension_block = false;
