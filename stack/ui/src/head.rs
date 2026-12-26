@@ -1,7 +1,7 @@
 //! The document head, set from anywhere in the tree. See issue #320.
 //!
 //! Owns: the head markers (`title`, `meta`, `link`, `stylesheet`,
-//! `style`, `script`) and `render_document`, which lifts them out of the page into
+//! `style`, `script`, `module`) and `render_document`, which lifts them out of the page into
 //! the document's `<head>`.
 //! Never absorbs: rendering a node (`render.rs`) or any platform call.
 //!
@@ -72,6 +72,11 @@ pub fn style(css: &str) -> Element {
 /// A script, run after the page is read (`defer`).
 pub fn script(src: &str) -> Element {
     marker(tag("script", &[("src", src), ("defer", "")]))
+}
+
+/// A JavaScript module, run after the page is read.
+pub fn module(src: &str) -> Element {
+    marker(tag("script", &[("type", "module"), ("src", src)]))
 }
 
 /// What a meta entry is keyed by: its name or property.

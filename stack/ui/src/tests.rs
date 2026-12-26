@@ -8,6 +8,7 @@ mod editor;
 mod format;
 mod html;
 mod i18n;
+mod island;
 mod lint;
 mod markup;
 mod page_assets;

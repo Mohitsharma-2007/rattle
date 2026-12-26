@@ -3154,9 +3154,14 @@ rows:
     area: frontend
     feature: "Islands: only the interactive parts of a page are shipped and hydrated"
     rust: "Rust UI libraries: islands"
-    openrattle: "No"
+    openrattle: "Yes"
     issue: 1368
-    reason: "A page hydrates as one tree."
+    origin: fork
+    evidence: [stack/ui/src/island.rs, stack/ui-web/islands.js, stack/ui-web/src/hydration.rs, stack/ui-web/examples/islands.rs]
+    test_file: stack/ui-web/test_islands.py
+    test_name: run
+    reason: "island: in markup! marks a part of a static page; the Wasm holds that part and not the static sections, and stack/ui-web/test_islands.py checks both and runs it in Chrome."
+    achieved_at: 2026-12-25
   - id: ui-query-cache
     area: frontend
     feature: "Cached server data with refetch and invalidation"
