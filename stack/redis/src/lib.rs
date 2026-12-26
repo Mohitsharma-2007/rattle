@@ -6,7 +6,7 @@
 //! strings, and reads the replies with an incremental parser for RESP2 and
 //! RESP3 (after `HELLO 3`). Typed helpers cover `GET`, `SET` with expiry,
 //! `DEL`, `INCR` and `EXPIRE`; `pipe` sends several commands in one write and
-//! reads all the replies.
+//! reads all the replies. On Unix a local socket can carry the same session.
 //!
 //! And `Subscriber`, which a connection becomes with `into_subscriber`: it
 //! subscribes to channels, waits for their messages and does nothing else
@@ -48,8 +48,14 @@ pub use x509::trust::Roots;
 use resp::command;
 use std::io::{self, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpStream, ToSocketAddrs};
+#[cfg(unix)]
+use std::os::unix::net::{SocketAddr as UnixAddr, UnixStream};
+#[cfg(unix)]
+use std::path::Path;
 use std::sync::mpsc::{channel, RecvTimeoutError};
 use std::sync::Arc;
+#[cfg(unix)]
+use std::sync::{Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 use subscribe::{Call, Queue, Step, Subscriptions};
 use tls::client::{ClientConfig, ServerName};
@@ -204,17 +210,94 @@ fn refused_sign_in(error: Error) -> Error {
     Error::Server(format!("{} the server refused AUTH", code.unwrap_or("ERR")))
 }
 
-/// Runs `look`, a lookup of a host's addresses, and waits for it only until
-/// `deadline`. The system's lookup cannot be given a time limit, so it runs
-/// in a thread of its own; one that is too slow is left to finish alone.
-fn resolve(deadline: Instant, look: impl FnOnce() -> io::Result<Vec<SocketAddr>> + Send + 'static) -> Result<Vec<SocketAddr>, Error> {
+/// Waits for a blocking system call, such as address lookup, until the
+/// deadline. If it takes longer, the thread finishes on its own.
+fn connect_before<T: Send + 'static>(
+    deadline: Instant,
+    call: impl FnOnce() -> io::Result<T> + Send + 'static,
+) -> Result<T, Error> {
     let (done, answer) = channel();
-    std::thread::Builder::new().spawn(move || drop(done.send(look()))).map_err(|e| Error::Connect(e.kind()))?;
+    std::thread::Builder::new().spawn(move || drop(done.send(call()))).map_err(|e| Error::Connect(e.kind()))?;
     match answer.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
         Ok(found) => found.map_err(|e| Error::Connect(e.kind())),
         Err(RecvTimeoutError::Timeout) => Err(Error::Timeout),
         Err(RecvTimeoutError::Disconnected) => Err(Error::Connect(io::ErrorKind::Other)),
     }
+}
+
+#[cfg(unix)]
+struct Slots {
+    free: Mutex<usize>,
+    returned: Condvar,
+}
+
+#[cfg(unix)]
+impl Slots {
+    const fn new(capacity: usize) -> Self {
+        Self { free: Mutex::new(capacity), returned: Condvar::new() }
+    }
+
+    fn take(&self, deadline: Instant) -> Result<Slot<'_>, Error> {
+        let free = self.free.lock().unwrap_or_else(PoisonError::into_inner);
+        let wait = deadline.saturating_duration_since(Instant::now());
+        let (mut free, _) = self.returned.wait_timeout_while(free, wait, |free| *free == 0)
+            .unwrap_or_else(PoisonError::into_inner);
+        if *free == 0 {
+            return Err(Error::Timeout);
+        }
+        if Instant::now() >= deadline {
+            // The slot we woke for is still free. Let another waiter take it.
+            self.returned.notify_one();
+            return Err(Error::Timeout);
+        }
+        *free -= 1;
+        Ok(Slot(self))
+    }
+}
+
+#[cfg(unix)]
+struct Slot<'a>(&'a Slots);
+
+#[cfg(unix)]
+impl Drop for Slot<'_> {
+    fn drop(&mut self) {
+        *self.0.free.lock().unwrap_or_else(PoisonError::into_inner) += 1;
+        self.0.returned.notify_one();
+    }
+}
+
+#[cfg(unix)]
+fn open_unix(path: &Path, deadline: Instant) -> Result<UnixStream, Error> {
+    static PENDING: Slots = Slots::new(16);
+
+    Wire::left(deadline)?;
+    let address = UnixAddr::from_pathname(path).map_err(|e| Error::Connect(e.kind()))?;
+    let stream = open_in(&PENDING, deadline, move || UnixStream::connect_addr(&address))?;
+    Wire::left(deadline)?;
+    Ok(stream)
+}
+
+/// Opens in one of the `slots`. The system can keep `open` blocked past the
+/// caller's deadline, and the slot is held until it returns.
+#[cfg(unix)]
+fn open_in<T: Send + 'static>(
+    slots: &'static Slots,
+    deadline: Instant,
+    open: impl FnOnce() -> io::Result<T> + Send + 'static,
+) -> Result<T, Error> {
+    let pending = slots.take(deadline)?;
+    connect_before(deadline, move || {
+        let _pending = pending;
+        open()
+    })
+}
+
+/// What setting a timeout on a Unix socket gave. On macOS that fails once the
+/// server has closed. No read or write waits then, so go on: a read still gets
+/// what the server said before, such as why it closed.
+#[cfg(unix)]
+fn unless_closed(set: io::Result<()>) -> io::Result<()> {
+    set.or_else(|e| if e.kind() == io::ErrorKind::InvalidInput { Ok(()) } else { Err(e) })
 }
 
 /// The most that ending a connection waits for the socket to take the
@@ -224,6 +307,8 @@ const END_WAIT: Duration = Duration::from_millis(100);
 /// The socket, bare or inside TLS.
 enum Transport {
     Plain(TcpStream),
+    #[cfg(unix)]
+    Unix(UnixStream),
     Tls(Box<TlsStream<TcpStream>>),
 }
 
@@ -272,6 +357,8 @@ impl Wire {
             let slice = &bytes[..bytes.len().min(WRITE_SLICE)];
             let result = match &mut self.transport {
                 Transport::Plain(stream) => stream.set_write_timeout(Some(left)).and_then(|()| stream.write(slice)),
+                #[cfg(unix)]
+                Transport::Unix(stream) => unless_closed(stream.set_write_timeout(Some(left))).and_then(|()| stream.write(slice)),
                 Transport::Tls(stream) => stream.write(slice),
             };
             match result {
@@ -285,6 +372,8 @@ impl Wire {
         // out now, or the call fails.
         let flushed = match &mut self.transport {
             Transport::Plain(_) => Ok(()),
+            #[cfg(unix)]
+            Transport::Unix(_) => Ok(()),
             Transport::Tls(stream) => stream.flush(),
         };
         flushed.map_err(|e| self.failed(e))
@@ -300,6 +389,8 @@ impl Wire {
             let left = Self::left(deadline)?;
             let result = match &mut self.transport {
                 Transport::Plain(stream) => stream.set_read_timeout(Some(left)).and_then(|()| stream.read(&mut chunk)),
+                #[cfg(unix)]
+                Transport::Unix(stream) => unless_closed(stream.set_read_timeout(Some(left))).and_then(|()| stream.read(&mut chunk)),
                 Transport::Tls(stream) => {
                     stream.set_deadline(Some(deadline));
                     stream.read(&mut chunk)
@@ -324,11 +415,12 @@ impl Wire {
     }
 
     fn shut_down(&self) {
-        let socket = match &self.transport {
-            Transport::Plain(stream) => stream,
-            Transport::Tls(stream) => stream.get_ref(),
+        let _ = match &self.transport {
+            Transport::Plain(stream) => stream.shutdown(Shutdown::Both),
+            #[cfg(unix)]
+            Transport::Unix(stream) => stream.shutdown(Shutdown::Both),
+            Transport::Tls(stream) => stream.get_ref().shutdown(Shutdown::Both),
         };
-        let _ = socket.shutdown(Shutdown::Both);
     }
 
     /// Reads the reply to one command, stopping at the deadline. A push
@@ -366,7 +458,8 @@ impl Connection {
         let secure = config.tls.as_ref().map(|tls| secure_config(config, tls)).transpose()?;
         let deadline = Instant::now().checked_add(options.connect_timeout).ok_or(Error::BadRequest("the timeout is too long"))?;
         let (host, port) = (config.host.clone(), config.port);
-        let mut addresses = resolve(deadline, move || (host.as_str(), port).to_socket_addrs().map(Iterator::collect))?.into_iter();
+        let addresses: Vec<SocketAddr> = connect_before(deadline, move || (host.as_str(), port).to_socket_addrs().map(Iterator::collect))?;
+        let mut addresses = addresses.into_iter();
         let mut failed = io::ErrorKind::NotFound;
         let stream = loop {
             let Some(address) = addresses.next() else { return Err(Error::Connect(failed)) };
@@ -391,6 +484,23 @@ impl Connection {
                 Err(ConnectError::Io(e)) => return Err(failure(e)),
             },
         };
+        Self::start(transport, config, options, deadline)
+    }
+
+    /// Connects to a Unix socket. Uses the password, protocol and database
+    /// from `config`. The path takes the place of the host and port.
+    /// One deadline covers connecting and the start-up commands.
+    #[cfg(unix)]
+    pub fn connect_unix(path: impl AsRef<Path>, config: &Config, options: &Options) -> Result<Connection, Error> {
+        if config.tls.is_some() {
+            return Err(Error::BadRequest("TLS requires a TCP connection"));
+        }
+        let deadline = Instant::now().checked_add(options.connect_timeout).ok_or(Error::BadRequest("the timeout is too long"))?;
+        let stream = open_unix(path.as_ref(), deadline)?;
+        Self::start(Transport::Unix(stream), config, options, deadline)
+    }
+
+    fn start(transport: Transport, config: &Config, options: &Options, deadline: Instant) -> Result<Connection, Error> {
         let mut conn = Connection {
             wire: Wire { transport, parser: Parser::new(options.limits) },
             options: *options,

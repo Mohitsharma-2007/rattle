@@ -1,6 +1,6 @@
 # redis
 
-A blocking Redis client for the Rattle back end, on `std::net`. It connects over plain TCP or TLS 1.3, optionally signs in with `AUTH` and picks a database with `SELECT`, sends commands as arrays of bulk strings, and reads the replies with an incremental parser for RESP2 and RESP3 (after `HELLO 3`). Typed helpers cover `GET`, `SET` with expiry, `DEL`, `INCR` and `EXPIRE`; `pipe` sends several commands in one write and reads all the replies. A connection can become a `Subscriber`, which subscribes to channels and waits for their messages (Pub/Sub). Every decision lives in pure modules with no I/O (`resp`, `subscribe`), so it can be proved; what remains in `lib.rs` is a small amount of trusted I/O (the socket and the deadlines).
+A blocking Redis client for the Rattle back end, on `std::net`. It connects over plain TCP, TLS 1.3 or a Unix socket, optionally signs in with `AUTH` and picks a database with `SELECT`, sends commands as arrays of bulk strings, and reads the replies with an incremental parser for RESP2 and RESP3 (after `HELLO 3`). Typed helpers cover `GET`, `SET` with expiry, `DEL`, `INCR` and `EXPIRE`; `pipe` sends several commands in one write and reads all the replies. A connection can become a `Subscriber`, which subscribes to channels and waits for their messages (Pub/Sub). Every decision lives in pure modules with no I/O (`resp`, `subscribe`), so it can be proved; what remains in `lib.rs` is a small amount of trusted I/O (the socket and the deadlines).
 
 **TLS is on only when you ask for it** (`Config::tls`, below). Without it everything, the password included, crosses the network readable, so use that on a private network, never across the internet.
 
@@ -55,6 +55,12 @@ Redis speaks TLS from the first byte on a port of its own (`tls-port`); there is
 - **A cut connection is an error, never a short reply.** Once connected, the end of the connection is `Error::Io(UnexpectedEof)` whether the server said `close_notify` or not, the same as over plain TCP: every reply says how long it is, so one that is cut is never returned. A changed record or an alert is `Error::Tls`.
 - The deadlines of `Options` hold as they do over plain TCP, and `connect_timeout` counts the handshake too.
 - The secure channel is `tls::stream::TlsStream`: TLS 1.3 only, with ChaCha20-Poly1305 or AES-128-GCM and X25519 or P-256 key exchange. A server that allows only TLS 1.2 or only AES-256-GCM cannot be reached.
+
+## Unix sockets
+
+On Unix, use `Connection::connect_unix("/run/redis/redis.sock", &config, &options)`. The path supplies the address, so `Config::new("", 0)` is enough to start building the configuration. Password, RESP3 and database settings work as on TCP. A TLS setting is refused with `Error::BadRequest`. Windows has no `connect_unix` method.
+
+The connect deadline covers waiting for a slot, opening the socket and the start-up commands. At most 16 Unix socket opens run at a time. A further open waits for a slot until its own deadline. The command deadlines, reply limits and error handling are the same as on TCP.
 
 ## Subscribing
 
@@ -139,7 +145,7 @@ Looking up a host name has no deadline (`std` cannot bound it); an address needs
 
 ## Not here yet
 
-A client certificate for TLS, the system's root store, addresses written as `redis://` or `rediss://` (the host, the port and TLS are set one by one), Unix domain sockets, the other start-up options of `HELLO` (such as `SETNAME`), push message delivery to a callback on a `Connection` (a push message is read and dropped while the client waits for a reply; it is never taken for the reply), subscribing to patterns (`PSUBSCRIBE`) and to shard channels (`SSUBSCRIBE`), whose messages a `Subscriber` refuses as a protocol error, other commands on a RESP3 connection while it is subscribed, subscribing again by itself after a lost connection, `SCAN` and the typed collections, connection pooling (see `postgres` for a pool) and connecting again by itself.
+A client certificate for TLS, the system's root store, addresses written as `redis://` or `rediss://` (the host, the port and TLS are set one by one), the other start-up options of `HELLO` (such as `SETNAME`), push message delivery to a callback on a `Connection` (a push message is read and dropped while the client waits for a reply; it is never taken for the reply), subscribing to patterns (`PSUBSCRIBE`) and to shard channels (`SSUBSCRIBE`), whose messages a `Subscriber` refuses as a protocol error, other commands on a RESP3 connection while it is subscribed, subscribing again by itself after a lost connection, `SCAN` and the typed collections, connection pooling (see `postgres` for a pool) and connecting again by itself.
 
 ```sh
 stack/test.sh redis
