@@ -92,7 +92,7 @@ The closure of a sort or a `select_nth_unstable` may have a `requires`, which ha
 
 Encoding, checking and decoding UTF-8 have contracts, which place an error and say what `utf8_chunks` yields, and so does parsing an integer or a float, though not which error it gives. So do slicing, ASCII's classes and cases, trimming, `lines`, and searching and splitting, unless the pattern is a closure. So do UTF-16 and escapes, though `escape_debug`'s doesn't say which characters past ASCII are printable. Nothing says what Unicode's cases do. A float's fewest digits have a contract, and `proofs/Numbers/Floats/ReadsBack.antt` proves that their text is read as that float. Its digits up to a given place have one too.
 
-Of a slice's methods, `fill_with`, `is_sorted_by`, `is_sorted_by_key`, `as_ptr_range` and `Option::as_mut_slice` have no contracts. `element_offset` says only that an index is in range, and may always panic as far as a proof knows, since a plain clause can't name a type's size. For the same reason, a caller of `as_flattened` has to bound the length. A slice's last value is unknown once a part of it is lent as an array, except by `slice::chunk_at_mut`.
+Of a slice's methods, `fill_with`, `is_sorted_by_key`, `as_ptr_range` and `Option::as_mut_slice` have no contracts. `element_offset` says only that an index is in range, and may always panic as far as a proof knows, since a plain clause can't name a type's size. For the same reason, a caller of `as_flattened` has to bound the length. A slice's last value is unknown once a part of it is lent as an array, except by `slice::chunk_at_mut`.
 
 `future::pending` and `poll_fn` have no contracts.
 

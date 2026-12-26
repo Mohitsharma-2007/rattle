@@ -1,7 +1,8 @@
 -- Copyright 2026 Anthropic PBC
 -- SPDX-License-Identifier: Apache-2.0
 
--- The loops of `slice/boundaries.rt`: each place so far gave the other answer.
+-- The loops of `slice/boundaries.rt`: each place so far gave the other answer. So did each in
+-- the loop of `slice/sortedness.rt`.
 from RattleGenerated.Prelude use ThisTarget
 mod Splitting {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌≤◌
@@ -13,7 +14,7 @@ from Rattle.core.specs.Values.Splitting use
 from RattleOwnership.References use RefValue
 from native.List use drop, length
 from std.Bool use Bool, false, true
-from std.List use List
+from std.List use List, ◌∷◌
 from std.Option use some
 from std.Path use ◌≡◌
 
@@ -51,6 +52,23 @@ slice-boundaries-last_break g = record {
       × Misses (OfNeighbors g.P-FnMut.post now.args.items.now) false (downward now.index-initial)
           now.args.are_together.old (now.index-initial - now.index) now.are_together.old;
   loop-index-measure = λ now. now.index;
+}
+
+-- The function said yes to so many pairs. Of the list, `earlier` and `ahead` are left.
+abbrev pub HasPassed :
+    {A F : Type 0} (post : F → RefValue A × RefValue A → Bool → F → Type 𝓁) (list : List A)
+    (first f : F) (earlier : RefValue A) (ahead : List A)
+    → Type 𝓁
+HasPassed post list first f earlier ahead =
+    (turn : ℕ) × Misses (OfNeighbors post list) false upward first turn f
+    × (drop turn list ≡ earlier.now ∷ ahead)
+
+abbrev pub slice-sortedness-impl-RefSlice-a-T-is_sorted_by :
+    (g : _) → asked_for.slice-sortedness-impl-RefSlice-a-T-is_sorted_by-given g
+slice-sortedness-impl-RefSlice-a-T-is_sorted_by g = record {
+  loop-later = λ now.
+      HasPassed g.F-FnMut.post now.args.self.now now.args.is_in_order now.is_in_order now.earlier
+        now.later-iterator;
 }
 
 -- So many groups have ended, and the next runs from `start` to `index` at least.
