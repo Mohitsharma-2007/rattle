@@ -28,11 +28,13 @@ A job is a name and a function given its try number (1 for the first). An `Err` 
 
 Five fields, `minute hour day month weekday`, as in most Unix crons: `*`, `5`, `1-5`, `*/15`, `1-30/2`, `5/20` (5 to the end, every 20), lists joined by commas, three-letter English names for months and weekdays, and Sunday as 0 or 7. When both the day of the month and the weekday are given (neither starts with `*`), either one matching is enough. `@yearly`, `@monthly`, `@weekly`, `@daily` and `@hourly` stand for their five fields. A time that no date has (`0 0 30 2 *`) is refused.
 
+`Cron::parse_with_seconds("*/10 * * * * *")` runs every ten seconds. It takes six fields, never five or an `@` name: seconds (0 to 59) first, written like the others. `Cron::parse` runs at second zero.
+
 Times are wall-clock times in the scheduler's zone (see [`datetime`](../datetime/README.md)). When the clocks go forward past a time, it does not run that day; when they go back over it, it runs the first time only.
 
 ## Scheduling
 
-`due(now)` returns the job of each task whose time has come, in the order the tasks were added, and moves each to its first time after `now`. A task asleep past several of its times (the machine slept) runs once, not once per missed time. The thread from `spawn` reads its clock every second; `Running::stop` (or dropping it) stops it.
+`due(now)` returns the job of each task whose time has come, in the order the tasks were added, and moves each to its first time after `now`. A task asleep past several of its times (the machine slept) runs once, not once per missed time. The thread from `spawn` reads its clock about once a second, so a job can be pushed a second late, and a time in every second (`* * * * * *`) loses one now and then; `Running::stop` (or dropping it) stops it.
 
 ## Durable queue
 
@@ -48,8 +50,8 @@ Only one opener at a time: the system holds a lock on `<path>.lock`, and a secon
 
 - **Share one queue between machines**: `queue` lives in memory and `durable` allows one process at a time. A database is the place for that.
 - **Async jobs**: a job is a plain function on a worker thread.
-- **Seconds or years** in cron times, and `@reboot`.
+- **Years** in cron times, and `@reboot`.
 
 ## Tests
 
-`stack/test.sh jobs`. They check cron times against fixed answers and against a minute-by-minute scan across both clock changes of a year in New York, a zone changing at 00:30 and one half an hour off, refused times; a queue of 50 jobs on 3 workers with a job that fails three times and its doubling waits, one that fails every try and once panics, shutdown with a job running, jobs waiting and one waiting for a retry; and a scheduler, by `due` and on its thread with a clock the test moves. The `durable` tests replay the file across restarts, truncate it at every byte of its last record, refuse corruption earlier in it, enforce the limits, run jobs to the dead list and forget them, release taken ones, cut off long tails of zeros, compact, and hold the lock against a second opener.
+`stack/test.sh jobs`. They check cron times against fixed answers and against minute-by-minute and second-by-second scans across both clock changes in New York, a zone changing at 00:30 and one half an hour off, refused times; a queue of 50 jobs on 3 workers with a job that fails three times and its doubling waits, one that fails every try and once panics, shutdown with a job running, jobs waiting and one waiting for a retry; and a scheduler, by `due` and on its thread with a clock the test moves. The `durable` tests replay the file across restarts, truncate it at every byte of its last record, refuse corruption earlier in it, enforce the limits, run jobs to the dead list and forget them, release taken ones, cut off long tails of zeros, compact, and hold the lock against a second opener.
