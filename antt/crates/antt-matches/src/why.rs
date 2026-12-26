@@ -163,6 +163,11 @@ impl<T: Types, H> Failed<T, H> {
         matches!(self.0.0.0, Why::MissingCase { .. })
     }
 
+    /// Whether it is 14.5's refusal: a face that is not met.
+    pub(crate) fn is_a_face_not_met(&self) -> bool {
+        matches!(self.0.0.0, Why::FaceNotMet { .. })
+    }
+
     /// Whether it is 14.4 (b)'s wall, at the cube of the case that put the equation: there nothing is named to be moved.
     pub(crate) fn is_at_the_cases_own_cube(&self) -> bool {
         matches!(&self.0.0.0, Why::Stuck(stuck)
@@ -924,7 +929,7 @@ pub enum Why<T: Types> {
         /// The no; which rule asked is its `by`.
         not_before: Box<NotBefore<T>>,
     },
-    /// 14.4 (a): every face of every cube before x is a neighbor's.
+    /// 14.4 (a): every face of every cube before x is a neighbor's, or the split can go into the cube's type.
     SplitInsideACube {
         /// x.
         x: WhyEntry<T>,

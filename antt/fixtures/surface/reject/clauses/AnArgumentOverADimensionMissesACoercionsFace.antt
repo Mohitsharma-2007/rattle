@@ -1,0 +1,22 @@
+-- expect: reject [BoundaryMismatch] f
+-- code: match-face-not-met f
+-- Copyright 2026 Open Rattle contributors
+-- SPDX-License-Identifier: Apache-2.0
+-- At `mv a n p 1`, which is a coercion of `mp a`, the last clause gives `zero` for `suc zero` (matches §14.4 (a), §14.5). It is the constructor's one face.
+data ℕ : Type 0 where
+  zero : ℕ
+  suc : ℕ → ℕ
+
+data M : ℕ → Type 0 where
+  mp : (n : ℕ) → M n
+  mv : (a b : ℕ) (p : (i : 𝕀) → ℕ [ i = 0 ↦ a | i = 1 ↦ b ]) (i : 𝕀) → M b [ i = 1 ↦ fcoe 0 1 (z. M (p z)) (mp a) ]
+
+data E (n : ℕ) (t : M n) : Type 0 where
+  m0 : E n t
+  m1 : E n t
+
+f : (n : ℕ) (t : M n) → E n t → ℕ
+f _ (mp n) m0 = zero
+f _ (mp n) m1 = suc zero
+f _ (mv a n p i) m0 = zero
+f _ (mv a n p i) m1 = zero

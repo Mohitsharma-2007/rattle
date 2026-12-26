@@ -799,6 +799,10 @@ impl Sem for Judge<'_, '_, '_> {
         let dims = self.run(dims);
         self.node(E::ExtApp(e, dims))
     }
+    fn coe(&mut self, from: T, to: T, dim: X, line: T, t: T) -> T {
+        let parts = self.run([from, to, line, t]);
+        self.node(E::Coe(dim, self.bound(dim).name, parts))
+    }
     fn app(&mut self, f: T, args: Vec<T>) -> T {
         self.el.m.meter.probe();
         if args.is_empty() {

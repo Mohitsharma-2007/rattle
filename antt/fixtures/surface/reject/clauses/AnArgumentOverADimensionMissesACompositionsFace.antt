@@ -1,0 +1,22 @@
+-- expect: reject [BoundaryMismatch] f
+-- code: match-face-not-met f
+-- Copyright 2026 Open Rattle contributors
+-- SPDX-License-Identifier: Apache-2.0
+-- At `hl 1`, which is a composition of `hp`, the last clause gives `zero` for `suc zero` (matches §14.4 (a), §14.5). It is the constructor's one face.
+data ℕ : Type 0 where
+  zero : ℕ
+  suc : ℕ → ℕ
+
+data H : Type 0 where
+  hp : H
+  hl : (i : 𝕀) → H [ i = 1 ↦ hcom 0 1 hp [ ] ]
+
+data E (t : H) : Type 0 where
+  h0 : E t
+  h1 : E t
+
+f : (t : H) → E t → ℕ
+f hp h0 = zero
+f hp h1 = suc zero
+f (hl i) h0 = zero
+f (hl i) h1 = zero

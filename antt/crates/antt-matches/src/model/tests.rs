@@ -341,6 +341,34 @@ fn a_limit_is_a_stop() {
     assert!(matches!(failed.into_parts().0, Why::Limit { .. }));
 }
 
+/// 14.4 (a)'s `coe` goes into the last field of each cell. Carried twice there, a list of n cells takes 2ⁿ steps.
+#[test]
+fn a_coe_along_a_long_list_stays_within_the_steps() {
+    let mut p = Prelude::new();
+    let nat = p.nat;
+    let (s, s_value) = p.m.generic("s", nat);
+    let list = p.m.declare_data("L", 0, vec![s], vec![]);
+    let nil = p.m.declare_con(list, "nil", vec![], vec![]);
+    let at_s = p.m.data_value(list, vec![s_value], vec![]);
+    let (x, _) = p.m.generic("x", nat);
+    let (l, _) = p.m.generic("l", at_s);
+    let cons =
+        p.m.declare_con(list, "cons", vec![(x, false), (l, false)], vec![]);
+
+    let interval = p.m.interval();
+    let (_, i) = p.m.outer("i", interval);
+    let (_, j) = p.m.outer("j", interval);
+    let (k, _) = p.m.generic("k", interval);
+    let zero = p.zero_value();
+    let line = p.m.data_value(list, vec![zero], vec![]);
+    let mut cells = p.m.con_value(nil, vec![]);
+    for _ in 0..40 {
+        cells = p.m.con_value(cons, vec![zero, cells]);
+    }
+    let carried = ok(p.m.coe_value(i, j, k, line, cells));
+    assert!(ok(p.m.same(carried, cells)));
+}
+
 // ---- section 3: the state's operations
 
 fn variable(p: &mut Prelude, bound: Bound<M>, role: Role<M>) -> Entry<M> {

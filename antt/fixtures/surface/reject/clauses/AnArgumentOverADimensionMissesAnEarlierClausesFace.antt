@@ -1,0 +1,29 @@
+-- expect: reject [BoundaryMismatch] f
+-- code: match-face-not-met f
+-- Copyright 2026 Open Rattle contributors
+-- SPDX-License-Identifier: Apache-2.0
+-- At `loop 0` the last clause gives `suc zero`, where the clause for `base` gives `zero` (matches §14.4 (a), §14.5). For `base` the argument is matched as if it were declared first.
+data ℕ : Type 0 where
+  zero : ℕ
+  suc : ℕ → ℕ
+
+data S : Type 0 where
+  base : S
+  loop : (i : 𝕀) → S [ i = 0 ↦ base | i = 1 ↦ base ]
+
+data S2 : Type 0 where
+  pole : S2
+  cell : (i j : 𝕀) → S2 [ i = 0 ↦ pole | i = 1 ↦ pole | j = 0 ↦ pole | j = 1 ↦ pole ]
+
+data D (s : S2) : Type 0 where
+  d0 : D s
+  d1 : ℕ → D s
+
+abbrev h : S → 𝕀 → S2
+h base i = pole
+h (loop j) i = cell j i
+
+f : (s : S) → ((i : 𝕀) → (D (h s i) → ℕ) [ i = 0 ↦ λ _. zero ])
+f base i d = zero
+f (loop j) i d0 = zero
+f (loop j) i (d1 n) = suc zero

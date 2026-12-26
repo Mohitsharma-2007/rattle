@@ -113,7 +113,7 @@ pub enum Finding in NotYetSupported {
     /// specification, 3.8, 15.6).
     MatchProofAmongTheArguments = "match-proof-among-the-arguments" { of: Box<Of> },
     /// An argument is matched on after a dimension one of whose faces is no earlier constructor's value (it is a recursive field, a composition, a coercion, or the result type's own boundary), and
-    /// it cannot be matched on before the dimension (the matches specification, 14.4).
+    /// it can be matched on neither before the dimension nor inside the dimension's type (the matches specification, 14.4).
     MatchSplitInsideACube = "match-split-inside-a-cube" {
         of: Box<Of>,
         /// the argument that is matched on
@@ -380,7 +380,7 @@ impl Worded for Finding {
                     FaceKind::Coercion => " (it is a coercion)",
                     FaceKind::Goal => " (it is the result type's own boundary)",
                 });
-                to.words(": antt matches such an argument before the dimension, and cannot here, since its type depends on the dimension, or on an argument that must stay after it")
+                to.words(": antt matches such an argument before the dimension, and cannot here, since its type depends on the dimension, or on an argument that must stay after it; after the dimension it cannot yet match one whose type has an index or a path constructor or depends on an argument between the two, nor match further beneath a recursive call")
                     .advice_that_may_not_bear()
                     .words("declare ")
                     .clause(&**matched)

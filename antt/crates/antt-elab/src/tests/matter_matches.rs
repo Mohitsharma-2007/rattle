@@ -524,10 +524,10 @@ sym A a b p = elim p [ refl ↦ refl ]
 data S¹ : Type 0 where
   pt : S¹
   loop : (i : 𝕀) → S¹ [ i = 0 ↦ pt | i = 1 ↦ pt ]
-data D (s : S¹) : Type 0 where
-  d : D s
+data D (s : S¹) : ℕ → Type 0 where
+  d : D s zero
 
-f : (i : 𝕀) → (D (loop i) → ℕ) [ i = 0 ↦ λ _. zero ]
+f : (i : 𝕀) → (D (loop i) zero → ℕ) [ i = 0 ↦ λ _. zero ]
 f i d = zero
 "#,
     ),
