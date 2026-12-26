@@ -55,7 +55,7 @@ Open Rattle's libraries for building apps in Rattle: front end, back end and clo
 | [`crypto`](crypto/README.md) | SHA-2 (256/512), HMAC-SHA-256, SHA-1 and HMAC-SHA-1 (for one-time codes only), HKDF, PBKDF2, ChaCha20-Poly1305, AES-128-GCM and AES-256-GCM, X25519, ECDSA P-256, random bytes from the OS and constant-time compare | `foreign` (Windows) | [#385](https://github.com/openrattleorg/rattle/pull/385) |
 | [`uuid`](uuid/README.md) | UUIDs (RFC 9562): parse and format the canonical 8-4-4-4-12, braced and URN forms in either case on input and lower case on output, the nil and max UUIDs, version and variant, version 4 from the OS random source, version 7 from a Unix time and random bytes with a monotonic generator | `crypto` | |
 | [`compress`](compress/README.md) | DEFLATE, gzip and zlib (RFC 1951, 1952, 1950): an encoder and a decoder with a limit on the output, each whole or fed a piece at a time, CRC-32 and Adler-32 | | [#276](https://github.com/openrattleorg/rattle/issues/276) |
-| [`image`](image/README.md) | PNG and JPEG read and written, and pictures resized in linear light, for the asset pipeline: every PNG layout, baseline and progressive JPEG as libjpeg-turbo reads them, ICC profiles kept, EXIF orientation applied | `compress` | [#323](https://github.com/openrattleorg/rattle/issues/323) |
+| [`image`](image/README.md) | PNG and JPEG read and written, and pictures resized in linear light, for the asset pipeline: every PNG layout, baseline and progressive JPEG as libjpeg-turbo reads them, ICC profiles kept or turned into sRGB, EXIF orientation applied | `compress` | [#323](https://github.com/openrattleorg/rattle/issues/323) |
 | [`datetime`](datetime/README.md) | Calendar dates, time zones from zone files and POSIX rules, RFC 3339 and HTTP dates | | [#241](https://github.com/openrattleorg/rattle/issues/241) |
 | [`jobs`](jobs/README.md) | Background jobs on worker threads with retries and doubling waits, and cron times in a time zone | `datetime` | [#284](https://github.com/openrattleorg/rattle/issues/284) |
 | [`runtime`](runtime/README.md) | An async runtime: a single-thread executor, timers and non-blocking TCP sockets | | [#240](https://github.com/openrattleorg/rattle/issues/240) |
@@ -126,7 +126,7 @@ stack/rattle.sh /absolute/path/to/package  # build and test with the Rattle comp
 stack\test.ps1 [CRATE...]  # test.sh on Windows, in PowerShell (see below)
 python3 -B stack/app/test.py  # a browser test; stack/chrome.py drives headless Chrome for each
 python3 -B .github/scripts/stack_browser.py app/test.py ui-web/test.py  # several, as CI runs them
-python3 -B stack/image/test.py  # random PNG and JPEG files read here and by Pillow and ImageMagick
+python3 -B stack/image/test.py  # random PNG and JPEG files read here and by Pillow and ImageMagick, and ICC profiles against LittleCMS
 ```
 
 Pass crate folder names to select which test suites run. The script then
