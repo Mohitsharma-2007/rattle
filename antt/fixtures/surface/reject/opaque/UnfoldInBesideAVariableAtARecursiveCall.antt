@@ -1,0 +1,23 @@
+-- expect: reject [NotYetSupported] r
+-- message: this `unfold … in` uses the result of a recursive call
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+-- docs/elaborator/s4 §4.15: the type of `a`, a variable around the form, names the call. The constant would have to take the
+-- call's result before `a`, and takes it after all variables around the form.
+-- twin: accept/opaque/UnfoldInThatLeansOnARecursiveCall.antt; its `of_its_type`; broken: a λ in place of the `let`
+data ℕ : Type 0 where
+  zero : ℕ
+  suc : ℕ → ℕ
+
+data At (n : ℕ) : Type 0 where
+  at : At n
+
+infixl 6 ◌+◌
+◌+◌ : ℕ → ℕ → ℕ
+zero + n = n
+suc m + n = suc (m + n)
+
+r : ℕ → ℕ
+r zero = zero
+r (suc n) =
+  let g : At (r n) → ℕ = λ a. unfold ◌+◌ in (let b : At (zero + r n) = a in zero) in g at

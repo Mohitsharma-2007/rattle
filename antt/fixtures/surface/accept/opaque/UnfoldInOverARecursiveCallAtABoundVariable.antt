@@ -1,0 +1,171 @@
+-- expect: accept
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+-- docs/elaborator/s4 §4.15: a form is lifted over a recursive call that names a variable bound inside it. Its constant takes
+-- what serves the call as a function, and the clause hands in the call as one.
+-- twin: reject/opaque/UnfoldInAroundARecursiveCall.antt
+data ℕ : Type 0 where
+  zero : ℕ
+  suc : ℕ → ℕ
+
+data Tree : Type 0 where
+  leaf : Tree
+  node : (ℕ → Tree) → Tree
+
+data Family : ℕ → Type 0 where
+  start : Family zero
+  all : ((k : ℕ) → Family k) → Family zero
+
+data At (n : ℕ) : Type 0 where
+  at : At n
+
+data Wide : Type 0 where
+  end : Wide
+  both : (ℕ → Tree → Wide) → Wide
+
+infixr 5 ◌∷◌
+data Vec : ℕ → Type 0 where
+  [] : Vec zero
+  ◌∷◌ : {n : ℕ} → ℕ → Vec n → Vec (suc n)
+
+infix 4 ◌≡◌
+abbrev ◌≡◌ {ℓ} : {A : Type ℓ} → A → A → Type ℓ
+◌≡◌ {A = A} a b = (i : 𝕀) → A [ i = 0 ↦ a | i = 1 ↦ b ]
+
+abbrev refl {ℓ} : {A : Type ℓ} {a : A} → a ≡ a
+refl {a = a} = λ _. a
+
+infixl 6 ◌+◌
+◌+◌ : ℕ → ℕ → ℕ
+zero + n = n
+suc m + n = suc (m + n)
+
+at_two : (ℕ → ℕ) → ℕ
+at_two g = g (suc (suc zero))
+
+r : ℕ → ℕ → ℕ
+r zero = λ m. m
+r (suc n) = unfold ◌+◌ in λ m. zero + r n m
+
+-- The ends of the path come with the function.
+add_zero : (n : ℕ) → n + zero ≡ n
+add_zero zero = unfold ◌+◌ in refl
+add_zero (suc n) = unfold ◌+◌ in λ i. suc (add_zero n i)
+
+-- So they do where the clause binds the dimension: the form's term has the ends only if the call has them.
+add_zero_at : (n : ℕ) → n + zero ≡ n
+add_zero_at zero i = unfold ◌+◌ in zero
+add_zero_at (suc n) i = unfold ◌+◌ in suc (add_zero_at n i)
+
+-- The variable stands before the argument that gets smaller; the other call has that argument twice.
+before : ℕ → ℕ → ℕ
+before k zero = k
+before k (suc n) = unfold ◌+◌ in at_two (λ j. before n n + before j n)
+
+-- One call in another, two constructors down and one.
+nested : ℕ → ℕ → ℕ
+nested zero = λ m. m
+nested (suc zero) = λ m. m
+nested (suc (suc n)) = unfold ◌+◌ in λ m. zero + nested n (nested (suc n) m)
+
+-- The variable goes to a field that is a function, and to an index beside it.
+at_a_field : Tree → ℕ
+at_a_field leaf = zero
+at_a_field (node f) = unfold ◌+◌ in at_two (λ k. zero + at_a_field (f k))
+
+at_an_index : (n : ℕ) → Family n → ℕ
+at_an_index n start = zero
+at_an_index n (all f) = unfold ◌+◌ in at_two (λ k. zero + at_an_index k (f k))
+
+-- Two variables go to the field, and two dimensions to the call, in another order than they are bound.
+at_two_arguments : Wide → ℕ
+at_two_arguments end = zero
+at_two_arguments (both f) = unfold ◌+◌ in at_two (λ j. zero + at_two_arguments (f j (node (λ _. leaf))))
+
+square : ℕ → (i j : 𝕀) → ℕ [ ]
+square zero i j = zero
+square (suc n) i j =
+  unfold ◌+◌ in (let q : (a b : 𝕀) → ℕ [ ] = λ a b. square n b a in zero + q i j)
+
+-- The call leaves out its last argument, or its dimension.
+short : ℕ → ℕ → ℕ
+short zero m = m
+short (suc n) m = unfold ◌+◌ in (zero + at_two (short n))
+
+short_path : (n : ℕ) → n + zero ≡ n
+short_path zero i = unfold ◌+◌ in zero
+short_path (suc n) i = unfold ◌+◌ in (let p : n + zero ≡ n = short_path n in suc (p i))
+
+-- `v` fits the call outside the form.
+sum : (n : ℕ) → Vec n → ℕ
+sum zero [] = zero
+sum (suc n) (x ∷ v) = unfold ◌+◌ in (zero + sum n v)
+
+-- `x` fits the call only where `◌+◌` unfolds; the function takes any argument of its type.
+fits_inside : (m : ℕ) → At m → ℕ → ℕ
+fits_inside m a zero = zero
+fits_inside m a (suc n) =
+  unfold ◌+◌ in (let h : (k : ℕ) → At (zero + k) → ℕ = λ k x. fits_inside k x n in h m a)
+
+-- A form in a form.
+inner : ℕ → ℕ → ℕ
+inner zero = λ m. m
+inner (suc n) = unfold at_two in λ m. at_two (λ j. unfold ◌+◌ in (zero + inner n (m + j)))
+
+-- The inner form is handed the call without its last argument, and the outer one finds it so.
+inner_of_two : ℕ → ℕ → ℕ
+inner_of_two zero m = m
+inner_of_two (suc n) m =
+  unfold at_two in at_two (λ j. inner_of_two n j + (unfold ◌+◌ in at_two (λ k. zero + inner_of_two n k)))
+
+-- The form stands in a type.
+in_a_type : ℕ → ℕ → ℕ
+in_a_type zero = λ m. m
+in_a_type (suc n) = λ m.
+  let f : (unfold ◌+◌ in ((k : ℕ) → At (zero + in_a_type n k))) → ℕ = λ d. m in m
+
+mutual
+  even : ℕ → ℕ → ℕ
+  even zero = λ m. m
+  even (suc n) = unfold ◌+◌ in λ m. zero + odd n (suc m)
+
+  odd : ℕ → ℕ → ℕ
+  odd zero = λ m. m
+  odd (suc n) = unfold ◌+◌ in λ m. zero + even n m
+
+-- Where the names unfold, these constants compute.
+r_is : (m : ℕ) → r (suc (suc zero)) m ≡ m
+unfolding r ◌+◌
+r_is m = refl
+
+before_is : before (suc (suc zero)) (suc zero) ≡ suc (suc zero)
+unfolding before ◌+◌ at_two
+before_is = refl
+
+nested_is : (m : ℕ) → nested (suc (suc zero)) m ≡ m
+unfolding nested ◌+◌
+nested_is m = refl
+
+at_a_field_is : at_a_field (node (λ _. leaf)) ≡ zero
+unfolding at_a_field ◌+◌ at_two
+at_a_field_is = refl
+
+inner_is : inner (suc zero) zero ≡ suc (suc zero)
+unfolding inner ◌+◌ at_two
+inner_is = refl
+
+short_is : short (suc zero) zero ≡ suc (suc zero)
+unfolding short ◌+◌ at_two
+short_is = refl
+
+fits_inside_is : fits_inside zero at (suc zero) ≡ zero
+unfolding fits_inside ◌+◌
+fits_inside_is = refl
+
+inner_of_two_is : inner_of_two (suc zero) zero ≡ suc (suc (suc (suc zero)))
+unfolding inner_of_two ◌+◌ at_two
+inner_of_two_is = refl
+
+even_is : even (suc (suc zero)) zero ≡ suc zero
+unfolding even ◌+◌
+even_is = refl
