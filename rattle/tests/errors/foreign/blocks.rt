@@ -16,7 +16,7 @@ unsafe extern "C" {}
 extern "Rust" {}
 
 unsafe extern "C" {
-    static errno: i32;
+    static errno: i32 = 0;
     type Opaque;
     struct Inner;
     const fn constant();

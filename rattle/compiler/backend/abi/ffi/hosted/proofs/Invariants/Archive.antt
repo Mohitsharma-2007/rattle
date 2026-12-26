@@ -1,0 +1,21 @@
+-- Copyright 2026 Open Rattle contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod Archive {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ◌-◌
+use Rattle.goal_lemmas.specs.Loops as loops
+use Rattle.hosted.crate.given {𝓁} as goal
+
+abbrev pub archive-archive_of : goal.archive-archive_of-given {0}
+archive-archive_of = record {
+  loop-entry =
+      λ now. loops.Counted now.entry-iterator-initial now.entry-iterator λ entry-index. Unit;
+  loop-entry-2 =
+      λ now. loops.Counted now.entry-iterator-initial now.entry-iterator λ entry-2-index. Unit;
+}
+
+abbrev pub archive-impl-Archive-aim_jumps : goal.archive-impl-Archive-aim_jumps-given {0}
+archive-impl-Archive-aim_jumps = record {
+  loop-end = λ now. loops.Counted now.end-iterator-initial now.end-iterator λ end-index. Unit;
+}

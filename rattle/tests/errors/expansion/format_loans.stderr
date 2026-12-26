@@ -1,4 +1,4 @@
-error: this is borrowed while it is mutably borrowed
+error[borrow-conflict]: this is borrowed while it is mutably borrowed
  --> format_loans.rs:6:5
   |
 6 |     format!("{} {}", lent, text)
@@ -8,7 +8,7 @@ note: the borrow is at format_loans.rs:5:16
 5 |     let lent = &mut text;
   |                ^^^^^^^^^
 
-error: this is borrowed while it is mutably borrowed
+error[borrow-conflict]: this is borrowed while it is mutably borrowed
   --> format_loans.rs:11:5
    |
 11 |     println!("{} {}", lent, text);

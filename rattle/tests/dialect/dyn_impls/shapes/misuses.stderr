@@ -22,7 +22,7 @@ error: `&dyn A + Drop` has no method `unique` in scope
 33 |     it.unique()
    |        ^^^^^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> misuses.rs:37:5
    |
 37 |     it.shared()

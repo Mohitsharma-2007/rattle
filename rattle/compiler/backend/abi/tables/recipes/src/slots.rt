@@ -177,6 +177,12 @@ impl Slots {
         self.scopes.push(own);
     }
 
+    /// What the slot with this number holds: the request, its generic arguments, and the path to a field.
+    pub fn asked(&self, index: usize) -> Option<(Wanted, &[TermIndex], &[(u32, u32)])> {
+        let ask = self.own.asks.get(index)?;
+        Some((ask.wanted, ask.arguments.as_slice(), ask.path.as_slice()))
+    }
+
     pub fn is_scope(&self) -> bool
         ensures { result ≡ false → self.now.own.owner ≡ Owner.Function }
     {

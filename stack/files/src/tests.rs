@@ -183,6 +183,24 @@ fn a_file_changed_a_moment_ago_has_a_weak_etag_and_a_settled_one_a_strong_one() 
 }
 
 #[test]
+fn a_date_is_a_strong_validator_only_when_the_file_has_no_nanosecond_part() {
+    // Two versions, the same length and second, different nanoseconds: `Last-Modified` is the
+    // same for both, so it cannot say which one a client holds.
+    let (secs, now) = (1000, 1003);
+    let first = Validators::new(5, secs, 100_000_000, now);
+    let second = Validators::new(5, secs, 900_000_000, now);
+    assert_eq!(first.last_modified, second.last_modified);
+    assert_ne!(first.etag(), second.etag());
+    // The ETag is strong, and the date is not, although the file has settled.
+    assert!(!first.etag().starts_with("W/"));
+    assert!(!if_range_holds(&when(secs), &second, now));
+    // The ETag is still a strong If-Range validator.
+    assert!(if_range_holds(&second.etag(), &second, now));
+    // A whole second is a strong date once the file has settled.
+    assert!(if_range_holds(&when(secs), &Validators::new(5, secs, 0, now), now));
+}
+
+#[test]
 fn last_modified_is_never_later_than_now_or_before_the_epoch() {
     assert_eq!(Validators::new(1, 5000, 0, 1000).last_modified, 1000);
     assert_eq!(Validators::new(1, -5, 0, 1000).last_modified, 0);
@@ -361,6 +379,7 @@ fn content_types_come_from_the_last_extension_with_an_honest_default() {
         ("a.b.css", "text/css; charset=utf-8"),
         ("app.js", "text/javascript; charset=utf-8"),
         ("data.json", "application/json"),
+        ("manifest.webmanifest", "application/manifest+json"),
         ("logo.svg", "image/svg+xml"),
         ("photo.JPG", "image/jpeg"),
         ("font.woff2", "font/woff2"),
@@ -633,8 +652,8 @@ fn symlink(target: &str, link: &std::path::Path) -> bool {
         let made = if is_dir { std::os::windows::fs::symlink_dir(&target, link) } else { std::os::windows::fs::symlink_file(&target, link) };
         match made {
             Ok(()) => true,
-            // ERROR_PRIVILEGE_NOT_HELD
-            Err(e) if e.raw_os_error() == Some(1314) => false,
+            // ERROR_PRIVILEGE_NOT_HELD, whose number Rattle's `std` turns into Linux's `EPERM`.
+            Err(e) if e.raw_os_error() == Some(1314) || e.kind() == std::io::ErrorKind::PermissionDenied => false,
             Err(e) => panic!("cannot make a link: {e}"),
         }
     }
@@ -991,6 +1010,7 @@ fn field_of<'a>(response: &'a Response, name: &str) -> Option<&'a str> {
     response.headers().iter().find(|(n, _)| n.eq_ignore_ascii_case(name)).map(|(_, v)| v.as_str())
 }
 
+mod listing;
 mod location;
 mod redirect;
 
@@ -1001,6 +1021,7 @@ fn no_part_of_the_file_server_can_panic_by_construction() {
         ("condition.rs", include_str!("condition.rs")),
         ("date.rs", include_str!("date.rs")),
         ("lib.rs", include_str!("lib.rs")),
+        ("listing.rs", include_str!("listing.rs")),
         ("location.rs", include_str!("location.rs")),
         ("mime.rs", include_str!("mime.rs")),
         ("path.rs", include_str!("path.rs")),

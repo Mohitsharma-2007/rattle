@@ -292,13 +292,16 @@ stored_or_same count address word bytes a =
     grind_qf only ((stored_writes count address word bytes).keeps a)
 
 mod _ {linked : Linked} (this : Activation linked) (plan : Plan) where
+  -- A word lower, so that the caller's `rbp` never lies below `rsp`.
+  abbrev lowered : Core
+  lowered = set_register Rsp (effective (below Rsp 8) (entry_core this)) (entry_core this)
+
   abbrev new_base : ℕ
-  new_base = effective (below Rsp 8) (entry_core this)
+  new_base = effective (above Rsp 0) lowered
 
   abbrev with_base : Core
   with_base =
-      set_register Rbp new_base
-        (set_bytes 8 new_base ((entry_core this).register Rbp) (entry_core this))
+      set_register Rbp new_base (set_bytes 8 new_base ((entry_core this).register Rbp) lowered)
 
   abbrev new_bottom : ℕ
   new_bottom = effective (below Rbp (fixed_size plan)) with_base
@@ -343,18 +346,20 @@ mod _ (at : Placement) {this : Activation at.image} {aim : Aim this} {tree : Com
   run_open_frame given rest =
       let code = given.code in
       let may = may_lower this plan given.fact in
-      go code.first tt
-        (write_private this (first_heap this) (new_base this plan) 8 λ a inside.
-          is_free this a
-            (omega only (bounds this, this.is_entry.is_call.passes.is_above_limit, inside)))
-        refl
-        (go code.rest.first tt tt refl (
-          go code.rest.rest.first tt tt refl (
-            run_check_stack at to
-              {s = set_register Rsp (new_bottom this plan) (with_base this plan)} (frame_base this)
-              (fixed_size plan) code.rest.rest.rest (refl, may.0, may.1, may.2)
-              (λ _. frame_overflows refl)
-              λ _ has_room. rest _ (is_now_open this plan given.fact has_room))))
+      go code.first tt tt refl (
+        go code.rest.first tt
+          (write_private this (first_heap this) (new_base this plan) 8 λ a inside.
+            is_free this a
+              (omega only (bounds this, this.is_entry.is_call.passes.is_above_limit, inside)))
+          refl
+          (go code.rest.rest.first tt tt refl (
+            go code.rest.rest.rest.first tt tt refl (
+              run_check_stack at to
+                {s = set_register Rsp (new_bottom this plan) (with_base this plan)}
+                (frame_base this) (fixed_size plan) code.rest.rest.rest.rest
+                (refl, may.0, may.1, may.2)
+                (λ _. frame_overflows refl)
+                λ _ has_room. rest _ (is_now_open this plan given.fact has_room)))))
 
   pub run_open_any_frame :
       OpenAnyFrame plan at from to
@@ -363,18 +368,20 @@ mod _ (at : Placement) {this : Activation at.image} {aim : Aim this} {tree : Com
   run_open_any_frame given rest =
       let code = given.code in
       let may = may_lower this plan given.fact in
-      go code.first tt
-        (write_private this (first_heap this) (new_base this plan) 8 λ a inside.
-          is_free this a
-            (omega only (bounds this, this.is_entry.is_call.passes.is_above_limit, inside)))
-        refl
-        (go code.rest.first tt tt refl (
-          go code.rest.rest.first tt tt refl (
-            run_lower_stack at to
-              {s = set_register Rax (new_bottom this plan) (with_base this plan)} Rax
-              (frame_base this) (fixed_size plan) code.rest.rest.rest (refl, may.0, may.1, may.2)
-              (λ _. frame_overflows refl)
-              λ _ has_room. rest _ (is_now_open this plan given.fact has_room))))
+      go code.first tt tt refl (
+        go code.rest.first tt
+          (write_private this (first_heap this) (new_base this plan) 8 λ a inside.
+            is_free this a
+              (omega only (bounds this, this.is_entry.is_call.passes.is_above_limit, inside)))
+          refl
+          (go code.rest.rest.first tt tt refl (
+            go code.rest.rest.rest.first tt tt refl (
+              run_lower_stack at to
+                {s = set_register Rax (new_bottom this plan) (with_base this plan)} Rax
+                (frame_base this) (fixed_size plan) code.rest.rest.rest.rest
+                (refl, may.0, may.1, may.2)
+                (λ _. frame_overflows refl)
+                λ _ has_room. rest _ (is_now_open this plan given.fact has_room)))))
 
   mod _ {s : Core} (is_opened : IsOpen this plan (kept s) (incoming s)) where
     pub run_save : (target : Address) (r : Register) (address : ℕ)

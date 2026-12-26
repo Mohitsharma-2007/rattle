@@ -197,7 +197,7 @@ fn without_fields<'s>(text: &'s str, entry: &Entry<'s>) -> Option<&'s str> {
             entry.item.span(),
             Some(it.variants().element(0).name().span()),
         )?,
-        ItemKind::Struct(_) | ItemKind::Enum(_) => entry.header,
+        ItemKind::Struct(_) | ItemKind::Union(_) | ItemKind::Enum(_) => entry.header,
         _ => return Some(entry.header),
     };
     Some(start.rsplit_once("{").map_or(start, |(outline, _)| outline))

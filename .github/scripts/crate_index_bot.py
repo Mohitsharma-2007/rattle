@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Copyright 2026 Open Rattle contributors
 # SPDX-License-Identifier: Apache-2.0
-"""The read-only bot of the package index (step 4 of rfcs/0000-package-index.md).
+"""The read-only bot of the package index (step 4 of rfcs/0554-package-index.md).
 
 It runs in the index repository (`openrattleorg/crates-index`), from a workflow that checks this repository out at a
 pinned commit. It reads every open pull request of the index as git data, asks `crate_index.py` (V1 to V3) whether
@@ -389,7 +389,8 @@ def link_tree(source, target):
 
 def apply_changes(root, changes, blobs):
     """Make the tree at `root` (a copy of the old one) the new one, from diff_tree()'s list."""
-    for status, _, new_mode, oid, path in changes:
+    # Removals first: nothing the new tree writes is on disk yet, so no path is read through it.
+    for status, _, new_mode, oid, path in sorted(changes, key=lambda change: change[0] != "D"):
         if not safe_path(path):
             raise TreeRefused("path-form", "the path %s is not a plain path of the index" % ascii_text(path, 80))
         full = os.path.join(root, *path.split("/"))

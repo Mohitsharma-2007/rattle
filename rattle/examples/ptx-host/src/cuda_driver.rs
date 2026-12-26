@@ -25,6 +25,7 @@ use std::mem::{align_of, size_of};
 use std::ptr;
 use std::rc::Rc;
 
+use crate::cudnn::Conv2dError;
 use crate::launch::{
     checked_byte_len, validate_launch, validate_launch_vec4, validate_launch_vec4_grid_stride,
     validate_matmul, validate_reduce_256, validate_reduce_v4_256, validate_vec4_alignment,
@@ -84,6 +85,8 @@ pub enum CudaError {
     DriverUnavailable(String),
     /// A required symbol was missing from the loaded CUDA driver library.
     MissingSymbol(&'static str),
+    /// A successful driver call returned a null handle or descriptor.
+    NullHandle(&'static str),
     /// A CUDA Driver API call returned a non-zero `CUresult`.
     DriverCall {
         op: &'static str,
@@ -92,6 +95,8 @@ pub enum CudaError {
     },
     /// Launch geometry or device buffer bounds failed validation.
     Launch(LaunchError),
+    /// A 2-D convolution shape or its device buffers failed validation.
+    Conv2d(Conv2dError),
     /// A caller-supplied slice length did not match the target device buffer.
     LengthMismatch { expected: usize, actual: usize },
     /// A device buffer did not belong to the same CUDA context as the kernel module.
@@ -105,11 +110,13 @@ impl fmt::Display for CudaError {
         match self {
             Self::DriverUnavailable(reason) => write!(f, "CUDA driver unavailable: {reason}"),
             Self::MissingSymbol(sym) => write!(f, "CUDA driver missing symbol `{sym}`"),
+            Self::NullHandle(op) => write!(f, "`{0}` returned a null handle", op),
             Self::DriverCall { op, code, name } => match name {
                 Some(name) => write!(f, "{op} failed with CUDA error {name} ({code})"),
                 None => write!(f, "{op} failed with CUDA error code {code}"),
             },
             Self::Launch(err) => write!(f, "launch validation failed: {err}"),
+            Self::Conv2d(err) => write!(f, "2-D convolution validation failed: {err}"),
             Self::LengthMismatch { expected, actual } => {
                 write!(
                     f,
@@ -128,6 +135,7 @@ impl Error for CudaError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
             Self::Launch(err) => Some(err),
+            Self::Conv2d(err) => Some(err),
             _ => None,
         }
     }

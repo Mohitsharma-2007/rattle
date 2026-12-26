@@ -181,6 +181,8 @@ mod proved {
         out
     }
 
+    // Rattle's `include_str!` reads no file outside `src/`, so only rustc runs this (stack/rattle.sh).
+    #[cfg(panic = "unwind")]
     #[test]
     fn text_is_that_of_pbkdf2_rt() {
         let here = include_str!("pbkdf2.rs");

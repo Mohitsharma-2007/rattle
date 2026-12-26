@@ -1,10 +1,10 @@
-error: a value is dropped while it is borrowed
+error[short-lived-value]: a value is dropped while it is borrowed
   --> in_functions.rt:12:10
    |
 12 |     &LEVEL
    |          ^
 
-error: a value is dropped while it is borrowed
+error[short-lived-value]: a value is dropped while it is borrowed
   --> in_functions.rt:16:13
    |
 16 |     &LETTERED

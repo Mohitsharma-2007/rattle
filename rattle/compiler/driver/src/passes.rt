@@ -524,7 +524,12 @@ fn check_declaration(
     if item.is_linked() {
         return Ok(());
     }
-    if let ItemKind::Trait(_) | ItemKind::Impl(_) | ItemKind::ThreadLocal(_) = item.kind()
+    let is_checked = match item.kind() {
+        ItemKind::Trait(_) | ItemKind::Impl(_) | ItemKind::ThreadLocal(_) => true,
+        ItemKind::Type(it) => matches!(it.variants().first(), Some(only) if only.is_union()),
+        _ => false,
+    };
+    if is_checked
         && let Err((at, error)) = traits::check_item(
             items,
             &scope.impls,

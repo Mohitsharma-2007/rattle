@@ -70,6 +70,15 @@ program_test(
 )
 
 program_test(
+    name = "unix_sockets",
+    srcs = ["unix_sockets.rs"],
+    interpret = False,
+    output = "unix_sockets.stdout",
+    root = "unix_sockets.rs",
+    deps = ["//library/std"],
+)
+
+program_test(
     name = "patterns",
     srcs = ["patterns.rt"],
     output = "patterns.stdout",

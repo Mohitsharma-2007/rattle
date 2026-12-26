@@ -1,0 +1,5 @@
+# Copyright 2026 Open Rattle contributors
+# SPDX-License-Identifier: Apache-2.0
+
+files:
+  - {"path": "rattle/tests/programs/README.md", "change": "edited", "why": "Lists the program that upstream 340 adds"}

@@ -1,14 +1,20 @@
 use crate::quic::header::{self, Packet, Protected};
 
 mod acks;
+mod connection;
+mod endpoint;
 mod http;
 mod ids;
 mod lifetime;
 mod path;
+mod phases;
+mod places;
 mod protect;
 mod qpack;
 mod recovery;
+mod server;
 mod streams;
+mod token;
 mod wire;
 
 fn unhex(text: &str) -> Vec<u8> {

@@ -1,4 +1,4 @@
-error: a borrowed value doesn't live long enough
+error[short-lived-value]: a borrowed value doesn't live long enough
   --> lent.rt:18:1
    |
 18 | }

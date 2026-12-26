@@ -9,8 +9,9 @@ use Rattle.std.crate.given {𝓁} as asked_for
 from Rattle.alloc.specs.Lists use joined
 from Rattle.alloc.specs.Texts use HaveTexts
 from Rattle.core.specs.Text.Str use is_utf8
+from Rattle.core.specs.Text.Utf16 use decode, paired, prefixed, replaced, undecoded, units_in
 from Rattle.core.specs.Text.Utf8 use Encodes, encode_all
-from Rattle.core.specs.Traits.Iterator use Yields
+from Rattle.core.specs.Traits.Iterator use Yields, listed
 from Rattle.alloc.specs.Vec use Retains
 from RattleGenerated.Prelude use ⊤
 from native.List use drop, length, take
@@ -84,4 +85,26 @@ abbrev pub string-from_str-push_all : asked_for.string-from_str-push_all-given
 string-from_str-push_all = record {
   loop-character = λ _. ⊤;
   loop-character-measure = λ now. length now.character-iterator;
+}
+
+-- What the text has, and then what is left to decode, is the whole.
+abbrev pub string-decoding-impl-String-from_utf16 : asked_for.string-decoding-impl-String-from_utf16-given
+string-decoding-impl-String-from_utf16 = record {
+  loop-decoded = λ now.
+      paired (decode now.args.units.now) ≡ prefixed now.text (paired (decode (undecoded now.decoded-iterator)));
+}
+
+abbrev pub string-decoding-impl-String-from_utf16_lossy :
+    asked_for.string-decoding-impl-String-from_utf16_lossy-given
+string-decoding-impl-String-from_utf16_lossy = record {
+  loop-decoded = λ now.
+      replaced (decode now.args.units.now) ≡ now.text ++ replaced (decode (undecoded now.decoded-iterator));
+}
+
+abbrev pub string-byte_order-units_of : asked_for.string-byte_order-units_of-given
+string-byte_order-units_of = record {
+  loop-byte = λ now.
+      units_in now.args.is_big_endian now.args.bytes.now
+      ≡ now.units ++ units_in now.args.is_big_endian (listed now.first ++ now.byte-iterator);
+  loop-byte-measure = λ now. length now.byte-iterator;
 }

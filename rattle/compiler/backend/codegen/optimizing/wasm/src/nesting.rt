@@ -1,0 +1,65 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Which block each instruction is in, and what a jump's label is.
+
+use crate::code::{Code, BLOCK, ELSE, END, IF, LOOP};
+
+/// No block.
+pub const NONE: u32 = u32::MAX;
+
+/// Each block is named by the row of the instruction that opens it.
+#[derive(Drop)]
+pub struct Nesting {
+    /// The innermost block around each row. An `else` or an `end` is in the block it belongs to.
+    pub within: Vec<u32>,
+    /// The row of the `end` of the block that a row opens.
+    pub end: Vec<u32>,
+}
+
+pub fn opens(op: u16) -> bool {
+    matches!(op, BLOCK | LOOP | IF)
+}
+
+impl Nesting {
+    pub fn new(code: &Code) -> Nesting {
+        let count = code.steps.len();
+        let mut nesting = Nesting { within: vec![NONE; count], end: vec![NONE; count] };
+        let mut open = NONE;
+        for row in 0..count {
+            nesting.within[row] = open;
+            let op = code.steps[row].op;
+            if opens(op) {
+                open = row as u32;
+            } else if op == END && open != NONE {
+                nesting.end[open as usize] = row as u32;
+                open = nesting.within[open as usize];
+            }
+        }
+        nesting
+    }
+
+    /// The block that a jump at this row leaves, or repeats, if it names the label `index`.
+    pub fn target(&self, row: usize, index: u32) -> usize {
+        let mut open = self.within[row];
+        for _ in 0..index {
+            open = self.within[open as usize];
+        }
+        open as usize
+    }
+
+    /// Whether running on from the row after this one leads to the end of the block, with nothing done on the way.
+    #[partial]
+    pub fn falls_to_end(&self, code: &Code, row: usize, block: usize) -> bool {
+        let mut at = row + 1;
+        while at < code.steps.len() {
+            match code.steps[at].op {
+                END if self.within[at] as usize == block => return code.steps[block].op != LOOP,
+                END => at += 1,
+                ELSE => at = self.end[self.within[at] as usize] as usize,
+                _ => return false,
+            }
+        }
+        false
+    }
+}

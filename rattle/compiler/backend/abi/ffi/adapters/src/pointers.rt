@@ -33,7 +33,7 @@ fn code_of(crossing: &Crossing) -> Option<ItemId> {
     match crossing.role() {
         Role::Entry => Some(adapter_id(crossing)),
         Role::Import => Some(foreign_id(crossing.symbol()?.as_str())),
-        Role::ShimImport | Role::CallOfPointer | Role::ThreadEnd => None,
+        Role::ShimImport | Role::CallOfPointer | Role::ThreadEnd | Role::Address => None,
     }
 }
 

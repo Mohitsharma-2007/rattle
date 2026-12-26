@@ -1,4 +1,4 @@
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> default_under_binder.rt:17:6
    |
 17 |     (make(number).1)()

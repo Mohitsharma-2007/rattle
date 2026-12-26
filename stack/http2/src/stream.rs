@@ -11,6 +11,16 @@
 //! cannot push), so the reserved states never occur: only client-opened,
 //! odd-numbered streams exist. A closed stream is forgotten: one numbered at
 //! or below the highest stream the client opened reads as closed.
+//!
+//! A tunnel (section 8.5: a stream that a CONNECT opened and a 2xx answered)
+//! is a stream that `tunnel` marked. Two things differ for it. HEADERS from
+//! the client are a stream error, since a tunnel carries DATA only. And its
+//! bytes are held against its own window alone: the caller gives the
+//! connection's share back when they arrive (`release` with stream 0) and
+//! the stream's share as they are used, so a tunnel that nobody reads stops
+//! at its own window and leaves the connection's window to the other streams.
+//! A tunnel that ends with bytes unreleased keeps its place among the streams
+//! the client may have open until they are released (`forget`).
 
 use std::collections::BTreeMap;
 
@@ -64,11 +74,16 @@ struct Stream {
     recv: Window,
     /// Bytes received on this stream and not yet given back with `release`.
     unreleased: u32,
+    /// Marked by `Streams::tunnel`.
+    tunnel: bool,
 }
 
 #[derive(Debug)]
 pub struct Streams {
     streams: BTreeMap<u32, Stream>,
+    /// Tunnels that have ended while the application still held bytes of
+    /// theirs, each with how many: see `forget`.
+    ended: BTreeMap<u32, u32>,
     /// The highest stream identifier the client has used (section 5.1.1).
     last_peer: u32,
     /// Our SETTINGS_MAX_CONCURRENT_STREAMS.
@@ -79,7 +94,8 @@ pub struct Streams {
     peer_initial: u32,
     send: Window,
     recv: Window,
-    /// Bytes received on the connection and not yet given back.
+    /// Bytes received on the connection and not yet given back. A tunnel's
+    /// bytes are not among them: they are given back as they arrive.
     unreleased: u32,
 }
 
@@ -89,6 +105,7 @@ impl Streams {
     pub fn new(max_concurrent: u32, local_initial: u32) -> Streams {
         Streams {
             streams: BTreeMap::new(),
+            ended: BTreeMap::new(),
             last_peer: 0,
             max_concurrent,
             local_initial,
@@ -121,13 +138,30 @@ impl Streams {
     /// Closes `id` and returns the stream error the caller answers with
     /// RST_STREAM.
     fn fail(&mut self, id: u32, code: ErrorCode) -> FrameError {
-        self.streams.remove(&id);
+        self.forget(id);
         FrameError::Stream(id, code)
     }
 
     fn close_if_done(&mut self, id: u32) {
         if self.streams.get(&id).map(|s| s.state) == Some(State::Closed) {
-            self.streams.remove(&id);
+            self.forget(id);
+        }
+    }
+
+    /// Forgets `id`. What the application still holds of a stream's bytes
+    /// stays charged to the connection's window, so nothing more is needed
+    /// for it. A tunnel's bytes are in its own window alone, and that window
+    /// goes with the stream: so a tunnel that ends with bytes unreleased is
+    /// remembered in `ended` until `release` has been told of them all, and
+    /// keeps its place among the streams the client may have open
+    /// (`recv_headers`). Without that a client could open a tunnel, fill its
+    /// window and reset it, again and again, and each round would leave the
+    /// application with another window of bytes that no limit counts.
+    fn forget(&mut self, id: u32) {
+        if let Some(s) = self.streams.remove(&id) {
+            if s.tunnel && s.unreleased > 0 {
+                self.ended.insert(id, s.unreleased);
+            }
         }
     }
 
@@ -142,7 +176,7 @@ impl Streams {
             }
             // Opening `id` closes every idle stream below it.
             self.last_peer = id;
-            if self.streams.len() as u64 >= self.max_concurrent as u64 {
+            if (self.streams.len() + self.ended.len()) as u64 >= self.max_concurrent as u64 {
                 return Err(FrameError::Stream(id, ErrorCode::REFUSED_STREAM));
             }
             let state = if end_stream { State::HalfClosedRemote } else { State::Open };
@@ -151,11 +185,14 @@ impl Streams {
                 send: Window(self.peer_initial as i64),
                 recv: Window(self.local_initial as i64),
                 unreleased: 0,
+                tunnel: false,
             };
             self.streams.insert(id, stream);
             return Ok(());
         };
         match s.state {
+            // A tunnel carries DATA and nothing else (section 8.5): no trailers.
+            State::Open | State::HalfClosedLocal if s.tunnel => Err(self.fail(id, ErrorCode::PROTOCOL_ERROR)),
             State::Open | State::HalfClosedLocal if !end_stream => Err(self.fail(id, ErrorCode::PROTOCOL_ERROR)),
             State::Open => {
                 s.state = State::HalfClosedRemote;
@@ -202,14 +239,77 @@ impl Streams {
         Ok(())
     }
 
+    /// Marks `id` as a tunnel (section 8.5), if it is open in both
+    /// directions. `None` for any other stream (idle, closed, or half-closed
+    /// on either side), and nothing changes. `Some` holds the WINDOW_UPDATE
+    /// that gives the connection back what the stream holds unreleased, since
+    /// from now on those bytes count against the stream's window alone;
+    /// marking a tunnel again gives an empty list.
+    pub(crate) fn tunnel(&mut self, id: u32) -> Option<Vec<Frame>> {
+        let s = self.streams.get_mut(&id)?;
+        if s.state != State::Open {
+            return None;
+        }
+        if s.tunnel {
+            return Some(Vec::new());
+        }
+        s.tunnel = true;
+        let own = s.unreleased;
+        // What the other streams hold stays charged to the connection: the caller will release it for them. So
+        // whatever was released for stream 0, this one gives back no more than the connection holds beside that.
+        // (`id` is a tunnel by now, so it is not among them.)
+        let others = self.streams.values().filter(|s| !s.tunnel).fold(0u32, |sum, s| sum.saturating_add(s.unreleased));
+        let held = own.min(self.unreleased.saturating_sub(others));
+        if held == 0 {
+            return Some(Vec::new());
+        }
+        self.unreleased -= held;
+        self.recv.grow(held as i64);
+        Some(vec![Frame::WindowUpdate { stream: 0, increment: held }])
+    }
+
+    /// Whether `id` is a live stream that `tunnel` marked.
+    pub(crate) fn is_tunnel(&self, id: u32) -> bool {
+        matches!(self.streams.get(&id), Some(s) if s.tunnel)
+    }
+
+    /// DATA of `flow_len` octets arrived on a stream that is not kept (one
+    /// above the last stream of a GOAWAY that was sent): it still counts
+    /// against the connection's window (section 6.8), and is given straight
+    /// back, so the caller sends a WINDOW_UPDATE of `flow_len` for stream 0.
+    pub(crate) fn recv_dropped_data(&mut self, flow_len: u32) -> Result<(), FrameError> {
+        if !self.recv.take(flow_len) {
+            return Err(FrameError::Connection(ErrorCode::FLOW_CONTROL_ERROR));
+        }
+        self.recv.grow(flow_len as i64);
+        Ok(())
+    }
+
     /// The application has taken `n` bytes of `id`'s data (or, for `id` 0 or
     /// a stream already gone, bytes the connection was charged for). Returns
-    /// the WINDOW_UPDATE frames that give the room back.
+    /// the WINDOW_UPDATE frames that give the room back. For a tunnel that is
+    /// the stream's window alone: the connection had its share when the bytes
+    /// arrived. For a tunnel that has ended it is no frame at all, and the
+    /// tunnel gives up its place once all its bytes are released.
     pub fn release(&mut self, id: u32, n: u32) -> Result<Vec<Frame>, FrameError> {
         if n == 0 {
             return Ok(Vec::new());
         }
-        if n > self.unreleased {
+        // A tunnel that has ended: its bytes were in no window but its own,
+        // so there is no room to give back, only the count to keep.
+        if let Some(&left) = self.ended.get(&id) {
+            if n > left {
+                return Err(FrameError::Connection(ErrorCode::INTERNAL_ERROR));
+            }
+            if n == left {
+                self.ended.remove(&id);
+            } else {
+                self.ended.insert(id, left - n);
+            }
+            return Ok(Vec::new());
+        }
+        let tunnel = self.is_tunnel(id);
+        if !tunnel && n > self.unreleased {
             return Err(FrameError::Connection(ErrorCode::INTERNAL_ERROR));
         }
         let mut frames = Vec::new();
@@ -224,6 +324,9 @@ impl Streams {
                 s.recv.grow(n as i64);
                 frames.push(Frame::WindowUpdate { stream: id, increment: n });
             }
+        }
+        if tunnel {
+            return Ok(frames);
         }
         self.unreleased -= n;
         self.recv.grow(n as i64);
@@ -242,7 +345,7 @@ impl Streams {
         if self.state(id) == State::Idle {
             return Err(FrameError::Connection(ErrorCode::PROTOCOL_ERROR));
         }
-        self.streams.remove(&id);
+        self.forget(id);
         Ok(())
     }
 
@@ -332,6 +435,6 @@ impl Streams {
 
     /// The server resets `id` (after a stream error of its own).
     pub fn send_reset(&mut self, id: u32) {
-        self.streams.remove(&id);
+        self.forget(id);
     }
 }

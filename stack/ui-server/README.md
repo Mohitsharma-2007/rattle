@@ -18,6 +18,8 @@ let router = Router::new()
 
 Each page is a whole document, as `text/html; charset=utf-8`, made by [`ui::head::render_document`](../ui/README.md#the-document-head): the title, meta entries, links and scripts the page's components set go into `<head>`, and the rest is the body. Text in the page is escaped by `ui`.
 
+A page's code runs in the browser too, once its app starts there. Mark what only this server may have with [`ui::server_only!`](../ui/README.md#code-that-only-the-server-has) and build the server with `--cfg rpc_server`.
+
 ## A static site
 
 `ui_server::site` writes the same pages to files for any static host ([#333](https://github.com/openrattleorg/rattle/issues/333)):

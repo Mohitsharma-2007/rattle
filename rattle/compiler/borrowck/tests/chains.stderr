@@ -1,4 +1,4 @@
-error: this is assigned while it is borrowed
+error[borrow-conflict]: this is assigned while it is borrowed
   --> chains.rt:18:5
    |
 18 |     *x = 1;
@@ -8,13 +8,13 @@ note: the borrow is at chains.rt:17:30
 17 |     let end = next(next(next(x)));
    |                              ^
 
-error: this is mutably borrowed while it is already borrowed
+error[borrow-conflict]: this is mutably borrowed while it is already borrowed
   --> chains.rt:26:21
    |
 26 |         let again = &mut *start;
    |                     ^^^^^^^^^^^
 
-error: this is mutably borrowed while it is already borrowed
+error[borrow-conflict]: this is mutably borrowed while it is already borrowed
   --> chains.rt:40:5
    |
 40 |     all.push(3);
@@ -24,19 +24,19 @@ note: the borrow is at chains.rt:39:16
 39 |     let rest = all.iter().map(|it| *it).skip(1).take(2);
    |                ^^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> chains.rt:54:23
    |
 54 |     left.iter().chain(right.iter()).skip(1).take(1).next()
    |                       ^^^^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> chains.rt:69:16
    |
 69 |     let rest = left.iter().map(|it| it).map(|it| it).map(|it| it);
    |                ^^^^^^^^^^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> chains.rt:70:5
    |
 70 |     right.iter().map(|it| it).map(|it| it).zip(rest).map(|it| it)

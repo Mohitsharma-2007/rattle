@@ -19,7 +19,7 @@ use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use tls::connection::{EcdsaP256, Limits as TlsLimits, ServerConfig, ServerConnection, Status, SystemRandom};
+use tls::connection::{EcdsaP256, ServerConfig, ServerConnection, Status, SystemRandom};
 use x509::oid;
 
 // ---- certificates ----
@@ -143,12 +143,8 @@ struct Secure {
 
 impl Secure {
     fn new(tcp: TcpStream, pki: &Pki) -> Secure {
-        let config = ServerConfig {
-            chain: pki.chain.clone(),
-            alpn: vec![b"http/1.1".to_vec()],
-            signer: Box::new(EcdsaP256(key(9))),
-            limits: TlsLimits::default(),
-        };
+        let mut config = ServerConfig::new(pki.chain.clone(), Box::new(EcdsaP256(key(9))));
+        config.alpn = vec![b"http/1.1".to_vec()];
         Secure { tcp, conn: ServerConnection::new(Arc::new(config), Box::new(SystemRandom)) }
     }
 

@@ -11,6 +11,7 @@ mod functions;
 mod non_null;
 mod references;
 mod unaligned;
+mod unproved;
 
 pub use accesses::replace;
 pub use addresses::{dangling, dangling_mut, without_provenance, without_provenance_mut};
@@ -20,6 +21,7 @@ pub use functions::{FnPtr, fn_addr, fn_addr_eq};
 pub(crate) use casts::moved_to;
 pub use bytes::{swap_nonoverlapping, write_bytes};
 pub use unaligned::{read_unaligned, swap, write_unaligned};
+pub use unproved::{read_volatile, write_volatile};
 pub use crate::{address_of as addr_of, address_of_mut as addr_of_mut};
 
 use crate::hash::{Hash, Hasher};

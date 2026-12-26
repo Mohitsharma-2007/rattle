@@ -6,11 +6,13 @@ enforcement:
   - lint:.github/scripts/naming.py
   - test:.github/scripts/test_naming.py::test_an_invented_crate_folder_is_refused
   - test:.github/scripts/test_naming.py::test_a_retired_name_in_text_or_a_path_is_refused
-  - workflow:.github/workflows/antt.yml
+  - workflow:.github/workflows/antt.yml::The quick checks of the whole tree (tree_checks.py)
   markdown-links-resolve:
   - lint:.github/scripts/md_links.py
   - test:.github/scripts/test_md_links.py::test_existing_files_and_anchors_pass
-  - workflow:.github/workflows/antt.yml
+  - test:.github/scripts/test_md_links.py::test_an_anchor_that_is_no_heading_is_broken
+  - test:.github/scripts/test_md_links.py::test_the_root_yaml_documents_are_checked
+  - workflow:.github/workflows/antt.yml::The quick checks of the whole tree (tree_checks.py)
   owners-match-maintainers:
   - lint:.github/scripts/codeowners.py
   - test:.github/scripts/test_codeowners.py::test_cli_detects_drift_then_accepts_generated_owners
@@ -22,7 +24,7 @@ enforcement:
   - lint:.github/scripts/site_assets.py
 body:
   names-follow-rust: Crate, folder and type names follow NAMING.yaml, which copies Rust's own naming; retired names may not come back.
-  markdown-links-resolve: Every relative link and anchor in a Markdown file points at something that exists.
+  markdown-links-resolve: Every relative link and anchor in a Markdown file or a root YAML document points at something that exists.
   owners-match-maintainers: CODEOWNERS is generated from MAINTAINERS and may not drift from it.
   windows-safe-paths: No path uses a name Windows reserves, and no file shares its path with a folder.
   site-assets-are-versioned: Every stylesheet and script the site loads carries a hash of its own bytes, so a deploy never serves stale CSS.

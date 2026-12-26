@@ -28,13 +28,13 @@ error: this pattern may not match
 23 |     for 1 in 0..3 {}
    |         ^
 
-error: a variable that isn't `mut` is assigned twice
+error[assigned-twice]: a variable that isn't `mut` is assigned twice
   --> iteration.rt:28:17
    |
 28 |         index = 1;
    |                 ^
 
-error: this value may have been moved
+error[moved-value]: this value may have been moved
   --> iteration.rt:35:14
    |
 35 |     for _ in range {}
@@ -44,7 +44,7 @@ note: the move is at iteration.rt:34:14
 34 |     for _ in range {}
    |              ^^^^^
 
-error: this is assigned while it is borrowed
+error[borrow-conflict]: this is assigned while it is borrowed
   --> iteration.rt:40:9
    |
 40 |         items[0] = *item;
@@ -54,7 +54,7 @@ note: the borrow is at iteration.rt:39:17
 39 |     for item in items.iter() {
    |                 ^^^^^
 
-error: a borrowed value doesn't live long enough
+error[short-lived-value]: a borrowed value doesn't live long enough
   --> iteration.rt:47:1
    |
 47 | }

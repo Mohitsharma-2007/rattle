@@ -1,0 +1,14 @@
+-- Copyright 2026 Open Rattle contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+-- A block may come from `bump`, which may map pages. The exception drops a cell, which has no limit.
+mod Allows {𝓁} where
+from Prim.Native.String use String
+from RattleDescriptions.Mode {𝓁} use Allowance, fallible_allocations, unrestricted
+from std.List use List, [], ◌∷◌
+
+abbrev pub allowances : List (String × Allowance)
+allowances = [
+  ("", fallible_allocations),
+  ("ListCell::impl-Drop", unrestricted),
+]

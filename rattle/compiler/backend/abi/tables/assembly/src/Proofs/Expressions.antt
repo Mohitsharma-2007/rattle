@@ -87,7 +87,7 @@ mod _ (it : Activation) (labels : Label → ℕ) (frame count : ℕ) (variables 
   variable_source number inside has Then holds =
       let fits = has_frame.fits in
       let is_frame = (clearing has).each.0 in
-      (frame - 8 * (number + 1), value_of number variables, omega only (fits, inside, is_frame),
+      (frame + 8 * (number + 1), value_of number variables, omega only (fits, inside, is_frame),
         inl (omega only (fits, inside),
           has_frame.has_variable number _ inside (omega only (fits, inside))),
         holds)
@@ -95,7 +95,7 @@ mod _ (it : Activation) (labels : Label → ℕ) (frame count : ℕ) (variables 
   pub variable_fits : (number : ℕ) → number < count → value_of number variables < 2 ^ 64
   variable_fits number inside =
       subst (◌< 2 ^ 64)
-        (has_frame.has_variable number (frame - 8 * (number + 1)) inside
+        (has_frame.has_variable number (frame + 8 * (number + 1)) inside
           (omega only (has_frame.fits, inside)))
         (well_formed.stack_fits _)
 

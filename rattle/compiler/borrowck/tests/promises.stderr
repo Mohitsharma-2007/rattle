@@ -1,64 +1,64 @@
-error: a generic type may not live long enough
+error[short-lifetime]: a generic type may not live long enough
   --> promises.rt:14:31
    |
 14 | fn bad_other_part<T: Has>() { lasts::<T::Free>() }
    |                               ^^^^^^^^^^^^^^^^^^
 
-error: a generic type may not live long enough
+error[short-lifetime]: a generic type may not live long enough
   --> promises.rt:15:26
    |
 15 | fn bad_whole<T: Has>() { lasts::<T>() }
    |                          ^^^^^^^^^^^^
 
-error: a generic type may not live long enough
+error[short-lifetime]: a generic type may not live long enough
   --> promises.rt:16:43
    |
 16 | fn bad_other_parameter<T: Lasting, U>() { lasts::<U>() }
    |                                           ^^^^^^^^^^^^
 
-error: a generic type may not live long enough
+error[short-lifetime]: a generic type may not live long enough
   --> promises.rt:20:39
    |
 20 | fn bad_at_another<'a, T: For<'a>>() { lasts::<T>() }
    |                                       ^^^^^^^^^^^^
 
-error: a generic type may not live long enough
+error[short-lifetime]: a generic type may not live long enough
   --> promises.rt:28:1
    |
 28 | impl<T> BadAround for (T,) {}
    | ^
 
-error: a generic type may not live long enough
+error[short-lifetime]: a generic type may not live long enough
   --> promises.rt:33:1
    |
 33 | impl<T: Leads<To = (T,)>> BadOwnType for (T,) {}
    | ^
 
-error: a generic type may not live long enough
+error[short-lifetime]: a generic type may not live long enough
   --> promises.rt:38:1
    |
 38 | impl<T: Has> BadStore for Option<T> { type Part = T::Free; }
    | ^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> promises.rt:45:87
    |
 45 | fn bad_under_a_binder<'b, T: for<'a> At<'a>>(x: &'b u8, y: &u8) -> &'b u8 { beside(x, T::at(y)) }
    |                                                                                       ^^^^^^^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> promises.rt:53:1
    |
 53 | fn bad_result(x: &u8) -> impl Owned { x }
    | ^
 
-error: a generic type may not live long enough
+error[short-lifetime]: a generic type may not live long enough
   --> promises.rt:62:39
    |
 62 | fn bad_with_no_value<T, M: Maybe>() { M::take::<T>(None) }
    |                                       ^^^^^^^^^^^^^^^^^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> promises.rt:64:46
    |
 64 | fn bad_with_no_self(x: &u8) -> &'static u8 { Lent::shorten(x) }

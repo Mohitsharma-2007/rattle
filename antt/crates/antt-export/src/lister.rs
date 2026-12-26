@@ -12,7 +12,7 @@
 //! messages.
 
 use antt_terms::Globals;
-use antt_terms::globals::ItemRef;
+use antt_terms::globals::{DefBody, ItemRef};
 use antt_terms::syntax::{DataId, DefId, RecordId};
 use antt_terms::trust::Admission;
 use antt_text::hash::Digest;
@@ -24,7 +24,8 @@ pub struct Listed {
     /// A data declaration's is its first sort's.
     pub name: Arc<str>,
     pub admission: Admission,
-    /// A definition's interface and body digests; a declaration's one.
+    /// A definition's interface and body digests (its interface alone while its body is withheld); a
+    /// declaration's one.
     pub digests: Vec<Digest>,
     /// Where its block of terms begins and ends in the session's arena: what the items are put in
     /// order by (an empty block stands before the one that begins where it does).
@@ -79,17 +80,20 @@ pub fn list(g: &Globals) -> Vec<Listed> {
     }
     use antt_text::digest::Hashed as _;
     let hashed = "there is a hash of every item that the kernel holds";
-    let defs = (g.defs().iter().zip(0..))
-        .filter_map(held)
-        .map(|(d, i)| Listed {
+    let defs = (g.defs().iter().zip(0..)).filter_map(held).map(|(d, i)| {
+        let iface = g.iface_hash(DefId(i)).expect(hashed);
+        let digests = match d.body {
+            DefBody::Withheld => vec![iface],
+            _ => vec![iface, g.body_hash(DefId(i)).expect(hashed)],
+        };
+        Listed {
             item: ItemRef::Def(DefId(i)),
             name: Arc::clone(&d.name),
             admission: d.admission,
-            digests: [g.iface_hash(DefId(i)), g.body_hash(DefId(i))]
-                .map(|h| h.expect(hashed))
-                .to_vec(),
+            digests,
             block: (d.block.start, d.block.end),
-        });
+        }
+    });
     let datas = (g.datas().iter().zip(0..))
         .filter_map(held)
         .map(|(d, i)| Listed {

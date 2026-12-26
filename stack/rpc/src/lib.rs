@@ -323,7 +323,7 @@ impl Route {
         let mut response = Response::new(200)
             .header("content-type", self.format.content_type())
             .expect("a format's content type is a valid field");
-        response.body = self.format.encode(&Value::Object(vec![(key.to_string(), value)]));
+        response.body = self.format.encode(&Value::Object(vec![(key.to_string(), value)].into()));
         cx.apply(response)
     }
 

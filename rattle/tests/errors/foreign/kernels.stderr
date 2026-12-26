@@ -1,0 +1,19 @@
+error: a `#[kernel]` function has a body, and can't be `main`, `async` or a trait's method
+ --> kernels.rt:7:10
+  |
+7 | async fn later() {}
+  |          ^^^^^
+
+error: a `#[kernel]` function has a body, and can't be `main`, `async` or a trait's method
+  --> kernels.rt:11:8
+   |
+11 |     fn handle() {}
+   |        ^^^^^^
+
+error: a `#[kernel]` function has a body, and can't be `main`, `async` or a trait's method
+  --> kernels.rt:15:4
+   |
+15 | fn main() {}
+   |    ^^^^
+
+found 3 errors

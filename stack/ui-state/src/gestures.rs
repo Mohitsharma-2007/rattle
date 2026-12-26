@@ -178,7 +178,8 @@ impl Gestures {
 
     fn long_press(&mut self, now: f64) -> Option<Event<'static>> {
         let finger = self.fingers[0]?;
-        if self.moved || self.spent || now - self.began < LONG_PRESS {
+        // A wake at exactly `next_deadline` can come out a rounding error short.
+        if self.moved || self.spent || now - self.began < LONG_PRESS - 1e-6 {
             return None;
         }
         self.spent = true;

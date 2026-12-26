@@ -210,3 +210,9 @@ touch inner.rt
 expect none
 rm inner.rt
 expect 47
+
+# A built crate loses its interface and gets it back, with no source edit.
+mv low.rti low.saved
+expect none
+mv low.saved low.rti
+expect 47

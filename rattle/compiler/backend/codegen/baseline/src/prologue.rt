@@ -84,8 +84,10 @@ impl<'a> Codegen<'a> {
     {
         let size = deeper(self.greatest_depth, 0, 16)?;
 
-        self.store(at(Rsp, -8), Rbp);
-        self.emit(Lea(Rbp, at(Rsp, -8)));
+        // Nothing may lie below `rsp`: on Windows an interrupt overwrites what does.
+        self.emit(Lea(Rsp, at(Rsp, -8)));
+        self.store(at(Rsp, 0), Rbp);
+        self.emit(Lea(Rbp, at(Rsp, 0)));
         self.emit(Lea(Rax, at_depth(size)));
         self.lower_stack(Rax);
         Ok(())

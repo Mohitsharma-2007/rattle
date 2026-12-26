@@ -1,0 +1,84 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Reads and writes the statics of C code. It exits with the number of the first check that fails.
+
+use std::ffi::{c_char, c_int};
+use std::process;
+
+#[repr(C)]
+struct Point {
+    x: f64,
+    y: c_int,
+}
+
+unsafe extern "C" {
+    static mut counter: c_int;
+    safe static primes: [c_int; 4];
+    static origin: Point;
+    static mut greeting: [c_char; 6];
+    static mut handler: extern "C" fn(c_int) -> c_int;
+
+    #[link_name = "primes"]
+    static first_prime: c_int;
+
+    /// libc's, which a dynamic loader fills.
+    static environ: *const *const c_char;
+    static mut optind: c_int;
+
+    /// This one is a function of this program.
+    #[link_name = "from_rattle"]
+    static own: u8;
+
+    safe fn change();
+    fn is_counter(it: *const c_int) -> c_int;
+    fn is_from_rattle(it: *const u8) -> c_int;
+    fn strlen(text: *const c_char) -> usize;
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn from_rattle(value: c_int) -> c_int {
+    value
+}
+
+fn check(number: i32, holds: bool) {
+    if !holds {
+        process::exit(number);
+    }
+}
+
+fn sum(all: &[c_int]) -> c_int {
+    let mut total = 0;
+    for &it in all {
+        total += it;
+    }
+    total
+}
+
+fn main() -> u8 {
+    check(1, unsafe { counter } == 3);
+    unsafe { counter += 1 };
+    check(2, unsafe { counter } == 4 && unsafe { handler(5) } == 10);
+    change();
+    check(3, unsafe { counter } == 14 && unsafe { handler(5) } == 15);
+
+    check(4, primes[3] == 7 && primes.len() == 4 && sum(&primes) == 17);
+    let kept: &'static [c_int; 4] = &primes;
+    check(5, kept[1] == 3 && unsafe { first_prime } == 2);
+    check(6, unsafe { origin.x } == 1.5 && unsafe { origin.y } == -2);
+
+    let address = &raw const counter;
+    check(7, unsafe { is_counter(address) } == 1);
+    let writable = &raw mut counter;
+    unsafe { *writable = 7 };
+    check(8, unsafe { counter } == 7);
+
+    unsafe { greeting[0] = b'j' as c_char };
+    let text = &raw const greeting as *const c_char;
+    check(9, unsafe { *text } == b'j' as c_char && unsafe { strlen(text) } == 5);
+
+    check(10, !unsafe { environ }.is_null());
+    check(11, unsafe { optind } == 1);
+    check(12, unsafe { is_from_rattle(&raw const own) } == 1);
+    0
+}

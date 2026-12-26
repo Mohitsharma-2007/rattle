@@ -108,6 +108,12 @@ pub fn outline(lang: LangItem) -> &'static str {
             "trait { type Item; type IntoIter; iterator<T0::IntoIter, = T0::Item>; fn into_iter(self: T0) -> T0::IntoIter; }",
         Future =>
             "trait { type Output; fn poll<'0, '1, '2>(self: &'0 pin mut T0, &'1 mut context<'2>) -> poll<T0::Output>; fn finish<'0>(self: &'0 pin own T0) -> (); }",
+        AsyncFn =>
+            "trait<T1> { type Output; type CallFuture; fn<T0, T1, = T0::CallFuture>; future<T0::CallFuture, = T0::Output>; }",
+        AsyncFnMut =>
+            "trait<T1> { type Output; type CallMutFuture; fn_mut<T0, T1, = T0::CallMutFuture>; future<T0::CallMutFuture, = T0::Output>; }",
+        AsyncFnOnce =>
+            "trait<T1> { type Output; type CallOnceFuture; fn_once<T0, T1, = T0::CallOnceFuture>; future<T0::CallOnceFuture, = T0::Output>; }",
         IntoFuture =>
             "trait { type Output; type IntoFuture; future<T0::IntoFuture, = T0::Output>; fn into_future(self: T0) -> T0::IntoFuture; }",
         Pattern | FmtWrite => "trait {..",
@@ -138,6 +144,7 @@ pub fn outline(lang: LangItem) -> &'static str {
         ExternFnNew => "fn<T0>(&'_ _, phantom_data<T0>) -> extern_fn<T0>",
         UnsafeCellNew => "fn<T0>(T0) -> unsafe_cell<T0>",
         UnsafeCellRawGet => "fn<T0>(_) -> _",
+        UnionFrom => "unsafe fn<T0, T1>(T1) -> T0",
         DestroyLocals => "unsafe fn() -> ()",
         Report => "fn(self: T0) -> _",
         ExitStatus => "fn(self: _) -> u8",

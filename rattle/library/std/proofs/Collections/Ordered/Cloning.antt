@@ -31,17 +31,17 @@ same_keys R (x ∷ xs) (y ∷ ys) (first, rest) each =
 same_keys _ [] (_ ∷ _) never _ = absurd never
 same_keys _ (_ ∷ _) [] never _ = absurd never
 
-pub collections-binary_heap-impl-Clone-for-BinaryHeap-T-clone-invariant_of-result :
-    needs.collections-binary_heap-impl-Clone-for-BinaryHeap-T-clone-invariant_of-result-goal
-collections-binary_heap-impl-Clone-for-BinaryHeap-T-clone-invariant_of-result g it =
+pub collections-binary_heap-impl-Clone-for-BinaryHeap-T-A-clone-invariant_of-result :
+    needs.collections-binary_heap-impl-Clone-for-BinaryHeap-T-A-clone-invariant_of-result-goal
+collections-binary_heap-impl-Clone-for-BinaryHeap-T-A-clone-invariant_of-result g it =
     let same =
       all_equal {R = g.T-Clone.is_clone} (g.T-Clone-exact (Unit {𝓁})) it.fields_of-self.elements
         it.clone.result it.clone.ensures.value in
     record { order = subst (IsHeap g.T-Ord.cmp) (sym same) it.invariant_of-self.order }
 
-pub collections-binary_heap-impl-Clone-for-BinaryHeap-T-clone-returns :
-    needs.collections-binary_heap-impl-Clone-for-BinaryHeap-T-clone-returns-goal
-collections-binary_heap-impl-Clone-for-BinaryHeap-T-clone-returns g it exact =
+pub collections-binary_heap-impl-Clone-for-BinaryHeap-T-A-clone-returns :
+    needs.collections-binary_heap-impl-Clone-for-BinaryHeap-T-A-clone-returns-goal
+collections-binary_heap-impl-Clone-for-BinaryHeap-T-A-clone-returns g it exact =
     all_equal {R = g.T-Clone.is_clone} exact it.fields_of-self.elements it.clone.result
       it.clone.ensures.value
     ∙ sym it.fields_of-self.is

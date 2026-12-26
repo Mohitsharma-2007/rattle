@@ -10,7 +10,7 @@ error: can't move from behind a reference or a pointer, or out of a static or an
 37 |         it.get()
    |         ^^
 
-error: a value is dropped while it is borrowed
+error[short-lived-value]: a value is dropped while it is borrowed
   --> crowded_name.rs:51:5
    |
 51 |     }

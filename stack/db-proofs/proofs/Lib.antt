@@ -1,0 +1,11 @@
+-- Copyright 2026 Open Rattle contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Zero-`core` proofs module: no dependency on `Rattle.core`.
+
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from std.Path use refl
+
+pub ruleset default_tactic = (refl)

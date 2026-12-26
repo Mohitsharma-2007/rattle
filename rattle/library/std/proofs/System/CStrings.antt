@@ -7,13 +7,16 @@ mod CStrings {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
 from Rattle.core.specs.Text.Bytes use IsFirstPlace, Lacks
+from Rattle.core.specs.Text.Utf8 use IsUtf8
 use Rattle.std.crate.needs {𝓁} as needs
 from Rattle.std.specs.System.CStrings use IsTerminated
+from RattleGenerated.Prelude use Err, Ok, Result
+from RattleOwnership.References use RefValue
 from native.List use length, take, take_of_length-le
-from std.List use List, [], ◌++◌, ◌∷◌
+from std.List use List, [], append_cancel_right, ◌++◌, ◌∷◌
 from std.Logic use inl, inr
 from std.Option use Option, none, some
-from std.Path use ap, refl, subst, ◌∙◌, ◌≡◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 pub mod Pointers
 
 lacks_later : (byte : ℕ) (rest : List ℕ) (end : ℕ) → Lacks (byte ∷ rest) 0 0 (suc end) → Lacks rest 0 0 end
@@ -110,3 +113,25 @@ pub ffi-c_string-impl-CString-new-invariant_of-result-2 :
 ffi-c_string-impl-CString-new-invariant_of-result-2 _ it =
     let lacks = subst (IsFirstPlace it.as_slice.result.now 0 0) it.in-None.is it.find_byte.ensures.value in
     record { is_terminated = grind (with_zero _ lacks) }
+
+-- What a decoding says of the bytes before the zero holds of the whole.
+decoded : {E : Type 0} (whole bytes : List ℕ) (found : Result (RefValue (List ℕ)) E)
+    → bytes ++ [ 0 ] ≡ whole
+    → elim found [ | Ok text ↦ IsUtf8 bytes × (text.now ≡ bytes) | Err _ ↦ ¬ (IsUtf8 bytes) ]
+    → elim found [
+        | Ok text ↦ IsUtf8 text.now × (text.now ++ [ 0 ] ≡ whole)
+        | Err _ ↦ (other : List ℕ) → other ++ [ 0 ] ≡ whole → ¬ (IsUtf8 other)
+      ]
+decoded _ _ (Ok _) ends (valid, same) = (subst IsUtf8 (sym same) valid, ap (λ it. it ++ [ 0 ]) same ∙ ends)
+decoded _ bytes (Err _) ends invalid =
+    λ other is valid. invalid (subst IsUtf8 (append_cancel_right other bytes [ 0 ] (is ∙ sym ends)) valid)
+
+pub ffi-c_string-impl-RefCStr-a-2-to_str-returns : needs.ffi-c_string-impl-RefCStr-a-2-to_str-returns-goal
+ffi-c_string-impl-RefCStr-a-2-to_str-returns it =
+    decoded it.args.self.now it.to_bytes.result.now it.from_utf8.result it.to_bytes.ensures.value it.from_utf8.ensures.value
+
+pub ffi-c_string-impl-RefCStr-a-2-to_string_lossy-returns-clause-valid :
+    needs.ffi-c_string-impl-RefCStr-a-2-to_string_lossy-returns-clause-valid-goal
+ffi-c_string-impl-RefCStr-a-2-to_string_lossy-returns-clause-valid it = λ bytes valid is.
+    let same = append_cancel_right bytes it.to_bytes.result.now [ 0 ] (is ∙ sym it.to_bytes.ensures.value) in
+    it.from_utf8_lossy.ensures.valid (subst IsUtf8 same valid) ∙ sym same

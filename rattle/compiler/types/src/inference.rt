@@ -97,6 +97,8 @@ pub struct Inference {
     is_flawed: Cell<bool>,
     reached: Cell<Option<Limit>>,
     is_cut_short: Cell<bool>,
+    /// For each closure so far, the function that it only calls, if it stands for that one's name.
+    closures: Vec<Option<ItemId>>,
     ghost invariant: {
         HasSlots table unknowns
           × All (HasAny table) scalars
@@ -111,7 +113,7 @@ impl Model for Inference {
     ghost Value = { Inference };
 
     ghost Inference = {
-        λ table unknowns answers scalars parameters error spare_goals has_named_impls bare_level has_bound_lifetimes measures shared is_flawed reached is_cut_short. record { table = table; slots = unknowns }
+        λ table unknowns answers scalars parameters error spare_goals has_named_impls bare_level has_bound_lifetimes measures shared is_flawed reached is_cut_short closures. record { table = table; slots = unknowns }
     };
 }
 
@@ -135,6 +137,7 @@ impl Inference {
             is_flawed: Cell::new(false),
             reached: Cell::new(None),
             is_cut_short: Cell::new(false),
+            closures: Vec::new(),
         }
     }
 
@@ -201,6 +204,7 @@ impl Inference {
         self.shared = 0;
         self.reached.set(None);
         self.is_cut_short.set(false);
+        self.closures.clear();
     }
 
     /// Whether the trait solver has used one. If not, a body needs none of their checks.
@@ -212,6 +216,20 @@ impl Inference {
         ensures { self.new ≡ self.old }
     {
         self.has_named_impls = true;
+    }
+
+    /// The closure with this number is the latest, and stands for this function's name, if any.
+    pub fn note_closure(&mut self, number: u32, function: Option<ItemId>)
+        ensures { self.new ≡ self.old }
+    {
+        // A number is used again after its first closure has been given up.
+        self.closures.truncate(number as usize);
+        self.closures.push(function);
+    }
+
+    /// The function whose name that closure stands for.
+    pub fn function_named(&self, closure: u32) -> Option<ItemId> {
+        self.closures.get(closure as usize).copied().flatten()
     }
 
     /// What a type's level is where it has no argument for it.

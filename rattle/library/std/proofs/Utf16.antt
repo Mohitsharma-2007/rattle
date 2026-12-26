@@ -1,0 +1,154 @@
+-- Copyright 2026 Open Rattle contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+-- A string from UTF-16.
+from RattleGenerated.Prelude use ThisTarget
+mod Utf16 {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ
+from Rattle.core.specs.Numbers.Bits use of_big_endian, of_little_endian
+from Rattle.core.specs.Text.Lemmas.Drained use decodes_none, decodes_one
+from Rattle.core.specs.Text.Utf16 use decode, paired, prefixed, replaced, undecoded, units_in
+from Rattle.core.specs.Traits.Iterator use Copies, Lifted, Steps, YieldsFirstRef, listed
+use Rattle.std.crate.needs {𝓁} as needs
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Option use Option, none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- What `units.iter().copied()` does.
+abbrev copied : Steps {𝓁} (List ℕ) ℕ
+copied = Copies (Lifted {𝓁} YieldsFirstRef)
+
+gives : (before after : List ℕ) (unit : ℕ) → copied before (some unit) after → before ≡ unit ∷ after
+gives _ _ _ step = step.lower
+
+stops : (before after : List ℕ) → copied before none after → (before ≡ []) × (after ≡ [])
+stops _ _ step = step.lower
+
+prefixed_twice : (text next : List ℕ) (rest : Option (List ℕ))
+    → prefixed text (prefixed next rest) ≡ prefixed (text ++ next) rest
+prefixed_twice text next (some rest) = ap some (sym (append_assoc text next rest))
+prefixed_twice _ _ none = refl
+
+prefixed_nothing : (rest : Option (List ℕ)) → prefixed [] rest ≡ rest
+prefixed_nothing (some _) = refl
+prefixed_nothing none = refl
+
+pub string-decoding-impl-String-from_utf16-loop-decoded-init :
+    needs.string-decoding-impl-String-from_utf16-loop-decoded-init-goal
+string-decoding-impl-String-from_utf16-loop-decoded-init it =
+    grind only (it.decode_utf16.ensures, it.copied.ensures, it.iter.ensures, it.with_capacity-text.ensures.value,
+      prefixed_nothing (paired (decode it.args.units.now)))
+
+pub string-decoding-impl-String-from_utf16-loop-decoded-preserved :
+    needs.string-decoding-impl-String-from_utf16-loop-decoded-preserved-goal
+string-decoding-impl-String-from_utf16-loop-decoded-preserved it =
+    let after = it.borrow-next.new in
+    let one = decodes_one copied gives stops it.loop-decoded.decoded-iterator after it.in-Some.field-0
+      (rw it.in-Some.is at it.next.ensures.value) in
+    grind (one, it.loop-decoded.invariant, it.push.ensures.value,
+      prefixed_twice it.loop-decoded.text _ (paired (decode (undecoded after))))
+
+pub string-decoding-impl-String-from_utf16-returns :
+    needs.string-decoding-impl-String-from_utf16-returns-goal
+string-decoding-impl-String-from_utf16-returns it =
+    let ended = decodes_none copied gives stops it.loop-decoded.decoded-iterator it.borrow-next.new
+      (rw it.in-None.is at it.next.ensures.value) in
+    grind only (ended, it.loop-decoded.invariant, append-nil it.loop-decoded.text)
+
+pub string-decoding-impl-String-from_utf16_lossy-loop-decoded-init :
+    needs.string-decoding-impl-String-from_utf16_lossy-loop-decoded-init-goal
+string-decoding-impl-String-from_utf16_lossy-loop-decoded-init it =
+    grind only (it.decode_utf16.ensures, it.copied.ensures, it.iter.ensures, it.with_capacity-text.ensures.value)
+
+pub string-decoding-impl-String-from_utf16_lossy-loop-decoded-preserved :
+    needs.string-decoding-impl-String-from_utf16_lossy-loop-decoded-preserved-goal
+string-decoding-impl-String-from_utf16_lossy-loop-decoded-preserved it =
+    let after = it.borrow-next.new in
+    let one = decodes_one copied gives stops it.loop-decoded.decoded-iterator after it.in-Some.field-0
+      (rw it.in-Some.is at it.next.ensures.value) in
+    grind (one, it.loop-decoded.invariant, it.unwrap_or.ensures.value, it.push.ensures.value,
+      append_assoc it.loop-decoded.text _ (replaced (decode (undecoded after))))
+
+pub string-decoding-impl-String-from_utf16_lossy-returns :
+    needs.string-decoding-impl-String-from_utf16_lossy-returns-goal
+string-decoding-impl-String-from_utf16_lossy-returns it =
+    let ended = decodes_none copied gives stops it.loop-decoded.decoded-iterator it.borrow-next.new
+      (rw it.in-None.is at it.next.ensures.value) in
+    grind only (ended, it.loop-decoded.invariant, append-nil it.loop-decoded.text)
+
+-- ---- Units from bytes
+
+-- What is made so far, and then what is left: the byte in hand and those not read yet.
+abbrev so_far : (is_big_endian : Bool) (units : List ℕ) (first : Option ℕ) (left : List ℕ) → List ℕ
+so_far is_big_endian units first left = units ++ units_in is_big_endian (listed first ++ left)
+
+restated : {all : List ℕ} (is_big_endian : Bool) (left : List ℕ) {units made : List ℕ} {first now : Option ℕ}
+    → units ≡ made
+    → first ≡ now
+    → all ≡ so_far is_big_endian made now left
+    → all ≡ so_far is_big_endian units first left
+restated is_big_endian left {made = made} {first = first} same_units same_first is =
+    is
+    ∙ sym (ap (λ it. so_far is_big_endian it first left) same_units
+      ∙ ap (λ it. so_far is_big_endian made it left) same_first)
+
+unit_made : (is_big_endian : Bool) (units left : List ℕ) (first byte unit : ℕ)
+    → unit ≡ cond is_big_endian (of_big_endian [ first, byte ]) (of_little_endian [ first, byte ])
+    → so_far is_big_endian units (some first) (byte ∷ left) ≡ so_far is_big_endian (units ++ [ unit ]) none left
+unit_made is_big_endian units left _ _ unit is =
+    ap (λ it. units ++ (it ∷ units_in is_big_endian left)) (sym is)
+    ∙ sym (append_assoc units [ unit ] (units_in is_big_endian left))
+
+last_unit : (is_big_endian : Bool) (first : Option ℕ)
+    → units_in is_big_endian (listed first ++ [])
+      ≡ cond (elim first [ some _ ↦ true | none ↦ false ]) [ 0xd800 ] []
+last_unit _ (some _) = refl
+last_unit _ none = refl
+
+pub string-byte_order-units_of-loop-byte-preserved : needs.string-byte_order-units_of-loop-byte-preserved-goal
+string-byte_order-units_of-loop-byte-preserved it =
+    let is_big_endian = it.args.is_big_endian in
+    let units = it.loop-byte.units in
+    let left = it.borrow-next.new in
+    let byte = it.in-Some.field-0.now in
+    let step = (rw it.in-Some.is at it.next.ensures.value).lower in
+    let held = λ (first : Option ℕ) (was : it.loop-byte.first ≡ first).
+      it.loop-byte.invariant
+      ∙ ap (λ now. so_far is_big_endian units now it.loop-byte.byte-iterator) was
+      ∙ ap (λ it. so_far is_big_endian units first it) step in
+    elim it.match-take.branch [
+      | inl way ↦
+          restated is_big_endian left way.units-is way.first-is
+            (held none (sym it.take.ensures.value ∙ way.in-None.is))
+      | inr way ↦
+          let first = way.in-Some-take.field-0 in
+          let unit = way.if-is_big_endian.value in
+          let made : unit ≡ cond is_big_endian (of_big_endian [ first, byte ]) (of_little_endian [ first, byte ]) =
+            elim way.if-is_big_endian.branch [
+              | inl big ↦ rw big.if-is_big_endian.is (big.value-is ∙ big.from_be_bytes.ensures.value.0)
+              | inr little ↦ rw little.if-is_big_endian.is (little.value-is ∙ little.from_le_bytes.ensures.value.0)
+            ] in
+          restated is_big_endian left (way.units-is ∙ way.push.ensures.value)
+            (way.first-is ∙ it.take.ensures.unnamed-2)
+            (held (some first) (sym it.take.ensures.value ∙ way.in-Some-take.is)
+              ∙ unit_made is_big_endian units left first byte unit made)
+    ]
+
+pub string-byte_order-units_of-returns : needs.string-byte_order-units_of-returns-goal
+string-byte_order-units_of-returns it =
+    let units = it.loop-byte.units in
+    let ended = (rw it.in-None-next.is at it.next.ensures.value).lower.0 in
+    let whole =
+      it.loop-byte.invariant
+      ∙ ap (λ left. so_far it.args.is_big_endian units it.loop-byte.first left) ended
+      ∙ ap (λ more. units ++ more)
+          (last_unit it.args.is_big_endian it.loop-byte.first
+            ∙ sym (ap (λ found. cond found [ 0xd800 ] []) it.is_some.ensures.value)) in
+    let last = λ (found : Bool) (is : it.is_some.result ≡ found).
+      whole ∙ ap (λ it. units ++ cond it [ 0xd800 ] []) is in
+    elim it.if-is_some.branch [
+      | inl way ↦ way.units-is ∙ way.push-then-is_some.ensures.value ∙ sym (last true way.if-is_some.is)
+      | inr way ↦ way.units-is ∙ sym (last false way.if-is_some.is ∙ append-nil units)
+    ]

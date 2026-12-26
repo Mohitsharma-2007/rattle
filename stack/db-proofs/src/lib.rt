@@ -1,0 +1,286 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Zero-dependency (`uses_core = False`), machine-checked kernel covering all
+//! four Stage 2a model domains of `stack/db`:
+//!   - ValueModel (`fits`, `rank`, `of_truth`, `truth_int`)
+//!   - Logic (`not_truth`, `and_truth`, `or_truth`, `keeps`)
+//!   - Aggregate (`count_step`, `sum_step`)
+//!   - FileBounds (`schema_ok`, `fits_rows`)
+//!
+//! Zero `core`, zero `std`, zero `alloc`, zero axioms, zero `unproved`, zero holes.
+
+#![targets("x86_64-linux")]
+
+/// A column's strict type.
+pub enum Type {
+    Integer,
+    Text,
+}
+
+/// Three-valued SQL truth (`Unknown` = NULL).
+pub enum Truth {
+    Unknown,
+    True,
+    False,
+}
+
+/// Kind tag of a cell (`Null`, `Int`, `Text`).
+pub enum ValKind {
+    Null,
+    Int,
+    Text,
+}
+
+/// Local replacement for `core::option::Option<u8>` (zero `core`).
+pub enum MaybeU8 {
+    None8,
+    Some8(u8),
+}
+
+/// Local replacement for `core::option::Option<u64>` (zero `core`).
+pub enum MaybeU64 {
+    None64,
+    Some64(u64),
+}
+
+/// Whether a cell of kind `kind` may go into a column of type `ty` (strict: no coercion).
+#[total]
+pub fn fits(kind: ValKind, ty: Type) -> bool
+    ensures { result ≡ specs.fits kind ty }
+{
+    match kind {
+        ValKind::Null => match ty {
+            Type::Integer => true,
+            Type::Text => true,
+        },
+        ValKind::Int => match ty {
+            Type::Integer => true,
+            Type::Text => false,
+        },
+        ValKind::Text => match ty {
+            Type::Integer => false,
+            Type::Text => true,
+        },
+    }
+}
+
+/// The kind rank used by `ORDER BY`: NULL first (0), then numbers (1), then text (2).
+#[total]
+pub fn rank(kind: ValKind) -> u8
+    ensures { result ≡ specs.rank kind }
+{
+    match kind {
+        ValKind::Null => 0,
+        ValKind::Int => 1,
+        ValKind::Text => 2,
+    }
+}
+
+/// Maps a 3-valued truth to `MaybeU8`: `None8` for unknown, `Some8(1)` for true, `Some8(0)` for false.
+#[total]
+pub fn of_truth(t: Truth) -> MaybeU8
+    ensures { result ≡ specs.of_truth t }
+{
+    match t {
+        Truth::Unknown => MaybeU8::None8,
+        Truth::True => MaybeU8::Some8(1),
+        Truth::False => MaybeU8::Some8(0),
+    }
+}
+
+/// Interprets an integer cell (`None64` = NULL, `Some64(0)` = false, `Some64(_)` = true).
+#[total]
+pub fn truth_int(cell: MaybeU64) -> Truth
+    ensures { result ≡ specs.truth_int cell }
+{
+    match cell {
+        MaybeU64::None64 => Truth::Unknown,
+        MaybeU64::Some64(0) => Truth::False,
+        MaybeU64::Some64(_) => Truth::True,
+    }
+}
+
+/// Kleene 3-valued NOT.
+#[total]
+pub fn not_truth(t: Truth) -> Truth
+    ensures { result ≡ specs.not_truth t }
+{
+    match t {
+        Truth::Unknown => Truth::Unknown,
+        Truth::True => Truth::False,
+        Truth::False => Truth::True,
+    }
+}
+
+/// Kleene 3-valued AND (`False` absorbs `Unknown`).
+#[total]
+pub fn and_truth(a: Truth, b: Truth) -> Truth
+    ensures { result ≡ specs.and_truth a b }
+{
+    match a {
+        Truth::False => match b {
+            Truth::Unknown => Truth::False,
+            Truth::True => Truth::False,
+            Truth::False => Truth::False,
+        },
+        Truth::True => match b {
+            Truth::True => Truth::True,
+            Truth::False => Truth::False,
+            Truth::Unknown => Truth::Unknown,
+        },
+        Truth::Unknown => match b {
+            Truth::False => Truth::False,
+            Truth::True => Truth::Unknown,
+            Truth::Unknown => Truth::Unknown,
+        },
+    }
+}
+
+/// Kleene 3-valued OR (`True` absorbs `Unknown`).
+#[total]
+pub fn or_truth(a: Truth, b: Truth) -> Truth
+    ensures { result ≡ specs.or_truth a b }
+{
+    match a {
+        Truth::True => match b {
+            Truth::Unknown => Truth::True,
+            Truth::True => Truth::True,
+            Truth::False => Truth::True,
+        },
+        Truth::False => match b {
+            Truth::False => Truth::False,
+            Truth::True => Truth::True,
+            Truth::Unknown => Truth::Unknown,
+        },
+        Truth::Unknown => match b {
+            Truth::True => Truth::True,
+            Truth::False => Truth::Unknown,
+            Truth::Unknown => Truth::Unknown,
+        },
+    }
+}
+
+/// Whether `WHERE` / `HAVING` keeps a row: strictly `Truth::True`.
+#[total]
+pub fn keeps(t: Truth) -> bool
+    ensures { result ≡ specs.keeps t }
+{
+    match t {
+        Truth::True => true,
+        _ => false,
+    }
+}
+
+/// Overflow-checked `COUNT` accumulator step (NULL is skipped).
+#[total]
+pub fn count_step(acc: u64, is_null: bool) -> MaybeU64
+    ensures { result ≡ specs.count_step acc is_null }
+{
+    if is_null {
+        MaybeU64::Some64(acc)
+    } else if acc < 18446744073709551615 {
+        MaybeU64::Some64(acc + 1)
+    } else {
+        MaybeU64::None64
+    }
+}
+
+/// Overflow-checked `SUM` accumulator step (NULL is skipped).
+#[total]
+pub fn sum_step(acc: MaybeU64, cell: MaybeU64) -> MaybeU64
+    ensures { result ≡ specs.sum_step acc cell }
+{
+    match cell {
+        MaybeU64::None64 => acc,
+        MaybeU64::Some64(v) => match acc {
+            MaybeU64::None64 => MaybeU64::Some64(v),
+            MaybeU64::Some64(a) => {
+                if a <= 18446744073709551615 - v {
+                    MaybeU64::Some64(a + v)
+                } else {
+                    MaybeU64::None64
+                }
+            }
+        },
+    }
+}
+
+/// Schema invariant: `PRIMARY KEY` implies `NOT NULL`.
+#[total]
+pub fn schema_ok(primary_key: bool, not_null: bool) -> bool
+    ensures { result ≡ specs.schema_ok primary_key not_null }
+    ensures pk_implies_nn { primary_key ≡ true → result ≡ true → not_null ≡ true }
+{
+    !primary_key || not_null
+}
+
+/// Overflow-free pre-allocation guard for decoding `n` records of `each` bytes from `left` bytes.
+#[total]
+pub fn fits_rows(n: u64, each: u64, left: u64) -> bool
+    ensures exact { (result ≡ true) ↔ (n * each ≤ left) }
+{
+    if each == 0 {
+        true
+    } else {
+        n <= left / each
+    }
+}
+
+/// Equality check for `Truth` (no `core::cmp::PartialEq`).
+#[total]
+pub fn eq_truth(a: Truth, b: Truth) -> bool
+    ensures { result ≡ specs.eq_truth a b }
+{
+    match a {
+        Truth::Unknown => match b {
+            Truth::Unknown => true,
+            Truth::True => false,
+            Truth::False => false,
+        },
+        Truth::True => match b {
+            Truth::True => true,
+            Truth::Unknown => false,
+            Truth::False => false,
+        },
+        Truth::False => match b {
+            Truth::False => true,
+            Truth::Unknown => false,
+            Truth::True => false,
+        },
+    }
+}
+
+/// Equality check for `MaybeU8` (no `core::cmp::PartialEq`).
+#[total]
+pub fn eq_maybe_u8(a: MaybeU8, b: MaybeU8) -> bool
+    ensures { result ≡ specs.eq_maybe_u8 a b }
+{
+    match a {
+        MaybeU8::None8 => match b {
+            MaybeU8::None8 => true,
+            MaybeU8::Some8(_) => false,
+        },
+        MaybeU8::Some8(x) => match b {
+            MaybeU8::None8 => false,
+            MaybeU8::Some8(y) => x == y,
+        },
+    }
+}
+
+/// Equality check for `MaybeU64` (no `core::cmp::PartialEq`).
+#[total]
+pub fn eq_maybe_u64(a: MaybeU64, b: MaybeU64) -> bool
+    ensures { result ≡ specs.eq_maybe_u64 a b }
+{
+    match a {
+        MaybeU64::None64 => match b {
+            MaybeU64::None64 => true,
+            MaybeU64::Some64(_) => false,
+        },
+        MaybeU64::Some64(x) => match b {
+            MaybeU64::None64 => false,
+            MaybeU64::Some64(y) => x == y,
+        },
+    }
+}

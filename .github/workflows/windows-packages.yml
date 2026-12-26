@@ -1,0 +1,71 @@
+# Windows packages (#355), on a free GitHub-hosted Windows runner, which is thrown
+# away afterwards: Windows Installer itself installs, repairs, replaces and removes
+# what `app package --msi` makes (stack/app/msi.py), and the tests of the crates that
+# make it run there. Nothing else can show that Windows takes the package. It is not
+# a required check.
+# Once a week, and on a pull request that changes the packager.
+name: windows-packages
+
+on:
+  schedule:
+    - cron: "17 3 * * 3"
+  pull_request:
+    paths:
+      - ".github/workflows/windows-packages.yml"
+      - "stack/app/**"
+      - "stack/compress/**"
+      - "stack/test.ps1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-packages-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # Nothing starts for a pull request nobody ran the checks on (pr_box.py).
+  ready:
+    name: the author ran the checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: The base's copy of the box check, never the pull request's own
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+          sparse-checkout: .github
+          persist-credentials: false
+      - name: Its author ran tools/check.py (the line in the description)
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          [ -f base/.github/scripts/pr_box.py ] || { echo "::notice::pr_box.py is not on the base yet"; exit 0; }
+          python3 -B base/.github/scripts/pr_box.py "$PR"
+
+  install:
+    needs: ready
+    name: install, repair, replace, remove
+    # the schedule runs in this repository only, not in every fork
+    if: github.event_name != 'schedule' || github.repository == 'openrattleorg/rattle'
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Windows installs the package
+        run: python -B stack/app/msi.py --install
+      - name: The tests of the crates that make it
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: ./stack/test.ps1 compress app

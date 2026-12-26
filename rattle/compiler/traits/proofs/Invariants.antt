@@ -78,6 +78,8 @@ pub from Rattle.traits.crate.invariants.Check.TypeBounds {𝓁} use
     check-type_bounds-check_header, check-type_bounds-first_unmet, check-type_bounds-fixes,
     check-type_bounds-is_on_own_type, check-type_bounds-meets, check-type_bounds-meets_bindings,
     check-type_bounds-meets_conditions, check-type_bounds-own_bounds
+pub from Rattle.traits.crate.invariants.Check.UnionFields {𝓁} use
+    check-union_fields-check_union_fields, check-union_fields-needs_no_drop
 pub from Rattle.traits.crate.invariants.Check.Unmixed {𝓁} use
     check-unmixed-check_unmixed, check-unmixed-has_named_impl
 pub from Rattle.traits.crate.invariants.Check.UnsizedImpls {𝓁} use

@@ -1,0 +1,28 @@
+# Copyright 2026 Open Rattle contributors
+# SPDX-License-Identifier: Apache-2.0
+
+files:
+  - {"path": "rattle/compiler/syntax/expand/src/rs_text.rt", "change": "edited", "why": "fix(expansion): allow bare carriage returns in plain Rust comments (anthropics/rattle#22)"}
+  - {"path": "rattle/compiler/syntax/expand/tests/src/characters.rt", "change": "edited", "why": "fix(expansion): allow bare carriage returns in plain Rust comments (anthropics/rattle#22)"}
+  - {"path": "rattle/third_party/rust/compiler/syntax/expand/src/docs.rt", "change": "edited", "why": "fix(expansion): allow bare carriage returns in plain Rust comments (anthropics/rattle#22)"}
+  - {"path": "rattle/compiler/syntax/expand/src/splice/eager.rt", "change": "edited", "why": "fix(expansion): preserve float spelling in concat! (anthropics/rattle#21)"}
+  - {"path": "rattle/tests/dialect/scopes/src/literals.rs", "change": "edited", "why": "fix(expansion): preserve float spelling in concat! (anthropics/rattle#21)"}
+  - {"path": "rattle/compiler/syntax/expand/src/splice/eager.rt", "change": "edited", "why": "syntax: reject unescaped tab and line breaks in char and byte literals (anthropics/rattle#261)"}
+  - {"path": "rattle/compiler/syntax/specs/Literals.antt", "change": "edited", "why": "syntax: reject unescaped tab and line breaks in char and byte literals (anthropics/rattle#261)"}
+  - {"path": "rattle/compiler/syntax/src/escapes.rt", "change": "edited", "why": "syntax: reject unescaped tab and line breaks in char and byte literals (anthropics/rattle#261)"}
+  - {"path": "rattle/compiler/syntax/src/literal.rt", "change": "edited", "why": "syntax: reject unescaped tab and line breaks in char and byte literals (anthropics/rattle#261)"}
+  - {"path": "rattle/compiler/syntax/tests/src/literals.rt", "change": "edited", "why": "syntax: reject unescaped tab and line breaks in char and byte literals (anthropics/rattle#261)"}
+  - {"path": "rattle/compiler/syntax/expand/src/contracts.rt", "change": "edited", "why": "Accept binary, octal and underscored-after-prefix $name constants (anthropics/rattle#117)"}
+  - {"path": "rattle/docs/MACROS.md", "change": "edited", "why": "Accept binary, octal and underscored-after-prefix $name constants (anthropics/rattle#117)"}
+  - {"path": "rattle/tests/language/errors/macro_contracts.rt", "change": "edited", "why": "Accept binary, octal and underscored-after-prefix $name constants (anthropics/rattle#117)"}
+  - {"path": "rattle/compiler/syntax/lemmas/Grammar/Depth/Types.antt", "change": "edited", "why": "syntax: read `&pin` as a type name unless `const` or `mut` follows (anthropics/rattle#308)"}
+  - {"path": "rattle/compiler/syntax/lemmas/Grammar/Types.antt", "change": "edited", "why": "syntax: read `&pin` as a type name unless `const` or `mut` follows (anthropics/rattle#308)"}
+  - {"path": "rattle/compiler/syntax/proofs/Answers/Parser/Types.antt", "change": "edited", "why": "syntax: read `&pin` as a type name unless `const` or `mut` follows (anthropics/rattle#308)"}
+  - {"path": "rattle/compiler/syntax/specs/Grammar/Words.antt", "change": "edited", "why": "syntax: read `&pin` as a type name unless `const` or `mut` follows (anthropics/rattle#308)"}
+  - {"path": "rattle/compiler/syntax/specs/Internal/TypeProductions.antt", "change": "edited", "why": "syntax: read `&pin` as a type name unless `const` or `mut` follows (anthropics/rattle#308)"}
+  - {"path": "rattle/compiler/syntax/src/parser/types.rt", "change": "edited", "why": "syntax: read `&pin` as a type name unless `const` or `mut` follows (anthropics/rattle#308)"}
+  - {"path": "rattle/compiler/syntax/tests/src/errors.rt", "change": "edited", "why": "syntax: read `&pin` as a type name unless `const` or `mut` follows (anthropics/rattle#308)"}
+  - {"path": "rattle/compiler/syntax/tests/src/items.rt", "change": "edited", "why": "syntax: read `&pin` as a type name unless `const` or `mut` follows (anthropics/rattle#308)"}
+  - {"path": "rattle/compiler/syntax/expand/src/fragment.rt", "change": "edited", "why": "expand: let a `$s:stmt` match a `let` whose pattern starts with `..=` (anthropics/rattle#312)"}
+  - {"path": "rattle/tests/language/macros/statement_fragments/main.rt", "change": "edited", "why": "expand: let a `$s:stmt` match a `let` whose pattern starts with `..=` (anthropics/rattle#312)"}
+  - {"path": "rattle/tests/language/macros/statement_fragments/main.stdout", "change": "edited", "why": "expand: let a `$s:stmt` match a `let` whose pattern starts with `..=` (anthropics/rattle#312)"}

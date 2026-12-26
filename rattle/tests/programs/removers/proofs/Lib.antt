@@ -1,0 +1,185 @@
+-- Copyright 2026 Open Rattle contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+mod Guarantee
+mod Refutations
+mod Sharing
+from Prim.Native.Nat use suc, zero, ℕ, ◌≤◌
+use Rattle.removers.crate.needs as needs
+from Rattle.removers.specs use EachItsOwn, IsToRemove, Removed, names, removes, starts
+from Rattle.std.specs.System.Files use
+    Stage, first_stage, is_standard, may_follow_start, misused, naming, next_stage, open_as, over,
+    stage_in, standard, started, unopened, without_opening
+from Rattle.std.specs.System.Fs.Clauses use Ghost, IsStart, MayDo, MayOpen, next, progress
+from Rattle.std.specs.System.Fs.Paths use IsRemoval
+from Rattle.std.specs.Lemmas.Files use stage_after
+from Rattle.std.specs.Lemmas.Fs use
+    Means, ghost_for, may_do, may_start, means_it, neither_panics, within_claim
+from Rattle.std.specs.Lemmas.Numbers use with_no_file
+from RattleDenotation.Platform use Exchange
+from RattleDescriptions.Io.Known use HasMade, MayBe, Run, Session, after
+from RattleDescriptions.Io.Sessions use Log, a_start, history, is_start, no_calls, then_call
+from RattleGuarantees.Calls use is_named
+from RattleIntegers.Integer use pos
+from native.Bool use eqb
+from native.List use length, length-append
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- It never has a file to close.
+
+abbrev IsNoFile : Stage → Type 0
+IsNoFile (open_as _) = ⊥
+IsNoFile _ = Unit {0}
+
+still_none : (stage : Stage) (call : Exchange)
+    → false ≡ is_named "openat" call.request.name
+    → IsNoFile stage
+    → IsNoFile (next_stage stage call)
+still_none standard call _ _ = either (is_standard call)
+  where
+    either : (b : Bool) → IsNoFile (cond b standard misused)
+    either true = tt
+    either false = tt
+still_none started call no_open _ =
+    subst
+      (λ b. IsNoFile (
+        cond b (elim call.result as (λ _. Stage) [ pos own ↦ open_as own | _ ↦ started ])
+          (cond (may_follow_start call) started misused)))
+      no_open (goes_on (may_follow_start call))
+  where
+    goes_on : (b : Bool) → IsNoFile (cond b started misused)
+    goes_on true = tt
+    goes_on false = tt
+still_none unopened call no_open _ =
+    subst
+      (λ b. IsNoFile (
+        cond b (elim call.result as (λ _. Stage) [ pos own ↦ open_as own | _ ↦ over ])
+          (without_opening (naming call) (is_start call) call.request.arguments)))
+      no_open (with_no_file IsNoFile tt tt tt (naming call) (is_start call) call.request.arguments)
+still_none (open_as _) _ _ never = absurd never
+still_none _ _ _ _ = tt
+
+never_open {𝓁} : (file : ℕ) (log : Log) → EachItsOwn log → IsNoFile (stage_in file (history file log))
+never_open zero no_calls _ = tt
+never_open (suc _) no_calls _ = tt
+never_open file (then_call earlier own call) (before, is_next) =
+    let so_far = history file earlier in
+    let was = never_open file earlier before in
+    let no_open : false ≡ is_named "openat" call.request.name = elim is_next [
+      | starts _ is ↦ λ i. is_named "openat" (is i).request.name
+      | removes _ _ _ is ↦ λ i. is_named "openat" (is i).name
+    ] in
+    elim (eqb file own) as (λ b. IsNoFile (stage_in file (cond b (so_far ++ [ call ]) so_far))) [
+      | true ↦
+          subst IsNoFile (sym (stage_after {𝓁} (first_stage file) so_far [ call ]))
+            (still_none (stage_in file so_far) call no_open was)
+      | false ↦ was
+    ]
+
+-- ---- Its calls
+
+may_remove {𝓁} : (ghost : Ghost {𝓁})
+    → Means ghost EachItsOwn
+    → (paths : Session) (name : List ℕ)
+    → paths.calls ≡ [ a_start ]
+    → names paths.id ≡ [ name ]
+    → MayDo ghost paths (IsRemoval (name ++ [ 0 ]))
+may_remove ghost means paths name begun its_name =
+    may_do ghost EachItsOwn means paths _ λ _ is _ _ kept so_far. (kept.1,
+      removes name (so_far ∙ begun) its_name is)
+
+may_take {𝓁} : (run : Run) (own : List Exchange) → MayOpen (ghost_for {𝓁} EachItsOwn) run own IsStart
+may_take run own =
+    (may_start (ghost_for EachItsOwn) EachItsOwn (means_it EachItsOwn) tt
+        λ log file _ _ kept is_open _. absurd (subst IsNoFile is_open (never_open {𝓁} file log kept.1)),
+      may_do (ghost_for EachItsOwn) EachItsOwn (means_it EachItsOwn) (next (progress run own)) _
+        λ _ is _ _ kept so_far. (kept.1, starts so_far is))
+
+is_done : {name : List ℕ} (paths : Session) (log : Log)
+    → length paths.calls ≡ 1
+    → Removed paths name
+    → MayBe paths.run log
+    → 2 ≤ length (history paths.id log)
+is_done paths log begun (call, _, made) is_now =
+    let (later, is_all) = made log is_now in
+    omega only (begun, ap length is_all, length-append paths.calls [ call ],
+      length-append (paths.calls ++ [ call ]) later)
+
+pub remove_one {𝓁} : (generics : _) → needs.remove_one-needs {𝓁} generics
+remove_one generics = record {
+  remove-requires-clause-is_path = λ known. known.requires.is_new.2;
+  remove-requires-clause-allowed = λ known.
+      let is = known.requires.is_new in
+      may_remove generics.PathSession-ghosts.allows known.requires.claim known.args.paths
+        known.args.name.now is.0 is.1;
+  remove-allowed = λ _. neither_panics;
+  returns = λ known.
+      let (call, is, added, _) = known.remove.ensures.value in
+      (call, is, added.1);
+}
+
+pub main-closure-1-FnOnce-call_once {𝓁} :
+    (generics : _) → needs.main-closure-1-FnOnce-call_once-needs {𝓁} generics
+main-closure-1-FnOnce-call_once _ = record {
+  remove_one-requires-clause-claim = λ known. known.requires.lower.0;
+  remove_one-requires-clause-is_new = λ known. known.requires.lower.1;
+  returns = λ known. record { lower = known.remove_one.ensures.value };
+}
+
+pub main-closure-2-FnOnce-call_once {𝓁} :
+    (generics : _) → needs.main-closure-2-FnOnce-call_once-needs {𝓁} generics
+main-closure-2-FnOnce-call_once _ = record {
+  remove_one-requires-clause-claim = λ known. known.requires.lower.0;
+  remove_one-requires-clause-is_new = λ known. known.requires.lower.1;
+  returns = λ known. record { lower = known.remove_one.ensures.value };
+}
+
+pub main {𝓁} : needs.main-needs {𝓁}
+main = record {
+  path_session-one-requires =
+      λ known. record { plain = tt; io = may_take known.this-call.ends [] };
+  path_session-one-always =
+      λ _. within_claim (ghost_for EachItsOwn) EachItsOwn (means_it EachItsOwn);
+  path_session-other-requires = λ known. record {
+    plain = tt;
+    io = may_take known.this-call.ends known.path_session-one.io;
+  };
+  path_session-other-always =
+      λ _. within_claim (ghost_for EachItsOwn) EachItsOwn (means_it EachItsOwn);
+  join-requires = λ known.
+      let (one, is_first) = known.path_session-one.ensures.io in
+      let other =
+        ap (λ own. after (next (progress known.this-call.ends own)) a_start) is_first
+        ∙ (known.path_session-other.ensures.io.0).0 in
+      (record {
+        lower = (means_it EachItsOwn,
+            subst (λ paths. IsToRemove paths [ 97 ]) one.0 (refl, refl, (refl, omega)));
+      },
+        record {
+          lower = (means_it EachItsOwn,
+              subst (λ paths. IsToRemove paths [ 98 ]) other (refl, refl, (refl, omega)));
+        });
+  join-allowed = λ _. elim [ inl cause ↦ cause.1 | inr cause ↦ cause ];
+  returns = λ known log last.
+      let taken =
+        λ (own : List Exchange). after (next (progress known.this-call.ends own)) a_start in
+      let (one, is_first) = known.path_session-one.ensures.io in
+      let other = ap taken is_first ∙ (known.path_session-other.ensures.io.0).0 in
+      record {
+        plain = tt;
+        io =
+            (is_done {name = [ 97 ]} (taken []) log refl
+                (subst (λ paths. Removed paths [ 97 ]) (sym one.0)
+                  known.join.ensures.value.0.lower)
+                last.may_be,
+              is_done {name = [ 98 ]} (taken [ a_start ]) log refl
+                (subst (λ paths. Removed paths [ 98 ]) (sym other)
+                  known.join.ensures.value.1.lower)
+                last.may_be);
+      };
+}

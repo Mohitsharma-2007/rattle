@@ -61,6 +61,7 @@ pub foreign_is_called : (it : Implementation) → is_foreign it ≡ true → is_
 foreign_is_called (Implementation.C _) _ = refl
 foreign_is_called (Implementation.Rust _) _ = refl
 foreign_is_called Implementation.Pointed _ = refl
+foreign_is_called (Implementation.Address _) _ = refl
 foreign_is_called _ never = absurd (cc only never)
 
 pub called_if_foreign : (it : Implementation)

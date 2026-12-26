@@ -9,21 +9,24 @@ pub mod Program
 pub mod Image
 pub mod Elf
 pub mod Boundary
+pub mod Archive
+pub from Rattle.hosted.crate.invariants.Archive {𝓁} use
+    archive-archive_of, archive-impl-Archive-aim_jumps
 pub from Rattle.hosted.crate.invariants.Boundary {𝓁} use
     boundary-find_functions, boundary-find_in, boundary-impl-Boundary-check_exports,
     boundary-impl-Boundary-is_reserved, boundary-impl-Boundary-roots
 pub from Rattle.hosted.crate.invariants.Elf {𝓁} use
     elf-align, elf-loader_flags, elf-overwrite, elf-push, elf-read
 pub from Rattle.hosted.crate.invariants.Image {𝓁} use
-    image-can_be_unloaded, image-extent, image-find_table, image-impl-Image-aim_jumps,
-    image-impl-Image-all_segments, image-impl-Image-all_stubs, image-impl-Image-check_exports,
-    image-impl-Image-check_imports, image-impl-Image-stubs, image-impl-Image-try_join,
-    image-largest_alignment
+    image-all_stubs, image-can_be_unloaded, image-export_jumps, image-extent, image-find_table,
+    image-impl-Image-aim_jumps, image-impl-Image-all_segments, image-impl-Image-check_exports,
+    image-impl-Image-check_imports, image-impl-Image-try_join, image-largest_alignment, image-stubs
 pub from Rattle.hosted.crate.invariants.Program {𝓁} use
-    program-copy, program-impl-Program-read, program-impl-Program-sections_in_rest
+    program-copy, program-impl-Program-read, program-impl-Program-sections_in_rest,
+    program-impl-Program-size
 pub from Rattle.hosted.crate.invariants.Routines {𝓁} use
     routines-close_frame, routines-convert, routines-open_frame
 pub from Rattle.hosted.crate.invariants.Symbols {𝓁} use
     symbols-addresses, symbols-impl-SymbolTable-add, symbols-merge
 pub from Rattle.hosted.crate.invariants.Table {𝓁} use
-    table-impl-Writer-finish, table-imports, table-read_entries
+    table-impl-Writer-finish, table-read_entries, table-with_entries

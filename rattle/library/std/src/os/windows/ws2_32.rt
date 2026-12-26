@@ -48,7 +48,7 @@ unsafe extern "win64" {
     /// win32/api/winsock2/nf-winsock2-bind. `name_length` is the size of the address: 16 for IPv4, 28 for IPv6.
     pub fn bind(socket: Socket, name: *const u8, name_length: i32) -> i32;
 
-    /// win32/api/winsock2/nf-winsock2-listen. `backlog` `SOMAXCONN` lets the provider choose.
+    /// win32/api/winsock2/nf-winsock2-listen. A `backlog` of `-n` (`SOMAXCONN_HINT(n)`) asks for a queue of `n`.
     pub fn listen(socket: Socket, backlog: i32) -> i32;
 
     /// win32/api/winsock2/nf-winsock2-accept. `INVALID_SOCKET` on failure. No flags: the new socket has the listener's

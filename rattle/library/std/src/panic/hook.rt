@@ -100,7 +100,7 @@ pub struct PanicHookInfo<'a> {
 }
 
 impl<'a> PanicHookInfo<'a> {
-    /// It is a `String` for each macro that panics.
+    /// It is a `String` for each macro that panics, unless an older edition's was given just one value.
     pub fn payload(&self) -> &'a (dyn Any + Drop + Send) {
         self.payload
     }

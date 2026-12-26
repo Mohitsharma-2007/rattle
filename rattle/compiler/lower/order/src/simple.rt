@@ -54,11 +54,36 @@ impl SimpleTypes {
     pub(crate) fn add_held(&mut self, items: &Items, outer: &Item, sees_private: bool) {
         let mut left = Vec::new();
         push_held(outer, &mut left);
+        self.add_left(items, outer.krate(), left, sees_private);
+    }
+
+    /// The layout of a type in this table, if it is simple. Its crate's own types show everything.
+    pub(crate) fn layout_in(
+        &mut self,
+        items: &Items,
+        krate: &str,
+        table: &Table,
+        ty: Ty,
+    ) -> Option<Layout> {
+        if let (Head::Named(id), _) = elements_of(table, ty)? {
+            self.add_left(items, krate, vec![(id, false)], true);
+        }
+        self.declare_char(false);
+        self.layout_of(table, ty)
+    }
+
+    fn add_left(
+        &mut self,
+        items: &Items,
+        krate: &str,
+        mut left: Vec<(ItemId, bool)>,
+        sees_private: bool,
+    ) {
         while let Some((id, is_ready)) = left.pop() {
             if let Some(item) = items.find(id)
                 && let Some(definition) = plain_definition(item)
             {
-                let is_seen = if item.krate() == outer.krate() {
+                let is_seen = if item.krate() == krate {
                     sees_private || is_promised(item, definition)
                 } else {
                     shows_all(definition)
@@ -235,7 +260,7 @@ impl SimpleTypes {
         Some(orders)
     }
 
-    fn layouts_of(&self, table: &Table, variant: &Variant) -> Vec<Option<Layout>> {
+    pub(crate) fn layouts_of(&self, table: &Table, variant: &Variant) -> Vec<Option<Layout>> {
         let mut layouts = Vec::new();
         for field in variant.fields() {
             layouts.push(self.layout_of(table, field.ty()));

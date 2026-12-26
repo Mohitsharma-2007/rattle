@@ -60,8 +60,8 @@ impl FrontEnd for CoreText {
 /// Everything precomputed: the session is dropped, the answers are plain data.
 pub struct CoreAnalysis {
     tokens: Vec<Token>,
-    /// occurrence span → the top-level name it refers to
-    refs: Vec<(Span, String)>,
+    /// Declarations and uses of top-level names, in source order.
+    names: Vec<(Span, String)>,
     /// name → declaration site, and name → declared type (printed)
     sites: TextMap<String, Span>,
     types: TextMap<String, String>,
@@ -86,7 +86,7 @@ impl CoreAnalysis {
     fn only(text: &str, message: String) -> CoreAnalysis {
         CoreAnalysis {
             tokens: Vec::new(),
-            refs: Vec::new(),
+            names: Vec::new(),
             sites: TextMap::default(),
             types: TextMap::default(),
             diagnostics: vec![Diagnostic {
@@ -148,16 +148,14 @@ pub fn analyze_in(
     };
     // resolved occurrences (also those of a rejected item, up to the error)
     let mut kinds: BTreeMap<(u32, u32), RefKind> = BTreeMap::new();
-    let mut refs: Vec<(Span, String)> = Vec::new();
+    let mut names = Vec::new();
     for r in session.refs() {
         let span = Span::new(r.span.start, r.span.end);
         kinds.insert((span.start, span.end), r.kind);
         if let Some(t) = r.target {
-            refs.push((span, t));
+            names.push((span, t));
         }
     }
-    refs.sort_by_key(|(s, _)| s.start);
-    refs.dedup_by_key(|(s, _)| s.start);
     // declaration sites and types of every admitted top-level name
     let mut sites = TextMap::default();
     let mut types = TextMap::default();
@@ -170,7 +168,7 @@ pub fn analyze_in(
         }
         Err(_) => None,
     };
-    for name in refs
+    for name in names
         .iter()
         .map(|(_, n)| n.clone())
         .collect::<std::collections::BTreeSet<_>>()
@@ -192,8 +190,13 @@ pub fn analyze_in(
             types
                 .entry(name.clone())
                 .or_insert_with(|| type_of(&name).unwrap_or_default());
+            names.push((span, name));
         }
     }
+    // `antt tokens` asks for a hover and a definition at every token. Index declarations
+    // alongside uses so a miss (e.g. a keyword) never scans all the declarations.
+    names.sort_by_key(|(s, _)| s.start);
+    names.dedup_by_key(|(s, _)| s.start);
     // record fields are colored where they are declared but enter no name-keyed map: two
     // records, or a record and a definition, may use the same field name
     for s in session.field_sites() {
@@ -294,7 +297,7 @@ pub fn analyze_in(
     tokens.sort_by_key(|t| t.span.start);
     CoreAnalysis {
         tokens,
-        refs,
+        names,
         sites,
         types,
         diagnostics,
@@ -356,19 +359,11 @@ fn comment_token(text: &str, start: usize, mut end: usize) -> Token {
 }
 
 impl CoreAnalysis {
-    fn ref_at(&self, offset: u32) -> Option<&(Span, String)> {
-        // refs are sorted and disjoint: the last one starting at or before the offset; the
-        // caret just past a name's last character still counts as on it
-        let k = self.refs.partition_point(|(s, _)| s.start <= offset);
-        let r = self.refs.get(k.checked_sub(1)?)?;
-        (offset <= r.0.end).then_some(r)
-    }
-    /// A declaration site under the cursor also answers (hovering a name where it is declared).
-    fn site_at(&self, offset: u32) -> Option<(Span, &str)> {
-        // (two names' spans do not so much as touch, so at most one fits)
-        self.sites
-            .least(|_, s| s.start <= offset && offset <= s.end)
-            .map(|(n, s)| (*s, n.as_str()))
+    fn name_at(&self, offset: u32) -> Option<(Span, &str)> {
+        // The spans are disjoint. A caret just past a name still counts as on it.
+        let k = self.names.partition_point(|(s, _)| s.start <= offset);
+        let (span, name) = self.names.get(k.checked_sub(1)?)?;
+        (offset <= span.end).then_some((*span, name))
     }
 }
 
@@ -383,20 +378,14 @@ impl Analysis for CoreAnalysis {
         self.tokens.clone()
     }
     fn definition(&self, offset: u32) -> Vec<DefSite> {
-        let name = match self.ref_at(offset) {
-            Some((_, n)) => Some(n.as_str()),
-            None => self.site_at(offset).map(|s| s.1),
-        };
-        name.and_then(|n| self.sites.get(n))
+        self.name_at(offset)
+            .and_then(|(_, name)| self.sites.get(name))
             .map(|s| DefSite::ThisFile(*s))
             .into_iter()
             .collect()
     }
     fn hover(&self, offset: u32) -> Option<Hover> {
-        let (span, name) = match self.ref_at(offset) {
-            Some((s, n)) => (*s, n.as_str()),
-            None => self.site_at(offset)?,
-        };
+        let (span, name) = self.name_at(offset)?;
         let ty = self.types.get(name).filter(|t| !t.is_empty())?;
         Some(Hover {
             span,

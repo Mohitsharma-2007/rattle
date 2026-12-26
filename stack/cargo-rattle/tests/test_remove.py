@@ -227,6 +227,86 @@ class RemoveTests(unittest.TestCase):
         self.assertEqual(self.data(root / "one")["packages"], {})
         self.assertEqual(list(self.data(root / "two")["packages"]), ["a"])
 
+    def two_members(self, one, two):
+        """A workspace of two members with these `packages`; `two` requires tiny too."""
+        root = self.dir / "ws"
+        for member, packages, more in (("one", one, {}), ("two", two, {"requires": {"tiny": "0.1.0"}})):
+            (root / member).mkdir(parents=True)
+            write_program(root / member, packages, name=member, version="0.1.0", crates={}, **more)
+        (root / "Rattle.json").write_text('{"workspace": {"members": ["one", "two"]}}', encoding="utf-8")
+        return root
+
+    def lock_works(self, root):
+        code, _, err = self.run_in(root, "lock", "--offline", "--archives", str(self.cache))
+        self.assertEqual(code, 0, err)
+
+    def test_an_entry_that_another_member_requires_stays(self):
+        root = self.two_members({"tiny": self.packed("tiny")}, {})
+        self.lock_works(root)
+        for folder, argv in ((root, ("-p", "one")), (root / "one", ())):
+            err = self.refused("tiny", *argv, folder=folder, file=root / "one" / "Rattle.json")
+            self.assertIn('tiny is required by the member "two"', err)
+        self.lock_works(root)
+        write_program(root / "two", {}, name="two", version="0.1.0", crates={}, requires={})
+        self.assertEqual(self.remove("tiny", "-p", "one", folder=root)[0], 0)
+        self.assertEqual(self.data(root / "one")["packages"], {})
+        self.lock_works(root)
+
+    def test_an_entry_that_a_package_of_another_member_requires_stays(self):
+        root = self.two_members({"ascii": self.packed("ascii"), "tiny": self.packed("tiny")},
+                                {"http": self.packed("http", {"ascii": "0.1.0"})})
+        self.lock_works(root)
+        file = root / "one" / "Rattle.json"
+        words = 'ascii is required by http (which the member "two" lists)'
+        self.assertIn(words, self.refused("ascii", "--archives", str(self.cache), folder=root / "one", file=file))
+        self.assertIn(words, self.refused("ascii", folder=root / "one", file=file))  # from the lock
+        self.lock_works(root)
+
+    def test_a_package_that_goes_here_and_stays_in_another_member_still_needs_its_own(self):
+        http = self.packed("http", {"ascii": "0.1.0"})
+        root = self.two_members({"http": http, "ascii": self.packed("ascii"), "tiny": self.packed("tiny")},
+                                {"http": http})
+        self.lock_works(root)
+        err = self.refused("http", "ascii", folder=root / "one", file=root / "one" / "Rattle.json")
+        self.assertIn('ascii is required by http (which the member "two" lists)', err)
+        self.assertEqual(self.remove("http", folder=root / "one")[0], 0)
+        self.lock_works(root)
+
+    def test_an_entry_that_the_other_member_lists_itself_goes(self):
+        tiny = self.packed("tiny")
+        root = self.two_members({"tiny": tiny}, {"tiny": tiny})
+        code, out, err = self.remove("tiny", "-p", "one", folder=root)
+        self.assertEqual(code, 0, err)
+        self.assertNotIn("warning", out)
+        self.assertEqual(self.data(root / "one")["packages"], {})
+        self.lock_works(root)
+
+    def test_what_another_member_needs_loses_only_the_requires_line(self):
+        root = self.two_members({"tiny": self.packed("tiny")}, {})
+        write_program(root / "one", self.data(root / "one")["packages"], name="one", version="0.1.0",
+                      crates={}, requires={"tiny": "0.1.0"})
+        code, out, err = self.remove("tiny", folder=root / "one")
+        self.assertEqual(code, 0, err)
+        self.assertIn('it stays in `packages`: the member "two" requires it', out)
+        self.assertEqual((self.data(root / "one")["requires"], list(self.data(root / "one")["packages"])),
+                         ({}, ["tiny"]))
+        self.lock_works(root)
+
+    def test_what_another_member_needs_is_not_suggested_for_removal(self):
+        root = self.two_members({"tiny": self.packed("tiny"), "ascii": self.packed("ascii"),
+                                 "http": self.packed("http", {"tiny": "0.1.0", "ascii": "0.1.0"})}, {})
+        code, out, err = self.remove("http", "--archives", str(self.cache), folder=root / "one")
+        self.assertEqual(code, 0, err)
+        self.assertIn("no listed package requires ascii any more", out)
+        self.lock_works(root)
+
+    def test_a_package_of_another_member_that_is_not_here_is_named(self):
+        root = self.two_members({"ascii": self.packed("ascii"), "tiny": self.packed("tiny")},
+                                {"csv": entry("0.1.0", "ab" * 32, "csv")})
+        code, out, err = self.remove("ascii", "--archives", str(self.cache), folder=root / "one")
+        self.assertEqual(code, 0, err)
+        self.assertIn("warning: what csv requires is not known here", out)
+
     def test_the_root_needs_a_member(self):
         root = self.workspace()
         file = root / "one" / "Rattle.json"

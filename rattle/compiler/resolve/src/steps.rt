@@ -291,6 +291,12 @@ fn outline_with(
             entry,
             WrittenType::Struct(it),
         ),
+        Written::Union(it) => headers::type_outline(
+            definitions,
+            types,
+            entry,
+            WrittenType::Union(it),
+        ),
         Written::Enum(it) => headers::type_outline(
             definitions,
             types,

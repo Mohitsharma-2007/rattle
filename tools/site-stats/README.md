@@ -9,8 +9,9 @@ The web page shows numbers from GitHub: stars, contributors, commits ahead of up
 | `src/main.mjs` | One run: reads the last `stats.json`, asks GitHub, writes the new file only if the run succeeded |
 | `src/readme.js` | Writes `README.md` of `openrattleorg/stats` from the file: our numbers and the fork table as a text table, which rattle's README links to |
 | `src/table.js` | Draws the same fork table as `forks.svg` and `forks-dark.svg`, which the front page of rattle's README shows: a README cannot read a file, and a picture there updates without a commit to rattle |
+| `src/sponsors.js`, `src/sponsors.mjs` | Ask GitHub who sponsors us in public and make `sponsors.json` for the page, and `sponsors.svg` and `sponsors-dark.svg` for the README: organizations first, then people, each oldest first, with their pictures inside the files. A sponsor who chose to be private is never asked for, and one who stops is gone at the next run |
 | [`support_matrix.py`](../../.github/scripts/support_matrix.py) `--publish` | Makes `tables/` from `FUNCTIONALITY-CHECKLIST.yaml` and `site/support.json`: one drawing for each support table of rattle's README, and `tables.json`, the same tables for the page. The table that compares us with the original Rattle has its own drawing and `original.json` |
-| `publish.sh` | One run and its commit: `src/main.mjs` and the support tables, then `stats.json`, `README.md`, the two drawn fork tables and `tables/` are committed and pushed if they changed |
+| `publish.sh` | One run and its commit: `src/main.mjs`, the support tables and the sponsor list, then `stats.json`, `README.md`, the two drawn fork tables, the three sponsor files and `tables/` are committed and pushed if they changed |
 | `stats.yml` | The workflow of the public repo [`openrattleorg/stats`](https://github.com/openrattleorg/stats): about every six minutes it runs `publish.sh` from this repo's `main`, then starts its own next run |
 | [`site/live-stats.js`](../../site/live-stats.js) | The page's side: reads `https://raw.githubusercontent.com/openrattleorg/stats/main/stats.json`, and asks GitHub's public API itself when that file is more than 15 minutes old |
 | [`site/live-tables.js`](../../site/live-tables.js) | Puts the tables of `tables.json` and `original.json` on the page when they are newer than the ones it was built with |
@@ -37,8 +38,8 @@ The tests fail when the list, the file, the page and the script disagree.
 ## Rules it keeps
 
 - **A page view costs nothing.** Visitors read a static file from GitHub's raw file CDN. No Cloudflare Worker, bucket or KV is involved, so nothing here spends Cloudflare quota.
-- **The data has its own repo.** A commit every few minutes would bloat every clone of rattle, so `stats.json` lives in `openrattleorg/stats`, which holds only the workflow and what the job writes: that file, its `README.md`, the two drawn fork tables and `tables/`. Only its admins and its own Actions token can push there.
-- **No secret in GitHub.** The workflow uses GitHub's built-in token, which reads public data (1,000 calls an hour) and pushes to its own repo. One round makes at most 39 calls. A run is one round, so an hour of twelve runs stays under 470; until every fork has been looked at once, a run is up to four rounds.
+- **The data has its own repo.** A commit every few minutes would bloat every clone of rattle, so `stats.json` lives in `openrattleorg/stats`, which holds only the workflow and what the job writes: that file, its `README.md`, the two drawn fork tables, the three sponsor files and `tables/`. Only its admins and its own Actions token can push there.
+- **No secret in GitHub.** The workflow uses GitHub's built-in token, which reads public data (1,000 calls an hour) and pushes to its own repo. One round makes at most 39 calls; the sponsor list is one more question a run, which GitHub counts apart. A run is one round, so an hour of twelve runs stays under 470; until every fork has been looked at once, a run is up to four rounds.
 - **One chain of runs.** One run goes at a time and at most one waits, so the chain never doubles. Nobody force-pushes.
 - **Nobody's computer.** All of it runs on GitHub, and no maintainer keeps a machine on or a token for it.
 - **A visitor sends GitHub nothing of their own.** The page's requests carry no cookie, no referrer and no header of ours, read public data only, and are made only when the file is old.
@@ -74,18 +75,19 @@ For Open Rattle, commits ahead is GitHub's `ahead_by` for upstream's default bra
 
 ## The support tables
 
-A pull request that finishes a feature sets its row in `FUNCTIONALITY-CHECKLIST.yaml` to `Yes` and names its test, which CI checks. Nothing else is needed: the next run after the merge makes every support table again, and the README and the page both show the feature as done. The README's text changes only when a table is added, renamed or removed, and CI fails (`support_matrix.py --check`) until it is made again. If the tables cannot be made, the numbers are still pushed and the run fails.
+A pull request that finishes a feature sets its row in `FUNCTIONALITY-CHECKLIST.yaml` to `Yes` and names its test, which CI checks. Nothing else is needed: the next run after the merge makes every support table again, and the README and the page both show the feature as done. The README's text changes only when a table is added, renamed or removed, and CI fails (`support_matrix.py --check`) until it is made again. If the tables cannot be made, the numbers are still pushed and the run fails. The sponsor list has the same rule.
 
 ## Tests
 
 ```sh
 python3 -B -m unittest discover -s .github/scripts -p 'test_site_stats.py'
+python3 -B -m unittest discover -s .github/scripts -p 'test_sponsors.py'
 python3 -B -m unittest discover -s .github/scripts -p 'test_live_stats.py'
 python3 -B -m unittest discover -s .github/scripts -p 'test_live_tables.py'
 python3 -B -m unittest discover -s .github/scripts -p 'test_support_matrix.py'
 ```
 
-The first three need `node`. They run the real code against a made-up GitHub and a made-up page.
+The first four need `node`. They run the real code against a made-up GitHub and a made-up page.
 
 ## Setting it up (maintainers, once)
 

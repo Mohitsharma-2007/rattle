@@ -33,6 +33,12 @@
     ["instance pattern abbrev f : T",[["keyword","instance"],["keyword","pattern"],["keyword","abbrev"],["sign",":"]]],
     ["instance : instance",[["sign",":"]]],
     ["f = let instance x = y in let instance = y in instance",[["sign","="],["keyword","let"],["keyword","instance"],["sign","="],["keyword","in"],["keyword","let"],["sign","="],["keyword","in"]]],
+    ["f = let   instance x = y in let   instance = y in instance",[["sign","="],["keyword","let"],["keyword","instance"],["sign","="],["keyword","in"],["keyword","let"],["sign","="],["keyword","in"]]],
+    ["f = violet instance x (M.let instance y)",[["sign","="]]],
+    ["pub instances S = (a, b)",[["keyword","pub"],["keyword","instances"],["sign","="]]],
+    ["pub   instances S = (a, b)",[["keyword","pub"],["keyword","instances"],["sign","="]]],
+    ["xpub instances S = a",[["sign","="]]],
+    ["M.pub instances S = a",[["sign","="]]],
     ["pub from M {x = from} use from, a",[["keyword","pub"],["keyword","from"],["sign","="],["keyword","use"]]],
     ["from x = from where open x use a",[["sign","="],["keyword","where"],["keyword","open"],["keyword","use"]]]
   ]

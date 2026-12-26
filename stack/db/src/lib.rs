@@ -33,7 +33,9 @@
 //! - values from the program go in only as `?` parameters, one for each,
 //!   and are data however they read;
 //! - typing is strict: a value that does not fit its column, a NULL in a
-//!   NOT NULL column and a repeated primary key are refused;
+//!   NOT NULL column and a repeated primary key are refused; a primary key is
+//!   indexed in memory, and inserts, updates, deletes and reopening keep it
+//!   in step;
 //! - NULL is unknown: a comparison with it is unknown and WHERE keeps only
 //!   rows whose condition is true; overflow and division by zero are
 //!   errors, never a wrong number;
@@ -78,5 +80,7 @@ mod expr_tests;
 mod having_tests;
 #[cfg(test)]
 mod review_tests;
+#[cfg(test)]
+mod stress_tests;
 #[cfg(test)]
 mod tests;

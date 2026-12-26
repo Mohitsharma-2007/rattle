@@ -3,7 +3,7 @@
 //! They sit in a file of their own so that `stack/controls.py` counts only the test that a planted change names.
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::sync::Arc;
 
     use crate::builder::{Hello, X25519};
@@ -18,6 +18,7 @@ mod tests {
     use crate::recordlayer::{Event, RecordLayer};
     use crate::schedule::{EarlySecret, TrafficSecret};
     use crate::schedule::{HandshakeSecret, MainSecret};
+    use crate::suite::Suite;
     use crate::server;
     use crate::AlertDescription as A;
 
@@ -28,26 +29,28 @@ mod tests {
     }
 
     /// A client made for the tests, from the formats and the key schedule.
-    struct Client {
+    pub(crate) struct Client {
         layer: RecordLayer,
         secret: [u8; 32],
+        /// The suite that the server has to choose, in a HelloRetryRequest and in the ServerHello.
+        pub(crate) suite: Suite,
         /// Every handshake message so far, as bytes: hashed with SHA-256 from the crypto crate, so that the
         /// `message_hash` of section 4.4.1 is built here by hand and not by `Transcript`.
         transcript: Vec<u8>,
         /// The second hello of a client that starts with a share for P-256, and the first one's message.
-        second: Option<Hello>,
+        pub(crate) second: Option<Hello>,
         handshake: Option<HandshakeSecret>,
-        client_hs: Option<TrafficSecret>,
+        pub(crate) client_hs: Option<TrafficSecret>,
         server_hs: Option<TrafficSecret>,
         /// The Finished to send in place of the right one.
         finished_override: Option<Vec<u8>>,
         /// Do not send the Finished: the test does it.
-        hold: bool,
+        pub(crate) hold: bool,
         held: Option<(Vec<u8>, TrafficSecret, TrafficSecret)>,
         out: Vec<u8>,
-        types: Vec<u8>,
-        data: Vec<u8>,
-        alerts: Vec<Alert>,
+        pub(crate) types: Vec<u8>,
+        pub(crate) data: Vec<u8>,
+        pub(crate) alerts: Vec<Alert>,
         /// The current application secrets of the client, and what it saw of key updates and data.
         read_secret: Option<TrafficSecret>,
         write_secret: Option<TrafficSecret>,
@@ -57,11 +60,17 @@ mod tests {
         /// 'D' for a record of data and 'K' for a KeyUpdate, in the order they came from the server.
         events: String,
         alpn: Option<Vec<u8>>,
-        done: bool,
+        pub(crate) done: bool,
         /// The `legacy_session_id_echo` of the ServerHello.
         echoed_id: Vec<u8>,
         /// The session id of the last hello that this client sent.
         sent_id: Vec<u8>,
+        /// The body of the server's CertificateRequest.
+        pub(crate) request: Option<Vec<u8>>,
+        /// The body of each NewSessionTicket that the server sent.
+        pub(crate) tickets: Vec<Vec<u8>>,
+        /// Whether the hello says that the client could come back with a ticket (`psk_dhe_ke`).
+        pub(crate) takes_tickets: bool,
         /// The client's handshake secret, for records that the layer does not write.
         hs_client: Option<TrafficSecret>,
         /// The client's application secret, for records that the layer does not write.
@@ -69,12 +78,13 @@ mod tests {
     }
 
     impl Client {
-        fn new() -> Client {
+        pub(crate) fn new() -> Client {
             let mut layer = RecordLayer::new(1 << 16);
             layer.set_ccs_window(true);
             Client {
                 layer,
                 secret: [0x55; 32],
+                suite: Suite::ChaCha20Poly1305,
                 transcript: Vec::new(),
                 second: None,
                 handshake: None,
@@ -98,6 +108,9 @@ mod tests {
                 sent_id: Vec::new(),
                 app_client: None,
                 hs_client: None,
+                request: None,
+                tickets: Vec::new(),
+                takes_tickets: false,
             }
         }
 
@@ -109,11 +122,14 @@ mod tests {
             h.set(types::ALPN, extension::write_alpn(alpn).unwrap());
             let entry = KeyShareEntry { group: X25519, key_exchange: &public };
             h.set(types::KEY_SHARE, extension::write_key_share_client(&[entry]).unwrap());
+            if self.takes_tickets {
+                h.set(types::PSK_KEY_EXCHANGE_MODES, extension::write_psk_modes(&[extension::PSK_DHE_KE]).unwrap());
+            }
             h
         }
 
         /// The first record of the connection: a hello with a session id of 32 bytes, ALPN http/1.1 and h2.
-        fn hello(&mut self) -> Vec<u8> {
+        pub(crate) fn hello(&mut self) -> Vec<u8> {
             let h = self.hello_message(&[0xaa; 32], &[b"http/1.1", b"h2"]);
             self.send_hello(&h)
         }
@@ -127,12 +143,12 @@ mod tests {
             record
         }
 
-        fn hash(&self) -> [u8; 32] {
+        pub(crate) fn hash(&self) -> [u8; 32] {
             crypto::sha2::sha256(&self.transcript)
         }
 
         /// A first hello with a share for P-256 only; the second one (a share for X25519) is sent on a retry.
-        fn hello_for_retry(&mut self, session_id: &[u8]) -> Vec<u8> {
+        pub(crate) fn hello_for_retry(&mut self, session_id: &[u8]) -> Vec<u8> {
             let second = self.hello_message(session_id, &[b"http/1.1", b"h2"]);
             let mut first = second.clone();
             let p256 = [0x22u8; 65];
@@ -142,12 +158,12 @@ mod tests {
             self.send_hello(&first)
         }
 
-        fn take_output(&mut self) -> Vec<u8> {
+        pub(crate) fn take_output(&mut self) -> Vec<u8> {
             std::mem::take(&mut self.out)
         }
 
         /// Takes what the server sent, in pieces of `chunk`.
-        fn process(&mut self, bytes: &[u8], chunk: usize) {
+        pub(crate) fn process(&mut self, bytes: &[u8], chunk: usize) {
             let mut at = 0;
             while at < bytes.len() {
                 let n = self.layer.push(&bytes[at..bytes.len().min(at + chunk)]);
@@ -180,7 +196,8 @@ mod tests {
             match m.msg_type() {
                 2 => {
                     let hello = server::ServerHello::parse_message(message).unwrap();
-                    assert_eq!(hello.cipher_suite, 0x1303);
+                    assert_eq!(hello.cipher_suite, self.suite.id());
+                    self.layer.set_suite(self.suite);
                     self.echoed_id = hello.legacy_session_id_echo.to_vec();
                     if hello.is_hello_retry_request() {
                         // Section 4.2.4: a request for X25519, once. Section 4.4.1: the transcript becomes
@@ -214,6 +231,10 @@ mod tests {
                 8 => {
                     let body = server::parse_encrypted_extensions(m.body()).unwrap();
                     self.alpn = body.get(types::ALPN).map(|d| extension::parse_alpn_selected(d).unwrap().to_vec());
+                    self.transcript.extend_from_slice(message);
+                }
+                13 => {
+                    self.request = Some(m.body().to_vec());
                     self.transcript.extend_from_slice(message);
                 }
                 11 => {
@@ -258,6 +279,7 @@ mod tests {
                         self.send_finished(finished, c, s);
                     }
                 }
+                4 => self.tickets.push(m.body().to_vec()),
                 other => panic!("a message of type {other}"),
             }
         }
@@ -283,6 +305,21 @@ mod tests {
             sent
         }
 
+        /// A handshake message of the client's before its Finished, under its handshake keys: hashed and protected.
+        pub(crate) fn say(&mut self, message: &[u8]) -> Vec<u8> {
+            self.transcript.extend_from_slice(message);
+            self.protected(ContentType::Handshake, message)
+        }
+
+        /// The Finished over everything said so far (the held one is over the server's flight alone), and then the
+        /// application keys.
+        pub(crate) fn finish(&mut self) -> Vec<u8> {
+            let (_, c, s) = self.held.take().expect("a held Finished");
+            let verify = self.client_hs.as_ref().unwrap().finished_key().verify_data(&self.hash());
+            self.send_finished(handshake::write_message(20, &verify).unwrap(), c, s);
+            self.take_output()
+        }
+
         /// Sends the held Finished.
         fn release(&mut self) {
             let (finished, c, s) = self.held.take().expect("a held Finished");
@@ -290,7 +327,7 @@ mod tests {
         }
 
         /// A record under the client's current write keys, as the layer makes it.
-        fn protected(&mut self, ty: ContentType, content: &[u8]) -> Vec<u8> {
+        pub(crate) fn protected(&mut self, ty: ContentType, content: &[u8]) -> Vec<u8> {
             match ty {
                 ContentType::ApplicationData => self.layer.write_data(content).unwrap(),
                 ContentType::Alert => self.layer.write_alert(Alert::parse(content).unwrap()).unwrap(),
@@ -301,7 +338,7 @@ mod tests {
     }
 
     /// Offers `bytes` to the server in pieces of `chunk`, as the caller of `receive` does.
-    fn feed(conn: &mut ServerConnection, bytes: &[u8], chunk: usize) -> std::result::Result<(), Failed> {
+    pub(crate) fn feed(conn: &mut ServerConnection, bytes: &[u8], chunk: usize) -> std::result::Result<(), Failed> {
         let mut at = 0;
         while at < bytes.len() {
             let n = conn.receive(&bytes[at..bytes.len().min(at + chunk)])?;
@@ -312,7 +349,7 @@ mod tests {
     }
 
     /// Server and client until neither has anything more to say.
-    fn run(conn: &mut ServerConnection, client: &mut Client, chunk: usize) {
+    pub(crate) fn run(conn: &mut ServerConnection, client: &mut Client, chunk: usize) {
         for _ in 0..20 {
             let from_server = conn.output();
             let from_client = client.take_output();
@@ -348,7 +385,7 @@ mod tests {
         (conn, client)
     }
 
-    fn alert_of(conn: &ServerConnection) -> Failed {
+    pub(crate) fn alert_of(conn: &ServerConnection) -> Failed {
         match conn.status() {
             Status::Failed(f) => f,
             other => panic!("{other:?}"),
@@ -1074,5 +1111,120 @@ mod tests {
         assert_eq!(conn.write(&[1; 5000]).unwrap(), 0, "the output has not been fetched");
         conn.output();
         assert_eq!(conn.write(&[1; 600]).unwrap(), 600);
+    }
+
+    // ----- the cipher suites -----
+
+    /// The bytes of a list of cipher suites.
+    fn suites(ids: &[u16]) -> Vec<u8> {
+        ids.iter().flat_map(|id| id.to_be_bytes()).collect()
+    }
+
+    /// A server with these limits and a client that offers `offered` and has to get `suite`, both connected.
+    fn connected_with(limits: Limits, offered: &[u16], suite: Suite) -> (ServerConnection, Client) {
+        let mut conn = connection(ServerConfig { limits, ..config() });
+        let mut client = Client::new();
+        client.suite = suite;
+        let mut hello = client.hello_message(&[0xaa; 32], &[b"h2"]);
+        hello.suites = suites(offered);
+        let hello = client.send_hello(&hello);
+        assert_eq!(conn.cipher_suite(), None);
+        feed(&mut conn, &hello, 1 << 20).unwrap();
+        run(&mut conn, &mut client, 1 << 20);
+        assert_eq!(conn.cipher_suite(), Some(suite));
+        (conn, client)
+    }
+
+    #[test]
+    fn a_client_that_has_only_aes_128_gcm_gets_it_and_data_goes_both_ways_across_key_updates() {
+        let limits = Limits { rekey_after: 2, ..Limits::default() };
+        let (mut conn, mut client) = connected_with(limits, &[0x1301, 0x1302], Suite::Aes128Gcm);
+        for round in 0..5u8 {
+            let sent = client.protected(ContentType::ApplicationData, &[round; 300]);
+            feed(&mut conn, &sent, 7).unwrap();
+            assert_eq!(conn.read(1 << 20), [round; 300]);
+            conn.write(&[round; 300]).unwrap();
+            let update = client.key_update(0);
+            feed(&mut conn, &update, 7).unwrap();
+        }
+        let out = conn.output();
+        client.process(&out, 7);
+        assert_eq!((client.events.as_str(), client.data.len()), ("DDKDDKD", 1500));
+    }
+
+    #[test]
+    fn chacha20_is_taken_whenever_the_client_has_it_whatever_the_client_prefers() {
+        for offered in [&[0x1301, 0x1303][..], &[0x1303, 0x1301], &[0x1302, 0x1301, 0x1303], &[0x1303]] {
+            connected_with(Limits::default(), offered, Suite::ChaCha20Poly1305);
+        }
+    }
+
+    #[test]
+    fn a_client_that_has_only_aes_128_gcm_is_asked_again_for_that_suite_and_finishes() {
+        let mut conn = connection(config());
+        let mut client = Client::new();
+        client.suite = Suite::Aes128Gcm;
+        let mut second = client.hello_message(&[0xaa; 32], &[b"h2"]);
+        second.suites = suites(&[0x1301]);
+        let mut first = second.clone();
+        let entry = KeyShareEntry { group: crate::builder::SECP256R1, key_exchange: &[0x22; 65] };
+        first.set(types::KEY_SHARE, extension::write_key_share_client(&[entry]).unwrap());
+        client.second = Some(second);
+        let hello = client.send_hello(&first);
+        feed(&mut conn, &hello, 1 << 20).unwrap();
+        run(&mut conn, &mut client, 1 << 20);
+        assert!(client.done && client.second.is_none(), "there was no request");
+        assert_eq!(conn.cipher_suite(), Some(Suite::Aes128Gcm));
+    }
+
+    #[test]
+    fn a_changed_bit_in_a_record_of_aes_128_gcm_is_bad_record_mac() {
+        // In the data, and in the tag.
+        for from_the_end in [17, 1] {
+            let (mut conn, mut client) = connected_with(Limits::default(), &[0x1301], Suite::Aes128Gcm);
+            let mut sent = client.protected(ContentType::ApplicationData, b"data");
+            let at = sent.len() - from_the_end;
+            sent[at] ^= 1;
+            assert_eq!(feed(&mut conn, &sent, 1 << 20).unwrap_err().alert.description, A::BadRecordMac);
+            assert!(conn.read(10).is_empty());
+        }
+    }
+
+    /// The limit of the caller is far away here, so only the limit of the cipher counts (section 5.5).
+    #[test]
+    fn a_key_of_aes_128_gcm_is_changed_before_it_protects_more_than_2_to_the_24_records() {
+        let limits = || Limits { rekey_after: u64::MAX, ..Limits::default() };
+        let (mut conn, mut client) = connected_with(limits(), &[0x1301], Suite::Aes128Gcm);
+        // The last record that the key may protect, one after it, and then three at once with room for two.
+        set_sent_records(&mut conn, (1 << 24) - 1);
+        conn.write(b"a").unwrap();
+        conn.write(b"b").unwrap();
+        set_sent_records(&mut conn, (1 << 24) - 2);
+        conn.write(&[9; 40_000]).unwrap();
+        let out = conn.output();
+        client.process(&out, 1 << 20);
+        assert_eq!(client.events, "DKDKDDD");
+        // ChaCha20-Poly1305 has no such limit.
+        let (mut conn, mut client) = connected_with(limits(), &[0x1303], Suite::ChaCha20Poly1305);
+        set_sent_records(&mut conn, 1 << 30);
+        conn.write(b"a").unwrap();
+        let out = conn.output();
+        client.process(&out, 1 << 20);
+        assert_eq!(client.events, "D");
+    }
+
+    #[test]
+    fn a_key_of_aes_128_gcm_that_is_used_up_and_cannot_be_changed_ends_the_connection() {
+        let (mut conn, mut client) = connected_with(Limits::default(), &[0x1301], Suite::Aes128Gcm);
+        set_write_epoch(&mut conn, (1 << 48) - 1);
+        set_sent_records(&mut conn, (1 << 24) - 1);
+        conn.write(b"a").unwrap();
+        let failed = conn.write(b"b").unwrap_err();
+        assert_eq!(failed.alert.description, A::InternalError);
+        assert_eq!(failed.reason, "the write key has protected all that it may");
+        let out = conn.output();
+        client.process(&out, 1 << 20);
+        assert_eq!((client.events.as_str(), client.data.as_slice()), ("D", &b"a"[..]));
+        assert_eq!(client.alerts, [Alert::fatal(A::InternalError)]);
     }
 }

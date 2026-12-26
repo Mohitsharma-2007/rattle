@@ -375,6 +375,7 @@ pub fn theorem(arguments: &Arguments<'_>, pool: &Pool) -> Result<(), String>
                 is_trial: arguments.is_trial,
                 skips_callees: arguments.skips_callees,
                 has_records: !arguments.records.is_empty(),
+                warns_of_weak_contracts: arguments.warns_of_weak_contracts,
             },
             arguments.limits.max_type_depth(),
             pool,
@@ -384,11 +385,17 @@ pub fn theorem(arguments: &Arguments<'_>, pool: &Pool) -> Result<(), String>
                 panics_only_if { ⊥ }
             { sources.render(&errors) },
         );
+    let warnings = match &proved {
+        Ok((_, weak)) => sources.warnings(weak),
+        Err(_) => String::new(),
+    };
 
     // The process is about to exit, so freeing these would only waste time.
     std::mem::forget(sources);
     std::mem::forget((bodies, mir, batches, session));
-    match proved? {
+    let (proved, _) = proved?;
+    disk::warn(&warnings)?;
+    match proved {
         Some((theorem, interface)) => write_theorem(
             &known,
             arguments.output,

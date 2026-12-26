@@ -1,4 +1,4 @@
-error: this is assigned while it is borrowed
+error[borrow-conflict]: this is assigned while it is borrowed
   --> read_at_drop.rt:14:5
    |
 14 |     *byte = 0;

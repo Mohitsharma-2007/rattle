@@ -1,20 +1,25 @@
 # Copyright 2026 Open Rattle contributors
 # SPDX-License-Identifier: Apache-2.0
 #
-# build_check.ps1: tests `rattle.exe build --unproved --baseline --target x86_64-windows`. Windows PowerShell 5.1.
+# build_check.ps1: tests `rattle.exe build --unproved --target x86_64-windows`, with --baseline and with -O3. Windows PowerShell 5.1.
 #
-#   powershell -NoProfile -ExecutionPolicy Bypass -File build_check.ps1 [-Build DIR] [-Programs DIR] [-Work DIR] [-Plant NAME]
+#   powershell -NoProfile -ExecutionPolicy Bypass -File build_check.ps1 [-Build DIR] [-Programs DIR] [-Library DIR]
+#              [-Work DIR] [-Plant NAME]
 #
 # DIR of -Build holds rattle.exe, rattle_host.dll and std\ (what bootstrap/windows.sh writes in build/windows). DIR of -Programs holds
-# one folder per program, each with main.rt and expected.txt (what tests/windows/compiler/reference.sh writes as progs\). Each step
-# prints one line. The exit code is the number of the first step that failed, 0 if none.
+# one folder per program, each with main.rt and expected.txt (what tests/windows/compiler/reference.sh writes as progs\). DIR of
+# -Library holds the library's sources, NAME\src\lib.rt (what reference.sh writes as lib\, and the default is the lib\ beside -Programs):
+# only step 8 reads them. Each step prints one line. The exit code is the number of the first step that failed, 0 if none.
+# Step 8 needs about 9 GB of memory that Windows can still promise (commit), since -O3 reserves its tables first.
 # Each run keeps its results in a fresh directory under -Work.
 # -Plant NAME breaks the test on purpose, so that a step that stays green is seen: expected (a wrong expected.txt: step 1), same (the
 # second build gets another source: step 2), syntax (the broken source is made valid: step 4), running (the program has stopped when it
-# is built over, so the build goes through: step 5).
+# is built over, so the build goes through: step 5), optimized (a wrong expected.txt: step 8), level (step 8 builds with --baseline
+# in place of -O3).
 param(
     [string]$Build = '.',
     [string]$Programs = '.\progs',
+    [string]$Library = '',
     [string]$Work = '.\work',
     [string]$Plant = ''
 )
@@ -22,6 +27,7 @@ $ErrorActionPreference = 'Continue'
 $rattle = (Resolve-Path (Join-Path $Build 'rattle.exe')).Path
 $std = (Resolve-Path (Join-Path $Build 'std')).Path
 $programs = (Resolve-Path $Programs).Path
+if ($Library -eq '') { $Library = Join-Path (Split-Path $programs) 'lib' }
 $parent = New-Item -ItemType Directory -Force -Path $Work -ErrorAction Stop
 $work = (New-Item -ItemType Directory -Path $parent.FullName -Name ([IO.Path]::GetRandomFileName()) -ErrorAction Stop).FullName
 $first = 0
@@ -38,9 +44,9 @@ foreach ($n in $names) {
 }
 $built = @($names | ForEach-Object { "$_=$lib\$_.rti" })
 
-function Build([string]$name, [string]$source, [string]$out, [string[]]$more) {
+function Build([string]$name, [string]$source, [string]$out, [string[]]$more, [string]$level = '--baseline') {
     # Runs `rattle.exe build`; returns the exit code and what it printed.
-    $arguments = @('build', '--unproved', '--baseline', '--target', 'x86_64-windows', '--library-crates', $libraries,
+    $arguments = @('build', '--unproved', $level, '--target', 'x86_64-windows', '--library-crates', $libraries,
         '--crate-name', $name, '--output', $out) + $more + $built + @("$name=$source," + $libraries)
     $text = & $rattle @arguments 2>&1 | Out-String
     return @{ Code = $LASTEXITCODE; Text = $text }
@@ -175,17 +181,26 @@ Step 5 'building over a program that still runs: an error, the old file and the 
     ''
 }
 
-# 6: what the other options do for Windows.
-Step 6 'a build with no --baseline, with -O3 or with --incremental is refused' {
+# 6: what the other options do for Windows. Each has to be refused for its own reason: a build that only lacks a file fails as well.
+Step 6 'a dev build, --incremental, and a build with no --unproved are refused, each with its reason' {
     $p = $all[0]
-    foreach ($case in @(@('--target', 'x86_64-windows', '--unproved'), @('--target', 'x86_64-windows', '--unproved', '-O3'), @('--target', 'x86_64-windows', '--unproved', '--baseline', '--incremental'))) {
-        $arguments = @('build', '--library-crates', $libraries, '--crate-name', 'app', '--output', "$work\no.exe") + $case + $built + @("app=$($p.FullName)\main.rt," + $libraries)
-        $text = & $rattle @arguments 2>&1 | Out-String
-        if ($LASTEXITCODE -eq 0) { return "accepted: $($case -join ' ')" }
-        if (Test-Path "$work\no.exe") { return "wrote a file for $($case -join ' ')" }
+    $cases = @(
+        @{ Options = @('--unproved'); Reason = 'a dev build makes no code for Windows' },
+        @{ Options = @('--unproved', '--baseline', '--incremental'); Reason = 'takes neither `--incremental` nor `--watch`' },
+        @{ Options = @('--unproved', '-O3', '--incremental'); Reason = 'takes neither `--incremental` nor `--watch`' },
+        @{ Options = @('--baseline'); Reason = 'it needs `--unproved`' },
+        @{ Options = @('-O3'); Reason = 'it needs `--unproved`' }
+    )
+    foreach ($case in $cases) {
+        $shown = $case.Options -join ' '
+        $arguments = @('build', '--target', 'x86_64-windows', '--library-crates', $libraries, '--crate-name', 'app',
+            '--output', "$work\no.exe") + $case.Options + $built + @("app=$($p.FullName)\main.rt," + $libraries)
+        # The width keeps PowerShell from breaking the message into lines.
+        $text = & $rattle @arguments 2>&1 | Out-String -Width 4096
+        if ($LASTEXITCODE -eq 0) { return "accepted: $shown" }
+        if (Test-Path "$work\no.exe") { return "wrote a file for: $shown" }
+        if (-not $text.Contains($case.Reason)) { return "refused for another reason: ${shown}: $($text.Trim())" }
     }
-    $r = & $rattle build --target x86_64-windows --baseline --library-crates $libraries --crate-name app --output "$work\no.exe" $built "app=$($p.FullName)\main.rt,$libraries" 2>&1 | Out-String
-    if ($LASTEXITCODE -eq 0) { return 'accepted with no --unproved' }
     ''
 }
 # 7: `build` takes the host DLL as `--image` for Windows, as `link` does: a program that calls no function of it still builds and runs.
@@ -198,6 +213,50 @@ Step 7 'a build with --image FILE.dll builds a program that runs' {
     $got = & "$out\image.exe" 2>&1 | Out-String
     $want = [IO.File]::ReadAllText("$($p.FullName)\expected.txt")
     if ($got.Replace("`r`n", "`n") -ne $want.Replace("`r`n", "`n")) { return 'the program printed other text' }
+    ''
+}
+
+# 8: -O3. It reads a built crate's bodies (.rtb), which std\ lacks, so rattle.exe first makes them from the library's sources. Then
+# every program is built with --whole-program, and the first one also with every crate compiled by itself, which takes longer. The
+# builds run one after another, since each reserves the memory for its tables. A file with step 1's bytes was not optimized.
+Step 8 "with -O3 the $($all.Count) programs build, run and print what expected.txt says" {
+    if ($all.Count -eq 0) { return 'there are no programs' }
+    $below = @{ core = @(); global = @('core'); os = @('core'); access = @('core', 'os'); heap = @('core', 'access', 'os')
+        alloc = @('core', 'global'); std = @('core', 'access', 'alloc', 'global', 'heap', 'os') }
+    $jobs = @()
+    foreach ($n in $names) {
+        $source = Join-Path $Library "$n\src\lib.rt"
+        if (-not (Test-Path $source)) { return "no $source (-Library DIR)" }
+        $arguments = @('bodies', '--target', 'x86_64-windows', '--library-crates', $libraries, '--crate-name', $n, '--output', "$lib\$n.rtb")
+        foreach ($d in $below[$n]) { $arguments += '--interface', "$std\$d.interface", '--codegen-interface', "$std\$d.codegen-interface" }
+        $arguments += (Resolve-Path $source).Path
+        # These need no file of one another, so they run at the same time.
+        $jobs += Start-Job -ArgumentList $rattle, $arguments { param($program, $list) & $program @list 2>&1 | Out-String }
+    }
+    $text = $jobs | Wait-Job | Receive-Job | Out-String
+    $jobs | Remove-Job
+    foreach ($n in $names) { if (-not (Test-Path "$lib\$n.rtb")) { return "no bodies of ${n}: $($text.Trim())" } }
+
+    $level = '-O3'
+    $cases = @($all | ForEach-Object { @{ Program = $_; File = "$out\$($_.Name).whole.exe"; More = @('--whole-program') } })
+    $cases += @{ Program = $all[0]; File = "$out\$($all[0].Name).o3.exe"; More = @() }
+    if ($Plant -eq 'level') { $level = '--baseline'; $cases = @($cases[-1]) }
+    $bad = @()
+    foreach ($case in $cases) {
+        $n = $case.Program.Name
+        $shown = (@($n, $level) + $case.More) -join ' '
+        $r = Build 'app' "$($case.Program.FullName)\main.rt" $case.File $case.More $level
+        if ($r.Code -ne 0) { $bad += "$shown build exit $($r.Code): $($r.Text.Trim())"; continue }
+        if ($r.Text -notmatch 'nothing models Windows, so nothing about this program is proved') { $bad += "${shown}: the build did not say that nothing is proved: $($r.Text.Trim())"; continue }
+        if ((Sha $case.File) -eq (Sha "$out\$n.exe")) { $bad += "${shown}: the file is the one that --baseline gives" }
+        $got = & $case.File 2>&1 | Out-String
+        $code = $LASTEXITCODE
+        $want = [IO.File]::ReadAllText("$($case.Program.FullName)\expected.txt")
+        if ($Plant -eq 'optimized' -and $n -eq 'bank') { $want = $want + 'x' }
+        if ($code -ne 0) { $bad += "$shown ran with exit $code" }
+        elseif ($got.Replace("`r`n", "`n") -ne $want.Replace("`r`n", "`n")) { $bad += "$shown printed other text" }
+    }
+    if ($bad.Count -gt 0) { return ($bad -join '; ') }
     ''
 }
 

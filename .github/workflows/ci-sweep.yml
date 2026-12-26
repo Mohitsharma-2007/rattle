@@ -2,7 +2,7 @@
 # runners cannot grow without end (#793). GC.yaml is the policy and
 # .github/scripts/ci_queue.py the collector; it cancels runs of a closed pull request or of a commit that is no longer a
 # pull request's head, runs on main that have not started while a newer one
-# waits, and runs on a branch with no open pull request. It also reaches the
+# waits, and gates of a branch with no open pull request. It also reaches the
 # runs that no file here controls (code scanning's default setup), and it
 # deletes the caches of pull requests no longer open. The owner's Mac runs the
 # same collector every five minutes, so the queue is swept even when this job

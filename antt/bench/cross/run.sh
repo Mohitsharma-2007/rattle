@@ -29,7 +29,7 @@
 # than reloads a cached interface.
 set -u
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-[[ $# -ge 3 ]] || { sed -n '2,22p' "$0"; exit 2; }
+[[ $# -ge 3 ]] || { sed -n '/^# Run the cross-system/,/^set -u/{/^#/p;}' "$0"; exit 2; }
 # absolute, because the Agda runs cd into the case directory before appending their row
 CASE_DIR=$(realpath -e "$1") || exit 2; OUT=$(realpath -m "$2"); REPS=$3; shift 3
 TIMEOUT=${TIMEOUT:-600}
@@ -49,7 +49,11 @@ fi
 ulimit -s unlimited 2>/dev/null || true
 trap 'exit 130' INT   # ^C stops the loop after the current run (timeout shields the run itself)
 tmp=$(mktemp)
-[[ -s "$OUT" ]] || printf 'system\tcase\trep\twall_s\tuser_s\tsys_s\tmaxrss_kb\texit\tload1\tdetail\n' > "$OUT"
+# Fail before any benchmark runs if the rows have nowhere to go: a typo'd OUT otherwise
+# discards the whole run and still prints "wrote $OUT".
+: >>"$OUT" || { echo "cannot write $OUT" >&2; exit 2; }
+[[ -s "$OUT" ]] || printf 'system\tcase\trep\twall_s\tuser_s\tsys_s\tmaxrss_kb\texit\tload1\tdetail\n' > "$OUT" \
+  || { echo "cannot write $OUT" >&2; exit 2; }
 
 one() { # system case rep -- cmd…
   local sys=$1 c=$2 rep=$3; shift 3

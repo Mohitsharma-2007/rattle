@@ -4,7 +4,7 @@
 """The package extension, which makes build files for packages of crates that bring none.
 
 A package is a folder with a `Rattle.json` and its crates' sources, and nothing in it runs when Bazel reads it. Each of
-its crates becomes a `rattle_library` as in this module, so it is proved like one. See rfcs/0000-packages.md.
+its crates becomes a `rattle_library` as in this module, so it is proved like one. See rfcs/0157-packages.md.
 
 A package comes from a `path` (a folder), or from a `url` (a zip archive) and its `sha256`. The archive is unpacked only
 after the checksum matches, and then is read like a folder. It is a zip, since the tar reader of Bazel 9.3.1 makes hard links

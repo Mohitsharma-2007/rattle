@@ -9,11 +9,16 @@ use std::ops::RangeInclusive;
 use antt_elab::cst::Cst;
 use antt_elab::cst::Decl;
 use antt_elab::cst::Expr;
+use antt_elab::cst::ExprId;
 use antt_elab::cst::Item;
 use antt_elab::cst::LamBinder;
+use antt_elab::cst::LetLhs;
+use antt_elab::cst::RecField;
+use antt_elab::cst::Stmt;
 use antt_elab::layout::layout;
 use antt_elab::parse::parse;
 use antt_elab::token::TokIx;
+use antt_elab::token::Tokens;
 use antt_elab::token::lex;
 use antt_terms::StackBudget;
 
@@ -58,10 +63,14 @@ fn outer_part(head: &str) -> Option<&str> {
     head.strip_prefix('.').or(head.strip_suffix('.'))
 }
 
-/// Whether the left side of one of the term's cases has a `$name`, which it would then bind afresh. A term
-/// that doesn't parse may have one.
+/// Whether one of the term's patterns has a `$name`, which it would then bind afresh: the left side of a
+/// case, or a tuple's or a record's pattern in a `let`, a λ or a `do`. A binder that is only a name is no
+/// pattern. A term that doesn't parse may have one.
 pub(crate) fn has_dollar_pattern(snippet: &Snippet, stack: StackBudget) -> bool {
-    let may_have = snippet.text.contains('$') && snippet.text.contains('↦');
+    // This only saves parsing: a case has an arrow, a tuple a comma, and a record's pattern its keyword.
+    let marks = ["↦", ",", "record"];
+    let may_have =
+        snippet.text.contains('$') && marks.iter().any(|mark| snippet.text.contains(mark));
     may_have && read_dollar_pattern(snippet, stack).unwrap_or(true)
 }
 
@@ -70,7 +79,8 @@ fn read_dollar_pattern(snippet: &Snippet, stack: StackBudget) -> Option<bool> {
     let tokens = layout(&file, lex(&file).ok()?).ok()?;
     let tree = parse(&file, &tokens, stack).ok()?;
 
-    let in_patterns = patterns_in(&tree).into_iter().flatten();
+    let patterns = patterns_in(&tree).into_iter().chain(taken_apart_in(&tree));
+    let in_patterns = patterns.flatten();
     let mut words = in_patterns.map(|it| tokens.text(&file, TokIx(it)));
     Some(words.any(|word| word.len() > 1 && word.starts_with('$')))
 }
@@ -101,17 +111,33 @@ fn read_binders(file: &str, stack: StackBudget) -> Option<Vec<String>> {
     Some(names.map(String::from).collect())
 }
 
+/// Whether an item may be an operator that ends an application, like `Reader::may_be_operator`.
+fn may_be_operator(tokens: &Tokens, file: &str, item: &Item) -> bool {
+    match item {
+        Item::Name(name) | Item::QName(name) => {
+            let last = tokens.text(file, *name).rsplit('.').next().unwrap_or("");
+            !last.starts_with(|it: char| it.is_alphanumeric() || matches!(it, '_' | '$'))
+                && !["⊤", "⊥", "[]"].contains(&last)
+        }
+        _ => matches!(
+            item,
+            Item::Times(_) | Item::SigmaBinder { .. } | Item::Sys(_)
+        ),
+    }
+}
+
 fn read_arguments(file: &str, head: &str, index: usize, stack: StackBudget) -> Option<Vec<String>> {
     let tokens = layout(file, lex(file).ok()?).ok()?;
     let tree = parse(file, &tokens, stack).ok()?;
     let span = |token: TokIx| Some(tokens.toks.get(token.0 as usize)?.span);
 
     // Anything but a name keeps its column, so that its lines still line up.
-    let text_of = |item: &Item| {
-        if let Item::Name(name) | Item::Underscore(name) = item {
+    let text_of = |atom: &[Item]| {
+        if let [Item::Name(name) | Item::Underscore(name)] = atom {
             return Some(tokens.text(file, *name).to_string());
         }
-        let (first, last) = tree.item_toks(item);
+        let first = tree.item_toks(atom.first()?).0;
+        let last = tree.item_toks(atom.last()?).1;
         let (before, text) = file
             .get(..span(last)?.end as usize)?
             .split_at_checked(span(first)?.start as usize)?;
@@ -135,19 +161,29 @@ fn read_arguments(file: &str, head: &str, index: usize, stack: StackBudget) -> O
         })
     };
 
+    // The term is read as a definition body; its synthetic definition name is not a use in the term.
+    let own = match tree.file.first().map(|it| tree.decl(*it)) {
+        Some(Decl::Def { lhs, .. }) => Some(tree.expr_toks(*lhs).0.0),
+        _ => None,
+    };
+
     let (mut found, mut heads) = (Vec::new(), BTreeSet::new());
     for expr in tree.exprs() {
         let Expr::Seq(items) = expr else { continue };
+        if own.is_some() && items.first().map(|it| tree.item_toks(it).0.0) == own {
+            continue;
+        }
         let Some(end) = items.last().map(|it| tree.item_toks(it).1) else {
             continue;
         };
 
-        // `f {l}` gives a level, and no argument.
+        // Keep postfix projections with their atom, as in Parsed. `f {l}` gives a
+        // level, and no argument.
         let mut rest = items
-            .iter()
-            .filter(|item| !matches!(item, Item::Levels { .. }));
-        while let Some(item) = rest.next() {
-            if let Item::Name(name) | Item::QName(name) = item
+            .chunk_by(|_, next| matches!(next, Item::Proj(_)))
+            .filter(|atom| !matches!(atom, [Item::Levels { .. }]));
+        while let Some(atom) = rest.next() {
+            if let [Item::Name(name) | Item::QName(name)] = atom
                 && is_head(tokens.text(file, *name))
             {
                 heads.insert(name.0);
@@ -155,8 +191,10 @@ fn read_arguments(file: &str, head: &str, index: usize, stack: StackBudget) -> O
                     let mark = if ends_a_pattern(*name, end) { "↦" } else { "" };
                     found.extend([tokens.text(file, *name), mark].map(String::from));
                 }
+                // Both sides of an operator share one sequence, but the application ends there.
                 found.push(
                     rest.clone()
+                        .take_while(|atom| !matches!(atom, [item] if may_be_operator(&tokens, file, item)))
                         .nth(index)
                         .and_then(text_of)
                         .unwrap_or_default(),
@@ -166,7 +204,7 @@ fn read_arguments(file: &str, head: &str, index: usize, stack: StackBudget) -> O
     }
 
     let all = 0..tokens.toks.len() as u32;
-    let elsewhere = all.filter(|it| part.is_some() && !heads.contains(it));
+    let elsewhere = all.filter(|it| part.is_some() && !heads.contains(it) && Some(*it) != own);
     for name in elsewhere.map(|it| tokens.text(file, TokIx(it))) {
         if is_head(name) {
             found.extend([name, "", ""].map(String::from));
@@ -188,4 +226,49 @@ fn patterns_in(tree: &Cst) -> Vec<RangeInclusive<u32>> {
         }
     }
     found
+}
+
+/// The tokens of each part of a tuple's or a record's pattern in a `let`, a λ or a `do`.
+fn taken_apart_in(tree: &Cst) -> Vec<RangeInclusive<u32>> {
+    let mut parts = Vec::new();
+    for expr in tree.exprs() {
+        match expr {
+            Expr::Lam { binders, .. } => parts.extend(binders.iter().flat_map(parts_of_binder)),
+            Expr::Let { lhs, .. } => parts.extend(parts_of_let(lhs)),
+            Expr::Do(block) => parts.extend(block.items.iter().flat_map(|it| match it {
+                Stmt::Bind { binder, .. } => parts_of_binder(binder),
+                Stmt::Let { lhs, .. } => parts_of_let(lhs),
+                Stmt::Expr(_) => Vec::new(),
+            })),
+            _ => {}
+        }
+    }
+
+    let tokens = parts.into_iter().map(|it| tree.expr_toks(it));
+    tokens.map(|(first, last)| first.0..=last.0).collect()
+}
+
+/// The parts of a binder's pattern, without its type, which may use a `$name`.
+fn parts_of_binder(binder: &LamBinder) -> Vec<ExprId> {
+    match binder {
+        LamBinder::Tuple { elems, .. } => elems.clone(),
+        LamBinder::Record { fields, .. } => values_of(fields),
+        LamBinder::Annotated { pat, .. } => pat.parts().collect(),
+        LamBinder::Name(_)
+        | LamBinder::Underscore(_)
+        | LamBinder::Implicit { .. }
+        | LamBinder::Typed(_) => Vec::new(),
+    }
+}
+
+fn parts_of_let(lhs: &LetLhs) -> Vec<ExprId> {
+    match lhs {
+        LetLhs::Tuple { elems, .. } => elems.clone(),
+        LetLhs::Record { fields, .. } => values_of(fields),
+        LetLhs::Name(_) | LetLhs::Instance(_) => Vec::new(),
+    }
+}
+
+fn values_of(fields: &[RecField]) -> Vec<ExprId> {
+    fields.iter().map(|it| it.val).collect()
 }

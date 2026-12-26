@@ -1,0 +1,27 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+#![dialect(Rust)]
+
+use std::cell::Cell;
+use std::ops::ControlFlow;
+use std::time::Duration;
+
+const LONG: Duration = Duration::from_nanos_u128(u64::MAX as u128 * 1_000_000_000 + 999_999_999);
+
+fn main() {
+    let found: ControlFlow<u8, &str> = ControlFlow::Break(4);
+    let missed: ControlFlow<u8, &str> = ControlFlow::Continue("on");
+    println!("{:?} {:?} {:?} {:?}", found.break_ok(), found.continue_ok(), missed.break_ok(), missed.continue_ok());
+
+    println!("{:?} {:?}", true.ok_or("no"), false.ok_or("no"));
+    let calls = Cell::new(0);
+    let refuse = || {
+        calls.set(calls.get() + 1);
+        "no"
+    };
+    println!("{:?} {:?} {:?}", true.ok_or_else(refuse), false.ok_or_else(refuse), calls);
+
+    println!("{LONG:?} {}", LONG == Duration::MAX);
+    println!("{:?} {:?}", Duration::from_nanos_u128(0), Duration::from_nanos_u128(1_000_000_001));
+}

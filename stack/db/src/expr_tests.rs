@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Tests for aggregates inside larger expressions: a bare `count(*)` next to
-//! an operator parses and runs like `sum(x) + 1` does, while `count(*)`
-//! picked on its own keeps its own rule; and `sum` and `avg` refuse a `||`
+//! an operator parses and runs like `sum(x) + 1` does, and `count(*)`
+//! picked on its own is the same aggregate; and `sum` and `avg` refuse a `||`
 //! concatenation before any row of the group is read, whatever the rows hold.
 
 use crate::engine::{self, Output, Tables};
@@ -50,10 +50,12 @@ fn a_bare_count_star_inside_a_larger_expression_parses_and_runs() {
     assert_eq!(rows(&mut t, "SELECT sum(amount) + 1 FROM sale"), vec![vec![int(43)]]);
     assert_eq!(rows(&mut t, "SELECT count(*) * 2 FROM sale"), vec![vec![int(10)]]);
     assert_eq!(rows(&mut t, "SELECT count(*) > 1 FROM sale"), vec![vec![int(1)]]);
-    // Picked exactly on its own, count(*) keeps its own rule.
+    // Picked on its own, count(*) is the same aggregate.
     assert_eq!(rows(&mut t, "SELECT count(*) FROM sale"), vec![vec![int(5)]]);
-    // Picked with anything else it is still refused.
-    assert!(run(&mut t, "SELECT count(*), region FROM sale").unwrap_err().contains("count(*)"));
+    // Beside it stands what is one value for the group; a bare column is not.
+    assert_eq!(rows(&mut t, "SELECT count(*), 7 FROM sale"), vec![vec![int(5), int(7)]]);
+    assert!(run(&mut t, "SELECT count(*), region FROM sale").unwrap_err().contains("region must be in GROUP BY"));
+    assert!(run(&mut t, "SELECT count(*) FROM sale ORDER BY region").unwrap_err().contains("region must be in GROUP BY"));
 }
 
 // ---- sum and avg over a || concatenation are refused up front -------------

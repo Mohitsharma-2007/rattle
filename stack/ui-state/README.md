@@ -19,6 +19,7 @@ Signals and the app runtime for the Rattle UI library: the `ui-state` layer of [
 | [`src/reactive.rs`](src/reactive.rs) | `Reactive<T>` tracks memo and effect inputs, settles derived values and runs effects after a view update |
 | [`src/suspense.rs`](src/suspense.rs) | Show a placeholder while a region waits for its resources, and run a component's hook once every boundary above it has resolved |
 | [`src/resource.rs`](src/resource.rs) | `Resource` tracks inputs and polls the current async load |
+| [`src/query.rs`](src/query.rs) | `Queries`: one shared copy of what the server answered, by key, with `invalidate` and changes shown before the server agrees |
 | [`src/boundary.rs`](src/boundary.rs) | `Boundary<E>` keeps one subtree or its render failure until retry |
 | [`src/keyed.rs`](src/keyed.rs) | `Keyed<S>` keeps each row's state across changes to list order |
 | [`src/lifecycle.rs`](src/lifecycle.rs) | `Lifecycle` runs mount, ready and destroy hooks for a component tree |
@@ -54,6 +55,7 @@ Signals and the app runtime for the Rattle UI library: the `ui-state` layer of [
 | A removed item's handles read nothing, even after a new item takes its key | `stores::a_removed_item_never_comes_back_through_an_old_handle` |
 | A child reads its nearest provider, and switching scopes moves the signal subscription | `descendants_read_the_nearest_provider_of_each_type`, `changing_context_moves_the_effect_subscription` |
 | A locale change wakes only the signal readers that subscribed; numeric-reader wake/reread is tested | `i18n::locale_reads_subscribe_and_wake_only_their_readers`, `i18n::locale_is_normalized_at_entry` |
+| A message with values, counted or not, follows the locale and wakes only the readers that subscribed | `i18n::filled_messages_follow_the_locale_and_wake_their_readers` |
 | An app runtime renders translated text after locale messages using untracked reads, not component subscriptions | `i18n::an_app_renders_translations_and_fallbacks_when_locale_changes` |
 | A write wakes every reader of that signal once, in the order they first read it, and no one else | `signals_wake_exactly_their_readers_in_order`, against a plain model over 400 generated runs |
 | A handle to a dropped signal never reads the value that took its slot | `a_dropped_handle_never_reads_the_value_that_reused_its_slot` |
@@ -66,6 +68,9 @@ Signals and the app runtime for the Rattle UI library: the `ui-state` layer of [
 | A suspended server region emits its HTML once | `suspended_regions_stream_independently_and_only_once` |
 | A new request replaces the old one and unmount cancels a pending load | `only_the_latest_load_is_displayed_and_unmount_cancels_it` |
 | A changed input hides a ready value or an error before a replacement runs | `a_changed_input_hides_the_result_before_and_after_the_flush` |
+| Two readers of one key make one request, and `invalidate` makes one more for both | `query::two_readers_of_one_key_make_one_request`, `query::invalidate_loads_once_for_both_readers_and_keeps_the_old_value_on_screen` |
+| A change is on screen at once, and a refused one brings the old value back | `query::a_refused_action_brings_the_old_value_back`, `query::a_refused_change_leaves_the_others_and_a_newer_answer` |
+| An accepted change stays on screen until an answer that knows about it arrives | `query::an_accepted_change_stays_until_the_next_answer` |
 | A failed child shows a fallback while its sibling keeps updating | `failing_child_leaves_its_sibling_live` |
 | A reorder keeps each row's state and duplicate keys leave the old list intact | `reordering_preserves_every_row_and_its_state`, `duplicate_keys_do_not_partly_update_a_list` |
 | Hooks run once per component, children before parents | `nested_hooks_run_once_children_first` |
@@ -256,14 +261,33 @@ browser host does this for any app that listens for a gesture.
 
 ### Async event handlers
 
-Use `Runtime::event_at_async` when a listener needs to await. Override
-`App::on_event_async` and return an `EventHandler<'a>` with
-`Box::pin(async move { ... })`. Its default implementation calls
-`App::on_event`, so `event_at_async` also works for existing synchronous
-apps. A caller that supports async dispatch must poll the returned future
-with its task context. No renderer currently polls it; `ui-web` and `ui-live`
-still use `event_at`. This is therefore a partial API slice, not an
-end-to-end async handler feature.
+A handler or an `update` that has to wait spawns a future, which ends in a
+message:
+
+```rust
+Msg::Load => {
+    state.status = "loading".to_owned();
+    send.spawn(async { Msg::Loaded(load().await) });
+}
+```
+
+The change to the state is drawn at once, and other events run during the
+wait. The future owns what it needs (it is `Send + 'static`) and never
+borrows the state. The dispatch that spawns it polls it once; later, the
+renderer calls `Runtime::resume` when something may have woken it, and any
+other dispatch goes on with it too. One that only wakes itself counts
+towards the dispatch budget and ends as `Runaway`. That drops every future
+of the app, since it is not known which one it was, and the app goes on with
+its next message. Dropping the runtime drops its futures too.
+
+`ui-web` resumes them when the page answers an awaited call
+([`js::call_async`, `js::fetch_async`](../ui-web/README.md#call-javascript-with-typed-answers)).
+`ui-live` does not push a frame when one completes: its message waits for
+the next event of that session that a listener handles.
+
+`App::on_event_async` with `Runtime::event_at_async` is the other form, for
+a caller that polls the dispatch itself. Its handler borrows the state, so
+nothing can be drawn or handled until it completes, and no renderer uses it.
 
 When driven by a caller, bubbling, cancellation, follow-up messages, the
 `MAX_MESSAGES` budget and the single final diff are the same as for
@@ -471,6 +495,50 @@ Dropping the resource cancels its future and the next flush detaches
 its effect. Dropping the graph cancels outstanding loads too. Cancellation
 drops the future, so the I/O adapter must release its operation on drop.
 
+## Shared answers
+
+A `Resource` belongs to one component. When several components show the same
+data, keep one `Queries` in the app's state: they share one request and one
+answer by key.
+
+```rust
+use std::task::{Context, Waker};
+use ui_state::action::{Action, Policy};
+use ui_state::query::Queries;
+
+let mut names = Queries::new(|id: &u32| {
+    let id = *id;
+    async move { Ok::<_, &str>(format!("User {id}")) }
+});
+let mut task = Context::from_waker(Waker::noop());
+assert!(names.read(&7, 1).loading);
+names.read(&7, 2); // the same key: no second request
+assert!(names.poll(&mut task));
+assert_eq!(names.take_woken(), [1, 2]);
+
+let mut rename = Action::new(Policy::Queue, |_name: String| async { Err::<(), _>("not allowed") });
+let change = names.change(&7, |_| "Ann".to_owned());
+rename.start("Ann".to_owned());
+assert_eq!(*names.read(&7, 1).value.unwrap(), "Ann");
+let result = rename.poll(&mut task).unwrap();
+assert!(names.settle(change, &result).is_none());
+assert_eq!(*names.read(&7, 1).value.unwrap(), "User 7");
+```
+
+After a write that another key depends on, call `invalidate(&key)` or
+`invalidate_where`. A key on screen is loaded again at once, with the old value
+shown and `loading` set. Any other key is loaded when somebody reads it.
+A failed load keeps the old value beside the error, and is not tried again
+until `invalidate`.
+
+A change stays on screen until it is settled, so settle each one, and call
+`refuse` for an action you cancelled. With `Policy::Queue` the results come in
+the order of the starts, so keep the open changes in a queue. A change is applied
+again to each new answer, which may contain it already: set a value, do not add
+to one. Call `unsubscribe` for a component that leaves, and `forget_unused`
+now and then in an app with many keys. Answers do not grow old by themselves
+and are not kept across a page load.
+
 ## Shared context
 
 Keep a `Context` alongside the component tree. Children inherit the current
@@ -536,8 +604,11 @@ covers only that Runtime/HTML path. The tests
 level, not component integration.
 
 `plural` and `read_plural` give the form of a counted message that the current
-locale uses, and `choose_locale` changes to the first of the user's languages
-that the catalog has; [ui's README](../ui/README.md#plural-forms-and-the-users-languages)
+locale uses. `format` and `format_plural` also fill the message's
+placeholders, and `read_format` and `read_format_plural` subscribe as well.
+`choose_locale` changes to the first of the user's languages
+that the catalog has, and `direction` says which way it is written, for the
+page's `dir`; [ui's README](../ui/README.md#plural-forms-and-the-users-languages)
 has the rules. In a browser, [`ui_web::languages()`](../ui-web/README.md#the-users-languages)
 gives that list.
 
@@ -1137,9 +1208,18 @@ for the source, even if several memos update. Builds without
 
 ## Timers
 
-Keep one `Timers` per app. The renderer passes elapsed time from a monotonic
-clock to `advance` between renders. Use `next_deadline` to decide when to
-wake up. A late interval ticks once and keeps its original schedule.
+Keep one `Timers` per app, in its state, and return it from `App::timers`. A
+web page (`ui-web`) and a macOS window (`ui-desktop`) then run the timers and
+draw the app again after each tick. Without `App::timers` no timer runs.
+[The stopwatch](../ui-web/examples/stopwatch.rs) is a whole app. `ui-live`,
+`ui-server` and `ui-terminal` don't run timers yet.
+
+A late interval ticks once and keeps its original schedule. Browsers slow the
+timers of a page that is out of sight, so don't measure time by counting ticks.
+
+A renderer calls `Runtime::set_now` before each event, `Runtime::tick` when a
+timer is due, and `Runtime::wait` after both to learn when that is. Outside an
+app, `Timers::advance` and `next_deadline` do the same:
 
 ```rust
 use std::cell::Cell;
@@ -1169,6 +1249,38 @@ Use `cx.timeout` for a single call. Call the hooks in the same order on
 each render. A new clock or delay restarts a timer. Otherwise the callback
 sees the latest props and a completed timeout stays finished. Removing the
 component cancels its timers. A zero wait is due on the next `advance`.
+
+## Springs and keyframes
+
+A `Motion` is one number that moves: a place, a size, an opacity. The view
+reads `value()` as it reads any other state. Hand each frame of the screen
+to `advance`, which says whether another one is needed.
+
+```rust
+use ui_state::motion::{Ease, Frame, Keyframes, Motion, Spring};
+
+let mut left = Motion::new(0.0);
+left.spring_to(300.0, Spring::new(120.0, 9.0).unwrap());
+left.advance(Frame { ms: 16.0, reduced: false });
+assert!(left.value() > 0.0 && left.is_moving());
+
+// It goes on from where it is, at the speed it has.
+left.spring_to(0.0, Spring::new(120.0, 22.0).unwrap());
+while left.advance(Frame { ms: 16.0, reduced: false }) {}
+assert_eq!(left.value(), 0.0);
+
+let shake = Keyframes::new().to(20.0, 80, Ease::Out).to(-20.0, 160, Ease::InOut).to(0.0, 80, Ease::In);
+left.play(shake);
+
+// For a person who asks for less motion it is at the end at once.
+assert!(!left.advance(Frame { ms: 0.0, reduced: true }));
+```
+
+The first number of a `Spring` is its pull and the second its brake. With a
+brake under twice the square root of the pull it swings past the target.
+The place depends on the time alone, so a slow screen or a page that was
+hidden ends in the same place. On a page the frames come from
+[`ui_web::frames`](../ui-web/README.md#move-things-from-code).
 
 ## Headless tests
 

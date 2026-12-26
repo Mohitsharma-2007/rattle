@@ -4,28 +4,10 @@
 //! calls are Carbon's: AppKit has none that need no permission from the user. Never absorbs a menu item's shortcut,
 //! which AppKit handles while the program is in front.
 
+pub use super::program::hotkey::*;
 use super::menu::Held;
 use super::*;
 use std::mem::transmute;
-
-pub struct Hotkey {
-    /// What `Program::pressed` and `Program::refused` get.
-    pub number: u64,
-    /// The character on the key, or the one AppKit names a key without one by (`NSF1FunctionKey`).
-    pub key: char,
-    pub held: Held,
-}
-
-/// Why a shortcut does not work.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Refusal {
-    /// macOS uses it, or a program holds it for itself, this one too.
-    Taken,
-    /// The keyboard layout in use has no such key.
-    NoKey,
-    /// macOS said no for another reason.
-    Failed,
-}
 
 type Status = i32;
 

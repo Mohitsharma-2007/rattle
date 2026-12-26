@@ -368,7 +368,7 @@ status=0
 
 # The programs that run on a Windows machine (`std_windows/windows/`) compile for Windows.
 for program in args/argprint env/environment env/exitcode env/paths net/calls net/inherit net/join net/names net/options net/tcp \
-    streams/stdin; do
+    streams/stdin os_names; do
     rm -rf program
     mkdir -p program
     cp "$here/std_windows/windows/$program.rt" program/app.rt

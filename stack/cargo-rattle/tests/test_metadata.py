@@ -186,6 +186,13 @@ class MetadataTests(unittest.TestCase):
         package = metadata(str(self.prog))["root"]["package"]
         self.assertEqual((package["name"], package["version"]), ("app", "0.3.0"))
 
+    def test_a_rattle_toml_that_is_not_valid_toml_is_refused(self):
+        (self.prog / "rattle.toml").write_text("[package\nname = \"app\"\n", encoding="utf-8")
+        code, _, err = run_cargo_rattle("metadata", str(self.prog))
+        self.assertEqual(code, 1)
+        self.assertIn("rattle.toml cannot be read as TOML", err)
+        self.assertNotIn("Traceback", err)
+
     def test_refusals(self):
         for what, setup in (
                 ("no Rattle.json", lambda: None),

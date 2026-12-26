@@ -1,0 +1,23 @@
+# Copyright 2026 Open Rattle contributors
+# SPDX-License-Identifier: Apache-2.0
+
+load("//bazel:rules.bzl", "rattle_library")
+
+# Nothing in this crate is proved, and no proved crate or program may use it (see compiler/backend/wasm/src/lib.rt).
+rattle_library(
+    name = "mid_wasm",
+    proved = False,
+    const_eval = True,
+    logic = "//compiler:backend_logic",
+    deps = [
+        "//compiler/backend/codegen/common/graph:o3_graph",
+        "//compiler/backend/codegen/optimizing/ir/ids",
+        "//compiler/backend/codegen/optimizing/ir/mid",
+        "//compiler/backend/codegen/optimizing/ir/mid_flow",
+        "//compiler/backend/codegen/optimizing/ir/mid_func",
+        "//compiler/backend/codegen/optimizing/support",
+        "//compiler/backend/object",
+        "//compiler/backend/x86/machine",
+        "//library/std",
+    ],
+)

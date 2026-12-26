@@ -149,15 +149,17 @@ mod _ (plan : Plan) where
   -- A thunk's frame is small, so it may test afterwards.
   abbrev pub OpenFrame : Fragment
   OpenFrame = Given ((locals_depth plan ≤ plan.greatest_depth) × (fixed_size ≤ 2 ^ 31)) (
-      StoreWord (below Rsp 8) Rbp
-      ▹ Is (Lea Rbp (below Rsp 8))
+      Is (Lea Rsp (below Rsp 8))
+      ▹ StoreWord (above Rsp 0) Rbp
+      ▹ Is (Lea Rbp (above Rsp 0))
       ▹ Is (Lea Rsp (below Rbp fixed_size))
       ▹ CheckStack)
 
   abbrev pub OpenAnyFrame : Fragment
   OpenAnyFrame = Given ((locals_depth plan ≤ plan.greatest_depth) × (fixed_size ≤ 2 ^ 31)) (
-      StoreWord (below Rsp 8) Rbp
-      ▹ Is (Lea Rbp (below Rsp 8))
+      Is (Lea Rsp (below Rsp 8))
+      ▹ StoreWord (above Rsp 0) Rbp
+      ▹ Is (Lea Rbp (above Rsp 0))
       ▹ Is (Lea Rax (below Rbp fixed_size))
       ▹ LowerStack Rax)
 

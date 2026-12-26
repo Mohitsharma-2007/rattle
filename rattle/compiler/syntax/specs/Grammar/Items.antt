@@ -6,7 +6,7 @@ from Prim.Native.String use String
 from Rattle.base.specs.Text use Text
 from Rattle.syntax.specs.Ast use Ast, Modifiers, Sort, no_modifiers
 from Rattle.syntax.specs.Grammar.Expressions use
-    at_asm, at_macro_rules, clauses, condition, pattern_parameter
+    at_macro_rules, at_modifier_word, at_union, clauses, condition, pattern_parameter
 from Rattle.syntax.specs.Grammar.Patterns use alternative
 from Rattle.syntax.specs.Grammar.Types use
     angle_comma, argument, at_angle_end, at_logic, binder, bounds, closing_angle, expr, path, trait,
@@ -238,10 +238,8 @@ declaration =
         · ("as" ⇒ is Some · value_name ∣ is None)
         ~ ";")
     ∣ "extern" ⇒ (abi >>= λ it. "fn" ⇒ function (Some it) ∣ is (Ast.extern_block it) · members)
-    ∣ is Ast.macro_rules <· token at_macro_rules <· any_token · identifier · item_group
-
-abbrev pub at_modifier_word : Test
-at_modifier_word = at_word (codes "safe") and (second "fn" or second "static") or at_asm
+    ∣ when at_macro_rules (is Ast.macro_rules <· any_token <· any_token · identifier · item_group)
+    ∣ is Ast.union_item <· token at_union · identifier · generics · predicates · fields
 
 abbrev pub modifiers : Rule Modifiers
 modifiers =
@@ -260,7 +258,7 @@ item =
     when (next "#" and second "!")
       (is (Ast.declared Ast.nil Ast.private no_modifiers) · (is Ast.inner_attribute · attribute))
     ∣ when
-        (at_plain_path and non at_modifier_word and non at_macro_rules
+        (at_plain_path and non at_modifier_word and non at_macro_rules and non at_union
           or next "#" and at_hinted_call)
         (is (Ast.declared Ast.nil Ast.private no_modifiers)
           · (is Ast.macro_item · hinted (path false) ~ "!" · item_group))

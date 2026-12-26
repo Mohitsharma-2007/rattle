@@ -1,19 +1,19 @@
 The words of a match's refusals, on samples built by hand: crates/antt-elab/src/tests/matches_words/cubes.rs; matches_words.rs beside that folder says how to renew this file.
 
 match-split-inside-a-cube: the face is a recursive field
-  `x` is matched after a dimension whose face `φ` is no earlier constructor's value (it is a recursive field): antt matches such an argument before the dimension, and cannot here, since its type depends on the dimension, or on an argument that must stay after it
+  `x` is matched after a dimension whose face `φ` is no earlier constructor's value (it is a recursive field): antt matches such an argument before the dimension, and cannot here, since its type depends on the dimension, or on an argument that must stay after it; after the dimension it cannot yet match one whose type has an index or a path constructor or depends on an argument between the two, nor match further beneath a recursive call
   PERHAPS: declare `x` before the argument that brings the dimension in
 
 match-split-inside-a-cube: a composition
-  `x` is matched after a dimension whose face `φ` is no earlier constructor's value (it is a composition): antt matches such an argument before the dimension, and cannot here, since its type depends on the dimension, or on an argument that must stay after it
+  `x` is matched after a dimension whose face `φ` is no earlier constructor's value (it is a composition): antt matches such an argument before the dimension, and cannot here, since its type depends on the dimension, or on an argument that must stay after it; after the dimension it cannot yet match one whose type has an index or a path constructor or depends on an argument between the two, nor match further beneath a recursive call
   PERHAPS: declare `x` before the argument that brings the dimension in
 
 match-split-inside-a-cube: a coercion
-  `x` is matched after a dimension whose face `φ` is no earlier constructor's value (it is a coercion): antt matches such an argument before the dimension, and cannot here, since its type depends on the dimension, or on an argument that must stay after it
+  `x` is matched after a dimension whose face `φ` is no earlier constructor's value (it is a coercion): antt matches such an argument before the dimension, and cannot here, since its type depends on the dimension, or on an argument that must stay after it; after the dimension it cannot yet match one whose type has an index or a path constructor or depends on an argument between the two, nor match further beneath a recursive call
   PERHAPS: declare `x` before the argument that brings the dimension in
 
 match-split-inside-a-cube: the result type's own boundary
-  `x` is matched after a dimension whose face `φ` is no earlier constructor's value (it is the result type's own boundary): antt matches such an argument before the dimension, and cannot here, since its type depends on the dimension, or on an argument that must stay after it
+  `x` is matched after a dimension whose face `φ` is no earlier constructor's value (it is the result type's own boundary): antt matches such an argument before the dimension, and cannot here, since its type depends on the dimension, or on an argument that must stay after it; after the dimension it cannot yet match one whose type has an index or a path constructor or depends on an argument between the two, nor match further beneath a recursive call
   PERHAPS: declare `x` before the argument that brings the dimension in
 
 match-pattern-at-a-pretype

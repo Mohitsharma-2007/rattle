@@ -1,0 +1,10 @@
+closure: 13
+reference: 13
+function: 8 12
+changes: 20 6
+lent: 8 10
+annotated: 12
+silent: abc
+two: false
+handler: ok 25, failed: zero
+moved: 98

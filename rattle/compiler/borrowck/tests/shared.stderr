@@ -1,16 +1,16 @@
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> shared.rt:23:10
    |
 23 |     Some(a.zip(b).next()?.0)
    |          ^^^^^^^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> shared.rt:27:10
    |
 27 |     Some(a.zip(b).next()?.1)
    |          ^^^^^^^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> shared.rt:31:5
    |
 31 |     a.rev().next()

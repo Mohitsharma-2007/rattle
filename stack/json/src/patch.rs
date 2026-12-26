@@ -19,7 +19,6 @@ use crate::decode::MAX_DEPTH;
 use crate::pointer;
 use crate::Value;
 use std::borrow::Cow;
-use std::collections::HashMap;
 
 /// The most nodes `apply` will build in one document.
 ///
@@ -317,8 +316,8 @@ fn slot<'a>(root: &'a Value, path: &str) -> (Option<&'a Value>, usize) {
         return (None, 0);
     };
     match pointer::resolve(root, &parent_path) {
-        Ok(Value::Object(entries)) => match entries.iter().find(|(k, _)| *k == last) {
-            Some((_, old)) => (Some(old), 0),
+        Ok(Value::Object(entries)) => match entries.get(&last) {
+            Some(old) => (Some(old), 0),
             None => (None, last.len()),
         },
         _ => (None, 0),
@@ -363,7 +362,7 @@ fn add(doc: &mut Document, path: &str, value: Cow<'_, Value>) -> Result<(), &'st
     let parent = pointer::resolve_mut(&mut doc.root, &parent_path).map_err(|e| e.0)?;
     match parent {
         Value::Object(entries) => {
-            if let Some((_, old)) = entries.iter_mut().find(|(k, _)| *k == last) {
+            if let Some(old) = entries.get_mut(&last) {
                 (doc.size, doc.bytes) = grown(have, path, weight, Some(old))?;
                 *old = value.into_owned();
             } else {
@@ -396,10 +395,10 @@ fn remove(doc: &mut Document, path: &str) -> Result<Value, &'static str> {
     let mut key_bytes = 0;
     let value = match parent {
         Value::Object(entries) => {
-            let Some(pos) = entries.iter().position(|(k, _)| *k == last) else {
+            let Some(at) = entries.position(&last) else {
                 return Err("no such key to remove");
             };
-            let (key, value) = entries.remove(pos);
+            let (key, value) = entries.remove(at);
             key_bytes = key.len();
             value
         }
@@ -448,11 +447,7 @@ fn json_eq(a: &Value, b: &Value) -> bool {
             x.len() == y.len() && x.iter().zip(y.iter()).all(|(a, b)| json_eq(a, b))
         }
         (Value::Object(x), Value::Object(y)) => {
-            // Looked up by key in a map: searching the other list for each key
-            // would take the square of a large object's size.
-            let others: HashMap<&str, &Value> = y.iter().map(|(k, v)| (k.as_str(), v)).collect();
-            x.len() == y.len()
-                && x.iter().all(|(k, v)| others.get(k.as_str()).is_some_and(|v2| json_eq(v, v2)))
+            x.len() == y.len() && x.iter().all(|(k, v)| y.get(k).is_some_and(|v2| json_eq(v, v2)))
         }
         _ => false,
     }

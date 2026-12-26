@@ -54,7 +54,7 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         name: "package",
-        about: "make a built program into a macOS app or a Linux package",
+        about: "make a built program into a macOS app or a Linux or Windows package",
         takes: Value::File,
         options: &[
             ("--config", Value::File, "the settings file"),
@@ -63,6 +63,7 @@ pub const COMMANDS: &[Command] = &[
             ("--dmg", Value::Nothing, "also write a disk image"),
             ("--deb", Value::Nothing, "make a package for Debian and Ubuntu instead"),
             ("--rpm", Value::Nothing, "make a package for Fedora and openSUSE instead"),
+            ("--msi", Value::Nothing, "make a package for Windows instead"),
         ],
     },
     Command {

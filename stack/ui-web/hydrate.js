@@ -3,7 +3,7 @@ function warn(path, why) {
     console.warn("ui-web: " + why, path);
 }
 
-export function hydrate(host, app, {frame, build, syncAttrs, release, report = warn}) {
+export function hydrate(host, app, {frame, build, childSpace, syncAttrs, release, report = warn}) {
     // Look one sibling ahead so a missing or extra child need not displace
     // the following nodes. An id can distinguish siblings with the same tag.
     function matches(node, tree) {

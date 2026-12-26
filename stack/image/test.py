@@ -24,6 +24,11 @@ Builds the crate with stack/test.sh and a small program against it, then:
    Lanczos filter gives when run here in linear light on colour multiplied
    by alpha (each channel a float picture), on random pictures with alpha
    made smaller and larger. Needs NumPy.
+6. ICC profiles: image::icc::to_srgb gives, within 1 in every channel, what
+   LittleCMS gives (Pillow's ImageCms, relative to white, without its short
+   way for 8-bit pictures; how far that one is apart is printed too), with
+   the profiles of icc_fixtures.py on random pictures and
+   on pictures of random colours. Alpha is kept.
 
     python3 -B stack/image/test.py [--count N] [--seed S] [--max-side N] [--keep DIR]
 """
@@ -43,6 +48,9 @@ from PIL import Image, ImageDraw, ImageFile, ImageFilter, ImageOps
 
 HERE = Path(__file__).resolve().parent
 STACK = HERE.parent
+sys.path.insert(0, str(STACK))
+import programs  # noqa: E402
+from icc_fixtures import PROFILES, littlecms  # noqa: E402
 
 # Pillow writes progressive and optimised files in one go only with a buffer
 # large enough for the whole file.
@@ -83,7 +91,11 @@ fn main() {
             let (w, h) = (args[3].parse().expect("a width"), args[4].parse().expect("a height"));
             image::resize(&picture(&args[2]), w, h).expect("a size").pixels().to_vec()
         }
-        _ => panic!("decode FILE | jpeg RAW QUALITY | png RAW | resize RAW WIDTH HEIGHT"),
+        "icc" => {
+            let icc = std::fs::read(&args[3]).expect("read the profile");
+            image::icc::to_srgb(&picture(&args[2]).with_icc(Some(icc))).expect("a profile").pixels().to_vec()
+        }
+        _ => panic!("decode FILE | jpeg RAW QUALITY | png RAW | resize RAW WIDTH HEIGHT | icc RAW PROFILE"),
     };
     std::io::stdout().write_all(&out).expect("write");
 }
@@ -91,14 +103,9 @@ fn main() {
 
 
 def build_tool(workdir):
-    out = Path(workdir) / "out"
-    subprocess.run([str(STACK / "test.sh"), "image"], check=True, stdout=subprocess.DEVNULL,
-                   env={**os.environ, "STACK_OUT": str(out), "STACK_RUSTFLAGS": "-C opt-level=3"})
-    src, exe = Path(workdir) / "tool.rs", Path(workdir) / "tool"
+    src = Path(workdir) / "tool.rs"
     src.write_text(TOOL_SOURCE)
-    subprocess.run(["rustc", "--edition", "2024", "-C", "opt-level=3", "-L", str(out),
-                    "--extern", f"image={out / 'libimage.rlib'}", str(src), "-o", str(exe)], check=True)
-    return str(exe)
+    return str(programs.build(Path(workdir) / "out", ["image"], {"tool": src}, flags="-C opt-level=3")["tool"])
 
 
 def ours(tool, path):
@@ -371,6 +378,31 @@ def check_resizing(tool, rng, workdir):
     return failures
 
 
+def check_profiles(tool, rng, workdir):
+    import numpy as np
+    failures, worst, count, colours, fast_two, fast_worst = 0, 0, 40, 0, 0, 0
+    path = os.path.join(workdir, "profile.icc")
+    for i in range(count):
+        w, h = rng.randint(1, MAX_SIDE), rng.randint(1, MAX_SIDE)
+        img = picture(rng, w, h, False) if i % 2 else Image.frombytes("RGB", (w, h), rng.randbytes(w * h * 3))
+        name = list(PROFILES)[i // 2 % len(PROFILES)]
+        icc = PROFILES[name][1]
+        Path(path).write_bytes(icc)
+        rgba = img.convert("RGBA")
+        rgba.putalpha(Image.linear_gradient("L").resize((w, h)))
+        mine = np.frombuffer(encoded(tool, workdir, rgba, "icc", path), np.uint8).reshape(-1, 4).astype(np.int64)
+        apart = [np.abs(mine[:, :3] - np.frombuffer(littlecms(icc, img.tobytes(), fast), np.uint8).reshape(-1, 3)).max(1)
+                 for fast in (False, True)]
+        worst, fast_worst = max(worst, int(apart[0].max())), max(fast_worst, int(apart[1].max()))
+        colours, fast_two = colours + w * h, fast_two + int((apart[1] > 1).sum())
+        if apart[0].max() > 1 or (mine[:, 3] != np.frombuffer(rgba.tobytes(), np.uint8)[3::4]).any():
+            print(f"FAIL profiles {i}: {name}, {w}x{h}, max diff {apart[0].max()}, or another alpha")
+            failures += 1
+    print(f"{'ok' if not failures else 'FAIL'} ICC profiles: {count} pictures, {colours} pixels, max diff {worst} from "
+          f"LittleCMS; with its short way max diff {fast_worst}, {fast_two} pixels more than 1")
+    return failures
+
+
 def main():
     global MAX_SIDE
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -388,6 +420,7 @@ def main():
         failures += check_png_reading(tool, rng, workdir, args.count, args.keep)
         failures += check_png_writing(tool, rng, workdir)
         failures += check_resizing(tool, rng, workdir)
+        failures += check_profiles(tool, rng, workdir)
     if failures:
         raise SystemExit(f"FAIL {failures} failures")
 

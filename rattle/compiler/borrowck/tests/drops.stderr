@@ -1,4 +1,4 @@
-error: a borrowed value doesn't live long enough
+error[short-lived-value]: a borrowed value doesn't live long enough
   --> drops.rt:13:71
    |
 13 | fn bad_declared_before() { let _g; let mut x = 1; _g = Guard(&mut x); }
@@ -8,7 +8,7 @@ note: the borrow is at drops.rt:13:62
 13 | fn bad_declared_before() { let _g; let mut x = 1; _g = Guard(&mut x); }
    |                                                              ^^^^^^
 
-error: a borrowed value doesn't live long enough
+error[short-lived-value]: a borrowed value doesn't live long enough
   --> drops.rt:14:78
    |
 14 | fn bad_declared_before_return() { let _g; let mut x = 1; _g = Guard(&mut x); return; }
@@ -18,7 +18,7 @@ note: the borrow is at drops.rt:14:69
 14 | fn bad_declared_before_return() { let _g; let mut x = 1; _g = Guard(&mut x); return; }
    |                                                                     ^^^^^^
 
-error: this is assigned while it is borrowed
+error[borrow-conflict]: this is assigned while it is borrowed
   --> drops.rt:17:96
    |
 17 | fn bad_maybe_moved_away(c: bool) { let mut x = 1; let g = Guard(&mut x); if c { drop(g); } x = 2; }
@@ -28,13 +28,13 @@ note: the borrow is at drops.rt:17:65
 17 | fn bad_maybe_moved_away(c: bool) { let mut x = 1; let g = Guard(&mut x); if c { drop(g); } x = 2; }
    |                                                                 ^^^^^^
 
-error: a value is dropped while it is borrowed
+error[short-lived-value]: a value is dropped while it is borrowed
   --> drops.rt:19:54
    |
 19 | fn bad_outlives_drop<'a>(g: Guard<'a>) -> &'a mut u8 { &mut *g.0 }
    |                                                      ^^^^^^^^^^^^^
 
-error: a value is dropped while it is borrowed
+error[short-lived-value]: a value is dropped while it is borrowed
   --> drops.rt:25:82
    |
 25 | fn bad_boxed_guard() { let _b; let m = Mutex::new(0u8); _b = Box::new(m.lock()); }
@@ -44,7 +44,7 @@ note: the borrow is at drops.rt:25:71
 25 | fn bad_boxed_guard() { let _b; let m = Mutex::new(0u8); _b = Box::new(m.lock()); }
    |                                                                       ^
 
-error: a value is dropped while it is borrowed
+error[short-lived-value]: a value is dropped while it is borrowed
   --> drops.rt:27:80
    |
 27 | fn bad_outlives_lock(m: &Mutex<u8>) -> &mut u8 { let mut g = m.lock(); &mut *g }
@@ -54,7 +54,7 @@ note: the borrow is at drops.rt:27:78
 27 | fn bad_outlives_lock(m: &Mutex<u8>) -> &mut u8 { let mut g = m.lock(); &mut *g }
    |                                                                              ^
 
-error: a borrowed value doesn't live long enough
+error[short-lived-value]: a borrowed value doesn't live long enough
   --> drops.rt:32:72
    |
 32 | fn bad_other_lifetime(k: &u8) { let _b; let x = 1u8; _b = Both(k, &x); }
@@ -64,7 +64,7 @@ note: the borrow is at drops.rt:32:67
 32 | fn bad_other_lifetime(k: &u8) { let _b; let x = 1u8; _b = Both(k, &x); }
    |                                                                   ^^
 
-error: a borrowed value doesn't live long enough
+error[short-lived-value]: a borrowed value doesn't live long enough
   --> drops.rt:42:80
    |
 42 | fn bad_type_in_a_binding() { let _v; let x = 1u8; _v = Visited(&x, 1u8, &1u8); }
@@ -74,7 +74,7 @@ note: the borrow is at drops.rt:42:64
 42 | fn bad_type_in_a_binding() { let _v; let x = 1u8; _v = Visited(&x, 1u8, &1u8); }
    |                                                                ^^
 
-error: a borrowed value doesn't live long enough
+error[short-lived-value]: a borrowed value doesn't live long enough
   --> drops.rt:46:76
    |
 46 | fn bad_lifetime_in_a_binding() { let _v; let x = 1u8; _v = Lent(&x, &1u8); }
@@ -84,7 +84,7 @@ note: the borrow is at drops.rt:46:65
 46 | fn bad_lifetime_in_a_binding() { let _v; let x = 1u8; _v = Lent(&x, &1u8); }
    |                                                                 ^^
 
-error: a borrowed value doesn't live long enough
+error[short-lived-value]: a borrowed value doesn't live long enough
   --> drops.rt:50:74
    |
 50 | fn bad_item_in_a_binding() { let _v; let x = 1u8; _v = Passed(&x, &1u8); }
@@ -94,7 +94,7 @@ note: the borrow is at drops.rt:50:63
 50 | fn bad_item_in_a_binding() { let _v; let x = 1u8; _v = Passed(&x, &1u8); }
    |                                                               ^^
 
-error: a borrowed value doesn't live long enough
+error[short-lived-value]: a borrowed value doesn't live long enough
   --> drops.rt:57:76
    |
 57 | fn bad_supertraits_binding() { let _v; let x = 1u8; _v = Hidden(&x, &1u8); }
@@ -104,7 +104,7 @@ note: the borrow is at drops.rt:57:65
 57 | fn bad_supertraits_binding() { let _v; let x = 1u8; _v = Hidden(&x, &1u8); }
    |                                                                 ^^
 
-error: a borrowed value doesn't live long enough
+error[short-lived-value]: a borrowed value doesn't live long enough
   --> drops.rt:65:77
    |
 65 | fn bad_marked_subject() { let _v; let x = 1u8; _v = Marked(&x, Live(&1u8)); }
@@ -114,7 +114,7 @@ note: the borrow is at drops.rt:65:60
 65 | fn bad_marked_subject() { let _v; let x = 1u8; _v = Marked(&x, Live(&1u8)); }
    |                                                            ^^
 
-error: this is assigned while it is borrowed
+error[borrow-conflict]: this is assigned while it is borrowed
   --> drops.rt:76:93
    |
 76 | fn bad_owned() { let (mut x, mut y) = (1, 1u8); let _l = Lender(&mut y, Guard(&mut x)); x = 2; }

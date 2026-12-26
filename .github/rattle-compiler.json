@@ -1,0 +1,55 @@
+{
+  "note": "The Rattle compiler that the runners build and test with. One script reads this file: .github/scripts/rattle_compiler.py, which also says what each field means.",
+  "repository": "openrattleorg/rattle",
+  "workflow": ".github/workflows/bootstrap.yml",
+  "built_twice": "both compilers are the same bytes",
+  "pin": {
+    "commit": "a43b4aa87c1c0a1c4d4ce4b2f973978d974b2659",
+    "expires": "2027-01-22"
+  },
+  "compilers": [
+    {
+      "name": "linux-x86-64",
+      "system": "Linux",
+      "machine": "x86_64",
+      "artifact": "rattle-{commit}",
+      "sha256": "8054d3fa7b6b53818d659822abb32757b4ab36165e30b418e3785d059fa0b1ee"
+    }
+  ],
+  "merges_wait_for": [
+    "ubuntu-latest"
+  ],
+  "targets": [
+    {
+      "name": "linux-x86-64",
+      "runner": "ubuntu-latest",
+      "compiler": "linux-x86-64",
+      "state": "required"
+    },
+    {
+      "name": "macos-arm64",
+      "runner": "macos-latest",
+      "state": "waiting",
+      "waits_for": "the compiler links Mac programs through its one linker path on main, and bootstrap.yml builds it from source on a Mac"
+    },
+    {
+      "name": "windows-x86-64",
+      "runner": "windows-latest",
+      "state": "waiting",
+      "waits_for": "stack/rattle.sh runs on Windows, with the compiler that windows-compiler.yml builds for it"
+    },
+    {
+      "name": "browser-wasm32",
+      "runner": "ubuntu-latest",
+      "state": "waiting",
+      "waits_for": "stack/rattle.sh builds the browser crates with the compiler, which writes WebAssembly"
+    }
+  ],
+  "other_ways": {
+    ".github/workflows/crypto-proofs.yml": "the compiler of a commit's own sources is kept under the key of those sources, and one shared step restores it",
+    ".github/workflows/install.yml": "packages the compiler of the commit's own sources, which one shared step restores",
+    ".github/workflows/last-compiler.yml": "builds the compiler of a named commit, and keeps it under the key of that commit's sources for prove-crates.yml",
+    ".github/workflows/rattle-programs.yml": "the compiler of a commit's own sources is kept under the key of those sources, and one shared step restores it",
+    ".github/workflows/windows-compiler.yml": "builds the Windows compiler with the Linux one of the same sources, which one shared step restores"
+  }
+}

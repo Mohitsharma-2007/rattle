@@ -1,0 +1,17 @@
+error: the WebAssembly backend can't yet compile `takes_a_pointer`: an export that takes or gives something else than a number
+error: the WebAssembly backend can't yet compile `takes_128_bits`: an export that takes or gives a number of 128 bits
+error: the WebAssembly backend can't yet compile `takes_a_wrapper`: an export that takes or gives something else than a number
+error: the WebAssembly backend can't yet compile `takes_text`: an export that takes or gives something else than a number
+error: the WebAssembly backend can't yet compile `gives_a_pair`: an export that takes or gives something else than a number
+error: the WebAssembly backend can't yet compile `is_generic`: an export with generic parameters
+error: the WebAssembly backend can't yet compile `wasm_refused::rounds_once`: a product and a sum that are rounded once
+error: the WebAssembly backend can't yet compile `system call openat`: a module without imports can't call the system
+error: the WebAssembly backend can't yet compile `system call clock_gettime`: a module without imports can't call the system
+error: the WebAssembly backend can't yet compile `system call exit_group`: a module without imports can't call the system
+error: the WebAssembly backend can't yet compile `start of a thread`: a module has only one thread
+it isn't written in Rattle, or the program has no allocator
+  used by `wasm_refused::opens_a_file`
+  used by `wasm_refused::reads_the_time`
+  used by `wasm_refused::starts_a_thread`
+  used by `wasm_refused::exits`
+  used by `wasm_refused::calls_c`

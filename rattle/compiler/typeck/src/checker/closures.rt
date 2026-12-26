@@ -458,7 +458,7 @@ impl<'src> Checker<'src> {
 
         let types = SmallVec::from_slice(self.cx.types(begun.types));
         let signature = self.function_of(begun.binds, types.as_slice(), begun.result);
-        let ty = self.cx.make(Head::Closure(count(self.cx.closures())), &[], &[signature]);
+        let ty = self.cx.closure_type(signature, None);
         let closure = Closure::new(ty, begun.is_move, begun.kind, begun.parameters, body);
         let index = self.cx.add_closure(closure);
         let made = self.cx.add(ExprKind::Closure(index), ty, begun.span);

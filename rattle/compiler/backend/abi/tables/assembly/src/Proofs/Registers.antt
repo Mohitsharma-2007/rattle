@@ -65,7 +65,7 @@ mod _ (it : Activation) (frame : ℕ) where
       : Type 0 where
     pub has_variable : (number address : ℕ)
         → number < count
-        → address + 8 * (number + 1) ≡ frame
+        → address ≡ frame + 8 * (number + 1)
         → stack address ≡ value_of number variables
     pub has_scratch : (index : ℕ)
         → index < scratch_words

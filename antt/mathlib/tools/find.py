@@ -646,6 +646,12 @@ def codes(types, chosen):
                 yield module, there, name
 
 
+def processors():
+    """How many processors this process may use. Where Python can't tell, as on macOS, all of them."""
+    ours = getattr(os, "sched_getaffinity", None)
+    return len(ours(0)) if ours else os.cpu_count() or 1
+
+
 def stating(job):
     """The declarations of a file whose statement, with its blocks, has each word."""
     file, words = job
@@ -672,7 +678,7 @@ def stating(job):
 def stated(asked):
     words, here = [spelled(w) for w in asked], {r[2:]: r[1] for r in table()[0]}
     jobs = [(file, words) for file in sources()]
-    with Pool(min(8, len(os.sched_getaffinity(0)))) as pool:
+    with Pool(min(8, processors())) as pool:
         found = sorted(d for ds in pool.imap_unordered(stating, jobs, 50) for d in ds)
     for *_, module, name, says in found[:40]:
         print(here.get((module, name), name), says[:200] + "…" * (len(says) > 200))
@@ -845,7 +851,7 @@ def all_simp_lemmas():
         found = json.loads(kept.read_text("utf-8"))
         return [(*map(set, d[:3]), *d[3:]) for d in found]
     gathered()  # before the workers fork, so that they share it
-    with Pool(min(8, len(os.sched_getaffinity(0)))) as pool:
+    with Pool(min(8, processors())) as pool:
         found = [d for ds in pool.imap_unordered(simp_lemmas, files, 50) for d in ds]
     with suppress(OSError):
         home.mkdir(parents=True, exist_ok=True)

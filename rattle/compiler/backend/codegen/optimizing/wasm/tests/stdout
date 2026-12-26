@@ -1,0 +1,108 @@
+copy of a register's length: written
+fused: a product and a sum that are rounded once
+sum of three: written
+fused lanes: products and sums of lanes that are rounded once
+fused lanes: products and sums of lanes that are rounded once
+atomic load at a register: written
+atomic store at a register: written
+call of the descriptor in a register: written
+call of the code in a register: a call through a pointer to a C function
+atomic load at a constant: an atomic load at an address that is a constant
+atomic store at a constant: an atomic store at an address that is a constant
+call of the descriptor in a constant: a call through a descriptor that is a constant
+call of the code in a constant: a call through a pointer to a C function
+no atomic step: an atomic step that isn't one
+loop entered in one place: written
+loop entered in two places: a loop that is entered in two places
+call of a descriptor with 255 words: written with 255 products
+call of a descriptor with 256 words: written with 256 products
+table: written
+switch with other numbers: a switch that isn't a table, which an earlier pass should have replaced
+switch from 7: a switch that isn't a table, which an earlier pass should have replaced
+switch with a gap: a switch that isn't a table, which an earlier pass should have replaced
+switch above 32 bits: a switch that isn't a table, which an earlier pass should have replaced
+switch without a key: a switch that isn't a table, which an earlier pass should have replaced
+each Add: written 8 16 32 64
+each Sub: written 8 16 32 64
+each Mul: written 16 32 64; refused: a sum, product or shift of lanes of this width
+each MulHigh: written none; refused: a sum, product or shift of lanes of this width
+each And: written 8 16 32 64
+each Or: written 8 16 32 64
+each Xor: written 8 16 32 64
+each Shl: written 64; refused: a sum, product or shift of lanes of this width
+each Shr: written 64; refused: a sum, product or shift of lanes of this width
+each Sar: written 64; refused: a sum, product or shift of lanes of this width
+each Rol: written none; refused: a sum, product or shift of lanes of this width
+each Deposit: written none; refused: a sum, product or shift of lanes of this width
+each Extract: written none; refused: a sum, product or shift of lanes of this width
+each MulHighSigned: written none; refused: a sum, product or shift of lanes of this width
+test: written 8 16 32 64
+floats Add: written 8 16 32 64
+lowest float Add: written 8 16 32 64
+floats Sub: written 8 16 32 64
+lowest float Sub: written 8 16 32 64
+floats Mul: written 8 16 32 64
+lowest float Mul: written 8 16 32 64
+floats Div: written 8 16 32 64
+lowest float Div: written 8 16 32 64
+floats Sqrt: written 8 16 32 64
+lowest float Sqrt: written none; refused: a calculation with lanes of floats
+floats Trunc: written 8 16 32 64
+lowest float Trunc: written none; refused: a calculation with lanes of floats
+floats Floor: written 8 16 32 64
+lowest float Floor: written none; refused: a calculation with lanes of floats
+floats Ceil: written 8 16 32 64
+lowest float Ceil: written none; refused: a calculation with lanes of floats
+floats Round: written none; refused: a calculation with lanes of floats
+lowest float Round: written none; refused: a calculation with lanes of floats
+floats RoundEven: written 8 16 32 64
+lowest float RoundEven: written none; refused: a calculation with lanes of floats
+test of floats: written 8 16 32 64
+lanes AndNot: written 8 16 32 64
+lanes Shl: written 8 16 32 64
+lanes Shr: written 8 16 32 64
+lanes Sar: written 8 16 32 64
+lanes ZipLow: written 8 16 32; refused: an operation on lanes
+lanes ZipHigh: written 8 16 32; refused: an operation on lanes
+lanes Pack: written 8 16; refused: an operation on lanes
+lanes PackSigned: written 8 16; refused: an operation on lanes
+lanes Narrow: written 8 16 32; refused: an operation on lanes
+lanes MulWide: written 8 16 32 64
+lanes MulAdd: written 8 16 32 64
+lanes SumAbs: written none; refused: an operation on lanes
+lanes Tops: written 8 16 32 64
+lanes IntToFloat: written 32; refused: an operation on lanes
+lanes ShlBy: written none; refused: a shift of lanes by lanes
+lanes ShrBy: written none; refused: a shift of lanes by lanes
+lanes SarBy: written none; refused: a shift of lanes by lanes
+lanes AddClamped: written 8 16; refused: an operation on lanes
+lanes SubClamped: written 8 16; refused: an operation on lanes
+lanes AddClampedSigned: written 8 16; refused: an operation on lanes
+lanes SubClampedSigned: written 8 16; refused: an operation on lanes
+lanes ExtendLow: written 8 16 32; refused: an operation on lanes
+lanes ExtendHigh: written 8 16 32; refused: an operation on lanes
+lanes MulHighSigned: written none; refused: an operation on lanes
+lanes Magnitude: written 8 16 32 64
+lanes FloatToInt: written none; refused: an operation on lanes
+lanes Quotient: written none; refused: a quotient of lanes
+lanes WidenFloatLow: written none; refused: an operation on lanes
+lanes WidenFloatHigh: written none; refused: an operation on lanes
+lanes NarrowFloats: written none; refused: an operation on lanes
+lanes IntToDoubleLow: written none; refused: an operation on lanes
+lanes IntToDoubleHigh: written none; refused: an operation on lanes
+lanes DoublesToInts: written none; refused: an operation on lanes
+lanes Rol: written none; refused: an operation on lanes
+lanes MulAddBytes: written none; refused: an operation on lanes
+lanes MulLongLow: written none; refused: an operation on lanes
+lanes MulLongHigh: written none; refused: an operation on lanes
+lanes SpreadLow: written 8 16 32 64
+lanes SpreadHigh: written 8 16 32 64
+pick: written 8 16 32 64
+pick of no lane: written none; refused: a shuffle that names no lane
+shift and: written 8 16 32 64
+choose the less: written 8 16 32 64
+choose the equal: written none; refused: a choice between equal lanes
+lookup: written 8 16 32 64
+slide: written 8 16 32 64
+slide beyond both words: written none; refused: a shuffle that names no lane
+choose floats: written 8 16 32 64

@@ -66,7 +66,16 @@ pub fn run(arguments: &Arguments<'_>) -> Result<(), String> {
     std::io::stderr().write_all(run.stderr()).map_err(
         |error| format!("error: can't print the program's errors: {error}"),
     )?;
-    disk::write(arguments.output, format!("{run}\n").as_bytes())
+    disk::write(arguments.output, format!("{run}\n").as_bytes())?;
+    if run.outcome().is_finished() {
+        return Ok(());
+    }
+
+    let limit = match run.reached() {
+        Some(limit) => format!("\n  {}", limit.message()),
+        None => String::new(),
+    };
+    Err(format!("error: the program was stopped, since it {}{limit}", run.outcome()))
 }
 
 #[never_panics]

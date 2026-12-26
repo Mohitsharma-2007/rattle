@@ -78,6 +78,10 @@ pub enum Error {
     },
     /// A struct or a variant is written with the wrong brackets, or this names neither.
     WrongConstructor,
+    /// The literal of a union has to name one field, and no base.
+    UnionLiteral,
+    /// A pattern can't tell which field of a union was written.
+    UnionPattern,
     /// The alternatives of a pattern bind different names.
     InconsistentBindings,
     RepeatedBinding,

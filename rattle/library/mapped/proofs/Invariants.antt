@@ -1,0 +1,23 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The static that has the ledger.
+mod invariants {𝓁} where
+use Rattle.mapped.crate.src
+from Rattle.mapped.specs use Extra
+from RattleDescriptions.Crate {𝓁} use StaticItem
+from RattleIntegers.Integer use pos
+from RattleLanguage.Syntax use u8
+from RattleLanguage.Value use Value, aggregate, to_values
+from RattleOwnership.Model use nil
+from RattleOwnership.Name {𝓁} use concrete_of
+from std.List use [], ◌∷◌
+from std.Option use some
+
+abbrev pub BLOCKS : StaticItem
+BLOCKS = record {
+  mir = src.BLOCKS;
+  type = λ _. Extra;
+  model = nil;
+  value = some λ _. aggregate (concrete_of Extra) 0 (to_values [ Value.int u8 (pos 0) ]);
+}

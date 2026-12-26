@@ -8,10 +8,18 @@ body:
   kind: public open-source fork
   layout:
     rattle/: The compiler and runtime from upstream, plus the fork's changes (listed in the fork changes ledger).
+    antt/: The AnTT proof checker from upstream, plus the fork's changes.
+    x86-model/: Upstream's formal model of x86 processors and Linux processes, in Lean and AnTT.
+    arm64-model/: The A64 integer model, started (Lean).
+    ptx-model/: A small model of one PTX-like kernel, in Lean and AnTT; not a full PTX model.
+    win-model/: What the Windows functions a Rattle program can reach may do, in Lean and AnTT.
+    skills/: Agent skills (antt, rattle, optimize, redtest).
+    docs/: The project YAML templates.
     stack/: Std-only crates for the web stack (http, http2, server, ui and the rest), tested by stack/test.sh.
     site/: The static site behind openrattle.org.
     rfcs/: Design RFCs.
     reviews/: Full higher-model review reports.
+    fork-changes/: Rows of the fork-change list that came in a file of their own.
     tools/: Local guards and git hooks.
     .github/: Workflows and the check scripts they run.
   build_folder: One target folder per checkout; every workspace shares it.

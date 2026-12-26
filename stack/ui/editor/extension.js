@@ -79,7 +79,8 @@ async function translate(editor) {
   const { version } = document;
   const html = selection.isEmpty ? await vscode.env.clipboard.readText() : document.getText(selection);
   const { text, said } = await run(["html"], html);
-  const markup = text.trimEnd();
+  // The program writes \n; a file with \r\n keeps it.
+  const markup = text.trimEnd().replace(/\r?\n/g, document.eol === vscode.EndOfLine.CRLF ? "\r\n" : "\n");
   if (markup === "") throw new Error("there is no HTML element in the selection or on the clipboard");
   const from = document.offsetAt(selection.start);
   const line = document.getText().slice(0, from).split("\n").at(-1);

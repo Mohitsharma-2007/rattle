@@ -242,6 +242,11 @@ impl Named {
         fields
     }
 
+    pub fn into_entries(self) -> Vec<(String, Term)> {
+        let Named { entries } = self;
+        entries
+    }
+
     /// `record { name = term; .. }`
     pub fn into_record(self) -> Term {
         Term::record_value(self.into_fields())

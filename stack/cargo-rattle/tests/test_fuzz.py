@@ -22,7 +22,7 @@ import textwrap
 import unittest
 from pathlib import Path
 
-from test_cargo_rattle import _cwd, cargo_rattle, run_cargo_rattle
+from test_cargo_rattle import _cwd, cargo_rattle, no_compiler_around, run_cargo_rattle
 
 MANIFEST = '{"name": "tiny", "version": "0.1.0", "crates": {"tiny": {"path": ".", "deps": ["std"]}}}'
 
@@ -245,8 +245,39 @@ class Loop(unittest.TestCase):
         self.assertEqual(count, 11)
 
 
+class LoopWithMarks(unittest.TestCase):
+    """The loop with `marks`: each input here "runs" the marks that REACH gives for its length."""
+
+    def loop(self, reach, statuses=lambda data: 0, seeds=(), runs=200):
+        kept, said, last = [], [], [b""]
+
+        def execute(data):
+            last[0] = data
+            return ("ok" if statuses(data) == 0 else "exit", statuses(data), str(data), "")
+
+        cargo_rattle.fuzz_loop(execute, list(seeds), random.Random(3), 8, runs=runs,
+                               say=said.append, keep=kept.append, marks=lambda: reach(last[0]))
+        return kept, said
+
+    def test_an_input_is_kept_for_a_new_mark_and_not_for_new_output(self):
+        kept, said = self.loop(lambda data: {len(data) // 3})
+        self.assertEqual(sorted(len(data) // 3 for data in kept), [0, 1, 2])
+        self.assertIn("#1\tNEW\tcov: 1\tcorp: 1\tlen: 0", said)
+        self.assertTrue(said[-1].startswith("#128\tpulse\tcov: 3\tcorp: 3"), said)
+
+    def test_marks_that_other_inputs_had_together_are_not_new(self):
+        reach = {b"a": {1}, b"b": {2}, b"c": {1, 2}, b"d": {1, 2, 3}}
+        kept, _ = self.loop(lambda data: reach.get(data, set()), seeds=[b"a", b"b", b"c", b"d"], runs=0)
+        self.assertEqual(kept, [b"a", b"b", b"d"])
+
+    def test_a_new_status_is_kept_without_a_new_mark(self):
+        kept, _ = self.loop(lambda data: {1}, statuses=len, seeds=[b"", b"a", b"b", b"cc"], runs=0)
+        self.assertEqual(kept, [b"", b"a", b"cc"])
+
+
 # The stand-in for `rattle build ... --output OUT ... app=TARGET,...`. The target's text is
-# Python code, and "building" it makes it an executable that $FAKE_PYTHON runs.
+# Python code, and "building" it makes it an executable that $FAKE_PYTHON runs. Python gets no marks, so
+# these runs are black box; a target that is to be marked is Rattle, with the Python in NAME.py.
 FAKE_COMPILER = """#!/bin/sh
 [ "$1" = build ] || exit 2
 out=""; target=""
@@ -254,12 +285,15 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --output) out="$2"; shift ;;
     app=*) target="${1#app=}"; target="${target%%,*}" ;;
+    tiny=*) crate="${1#tiny=}"; echo "${crate%%,*}" >> "$FAKE_LOG.crate" ;;
   esac
   shift
 done
 echo "build $target" >> "$FAKE_LOG"
 if grep -q COMPILE_ERROR "$target"; then echo "error: the stand-in refuses this"; exit 1; fi
 mkdir -p "$(dirname "$out")"
+case "$target" in */marked/*) if grep -q REFUSE_MARKS "$target"; then echo "error: marks"; exit 1; fi ;; esac
+if [ -f "${target%.rt}.py" ]; then target="${target%.rt}.py"; fi
 { echo "#!$FAKE_PYTHON"; cat "$target"; } > "$out"
 chmod +x "$out"
 """
@@ -310,6 +344,19 @@ class Running(unittest.TestCase):
         folder = self.package / "fuzz" / "artifacts" / name
         return sorted(folder.iterdir()) if folder.is_dir() else []
 
+    def test_a_cycle_between_crates_is_refused_before_building(self):
+        write(self.package, {
+            "Rattle.json": '{"name": "tiny", "version": "0.1.0", "crates": {"a": {"path": ".", "deps": ["b"]}, "b": {"path": ".", "deps": ["a"]}}}',
+            "src/lib.rt": "pub fn f() {}\n",
+            "fuzz/fuzz_targets/one.rt": "fn main() {}\n"})
+        code, out, err = self.fuzz("run", "one", "--no-coverage")
+        self.assertEqual(code, 1, out + err)
+        self.assertEqual(out, "")
+        self.assertIn("the crates need each other in a circle: a -> b -> a", err)
+        self.assertNotIn("Traceback", err)
+        self.assertEqual(self.calls("build"), [])
+        self.assertFalse((self.package / "target").exists())
+
     def test_list_names_the_targets_and_needs_no_compiler(self):
         self.targets(beta="", alpha="")
         code, out, err = self.fuzz("list", compiler=False)
@@ -338,6 +385,79 @@ class Running(unittest.TestCase):
 
     def calls(self, kind):
         return [c for c in self.log.read_text().splitlines() if c.startswith(kind + " ")]
+
+    # what the compiler would make of GUIDED with its marks: a mark for each byte that is right
+    GUIDED = "// the target\nfn main() {\n    tiny::check();\n}\n"
+    MARKED = """\
+import os, sys
+data = open(sys.argv[1], "rb").read()
+with open("ran.txt", "a") as ran:
+    for number, right in enumerate((2, 5, 1, 6, 3)):
+        ran.write("%d\\n" % number)
+        if len(data) < 5 or data[number] // 32 != right:
+            break
+    else:
+        ran.flush()  # os._exit does not
+        sys.stderr.write("panicked at " + sys.argv[0].replace("marked.bin", "marked/target/src/deep.rt:3\\n"))
+        os._exit(132)
+"""
+
+    def guided(self, target=GUIDED):
+        self.targets(deep=target)
+        write(self.package, {"fuzz/fuzz_targets/deep.py": self.MARKED,
+                             "src/lib.rt": "pub fn check() {\n" + "    f();\n" * 9 + "}\nfn f() {}\n"})
+
+    def test_a_run_is_guided_by_the_statements_that_an_input_reaches(self):
+        self.guided()
+        code, out, err = self.fuzz("run", "deep", "--seed", "1", "--runs", "4000")
+        self.assertEqual(code, 101, out + err)
+        self.assertIn("INFO: guided by coverage: 10 marks\n", out)
+        self.assertIn("\tcov: 5\tcorp: 5\t", out)
+        self.assertEqual(err, "")
+        self.assertEqual([byte // 32 for byte in self.artifacts("deep")[0].read_bytes()[:5]], [2, 5, 1, 6, 3])
+        # the message names the file of the package, not the copy
+        self.assertIn("panicked at %s:3" % (self.package / "fuzz/fuzz_targets/deep.rt"), out)
+        work = self.package / "target" / "rattle-fuzz" / "deep"
+        self.assertEqual(self.calls("build"), ["build %s" % (work / "marked/target/src/deep.rt")])
+        self.assertEqual(self.log.with_name("log.crate").read_text(),
+                         "%s\n" % (work / "marked/crates/tiny/src/lib.rt"))
+        marked = (work / "marked/target/src/deep.rt").read_text()
+        self.assertIn("ran(0); tiny::check();", marked)
+        self.assertIn('"{}\\n", mark + 9)', marked)  # after the nine of the library
+        self.assertIn("ran(0); f();", (work / "marked/crates/tiny/src/lib.rt").read_text())
+        self.assertEqual((work / "ran.txt").read_text(), "0\n1\n2\n3\n4\n")  # of the last run only
+        # the package is as it was, and a replay runs the program without marks
+        self.assertEqual((self.package / "fuzz/fuzz_targets/deep.rt").read_text(), self.GUIDED)
+        self.log.write_text("")
+        self.fuzz("run", "deep", str(self.artifacts("deep")[0]))
+        self.assertEqual(self.calls("build"), ["build %s" % (self.package / "fuzz/fuzz_targets/deep.rt")])
+
+    def test_no_coverage_builds_no_copy_and_finds_less(self):
+        self.guided()
+        code, out, err = self.fuzz("run", "deep", "--seed", "1", "--runs", "500", "--no-coverage")
+        self.assertEqual((code, err), (0, ""), out)
+        self.assertNotIn("cov", out)
+        self.assertEqual(self.calls("build"), ["build %s" % (self.package / "fuzz/fuzz_targets/deep.rt")])
+
+    def test_a_copy_that_does_not_build_is_said_so_and_the_target_runs_without(self):
+        self.guided(self.GUIDED + "// REFUSE_MARKS\n")
+        code, out, err = self.fuzz("run", "deep", "--seed", "1", "--runs", "20")
+        self.assertEqual(code, 0, out + err)
+        self.assertIn("this run does not see which code an input reaches", err)
+        self.assertNotIn("cov", out)
+        self.assertEqual(len(self.calls("build")), 2)
+
+    def test_a_link_in_the_place_of_the_copy_is_refused_and_not_followed(self):
+        self.guided()
+        precious = self.package / "precious"
+        write(precious, {"keep": "mine"})
+        work = self.package / "target" / "rattle-fuzz" / "deep"
+        work.mkdir(parents=True)
+        (work / "marked").symlink_to(precious)
+        code, _, err = self.fuzz("run", "deep", "--runs", "1")
+        self.assertEqual(code, 1)
+        self.assertIn("is a link", err)
+        self.assertEqual((precious / "keep").read_text(), "mine")
 
     def test_the_same_seed_is_the_same_run(self):
         self.targets(magic=PANICS_ON_FF)
@@ -422,9 +542,10 @@ class Running(unittest.TestCase):
 
     def test_no_compiler_is_a_refusal_before_anything_is_written(self):
         self.targets(magic=PANICS_ON_FF)
-        code, _, err = self.fuzz("run", "magic", compiler=False)
+        with no_compiler_around():
+            code, _, err = self.fuzz("run", "magic", compiler=False)
         self.assertEqual(code, 1)
-        self.assertIn("needs a compiler", err)
+        self.assertIn("no Rattle compiler found to build the fuzz target `magic`:", err)
         self.assertFalse((self.package / "fuzz" / "corpus").exists())
 
     def test_an_unknown_target_a_build_error_and_bad_options(self):
@@ -455,7 +576,7 @@ def shutil_rmtree(path):
 REAL = os.environ.get("RATTLE_COMPILER")
 
 
-@unittest.skipUnless(REAL and sys.platform.startswith("linux"),
+@unittest.skipUnless(REAL and sys.platform != "win32",
                      "set RATTLE_COMPILER to a compiler package (rattle and std/) to run these")
 class WithTheRealCompiler(unittest.TestCase):
     """A real build, a real crash found by mutation, and a real shrinking."""
@@ -495,6 +616,25 @@ class WithTheRealCompiler(unittest.TestCase):
         small = [f for f in (self.package / "fuzz" / "artifacts" / "magic").iterdir()
                  if f.name.startswith("minimized-from-")]
         self.assertEqual(small[0].read_bytes(), b"\xff\x00\x00")
+
+    def test_coverage_leads_to_a_panic_behind_five_conditions(self):
+        """Each condition holds for one byte value in eight, so all five for one input in 32768."""
+        body = 'panic!("five right bytes");'
+        for at, right in reversed(list(enumerate((2, 5, 1, 6, 3)))):
+            body = "if data[%d] / 32 == %d {\n%s\n}" % (at, right, body)
+        write(self.package, {
+            "src/lib.rt": "pub fn check(data: &[u8]) {\nif data.len() < 5 {\nreturn;\n}\n%s\n}\n" % body,
+            "fuzz/fuzz_targets/deep.rt": self.TARGET.replace("tiny::boom();", "").replace(
+                "if data.len()", "tiny::check(&data);\n            if data.len()")})
+        code, out, err = self.fuzz("run", "deep", "--seed", "1", "--runs", "8000")
+        self.assertEqual(code, 101, out + err)
+        self.assertIn("INFO: guided by coverage: ", out)
+        saved = sorted((self.package / "fuzz" / "artifacts" / "deep").iterdir())
+        self.assertEqual([byte // 32 for byte in saved[0].read_bytes()[:5]], [2, 5, 1, 6, 3])
+        # the program without marks panics on that input as well
+        code, out, err = self.fuzz("run", "deep", str(saved[0]))
+        self.assertEqual(code, 101, out + err)
+        self.assertNotIn("guided", out)
 
 
 if __name__ == "__main__":

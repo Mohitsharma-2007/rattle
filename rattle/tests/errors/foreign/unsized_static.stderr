@@ -1,0 +1,7 @@
+error: this has no size, so it has to be behind a reference, or in a type such as `Box`
+ --> unsized_static.rt:5:18
+  |
+5 |     static text: str;
+  |                  ^^^
+
+found 1 error

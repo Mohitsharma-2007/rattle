@@ -4,7 +4,9 @@
 #      workflow and passes the cheap static checks;
 #   2. merges each PR that .github/scripts/automerge_gate.py passes: every
 #      path ownerless in .github/CODEOWNERS, every check on the head green,
-#      nothing opaque, hidden, binary or build-related added;
+#      nothing opaque, hidden, binary or build-related added. Where only a
+#      person's look is missing, a core maintainer's approval of the exact
+#      head is that look (the owner's paths need the owner's as well);
 #   3. after a merge, regenerates REDTEST-CHECKLIST.yaml in a one-file bot PR
 #      and merges that too, then starts main's gates.
 # Everything else waits for a maintainer (tools/maintainer/land-pr.sh).

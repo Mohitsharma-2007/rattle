@@ -97,18 +97,26 @@ impl Constant {
     }
 }
 
-/// In decimal or hexadecimal, with no suffix.
+/// In binary, octal, decimal or hexadecimal, with no suffix.
 fn number(spelling: &str) -> Option<u128> {
     let (digits, radix) = match spelling.strip_prefix("0x") {
         Some(digits) => (digits, 16u128),
-        None => (spelling, 10u128),
+        None => match spelling.strip_prefix("0b") {
+            Some(digits) => (digits, 2u128),
+            None => match spelling.strip_prefix("0o") {
+                Some(digits) => (digits, 8u128),
+                None => (spelling, 10u128),
+            },
+        },
     };
+    // An underscore may come straight after the prefix, as in `0x_ff`.
+    let digits = digits.trim_start_matches('_');
 
     let mut value = None;
     for &byte in digits.as_bytes() {
         let digit = match byte {
             b'_' if value.is_some() => continue,
-            b'0'..=b'9' => byte.wrapping_sub(b'0'),
+            b'0'..=b'9' if (byte.wrapping_sub(b'0') as u128) < radix => byte.wrapping_sub(b'0'),
             b'a'..=b'f' if radix == 16 => byte.wrapping_sub(b'a').wrapping_add(10),
             b'A'..=b'F' if radix == 16 => byte.wrapping_sub(b'A').wrapping_add(10),
             _ => return None,

@@ -1,6 +1,7 @@
 //! Cron times: `minute hour day-of-month month day-of-week`, read as the
 //! cron of most Unix systems reads them, and the next instant that matches
-//! one in a time zone.
+//! one in a time zone. Opt in to a leading seconds field with
+//! `Cron::parse_with_seconds`.
 //!
 //! Each field is `*`, a number, a range `a-b`, a step `*/n`, `a-b/n` or
 //! `a/n` (from `a` to the end), or a list of these joined by commas. Months
@@ -15,9 +16,10 @@ use datetime::zone::Zone;
 use datetime::DateTime;
 use std::fmt;
 
-/// A cron time, read by `Cron::parse`.
+/// A cron time, with second zero by default.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Cron {
+    seconds: u64,
     minutes: u64,
     hours: u64,
     days: u64,
@@ -30,9 +32,9 @@ pub struct Cron {
 /// Why a cron time was refused.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CronError {
-    /// Not five fields (nor one of the `@` names); the count found.
+    /// The wrong number of fields for the chosen parser; the count found.
     Fields(usize),
-    /// The named field ("minute", "hour", "day", "month", "weekday") is
+    /// The named field ("second", "minute", "hour", "day", "month", "weekday") is
     /// not a valid list, or a value is out of its range.
     Field(&'static str),
     /// The fields are valid but no date has them, as in `0 0 30 2 *`.
@@ -42,7 +44,7 @@ pub enum CronError {
 impl fmt::Display for CronError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            CronError::Fields(n) => write!(f, "a cron time has 5 fields, not {n}"),
+            CronError::Fields(n) => write!(f, "wrong number of cron fields: {n} (expected 5, or 6 with seconds enabled)"),
             CronError::Field(name) => write!(f, "the {name} field is not valid"),
             CronError::Never => write!(f, "no date matches this cron time"),
         }
@@ -66,15 +68,32 @@ impl Cron {
             "@hourly" => "0 * * * *",
             other => other,
         };
-        let fields: Vec<&str> = text.split_whitespace().collect();
-        let [minute, hour, day, month, weekday] = fields[..] else {
-            return Err(CronError::Fields(fields.len()));
+        Self::parse_fields(text, false)
+    }
+
+    /// Reads `second minute hour day month weekday`, with seconds from 0 to 59.
+    pub fn parse_with_seconds(text: &str) -> Result<Cron, CronError> {
+        Self::parse_fields(text, true)
+    }
+
+    fn parse_fields(text: &str, with_seconds: bool) -> Result<Cron, CronError> {
+        let mut fields = text.split_whitespace();
+        let count = fields.clone().count();
+        if count != 5 + usize::from(with_seconds) {
+            return Err(CronError::Fields(count));
+        }
+        let second = if with_seconds { fields.next().unwrap_or("") } else { "0" };
+        let [Some(minute), Some(hour), Some(day), Some(month), Some(weekday)] =
+            [fields.next(), fields.next(), fields.next(), fields.next(), fields.next()]
+        else {
+            return Err(CronError::Fields(count));
         };
         let mut weekdays = list(weekday, 0, 7, &WEEKDAYS, 0).ok_or(CronError::Field("weekday"))?;
         if weekdays & 1 << 7 != 0 {
             weekdays = (weekdays | 1) & !(1 << 7);
         }
         let cron = Cron {
+            seconds: list(second, 0, 59, &[], 0).ok_or(CronError::Field("second"))?,
             minutes: list(minute, 0, 59, &[], 0).ok_or(CronError::Field("minute"))?,
             hours: list(hour, 0, 23, &[], 0).ok_or(CronError::Field("hour"))?,
             days: list(day, 1, 31, &[], 0).ok_or(CronError::Field("day"))?,
@@ -91,12 +110,12 @@ impl Cron {
         Ok(cron)
     }
 
-    /// Whether a wall-clock date and time match.
+    /// Whether a wall-clock date, hour and minute match. Ignores seconds.
     pub fn matches(&self, date: Date, hour: u32, minute: u32) -> bool {
         self.matches_day(date) && self.hours & 1 << hour != 0 && self.minutes & 1 << minute != 0
     }
 
-    /// The first matching wall-clock minute in `zone` strictly after
+    /// The first matching wall-clock second in `zone` strictly after
     /// `t` (seconds since the epoch), or `None` if there is none in the
     /// next nine years or before year 10000.
     ///
@@ -105,22 +124,24 @@ impl Cron {
     /// clocks go back, runs the first time only.
     pub fn next_after(&self, t: i64, zone: &Zone) -> Option<i64> {
         let end = t.checked_add(HORIZON)?;
-        // A whole local minute need not start on a whole UTC minute.
+        // An offset with seconds can put a local minute between UTC minutes.
         let mut at = t.checked_add(1)?;
         while at <= end {
             let local = DateTime::in_zone(at, 0, zone)?;
             let (hour, minute, second) = local.time();
-            let wait = if second != 0 {
-                // An offset with seconds (old local mean time).
-                i64::from(60 - second)
-            } else if !self.matches_day(local.date()) {
-                i64::from(86_400 - (hour * 3600 + minute * 60))
+            let wait = if !self.matches_day(local.date()) {
+                i64::from(86_400 - (hour * 3600 + minute * 60)) - i64::from(second)
             } else if self.hours & 1 << hour == 0 {
-                i64::from(3600 - minute * 60)
-            } else if self.minutes & 1 << minute != 0 && !repeated(at, zone) {
-                return Some(at);
+                i64::from(3600 - minute * 60 - second)
+            } else if self.minutes & 1 << minute == 0 {
+                i64::from(60 - second)
             } else {
-                60
+                let seconds = self.seconds >> second;
+                if seconds & 1 != 0 && !repeated(at, zone) {
+                    return Some(at);
+                }
+                // Jump to the next set bit, or check the next minute.
+                i64::from((1 + (seconds >> 1).trailing_zeros()).min(60 - second))
             };
             at = jump(at, at + wait, zone);
         }

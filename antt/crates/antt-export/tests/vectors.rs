@@ -82,12 +82,13 @@ fn the_messages_are_as_pinned() {
     let prelude = lister::list(&antt_terms::Globals::on(antt_terms::StackBudget::UNLIMITED)).len();
     let lines: Vec<String> = (lister::list(&g).iter().skip(prelude))
         .flat_map(|l| {
-            (l.digests
+            let messages = file::messages::<Vec<u8>>(&g, l.item).expect("every body is there");
+            l.digests
                 .iter()
-                .zip(file::messages::<Vec<u8>>(&g, l.item))
-                .enumerate())
-            .map(|(k, (d, m))| format!("{} {k} {} {}\n", l.name, d.to_hex(), hex(&m)))
-            .collect::<Vec<_>>()
+                .zip(messages)
+                .enumerate()
+                .map(|(k, (d, m))| format!("{} {k} {} {}\n", l.name, d.to_hex(), hex(&m)))
+                .collect::<Vec<_>>()
         })
         .collect();
     assert_eq!(

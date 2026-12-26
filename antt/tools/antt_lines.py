@@ -110,12 +110,17 @@ def turned(text: str) -> str:
 
 
 def chained(text: str) -> str:
-    """The text with `[ a, b ]` written `(a ∷ b ∷ [])`. It knows lists whose elements hold no operator, comma or list."""
-    return re.sub(
-        r"\[\s([^\[\]↦=|]+)\s\]",
-        lambda it: "(" + " ∷ ".join(re.split(r",\s+", it[1]) + ["[]"]) + ")",
-        text,
-    )
+    """The text with `[ a, b ]` written `(a ∷ b ∷ [])`. It knows lists whose elements hold no operator, comma or list.
+    What is opaque (a quoted text, a comment) is left as it stands: a list written there is not list syntax. A list may
+    still hold a quoted text."""
+    opaque = [it.span() for it in OPAQUE.finditer(text)]
+
+    def written(it: re.Match) -> str:
+        if any(start < it.start() < end or start < it.end() - 1 < end for start, end in opaque):
+            return it[0]
+        return "(" + " ∷ ".join(re.split(r",\s+", it[1]) + ["[]"]) + ")"
+
+    return re.sub(r"\[\s([^\[\]↦=|]+)\s\]", written, text)
 
 
 def same_words(a: str, b: str) -> bool:
@@ -215,6 +220,15 @@ SAME = [
     ),
 ]
 
+# a text, and the same with its lists written out
+CHAINED = [
+    ("f = [ a, b ]", "f = (a ∷ b ∷ [])"),
+    ('f = [ "a", b ]', 'f = ("a" ∷ b ∷ [])'),
+    ('f = "[ a, b ]"', 'f = "[ a, b ]"'),
+    ("-- [ a, b ]\nf = [ a ]", "-- [ a, b ]\nf = (a ∷ [])"),
+    ("{- [ a, b ] -}", "{- [ a, b ] -}"),
+]
+
 
 def cases():
     wrong = [
@@ -226,6 +240,11 @@ def cases():
         f"{text!r} was turned to {turned(text)!r}"
         for text, new in TURNED
         if turned(text) != new or turned(new) != new
+    ]
+    wrong += [
+        f"{text!r} was chained to {chained(text)!r}"
+        for text, new in CHAINED
+        if chained(text) != new
     ]
     wrong += [
         f"{text!r} is to have the words of {same!r}, and not those of {other!r}"

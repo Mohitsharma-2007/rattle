@@ -5,7 +5,7 @@
 //! pipe (which `exchange` checks one byte at a time and all at once) and to a server of this mode, and the two
 //! answers must be the same bytes.
 
-use super::{answers, dechunk, exchange, own_listener, read_answer, router, sized, status, streams};
+use super::{answers, asks_for_an_interim_status_then_hi, dechunk, exchange_to_its_end, interim, interim_exchanges, own_listener, read_answer, router, sized, status, streams};
 use crate::{AsyncConfig, Call, Handler, Report, Server, Stopper, MAX_BODY, MAX_REQUESTS, MAX_UPGRADED};
 use http::response::Response;
 use http::router::Router;
@@ -112,7 +112,8 @@ fn parity(make: &dyn Fn(Arc<AtomicUsize>) -> Router<Handler>, requests: &[Vec<u8
     let pipe_router = make(Arc::new(AtomicUsize::new(0)));
     let server = up(make(Arc::new(AtomicUsize::new(0))), config(LONG));
     for request in requests {
-        let want = exchange(&pipe_router, request);
+        // (An answer that breaks off is the same bytes too.)
+        let (want, _) = exchange_to_its_end(&pipe_router, request);
         let got = ask(server.address, request);
         assert_eq!(got, want, "{}", lossy(request));
     }
@@ -238,6 +239,35 @@ fn a_streamed_response_gets_the_answer_of_the_thread_mode() {
         "GET /long HTTP/1.1\r\nHost: a\r\n\r\nGET /hi HTTP/1.1\r\nHost: a\r\n\r\n",
     ]);
     parity(&|_| sized(), &requests);
+}
+
+#[test]
+fn a_status_under_200_that_hands_nothing_over_is_answered_501() {
+    let pulled = Arc::new(AtomicUsize::new(0));
+    let server = up(interim(Arc::clone(&pulled)), config(LONG));
+    for (request, want) in interim_exchanges() {
+        assert_eq!(ask(server.address, request.as_bytes()), want, "{request}");
+    }
+    assert_eq!(pulled.load(Ordering::SeqCst), 0, "no piece is read");
+    asks_for_an_interim_status_then_hi(server.address);
+}
+
+/// No panic is involved, so this test runs the same under rustc and Rattle.
+#[test]
+fn a_head_request_gets_no_body_after_a_body_error() {
+    // A malformed or short body: the thread mode answers a HEAD with its head only (it still knows the method),
+    // and this mode must send the same bytes.
+    let requests = bytes(&[
+        "HEAD /hi HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\nzz\r\n0\r\n\r\n",
+        "HEAD /hi HTTP/1.1\r\nHost: a\r\nContent-Length: 5\r\n\r\nab",
+    ]);
+    parity(&router, &requests);
+}
+
+#[test]
+fn a_head_request_gets_no_body_after_a_panicking_handler() {
+    // The thread mode catches the panic and answers a HEAD with its head only; this mode must send the same bytes.
+    quietly(|| parity(&router, &bytes(&["HEAD /panic HTTP/1.1\r\nHost: a\r\n\r\n"])));
 }
 
 #[test]
@@ -559,6 +589,8 @@ fn a_101_hands_the_socket_over_and_a_switch_that_cannot_be_served_is_refused() {
         let out = ask(server.address, request.as_bytes());
         assert_eq!(status(&out), "503", "{request}: {out}");
         assert!(out.contains("Connection: close"), "{out}");
+        // A refused switch still answers a HEAD with no body.
+        assert!(!request.starts_with("HEAD") || out.ends_with("\r\n\r\n"), "a HEAD gets no body: {out}");
     }
 }
 
@@ -655,6 +687,42 @@ fn an_idle_server_stops_and_refuses_what_comes_after() {
     refused_not_hanging(address);
     // Again, from another handle: harmless, and nothing is left to cut off.
     assert_eq!(stopper.stop(LONG).cut_off, 0);
+}
+
+/// The loops wait on one listener, so one connection wakes both, and the one that comes too late must go back to
+/// waiting. With a handle for each loop it did not on Windows: now and then its accept never returned, and the stop
+/// waited for it (issue #1632). No other system shows that, so there this test says only that the rounds work.
+#[test]
+fn many_rounds_of_one_connection_leave_no_loop_behind() {
+    for round in 0..100 {
+        let server = up(router(Arc::new(AtomicUsize::new(0))), config(LONG));
+        let mut client = connect(server.address);
+        client.write_all(b"GET /hi HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n").unwrap();
+        assert_eq!(status(&read_answer(&mut client)), "200", "round {round}");
+        drop(client);
+        let (report, served) = server.finish(READ);
+        assert_eq!(report, Report { cut_off: 0, woken: true }, "round {round}");
+        served.unwrap();
+    }
+}
+
+/// The accept tasks are woken, so `stop` need not connect to the listener as it does for `serve`: where it would,
+/// another listener stands here, and nobody comes.
+#[test]
+fn a_stop_wakes_the_loops_without_a_connection() {
+    let nobody_comes = own_listener();
+    let mut server = Server::new(own_listener()).unwrap();
+    Arc::get_mut(&mut server.shared).unwrap().wake = vec![nobody_comes.local_addr().unwrap()];
+    let address = server.listener.local_addr().unwrap();
+    let stopper = server.stopper();
+    let serving = std::thread::spawn(move || server.serve_async(router(Arc::new(AtomicUsize::new(0))), config(LONG)));
+    let mut client = connect(address);
+    client.write_all(b"GET /hi HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n").unwrap();
+    assert_eq!(status(&read_answer(&mut client)), "200", "the loops run");
+    assert_eq!(stopper.stop(LONG), Report { cut_off: 0, woken: true });
+    serving.join().unwrap().unwrap();
+    nobody_comes.set_nonblocking(true).unwrap();
+    assert_eq!(nobody_comes.accept().unwrap_err().kind(), ErrorKind::WouldBlock, "the stop connected");
 }
 
 #[test]

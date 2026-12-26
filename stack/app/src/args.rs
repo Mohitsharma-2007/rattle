@@ -11,7 +11,7 @@ pub const DEFAULT_PORT: u16 = 8000;
 /// The folder `bundle` writes into, inside the app's folder, when no `--out` is given.
 pub const DEFAULT_OUT: &str = "dist";
 
-pub const USAGE: &str = "usage: app new NAME\n       app serve [DIR] [--port N]\n       app bundle [DIR] [--out OUT]\n       app package PROGRAM [--config FILE] [--out OUT] [--sign IDENTITY] [--dmg]\n       app package PROGRAM --deb|--rpm [--config FILE] [--out OUT]\n       app completions bash|zsh|fish\n       app doctor\n       app help";
+pub const USAGE: &str = "usage: app new NAME\n       app serve [DIR] [--port N]\n       app bundle [DIR] [--out OUT]\n       app package PROGRAM [--config FILE] [--out OUT] [--sign IDENTITY] [--dmg]\n       app package PROGRAM --deb|--rpm|--msi [--config FILE] [--out OUT]\n       app completions bash|zsh|fish\n       app doctor\n       app help";
 
 /// What the command line asks for.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -22,6 +22,7 @@ pub enum Command {
     Package { program: String, config: String, out: String, sign: Option<String>, dmg: bool },
     Deb { program: String, config: String, out: String },
     Rpm { program: String, config: String, out: String },
+    Msi { program: String, config: String, out: String },
     Completions { shell: Shell },
     Doctor,
     Help,
@@ -75,7 +76,7 @@ pub fn parse(args: &[&str]) -> Result<Command, String> {
 
 /// One program and each option at most once, in any order.
 fn package(words: &[&str]) -> Result<Command, String> {
-    let (mut program, mut config, mut out, mut sign, mut dmg, mut deb, mut rpm) = (None, None, None, None, false, false, false);
+    let (mut program, mut config, mut out, mut sign, mut dmg, mut kind) = (None, None, None, None, false, None);
     let mut words = words.iter();
     while let Some(&word) = words.next() {
         let slot = match word {
@@ -84,16 +85,11 @@ fn package(words: &[&str]) -> Result<Command, String> {
                 continue;
             }
             "--dmg" => return Err("--dmg given twice".into()),
-            "--deb" if !deb => {
-                deb = true;
-                continue;
-            }
-            "--deb" => return Err("--deb given twice".into()),
-            "--rpm" if !rpm => {
-                rpm = true;
-                continue;
-            }
-            "--rpm" => return Err("--rpm given twice".into()),
+            "--deb" | "--rpm" | "--msi" => match kind.replace(word) {
+                None => continue,
+                Some(before) if before == word => return Err(format!("{word} given twice")),
+                Some(before) => return Err(format!("{before} and {word} make two packages: ask for one at a time")),
+            },
             "--config" => &mut config,
             "--out" => &mut out,
             "--sign" => &mut sign,
@@ -109,12 +105,12 @@ fn package(words: &[&str]) -> Result<Command, String> {
     let program = program.ok_or("package needs the built program")?;
     let config = config.unwrap_or_else(|| crate::package::DEFAULT_CONFIG.into());
     let out = out.unwrap_or_else(|| DEFAULT_OUT.into());
-    match (deb, rpm, dmg || sign.is_some()) {
-        (true, true, _) => Err("--deb and --rpm make two packages: ask for one at a time".into()),
-        (false, false, _) => Ok(Command::Package { program, config, out, sign, dmg }),
-        (_, _, true) => Err("--deb and --rpm make a Linux package; --dmg and --sign are for a macOS app".into()),
-        (true, ..) => Ok(Command::Deb { program, config, out }),
-        (_, true, _) => Ok(Command::Rpm { program, config, out }),
+    match kind {
+        None => Ok(Command::Package { program, config, out, sign, dmg }),
+        Some(kind) if dmg || sign.is_some() => Err(format!("{kind} makes a Linux or Windows package; --dmg and --sign are for a macOS app")),
+        Some("--deb") => Ok(Command::Deb { program, config, out }),
+        Some("--rpm") => Ok(Command::Rpm { program, config, out }),
+        Some(_) => Ok(Command::Msi { program, config, out }),
     }
 }
 

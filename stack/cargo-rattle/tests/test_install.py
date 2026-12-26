@@ -489,6 +489,28 @@ class ListAndUninstall(Case):
         self.assertTrue(self.installed("two").is_file())
         self.assertEqual(sorted(self.record()), ["two"])
 
+    def test_uninstall_removes_a_repeated_name_once(self):
+        self.fake(listed=["//:one", "//:two"])
+        self.install("--bin", "one")
+        self.install("--bin", "two")
+        out, err = self.run_cmd("uninstall", "one", "two", "one", "--root", str(self.root))
+        self.assertFalse(self.installed("one").exists())
+        self.assertFalse(self.installed("two").exists())
+        self.assertEqual(self.record(), {})
+        self.assertEqual(out.count("removed one"), 1)
+        self.assertEqual(out.count("removed two"), 1)
+        self.assertNotIn("already gone", err)
+        self.assertNotIn("Traceback", err)
+
+    def test_uninstall_refuses_a_repeated_missing_name_once(self):
+        self.fake()
+        self.install()
+        _, err = self.run_cmd("uninstall", "other", "other", "--root", str(self.root), code=1)
+        self.assertEqual(err.count('"other"'), 1)
+        self.assertIn("nothing was removed", err)
+        self.assertTrue(self.installed().is_file())
+        self.assertIn("demo", self.record())
+
     def test_uninstall_refuses_a_file_it_did_not_install_and_deletes_nothing(self):
         self.fake()
         self.install()

@@ -29,7 +29,7 @@ struct Binder<'a> {
 pub fn projections_in<'a>(item: Item<'a>) -> Vec<Projection<'a>> {
     let (mut pending, mut binders, mut found) = (Vec::new(), Vec::new(), Vec::new());
     let generics = match item.kind() {
-        ItemKind::Struct(it) if !it.generics().is_empty() => {
+        ItemKind::Struct(it) | ItemKind::Union(it) if !it.generics().is_empty() => {
             push_fields(it.fields(), &mut pending);
             it.generics()
         }

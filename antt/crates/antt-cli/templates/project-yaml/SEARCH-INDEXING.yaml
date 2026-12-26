@@ -1,0 +1,16 @@
+# For a public site: which pages search engines may index, and the sitemap.
+# Enforced by: check_project_yaml.py (shape); a site check that the sitemap
+# lists exactly these pages
+schema: search-indexing-v1
+document: SEARCH-INDEXING
+purpose: "For a public site: which pages search engines may index, and the sitemap."
+enforced_by: "check_project_yaml.py (shape); a site check that the sitemap lists exactly these pages"
+row_shapes:
+  pages: [path, index, why]
+# sitemap: the sitemap path
+sitemap: null
+pages: []
+# pages row:
+# - path: the page
+#   index: yes or no
+#   why: the reason

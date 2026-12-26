@@ -13,4 +13,5 @@ format = one_of [ return Implementation.Written, return Implementation.Required,
     return Implementation.Derived, do it ← text; return (Implementation.Intrinsic it),
     do it ← text; return (Implementation.SystemCall it), do it ← text; return (Implementation.C it),
     do it ← text; return (Implementation.Rust it), return Implementation.Pointed,
-    return Implementation.Upcast, return Implementation.Linked ]
+    return Implementation.Upcast, return Implementation.Linked,
+    do it ← text; return (Implementation.Address it) ]

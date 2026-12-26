@@ -360,7 +360,7 @@ mod _ (scene : Scene) (f : Function) (mid : Fun) (site : CallSite)
                   (same_word_at (this known) _ cpu.bytes final.bytes
                       (λ a inside. unchanged a (omega only inside))
                     ∙ entered.framed.saves_rbp)
-                  λ rsp rbp registers.
+                  λ low rbp rsp registers.
                     let is_rsp : rsp ≡ entry.register Rsp = ap (λ all. get_or all 0 0) registers in
                     let home = ap (λ a. load 8 a final.bytes) is_rsp ∙ returns_home in
                     go closes.1 (subst⁻¹ (◌< 2 ^ 47) home starts.is_call.passes.can_return)
@@ -417,7 +417,7 @@ mod _ (scene : Scene) (f : Function) (mid : Fun) (site : CallSite)
                                               wide = shows.wide i;
                                             })
                                             place)
-                                        ∙ still_returns place rsp rbp (rsp + 8) s can)
+                                        ∙ still_returns place low rbp rsp (rsp + 8) s can)
                                     ∙ at_return.has_results)
                                   (record {
                                     is_at = shows.is_at ∙ home;

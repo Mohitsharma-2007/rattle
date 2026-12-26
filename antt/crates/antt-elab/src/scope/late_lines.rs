@@ -127,6 +127,99 @@ impl<'a, 't> Scoper<'a, 't> {
         }
     }
 
+    /// Whether `first` (the leading segment of `path`) names a library or mount visible at the roots.
+    fn is_a_library_at_the_roots(&self, path: &str, first: &str) -> bool {
+        let plain = Unmarked::of(first);
+        let first = plain.characters();
+        if self.mounts.whole(path).is_some() || self.mounts.lie_below(first) {
+            return true;
+        }
+        if self.mounts.hide(first) {
+            return false;
+        }
+        let is_real_module = |entry: Result<&Arc<ModuleExports>, &crate::message::WhyNot>| {
+            matches!(
+                entry,
+                Ok(_)
+                    | Err(crate::message::WhyNot::Stopped { .. }
+                        | crate::message::WhyNot::Cycle { .. }
+                        | crate::message::WhyNot::Private { .. }
+                        | crate::message::WhyNot::AtALimit { .. })
+            )
+        };
+        let below = |m: &str| m.strip_prefix(first).is_some_and(|r| r.starts_with('.'));
+        let has_real_below = self.mentioned.as_ref().is_some_and(|all| {
+            let before = |m: &String| m.bytes().lt(first.bytes().chain(*b"."));
+            all[all.partition_point(before)..]
+                .iter()
+                .take_while(|m| below(m))
+                .any(|m| {
+                    self.available
+                        .get(m.as_str())
+                        .is_some_and(|r| is_real_module(r.as_ref()))
+                })
+        });
+        let taken_below = self.taken_from.any(|p, _| p == first || below(p));
+        let held_library = self.held(first).is_some_and(is_real_module);
+        self.is_a_library(first, false)
+            || self
+                .module_name
+                .as_deref()
+                .is_some_and(|m| antt_text::show::first_name(m) == first)
+            || taken_below
+            || held_library
+            || has_real_below
+            || self.not_at_hand.iter().any(|it| it == first)
+    }
+
+    /// Refuses an unrooted `use` path whose first name was brought into the header by a glob alone
+    /// when it also names a library or mount at the roots.
+    fn glob_covers_library(&self, path: &str, rooted: bool, at: Span) -> SResult<()> {
+        if rooted {
+            return Ok(());
+        }
+        let first = antt_text::show::first_name(path);
+        if first == crate::session::PRIM_MODULE_NAME {
+            return Ok(());
+        }
+        let plain = Unmarked::of(first);
+        let key = plain.characters();
+        let glob_path = self.glob_modules.get(key).or_else(|| {
+            (!self.header().qualifiers.has(&plain))
+                .then(|| self.glob_items.get(key))
+                .flatten()
+        });
+        let Some(glob_path) = glob_path else {
+            return Ok(());
+        };
+        // If a nearer binding hides what the header glob brought, the glob does not cover this path.
+        if self.lookup_local(first).is_some()
+            || self.block_named(first).is_some()
+            || self.own_child_named(first).is_some()
+            || self.lookup_blocks(first).is_some()
+            || self.is_lent_alone(first)
+            || self.frames.outward().any(|(frame, f)| {
+                frame > HEADER
+                    && (f.lines.qualifiers.has(&plain) || f.lines.imports.denotes(first).is_some())
+            })
+        {
+            return Ok(());
+        }
+        if self.libraries.is_none() && self.mentioned.is_some() {
+            self.asked.probe_library_root(format!("{path}._"), at);
+        }
+        if !self.is_a_library_at_the_roots(path, first) {
+            return Ok(());
+        }
+        self.finds(
+            at,
+            Finding::GlobCoversALibrary {
+                glob: Self::as_it_is_kept(glob_path),
+                name: Self::as_it_is_kept(&crate::names::shown(first)),
+            },
+        )
+    }
+
     /// The table of the module to which `path`, at `at`, leads.
     pub(super) fn module_at_the_end_of(
         &self,
@@ -430,7 +523,13 @@ impl<'a, 't> Scoper<'a, 't> {
                 true => {
                     Vec::from_iter(leaves.iter().map(|it| self.path_of_a_late_leaf(it, rooted)))
                 }
-                false => vec![Ok((self.module_at_the_end_of(path, rooted, at)?, None, at))],
+                false => {
+                    // (the path before an empty list goes by the glob's name)
+                    if !leaves.is_empty() {
+                        self.glob_covers_library(path, rooted, at)?;
+                    }
+                    vec![Ok((self.module_at_the_end_of(path, rooted, at)?, None, at))]
+                }
             })
         })();
         (below.into_iter()).for_each(|(at, it)| self.frames.cover(at, it));
@@ -504,6 +603,7 @@ impl<'a, 't> Scoper<'a, 't> {
             _ => &whole,
         };
         let at = leaf.place_of(self.src, self.toks, path.split('.').count());
+        self.glob_covers_library(path, rooted, at)?;
         let mut from = (self.module_at_the_end_of(path, rooted, at), path);
         let an_item = whole.len() > path.len();
         // (the last name may be a type's, whose members come first; or its module is still to be fetched)
@@ -629,8 +729,7 @@ impl<'a, 't> Scoper<'a, 't> {
                 let of = item.map_or("", |it| antt_text::show::first_name(it.name.text));
                 let of = self.asked.named(&table, of).first().map(|it| it.global);
                 let con = |it: &&Import| {
-                    of.map(|sort| GlobalKind::Con { sort })
-                        == Some(self.globals.get(it.global).kind)
+                    of.and_then(|sort| self.globals.looks().con_of(sort, own)) == Some(it.global)
                 };
                 rows.retain(|it| behind == Some(false) || behind.is_some() && (!plain || con(it)));
                 fixity = rows.first().and_then(|it| it.fixity);

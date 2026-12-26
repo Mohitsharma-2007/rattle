@@ -7,7 +7,8 @@
 //! to read as a file with several. A `;` ends a statement unless it sits in
 //! `'...'` or `"..."` (a doubled quote stays inside) or in a comment.
 //! Comments (`-- ...` to the line end, `/* ... */`, which nest as in
-//! PostgreSQL) are replaced by a space, so they work on both databases.
+//! PostgreSQL) are replaced by a space, so they work on both databases; the
+//! line end after a `--` comment stays.
 //! Empty statements are dropped.
 //!
 //! What it refuses, because it cannot see the end of the statement there:
@@ -40,12 +41,10 @@ pub fn statements(sql: &str) -> Result<Vec<String>, String> {
                 }
             }
             '-' if chars.peek() == Some(&'-') => {
-                for rest in chars.by_ref() {
-                    if rest == '\n' {
-                        break;
-                    }
-                }
-                current.push(' ');
+                // PostgreSQL ends the comment at either one, and joins `'a'` and `'b'` only
+                // over a line end, so it stays.
+                let end = chars.by_ref().find(|c| matches!(c, '\n' | '\r'));
+                current.push(end.unwrap_or(' '));
             }
             '/' if chars.peek() == Some(&'*') => {
                 chars.next();

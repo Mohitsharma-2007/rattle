@@ -1,10 +1,10 @@
-error: a borrowed value doesn't live long enough
+error[short-lived-value]: a borrowed value doesn't live long enough
   --> canceled.rt:34:5
    |
 34 |     Lasting(&byte).await;
    |     ^^^^^^^^^^^^^^^^^^^^
 
-error: this is moved while it is borrowed
+error[borrow-conflict]: this is moved while it is borrowed
   --> canceled.rt:41:5
    |
 41 |     future.await;
@@ -14,7 +14,7 @@ note: the borrow is at canceled.rt:40:24
 40 |     let _guard = Guard(&future);
    |                        ^^^^^^^
 
-error: a value that can't be dropped is lost here; pass it on, or give its type `Drop` by a derive or a bound
+error[lost-value]: a value that can't be dropped is lost here; pass it on, or give its type `Drop` by a derive or a bound
   --> canceled.rt:47:5
    |
 47 |     pause().await;
@@ -24,7 +24,7 @@ note: the value is at canceled.rt:46:9
 46 |     let it = Linear;
    |         ^^
 
-error: this value may have been moved
+error[moved-value]: this value may have been moved
   --> canceled.rt:55:5
    |
 55 |     future.await;

@@ -3,7 +3,9 @@
 
 use crate::fixture::{accepted, core, core_listing, listing, resolve};
 use limits::Limit;
-use resolve::{BuildTarget, Error, ImplError, Interface};
+use resolve::{
+    BuildTarget, Error, Expectation, ForeignError, ImplError, Interface, test_expectation,
+};
 
 fn assert_refused(text: &str, expected: Error) {
     let (_definitions, errors) = resolve("app", text, &[core()]);
@@ -391,6 +393,84 @@ fn cyclic_constants_through_types() {
 }
 
 #[test]
+fn raw_strings_in_attributes_and_abis() {
+    for text in [
+        "unsafe extern \"C\" { #[link_name = r\"C\"] fn puts(p: *const u8) -> i32; }",
+        "unsafe extern r\"C\" { fn abs(x: i32) -> i32; }",
+        "unsafe extern r\"Rattle\" { fn linked(); }",
+        "extern r\"C\" fn callback() {}",
+        "#[test] #[should_panic = r\"boom\"] fn t() {}",
+        "#[test] #[should_panic(expected = r\"boom\")] fn t() {}",
+        "#[rust_path = r\"a\"] extern r\"Rust\" { #[rust_name = r\"other\"] fn f(); }",
+        "#[unsafe(export_name = r\"exported\")] extern r\"C\" fn exported() {}",
+        "#![edition = r\"2026\"] #![targets(r\"x86_64-linux\")]",
+    ] {
+        assert_accepted(text);
+    }
+    accepted(
+        "core",
+        "#[lang = r\"prelude\"] pub mod prelude {}",
+        &[],
+    );
+    accepted(
+        "std",
+        "#[intrinsic = r\"abort\"] fn f() -> !;",
+        &[core()],
+    );
+    accepted(
+        "core",
+        "#[lang = r\"prelude\"] pub mod prelude {} #[system_call = r\"report\"] unsafe fn f(text: *const u8, size: usize) -> isize;",
+        &[],
+    );
+}
+
+#[test]
+fn raw_strings_still_check_their_text() {
+    assert_refused(
+        "unsafe extern \"C\" { #[link_name = r\"two words\"] fn spaced(); }",
+        Error::MalformedAttribute,
+    );
+    assert_refused(
+        "#[rust_path = r\"a::<u8>\"] extern r\"Rust\" {}",
+        Error::MalformedAttribute,
+    );
+    assert_refused(
+        "extern r\"sysv64\" {}",
+        Error::Unsupported(resolve::Feature::Abi),
+    );
+    assert_refused(
+        "extern r\"Rattle\" {}",
+        Error::Foreign(resolve::ForeignError::SafeExtern),
+    );
+    assert_refused(
+        "extern r\"sysv64\" fn other() {}",
+        Error::Unsupported(resolve::Feature::FunctionAbi),
+    );
+    assert_refused("#![edition = r\"2016\"]", Error::UnknownEdition);
+    assert_refused("#![targets(r\"wasm64\")]", Error::UnknownTarget);
+}
+
+#[test]
+fn raw_should_panic_keeps_backslashes() {
+    let file = crate::fixture::parsed("#[test] #[should_panic = r\"a\\nb\"] fn t() {}");
+    let item = file.file().items().element(0);
+    match test_expectation(item) {
+        Ok(Some(Expectation::Panics(bytes))) => {
+            assert_eq!(bytes, vec![b'a', b'\\', b'n', b'b']);
+        }
+        _ => panic!("a raw message is not unescaped"),
+    }
+    let file = crate::fixture::parsed("#[test] #[should_panic = \"a\\nb\"] fn t() {}");
+    let item = file.file().items().element(0);
+    match test_expectation(item) {
+        Ok(Some(Expectation::Panics(bytes))) => {
+            assert_eq!(bytes, vec![b'a', b'\n', b'b']);
+        }
+        _ => panic!("an ordinary message is unescaped"),
+    }
+}
+
+#[test]
 fn repeated_members() {
     assert_refused(
         "struct S; impl S { fn m(&self) {} } impl S { fn m(self) {} }",
@@ -420,6 +500,7 @@ fn attributes() {
     assert_refused("fn f<#[cfg(test)] T>() {}", Error::UnknownAttribute);
     assert_refused("struct S(#[inline] u8);", Error::MisplacedAttribute);
     assert_refused("#[derive(Clone)] fn f() {}", Error::MisplacedAttribute);
+    assert_refused("#[link(name = \"a\")] fn f() {}", Error::MisplacedAttribute);
     assert_refused("#[total] const A: u8 = 1;", Error::MisplacedAttribute);
     assert_refused("#[never_panics] use core::mem;", Error::MisplacedAttribute);
     assert_refused("#[never_panics] struct S;", Error::MisplacedAttribute);
@@ -571,6 +652,43 @@ fn editions_and_targets() {
 
 fn names_of(targets: &[BuildTarget]) -> Vec<&'static str> {
     targets.iter().map(|it| it.name()).collect()
+}
+
+#[test]
+fn a_linked_library_has_each_function_of_its_block() {
+    let block = |link: &str, abi: &str, function: &str| {
+        format!("#[link({link})] unsafe extern \"{abi}\" {{ {function} }}")
+    };
+    let (kernel, close) = ("name = \"kernel32\"", "fn CloseHandle(handle: usize) -> i32;");
+    let raw = "name = \"kernel32\", kind = \"raw-dylib\"";
+    let renamed = "#[link_name = \"CloseHandle\"] fn close(handle: usize) -> i32;";
+    for (link, function) in [(kernel, close), (raw, close), (kernel, renamed), (kernel, "")] {
+        assert_accepted(&block(link, "win64", function));
+    }
+
+    let in_kernel = Error::Foreign(ForeignError::OtherLibrary("kernel32.dll"));
+    assert_refused(&block("name = \"ws2_32\"", "win64", close), in_kernel);
+    for library in ["user32", "kernel32.dll", "Kernel32", ""] {
+        assert_refused(
+            &block(&format!("name = \"{library}\""), "win64", ""),
+            Error::Foreign(ForeignError::UnknownLibrary),
+        );
+    }
+    let own_name = "#[link_name = \"NotInTheList\"] fn CloseHandle();";
+    for function in ["fn NotInTheList();", own_name] {
+        assert_refused(
+            &block(kernel, "win64", function),
+            Error::Foreign(ForeignError::UnlistedImport),
+        );
+    }
+    // These tests build for Linux, where `"system"` is C's convention.
+    for abi in ["C", "system"] {
+        assert_refused(&block(kernel, abi, ""), Error::Foreign(ForeignError::LibraryOfImage));
+    }
+    assert_refused(
+        &block("name = \"kernel32\", kind = \"static\"", "win64", ""),
+        Error::Unsupported(resolve::Feature::Link),
+    );
 }
 
 #[test]

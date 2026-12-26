@@ -24,14 +24,17 @@ fn mistakes() {
     );
     check("{ a..b..c }", "..", Error::Expected(TokenKind::CloseParen));
     check("{ m! a }", "a", Error::ExpectedGroup);
-    check("{ &pin a }", "pin", Error::Expected(TokenKind::Const));
+    check("{ &pin a }", "a", Error::Expected(TokenKind::Semicolon));
     check("{ const A: u8 = 1 }", "const", Error::UnendedItem);
     check("{ a + }", "}", Error::ExpectedExpression);
     check("{ let + }", "+", Error::ExpectedPattern);
     check("{ a as 1 }", "1", Error::ExpectedType);
     check("{ a < b == c }", "==", Error::ChainedComparison);
-    check("{ a ≤ b }", "≤", Error::UnknownCharacter);
-    check("{ a ≤é b }", "≤é", Error::UnknownCharacter);
+    check("{ a = 1.. == b }", "==", Error::Expected(TokenKind::CloseParen));
+    check("{ a = 1.. as u8 }", "as", Error::Expected(TokenKind::CloseParen));
+    check("{ a ≤ b }", "≤", Error::NonAsciiCharacter);
+    check("{ a ≤é b }", "≤é", Error::NonAsciiCharacter);
+    check("{ let π = 1; }", "π", Error::NonAsciiCharacter);
 }
 
 #[test]
@@ -43,4 +46,10 @@ fn block_comments_nest() {
 #[test]
 fn unsupported_features() {
     check("{ yield }", "yield", Error::Unsupported(Feature::Keyword));
+    check("{ let r#a = 1; }", "#", Error::Unsupported(Feature::RawName));
+    check("{ let r#self = 1; }", "#", Error::Unsupported(Feature::RawName));
+    for text in ["{ 'r#a: loop {} }", "{ let a: &'r#a u8 = b; }", "{ let a: &'r#type u8 = b; }"] {
+        check(text, "#", Error::Unsupported(Feature::RawLifetime));
+    }
+    check("{ let a: &'r#self u8 = b; }", "#", Error::Unsupported(Feature::RawName));
 }

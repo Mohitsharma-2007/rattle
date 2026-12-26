@@ -47,8 +47,11 @@ impl Checker<'_> {
         ensures { IfSome result (HasExpr self.now.cx) }
     {
         let mut place = field;
-        while let ExprKind::Field(whole, _) = self.cx.kind(place) {
-            place = whole;
+        loop {
+            place = match (self.cx.kind(place), self.union_around(place)) {
+                (ExprKind::Field(whole, _), _) | (_, Some(whole)) => whole,
+                _ => break,
+            };
         }
         if self.is_at_number(place) || self.cx.has_error(self.cx.ty(place)) {
             None

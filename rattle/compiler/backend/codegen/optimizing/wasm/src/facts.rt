@@ -1,0 +1,224 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! The type of the local that each register becomes. Mid has no types, so this reads them off what is written: a
+//! register with at most 32 bits in use is an `i32`, and one that only floats are written to is a float.
+
+use crate::code::Kind;
+use ids::{Atomic, Class, Run};
+use machine::{Float, Width};
+use mid::{Addr, Base, BinOp, Func, Index, Inst, LaneOp, Operand, Reg, ThreeOp, UnOp, VectorOp};
+use o3_graph::{Callee, Target};
+
+pub fn width_bits(w: Width) -> u32 {
+    match w {
+        Width::W8 => 8,
+        Width::W16 => 16,
+        Width::W32 => 32,
+        Width::W64 => 64,
+    }
+}
+
+pub fn float_kind(f: Float) -> Kind {
+    match f {
+        Float::F32 => Kind::F32,
+        Float::F64 => Kind::F64,
+    }
+}
+
+/// What is written to a register. Each only grows.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Fact {
+    /// No write sets a bit at or above this one.
+    bits: u32,
+    single: bool,
+    double: bool,
+    other: bool,
+}
+
+const NOTHING: Fact = Fact { bits: 0, single: false, double: false, other: false };
+
+fn number(bits: u32) -> Fact {
+    // Few steps, so that a value that grows in a loop settles soon.
+    let bits = match bits {
+        0 => 0,
+        1 => 1,
+        2..=8 => 8,
+        9..=16 => 16,
+        17..=32 => 32,
+        _ => 64,
+    };
+    Fact { bits, other: true, ..NOTHING }
+}
+
+fn float(f: Float) -> Fact {
+    match f {
+        Float::F32 => Fact { bits: 32, single: true, ..NOTHING },
+        Float::F64 => Fact { bits: 64, double: true, ..NOTHING },
+    }
+}
+
+fn joined(a: Fact, b: Fact) -> Fact {
+    Fact {
+        bits: a.bits.max(b.bits),
+        single: a.single || b.single,
+        double: a.double || b.double,
+        other: a.other || b.other,
+    }
+}
+
+/// The facts of one function's registers.
+#[derive(Drop)]
+pub struct Facts {
+    of: Vec<Fact>,
+}
+
+impl Facts {
+    #[partial]
+    pub fn new(f: &Func, callees: &[Callee]) -> Facts {
+        let mut facts = Facts { of: vec![NOTHING; f.nregs] };
+        // All words of a call are `i64`.
+        facts.join_run(f, f.params, number(64));
+        let mut goes_on = true;
+        while goes_on {
+            goes_on = false;
+            for block in 0..f.nblocks {
+                let run = f.blocks[block].insts;
+                for row in run.first..run.first + run.len {
+                    goes_on = facts.note(f, callees, &f.insts[row as usize]) || goes_on;
+                }
+            }
+        }
+        facts
+    }
+
+    pub fn kind(&self, reg: Reg) -> Kind {
+        let fact = self.of[reg.id as usize];
+        if fact.single && !fact.double && !fact.other && fact.bits <= 32 {
+            Kind::F32
+        } else if fact.double && !fact.single && !fact.other {
+            Kind::F64
+        } else if fact.bits <= 32 {
+            Kind::I32
+        } else {
+            Kind::I64
+        }
+    }
+
+    /// How many of the low bits may be set.
+    pub fn bits(&self, operand: Operand) -> u32 {
+        match operand {
+            Operand::Reg { reg } => self.of[reg.id as usize].bits,
+            Operand::Imm { bits } => 64 - bits.leading_zeros(),
+        }
+    }
+
+    pub fn bits_of(&self, reg: Reg) -> u32 {
+        self.of[reg.id as usize].bits
+    }
+
+    fn join(&mut self, reg: Reg, fact: Fact) -> bool {
+        let old = self.of[reg.id as usize];
+        let new = joined(old, fact);
+        self.of[reg.id as usize] = new;
+        new != old
+    }
+
+    fn join_run(&mut self, f: &Func, run: Run, fact: Fact) -> bool {
+        let mut changed = false;
+        for at in run.first..run.first + run.len {
+            changed = self.join(f.results[at as usize], fact) || changed;
+        }
+        changed
+    }
+
+    fn operand(&self, operand: Operand) -> Fact {
+        match operand {
+            Operand::Reg { reg } => self.of[reg.id as usize],
+            // Any type has a constant with these bits.
+            Operand::Imm { .. } => Fact { bits: number(self.bits(operand)).bits, ..NOTHING },
+        }
+    }
+
+    /// Adds what an instruction writes, and says whether that is news.
+    fn note(&mut self, f: &Func, callees: &[Callee], inst: &Inst) -> bool {
+        let (dst, fact) = match *inst {
+            Inst::Nop | Inst::Store { .. } | Inst::Copy { .. } | Inst::Bulk { .. } | Inst::Havoc { .. } => return false,
+            Inst::Call { callee, results, .. } => {
+                let bits = match callees[callee.id as usize].target {
+                    Target::Atomic(
+                        Atomic::LoadAt { w } | Atomic::AddAt { w } | Atomic::SwapAt { w } | Atomic::CompareSwapAt { w },
+                    ) => width_bits(w),
+                    _ => 64,
+                };
+                return self.join_run(f, results, number(bits));
+            }
+            Inst::Move { dst, src } => (dst, self.operand(src)),
+            Inst::AssumeFits { w, dst, src } => {
+                let fact = self.of[src.id as usize];
+                (dst, Fact { bits: fact.bits.min(width_bits(w)), ..fact })
+            }
+            Inst::AssumeIs { dst, bits, .. } => (dst, self.operand(Operand::Imm { bits })),
+            Inst::Select { dst, yes, no, .. } => (dst, joined(self.operand(yes), self.operand(no))),
+            Inst::Bin { op, s, dst, lhs, rhs } => {
+                let size: u32 = if let machine::Size::S32 = s { 32 } else { 64 };
+                (dst, number(self.bits_of_bin(op, size, lhs, rhs).min(size)))
+            }
+            Inst::Div { s, dst, .. } => (dst, number(if let machine::Size::S32 = s { 32 } else { 64 })),
+            Inst::Un { op, s, dst, .. } => {
+                let bits = match (op, s) {
+                    (UnOp::LeadingZeros | UnOp::TrailingZeros | UnOp::CountOnes, _) => 8,
+                    (_, machine::Size::S32) => 32,
+                    (_, machine::Size::S64) => 64,
+                };
+                (dst, number(bits))
+            }
+            Inst::Zext { from, dst, src } => (dst, number(self.bits_of(src).min(width_bits(from)))),
+            Inst::Sext { to, dst, .. } => (dst, number(if let machine::Size::S32 = to { 32 } else { 64 })),
+            Inst::Set { dst, .. } => (dst, number(1)),
+            Inst::Lea { dst, addr } => (dst, number(bits_of_address(addr))),
+            Inst::Load { w, dst, .. } => {
+                let fact = match (f.classes[dst.id as usize], w) {
+                    (Class::Float, Width::W32) => float(Float::F32),
+                    (Class::Float, Width::W64) => float(Float::F64),
+                    (_, _) => number(width_bits(w)),
+                };
+                (dst, fact)
+            }
+            Inst::FloatBin { f, dst, .. } | Inst::FloatNeg { f, dst, .. } | Inst::IntToFloat { f, dst, .. } => {
+                (dst, float(f))
+            }
+            Inst::FloatToFloat { to, dst, .. } => (dst, float(to)),
+            Inst::FloatToInt { s, dst, .. } => (dst, number(if let machine::Size::S32 = s { 32 } else { 64 })),
+            Inst::Address { dst, .. } => (dst, number(32)),
+            Inst::Three { op: ThreeOp::Carry { .. }, dst, .. } => (dst, number(1)),
+            Inst::Three { op: ThreeOp::Fma { f }, dst, .. } => (dst, float(f)),
+            Inst::Lanes { op: LaneOp::Vector { op: VectorOp::Tops }, dst, .. } => (dst, number(16)),
+            Inst::Three { dst, .. } | Inst::Lanes { dst, .. } | Inst::Block { dst, .. } => (dst, number(64)),
+        };
+        self.join(dst, fact)
+    }
+
+    fn bits_of_bin(&self, op: BinOp, size: u32, lhs: Operand, rhs: Operand) -> u32 {
+        let (left, right) = (self.bits(lhs), self.bits(rhs));
+        match (op, rhs) {
+            (BinOp::And, _) => left.min(right),
+            (BinOp::Or | BinOp::Xor, _) => left.max(right),
+            (BinOp::Shr, Operand::Imm { bits }) => left.min(size).saturating_sub((bits % size as u64) as u32),
+            (BinOp::Shr, _) => left,
+            (BinOp::Shl, Operand::Imm { bits }) => left + (bits % size as u64) as u32,
+            (BinOp::Mul, _) => left + right,
+            // Growth by one bit is growth to the next step.
+            (BinOp::Add, _) => left.max(right) + 1,
+            (_, _) => size,
+        }
+    }
+}
+
+fn bits_of_address(addr: Addr) -> u32 {
+    match (addr.base, addr.index) {
+        // The stack ends far enough below the end of memory.
+        (Base::Area, Index::None) if addr.disp >= 0 => 32,
+        (_, _) => 64,
+    }
+}

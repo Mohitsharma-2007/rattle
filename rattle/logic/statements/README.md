@@ -16,7 +16,7 @@ The compiler describes each function, type and crate as flat data. `../descripti
 - **An inherited method is one more spec of its trait's default body.** The impl's crate proves it from the default's own spec, and may assume any row while it shows the default's bounds, even the new one. It can't prove one such spec from another (`InheritedGoal`, and `to_inherit` in `Linking/Crates`).
 - **No contract names a measure.** The link ranks each function above its callees. Functions in a cycle share a rank, and their proofs give a size that falls.
 - **Each crate does its own share of the link.** AnTT limits the steps of each check. So a crate is linked and type checked in parts, and leaves its ids sorted and its exports in a search tree. A program has only to look up each import and merge the ids (`Linking/{Staged,Headers}`). The standard library is the exception: a program uses little of it, and links only the items that its own crates reach (`Items` in `generated`).
-- **Any clause can name the program's arguments,** as `arguments_in this-call.ends`, and its environment likewise. `Io/Started` keeps them under a ghost name, so no contract has to pass them on.
+- **Any clause can name the program's arguments,** as `arguments_in this-call.ends`, and its environment likewise. `Io/Started` keeps them under a ghost name, so no contract has to pass them on. The same name says whether the program is confined, and so whether its environment may change while it runs.
 - **The program's theorem mentions only its MIR, its host and `main`'s clauses.** A mistake in any other description can make a proof fail, but can't make that theorem false.
 
 ## What to read

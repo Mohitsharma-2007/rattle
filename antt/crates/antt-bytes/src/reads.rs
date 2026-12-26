@@ -178,13 +178,21 @@ pub struct OwnedRead {
 /// tag byte as in the record packs, an index into the names, the 32-byte hash, and its owner: 0 for none, else
 /// one more than an index into the names) — integers in the
 /// packs' varint form ([`crate::bytes`]). The reads are written sorted by
-/// (name, kind), whatever order they come in, so the bytes are a function of the set.
+/// (name, kind, hash, owner), whatever order they come in, so the bytes are a function of the set:
+/// two reads of one name and kind, with hashes or owners apart, must not keep their coming order.
 pub fn encode_reads(reads: &[OwnedRead]) -> Vec<u8> {
     use crate::bytes::{put_str, put_uint};
     let mut reads: Vec<&OwnedRead> = reads.iter().collect();
-    reads.sort_by(|a, b| {
-        (&*a.read.name, a.read.kind.tag()).cmp(&(&*b.read.name, b.read.kind.tag()))
-    });
+    fn key(r: &OwnedRead) -> (&str, u8, &[u8; 32], Option<&str>) {
+        let read = &r.read;
+        (
+            &read.name,
+            read.kind.tag(),
+            &read.hash.0,
+            r.owner.as_deref(),
+        )
+    }
+    reads.sort_by(|a, b| key(a).cmp(&key(b)));
     // (the reads' names are in order by now, and the owners are few)
     let owners: BTreeSet<&str> = reads.iter().filter_map(|r| r.owner.as_deref()).collect();
     let mut table: Vec<&str> = reads.iter().map(|r| &*r.read.name).collect();
@@ -405,4 +413,26 @@ pub enum Led {
     /// No name led into the module, but it declares an item that a `use` leaf brings or that a path ends in: another module passes the item on by
     /// `pub use`.
     ByAnItem,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn encode_reads_is_a_function_of_the_set() {
+        let read = |byte: u8, owner: &str| OwnedRead {
+            read: Read {
+                kind: ReadKind::Scope,
+                name: "x".into(),
+                hash: Digest([byte; 32]),
+            },
+            owner: Some(owner.into()),
+        };
+        let (one, two) = (read(1, "a"), read(2, "b"));
+        assert_eq!(
+            encode_reads(&[one.clone(), two.clone()]),
+            encode_reads(&[two, one])
+        );
+    }
 }

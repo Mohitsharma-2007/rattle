@@ -15,7 +15,7 @@ from Rattle.syntax.specs.Internal.Roles use is_named, part_fits
 use Rattle.syntax.specs.Internal.Steps as S
 from Rattle.syntax.specs.Internal.Tests use
     at_extern_crate, at_ghost_use, at_impl_generics, at_macro_item, at_macro_rules, at_plain_path,
-    at_restart
+    at_restart, at_union
 from Rattle.syntax.specs.Internal.Tree use Shape
 from Rattle.syntax.specs.Lemmas.Grammar.Building use Makes, one_of, promise_of
 from Rattle.syntax.specs.Lemmas.Grammar.Calculus use
@@ -27,7 +27,8 @@ from Rattle.syntax.specs.Lemmas.Grammar.Calculus.Single use absent, fail, nothin
 from Rattle.syntax.specs.Lemmas.Grammar.Conditions use Agrees, Fitting, Rule, by_fitting, element_of
 from Rattle.syntax.specs.Lemmas.Grammar.Endings use Context, as_a, as_many
 from Rattle.syntax.specs.Lemmas.Grammar.Expressions use initializer, open_block, statements
-from Rattle.syntax.specs.Lemmas.Grammar.Items.Fields use enum_item, struct_item, variant_list
+from Rattle.syntax.specs.Lemmas.Grammar.Items.Fields use
+    enum_item, struct_item, union_item, variant_list
 from Rattle.syntax.specs.Lemmas.Grammar.Items.Imports use import
 from Rattle.syntax.specs.Lemmas.Grammar.Items.Prefixes use
     attribute, attribute_list, modifiers, visibility
@@ -211,6 +212,7 @@ declaration_steps =
     ∣ at_extern_crate ⇒ extern_crate
     ∣ at Extern ⇒ extern_item
     ∣ at_macro_rules ⇒ macro_rules
+    ∣ at_union ⇒ union_item
     ∣ fail
 
 declaration_gives : Gives declaration_steps (as_a Sort.declaration) G.declaration
@@ -219,7 +221,7 @@ declaration_gives cx text = grind_qf
 
 pub declaration_agrees : Agrees M.declaration (as_a Sort.declaration) G.declaration
 unfolding same_steps M.declaration M.plain_function M.function M.parameter_list M.result_type
-    M.struct_item M.enum_item M.variant_list M.trait_item M.optional_bounds M.type_alias
+    M.struct_item M.union_item M.enum_item M.variant_list M.trait_item M.optional_bounds M.type_alias
     M.const_item M.typed_value M.initializer M.expression M.static_item M.module_item M.ghost_item
     M.use_item M.extern_item M.macro_rules S.item_group M.name
 declaration_agrees =
@@ -235,7 +237,7 @@ declaration_fitting text before = (λ is_1. grind_qf,
 
 pub declaration_makes : (cx : Context) → Makes (M.declaration cx.deeper) (one_of Sort.declaration)
 unfolding same_steps M.declaration M.plain_function M.function M.parameter_list M.result_type
-    M.struct_item M.enum_item M.variant_list M.trait_item M.optional_bounds M.type_alias
+    M.struct_item M.union_item M.enum_item M.variant_list M.trait_item M.optional_bounds M.type_alias
     M.const_item M.typed_value M.initializer M.expression M.static_item M.module_item M.ghost_item
     M.use_item M.extern_item M.macro_rules S.item_group M.name
 declaration_makes = by_fitting declaration_steps (one_of Sort.declaration) declaration_fitting

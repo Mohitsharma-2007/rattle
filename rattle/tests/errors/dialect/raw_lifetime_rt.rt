@@ -1,0 +1,8 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Only a `.rs` file can have a raw lifetime.
+
+fn first<'r#a>(x: &'r#a u8) -> &'r#a u8 {
+    x
+}

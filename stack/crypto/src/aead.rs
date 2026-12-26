@@ -380,6 +380,8 @@ mod tests {
 /// `stack/controls.py` reads for the failures that a planted bug causes.
 #[cfg(test)]
 mod proved {
+    // Rattle's `include_str!` reads no file outside `src/`, so only rustc runs this (stack/rattle.sh).
+    #[cfg(panic = "unwind")]
     #[test]
     fn text_is_that_of_aead_rt() {
         crate::proved::same_text(include_str!("aead.rs"), include_str!("../aead/src/aead.rt"), "aead/src/aead.rt");

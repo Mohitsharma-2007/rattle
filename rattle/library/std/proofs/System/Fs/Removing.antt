@@ -88,10 +88,10 @@ from std.Option use none
 from std.Path use ap, refl, subst, sym, ◌≡◌
 
 -- `mkdirat` has the same one.
-abbrev on_a_path : Signature.CallSignature
+abbrev pub on_a_path : Signature.CallSignature
 on_a_path = Signatures.named "unlinkat"
 
-abbrev passed : Pointer → (path : List ℕ) (number : ℕ) → List Signature.Argument
+abbrev pub passed : Pointer → (path : List ℕ) (number : ℕ) → List Signature.Argument
 passed p path number = [ with_u32 0xffffff9c, sending_string p (length path), with_u32 number ]
 
 its_answer :
@@ -100,7 +100,7 @@ its_answer _ (pos _) _ = tt
 its_answer _ (negsuc _) it = it
 
 mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
-  path_rule {κ} : {c : Claim} (name : String) (number : ℕ) (why : Right {κ})
+  pub path_rule {κ} : {c : Claim} (name : String) (number : ℕ) (why : Right {κ})
       → CanCall name on_a_path
       → (F : Assertion) → F ⊢ rests_in_call c
       → (p : Pointer) (path : Sent)

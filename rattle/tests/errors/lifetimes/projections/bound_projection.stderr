@@ -1,16 +1,16 @@
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> bound_projection.rt:14:13
    |
 14 |     T::take(T::lend(short))
    |             ^^^^^^^^^^^^^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> bound_projection.rt:20:13
    |
 20 |     T::take(T::lend(short))
    |             ^^^^^^^^^^^^^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> bound_projection.rt:26:5
    |
 26 |     item

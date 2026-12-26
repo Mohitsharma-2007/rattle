@@ -48,6 +48,8 @@ pub enum Role {
     Entry = 3,
     /// The library's function that drops a thread's locals.
     ThreadEnd = 4,
+    /// It gives the address of a foreign static.
+    Address = 5,
 }
 
 /// All that follows the function's id.
@@ -87,6 +89,7 @@ impl Crossing {
             Implementation::C(_) => (Role::Import, crate::symbol(items, item)),
             Implementation::Rust(_) => (Role::ShimImport, crate::symbol(items, item)),
             Implementation::Pointed => (Role::CallOfPointer, None),
+            Implementation::Address(_) => (Role::Address, crate::symbol(items, item)),
             _ if function.is_extern_c() => (Role::Entry, function.export().map(|it| it.clone())),
             _ if matches!(item.lang(), Some(LangItem::DestroyLocals)) => (Role::ThreadEnd, None),
             _ => return None,
@@ -165,6 +168,7 @@ impl Crossing {
             2 => Role::CallOfPointer,
             3 => Role::Entry,
             4 => Role::ThreadEnd,
+            5 => Role::Address,
             _ => return None,
         };
         let abi = match convention {

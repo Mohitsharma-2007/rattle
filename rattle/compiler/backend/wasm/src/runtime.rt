@@ -1,0 +1,174 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! What a program asks its system for. A module without imports has a memory and one thread, and nothing else.
+
+use base::ItemId;
+use mid_wasm::code::{
+    Code, Kind, Name, Signature, Written, ADD, COPY, EQ, EQZ, EXTEND_U, GET_GLOBAL, GROW, GT_U, IF, LT_U, NE, REPORTED,
+    SELECT, SET_GLOBAL, SHL, SHR_U, SUB, WRAP,
+};
+use mid_wasm::helpers::Helper;
+use object::Runtime;
+use crate::module::REPORT_BYTES;
+use runtime::CALLS;
+
+const W: Kind = Kind::I64;
+/// How many bytes a page has, as a power of 2.
+const PAGE_BITS: u64 = 16;
+/// The largest size that fits in the memory.
+const MOST_BYTES: u64 = 0xffff_0000;
+
+const STANDARD_ERROR: u32 = 2;
+
+/// The routine that starts a function's slots.
+const START_SLOTS: u8 = 0;
+
+/// How messages call one of the runtime's functions.
+pub fn name(it: Runtime) -> String {
+    match it {
+        Runtime::SystemCall(id) => match CALLS.iter().find(|call| ItemId::root(call.0) == id) {
+            Some(call) => format!("system call {}", call.0),
+            None => String::from("unknown system call"),
+        },
+        Runtime::Spawn => String::from("start of a thread"),
+        _ => format!("{it:?} of the runtime"),
+    }
+}
+
+/// Writes one of the runtime's functions, which takes and gives this many words.
+pub fn write(it: Runtime, takes: usize, gives: usize) -> Result<Written, String> {
+    let mut code = Code::new();
+    let mut locals: Vec<Kind> = Vec::new();
+    match it {
+        Runtime::Panic | Runtime::Overflow => code.trap(),
+        Runtime::MapPages => {
+            locals.push(Kind::I32);
+            add_pages(&mut code, takes as u32);
+        }
+        // Memory never gets smaller. The heap keeps what it has.
+        Runtime::UnmapPages => add_zeros(&mut code, gives),
+        // 0 means that the pages can't grow where they are.
+        Runtime::RemapPages => add_zeros(&mut code, gives),
+        // No other thread waits.
+        Runtime::Wake => add_zeros(&mut code, gives),
+        Runtime::Wait => {
+            // With no other thread, nothing would ever end a wait without a limit.
+            code.get(0);
+            code.help(Helper::Narrow);
+            code.load(32, Kind::I32, 0);
+            code.get(1);
+            code.op(WRAP);
+            code.test(Kind::I32, EQ);
+            code.get(2);
+            code.test(W, EQZ);
+            code.op(mid_wasm::code::AND);
+            let _ = code.open(IF);
+            code.trap();
+            code.close();
+            add_zeros(&mut code, gives);
+        }
+        Runtime::Copy => {
+            for at in 0..3 {
+                code.get(at);
+            }
+            code.help(Helper::Move);
+        }
+        // The slots are in the module's data already, so this gives their address back.
+        Runtime::Table(START_SLOTS) => code.get(1),
+        Runtime::SystemCall(id) if id == ItemId::root("report") => add_report(&mut code, &mut locals, takes, 0),
+        // What isn't for standard error is lost, and counts as written. No other file than the standard ones can be
+        // open, since the calls that open one are refused.
+        Runtime::SystemCall(id) if id == ItemId::root("write") => {
+            code.get(0);
+            code.op(WRAP);
+            code.i32(STANDARD_ERROR);
+            code.op(NE);
+            let _ = code.open(IF);
+            code.get(2);
+            code.give();
+            code.close();
+            add_report(&mut code, &mut locals, takes, 1);
+        }
+        Runtime::SystemCall(_) => return Err(String::from("a module without imports can't call the system")),
+        Runtime::Spawn => return Err(String::from("a module has only one thread")),
+        _ => return Err(String::from("a module has no such part of the runtime")),
+    }
+    Ok(Written { signature: Signature::of_words(takes, gives), locals, code })
+}
+
+fn add_zeros(code: &mut Code, count: usize) {
+    for _ in 0..count {
+        code.i64(0);
+    }
+}
+
+/// Adds text to the report, and gives its size. The parameter `text` has its address, and the one after it its size.
+/// Text that doesn't fit after what is there takes its place, so the last one, which says why a program stopped, is
+/// never missing.
+fn add_report(code: &mut Code, locals: &mut Vec<Kind>, takes: usize, text: u32) {
+    let (size, count) = (text + 1, takes as u32);
+    locals.push(Kind::I32);
+    // count = min(size, REPORT_BYTES)
+    code.get(size);
+    code.i64(REPORT_BYTES as u64);
+    code.get(size);
+    code.i64(REPORT_BYTES as u64);
+    code.test(W, LT_U);
+    code.op(SELECT);
+    code.op(WRAP);
+    code.tee(count);
+    code.i32(REPORT_BYTES);
+    code.with(GET_GLOBAL, REPORTED);
+    code.op(SUB);
+    code.op(GT_U);
+    let _ = code.open(IF);
+    code.i32(0);
+    code.with(SET_GLOBAL, REPORTED);
+    code.close();
+    code.address(Name::Report, 0);
+    code.with(GET_GLOBAL, REPORTED);
+    code.op(ADD);
+    code.get(text);
+    code.help(Helper::Narrow);
+    code.get(count);
+    code.with(COPY, 0);
+    code.with(GET_GLOBAL, REPORTED);
+    code.get(count);
+    code.op(ADD);
+    code.with(SET_GLOBAL, REPORTED);
+    code.get(size);
+}
+
+/// Gives the address of new pages with at least as many bytes as the first argument says, or 0.
+fn add_pages(code: &mut Code, found: u32) {
+    code.get(0);
+    code.i64(MOST_BYTES);
+    code.test(W, GT_U);
+    let _ = code.open(IF);
+    code.i64(0);
+    code.give();
+    code.close();
+    code.get(0);
+    code.i64((1 << PAGE_BITS) - 1);
+    code.math(W, ADD);
+    code.i64(PAGE_BITS);
+    code.math(W, SHR_U);
+    code.op(WRAP);
+    // At least one page, as an address of nothing would be another one's.
+    code.get(0);
+    code.test(W, EQZ);
+    code.op(ADD);
+    code.with(GROW, 0);
+    code.tee(found);
+    code.i32(u32::MAX);
+    code.op(EQ);
+    let _ = code.open(IF);
+    code.i64(0);
+    code.give();
+    code.close();
+    code.get(found);
+    code.op(EXTEND_U);
+    code.i64(PAGE_BITS);
+    code.math(W, SHL);
+}

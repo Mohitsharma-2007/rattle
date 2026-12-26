@@ -726,6 +726,32 @@ fn a_lone_end_is_sent_again_until_it_arrives() {
 }
 
 #[test]
+fn a_program_can_tell_whether_all_has_arrived() {
+    let mut it = client();
+    let (first, second) = (it.open(Unidirectional).unwrap(), it.open(Unidirectional).unwrap());
+    assert!(it.has_arrived());
+    it.write(first, b"abc").unwrap();
+    assert!(!it.has_arrived());
+    frames(&mut it);
+    assert!(!it.has_arrived(), "sent is not arrived");
+    acked(&mut it, &data(first, 0, b"abc"));
+    // A stream may stay open.
+    assert!(it.has_arrived());
+    it.finish(first).unwrap();
+    assert!(!it.has_arrived(), "the end counts");
+    frames(&mut it);
+    acked(&mut it, &last(first, 3, b""));
+    assert!(it.has_arrived());
+    it.write(second, b"abc").unwrap();
+    it.reset(second, 9).unwrap();
+    assert!(!it.has_arrived(), "and so does a reset");
+    let sent = frames(&mut it);
+    assert!(!it.has_arrived());
+    sent.iter().for_each(|frame| acked(&mut it, frame));
+    assert!(it.has_arrived());
+}
+
+#[test]
 fn a_full_send_buffer_tells_when_it_has_room() {
     let mut it = Streams::new(Side::Client, &params(), 10);
     it.on_params(&params()).unwrap();

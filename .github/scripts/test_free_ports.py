@@ -44,6 +44,24 @@ class FreePorts(unittest.TestCase):
                 '}\n')
         self.assertEqual(len(free_ports.problems("a.rs", text)), 1)
 
+    def test_a_listener_from_a_helper_that_is_dropped_is_refused(self):
+        text = ('fn a() {\n'
+                '    let (listener, address) = bind();\n'
+                '    drop(listener);\n'
+                '    assert!(TcpStream::connect(address).is_err());\n'
+                '}\n')
+        self.assertEqual([line.split(":")[1] for line in free_ports.problems("a.rs", text)], ["2"])
+
+    def test_a_listener_from_a_helper_that_is_used_first_passes(self):
+        text = ('fn a() {\n'
+                '    let (listener, address) = bind();\n'
+                '    connect(address);\n'
+                '    drop(listener);\n'
+                '    let (listener, address) = bind();\n'
+                '    connect(address);\n'
+                '}\n')
+        self.assertEqual(free_ports.problems("a.rs", text), [])
+
     def test_a_listener_dropped_when_its_port_is_done_with_passes(self):
         text = ('fn a() {\n'
                 '    let listener = TcpListener::bind("127.0.0.1:0").unwrap();\n'

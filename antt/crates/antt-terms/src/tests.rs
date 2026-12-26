@@ -6,6 +6,7 @@
 mod a_draft_names_older_things;
 mod derivation;
 mod ids_end;
+mod traces;
 mod walks;
 
 use crate::globals::{Globals, PreparedItem};

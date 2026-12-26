@@ -18,6 +18,12 @@ impl Part {
         if keep { self.attr(name, value) } else { self }
     }
 
+    /// Names the part among its siblings, so that it stays the same element
+    /// when others come and go before it.
+    pub(crate) fn key(self, key: &str) -> Part {
+        Part(self.0.map(|node| node.key(key)))
+    }
+
     pub(crate) fn text(self, text: &str) -> Part {
         Part(self.0.and_then(|node| node.child(Element::text(text))))
     }

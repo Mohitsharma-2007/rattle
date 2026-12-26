@@ -1,6 +1,6 @@
 # User programs on Windows
 
-What the Windows functions that a Rattle program can reach may do to the process that calls them, in Lean (`lean/`) and AnTT (`antt/`). This is step 1 of `../../rfcs/0000-windows-target.md`.
+What the Windows functions that a Rattle program can reach may do to the process that calls them, in Lean (`lean/`) and AnTT (`antt/`). This is step 1 of `../../rfcs/0190-windows-target.md`.
 
 Windows changes its system call numbers between builds, so the model starts at the functions of `kernel32`, `ws2_32`, `iphlpapi`, `bcryptprimitives` and the synch API set. The list is closed: the functions that `std` may import and the ones that the runtime calls. The model covers 88 of them; `docs/check_lists.py` compares the lists and names the functions the backend lists but the model does not cover, with the reason.
 

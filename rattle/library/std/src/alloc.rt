@@ -6,7 +6,9 @@
 ghost { from Rattle.heap.types use ENDING-stage as heap_stage };
 
 pub use ::alloc::alloc::*;
-pub use heap::Heap;
+pub use crate::default_heap::Heap;
+
+use crate::default_heap;
 
 /// Gives back the freed large blocks, and what this thread's heap and those of ended threads hold unused.
 #[never_panics]
@@ -14,8 +16,8 @@ pub fn release_kept<level l>()
     logic l
     total_if { AreAlive [ heap_stage {l} ] this-call }
 {
-    heap::trim();
-    heap::release_kept();
+    default_heap::trim();
+    default_heap::release_kept();
 }
 
 /// The compiler calls it in a program that has no `#[global_allocator]`.

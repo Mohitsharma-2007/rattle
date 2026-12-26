@@ -207,6 +207,13 @@ pub enum LangItem {
     // `UnsafeCell::new` and `UnsafeCell::raw_get`, for a `static mut`
     UnsafeCellNew,
     UnsafeCellRawGet,
+    /// Makes a union from the value of one of its fields.
+    UnionFrom,
+
+    // An `Fn` trait whose functions return a future
+    AsyncFn,
+    AsyncFnMut,
+    AsyncFnOnce,
 }
 
 impl LangItem {
@@ -440,6 +447,10 @@ impl Encode for LangItem {
             LangItem::Win64Fn => 172u8.encode(out),
             LangItem::UnsafeCellNew => 173u8.encode(out),
             LangItem::UnsafeCellRawGet => 174u8.encode(out),
+            LangItem::UnionFrom => 175u8.encode(out),
+            LangItem::AsyncFn => 176u8.encode(out),
+            LangItem::AsyncFnMut => 177u8.encode(out),
+            LangItem::AsyncFnOnce => 178u8.encode(out),
         }
     }
 
@@ -621,6 +632,10 @@ impl Encode for LangItem {
             172 => Ok(LangItem::Win64Fn),
             173 => Ok(LangItem::UnsafeCellNew),
             174 => Ok(LangItem::UnsafeCellRawGet),
+            175 => Ok(LangItem::UnionFrom),
+            176 => Ok(LangItem::AsyncFn),
+            177 => Ok(LangItem::AsyncFnMut),
+            178 => Ok(LangItem::AsyncFnOnce),
             _ => Err(input.error(DecodeErrorKind::InvalidValue)),
         }
     }
@@ -823,4 +838,8 @@ lang_items! {
     Win64Fn = "win64_fn",
     UnsafeCellNew = "unsafe_cell_new",
     UnsafeCellRawGet = "unsafe_cell_raw_get",
+    UnionFrom = "union_from",
+    AsyncFn = "async_fn",
+    AsyncFnMut = "async_fn_mut",
+    AsyncFnOnce = "async_fn_once",
 }

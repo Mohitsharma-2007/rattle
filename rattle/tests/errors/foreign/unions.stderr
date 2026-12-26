@@ -1,0 +1,25 @@
+error: a value that is passed to or from foreign code here has a field whose layout that code doesn't know
+  --> unions.rs:20:5
+   |
+20 |     fn by_value(bits: Bits);
+   |     ^
+
+error: a value that is passed to or from foreign code here has a field whose layout that code doesn't know
+  --> unions.rs:21:5
+   |
+21 |     fn inside(held: Held);
+   |     ^
+
+error: a value that is passed to or from foreign code here has a field whose layout that code doesn't know
+  --> unions.rs:22:5
+   |
+22 |     fn given() -> Bits;
+   |     ^
+
+error: a value that is passed to or from foreign code here has a field whose layout that code doesn't know
+  --> unions.rs:26:1
+   |
+26 | #[unsafe(no_mangle)]
+   | ^
+
+found 4 errors

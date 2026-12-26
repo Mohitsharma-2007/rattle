@@ -18,7 +18,7 @@ use std::cell::{Cell, RefCell};
 use crate::emit::is_event_name;
 
 thread_local! {
-    // Each as the frame carries it, `["op","channel",value]`.
+    // Each as the frame carries it, `["op","channel",value]`, or `["ask",number,code]`.
     static QUEUE: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
     static PAGE_EVENT: Cell<bool> = const { Cell::new(false) };
 }
@@ -50,19 +50,34 @@ pub fn post(channel: &str, message: Value) -> Result<(), ScriptError> {
     queue(channel, "post", |out| out.push_str(&encode(&message)))
 }
 
+/// Queue `code` to run once the current event has been handled, and give its
+/// one answer to the waiting `js::Reply` that `id` names.
+pub(crate) fn ask(id: u32, code: &str) -> Result<(), ScriptError> {
+    push(|out| {
+        out.push_str(&format!("\"ask\",{id},"));
+        quote(code, out);
+    })
+}
+
 fn queue(channel: &str, op: &str, value: impl FnOnce(&mut String)) -> Result<(), ScriptError> {
     if !is_event_name(channel) || crate::DELIVERED.contains(&channel) {
         return Err(ScriptError::BadChannel(channel.to_owned()));
     }
+    push(|out| {
+        for text in [op, channel] {
+            quote(text, out);
+            out.push(',');
+        }
+        value(out);
+    })
+}
+
+fn push(fill: impl FnOnce(&mut String)) -> Result<(), ScriptError> {
     if !PAGE_EVENT.get() {
         return Err(ScriptError::NoPage);
     }
     let mut entry = String::from("[");
-    for text in [op, channel] {
-        quote(text, &mut entry);
-        entry.push(',');
-    }
-    value(&mut entry);
+    fill(&mut entry);
     entry.push(']');
     QUEUE.with_borrow_mut(|queue| queue.push(entry));
     Ok(())

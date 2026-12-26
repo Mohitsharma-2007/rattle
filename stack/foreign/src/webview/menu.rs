@@ -3,50 +3,8 @@
 //! Owns `Menu`, `Icon` and the objects made from them. A chosen item goes to `Program::chosen` by its number. Never
 //! absorbs which menus there are and what their items mean, which belong to the caller.
 
+pub use super::program::menu::*;
 use super::*;
-
-pub struct Menu {
-    pub title: String,
-    pub entries: Vec<Entry>,
-}
-
-pub enum Entry {
-    Item(Item),
-    /// An item that macOS does itself, in the window or text field that is in use: `copy:` with its key. macOS
-    /// turns it off when nothing there can do it.
-    System { label: String, action: &'static CStr, key: &'static str },
-    Separator,
-    Menu(Menu),
-}
-
-pub struct Item {
-    /// What `Program::chosen` gets. Not 0, which is every other item's.
-    pub number: u64,
-    pub label: String,
-    /// The character of its key, empty for none.
-    pub key: String,
-    pub held: Held,
-    pub enabled: bool,
-    pub checked: bool,
-}
-
-/// The keys to hold with an item's own.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct Held {
-    pub shift: bool,
-    pub control: bool,
-    pub option: bool,
-    pub command: bool,
-}
-
-/// The program's icon in the system's menu bar.
-pub struct Icon {
-    /// Shown when there is no image, and read out by VoiceOver.
-    pub title: String,
-    /// An image file, a PNG for one. macOS draws its shape in the colour of the bar.
-    pub image: Option<Vec<u8>>,
-    pub menu: Menu,
-}
 
 thread_local! {
     /// The icon, with a count of its own, or null.

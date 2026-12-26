@@ -29,8 +29,8 @@ pub fn def_interface<M: Bytes + Default>(g: &Globals, d: &Def) -> M {
 }
 
 /// Under `antt_text::digest::Hashed::body_hash`: the body, with no level arity; for a definition that has none, a fixed
-/// string.
-pub fn def_body<M: Bytes + Default>(g: &Globals, d: &Def) -> M {
+/// string. `None` if the body is withheld, which has no message.
+pub fn def_body<M: Bytes + Default>(g: &Globals, d: &Def) -> Option<M> {
     let mut m = M::default();
     match d.body {
         DefBody::Checked(body) => {
@@ -40,9 +40,9 @@ pub fn def_body<M: Bytes + Default>(g: &Globals, d: &Def) -> M {
         DefBody::Assumed => m.str("antt def assumed"),
         DefBody::Sealed => m.str("antt def sealed"),
         DefBody::Symbol(_) => m.str("antt def symbol"),
-        DefBody::Withheld => unreachable!("{:?}: it unwinds", d.body.term()),
+        DefBody::Withheld => return None,
     }
-    m
+    Some(m)
 }
 
 /// Under `antt_text::digest::Hashed::record_hash`.

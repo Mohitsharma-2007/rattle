@@ -1,0 +1,189 @@
+-- Copyright 2026 Open Rattle contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The value that only a program whose environment may change can have.
+from RattleGenerated.Prelude use ThisTarget
+mod Changes {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ
+from Rattle.core.specs.Lemmas.Steps.ByHand {𝓁} use scalar_owned, with_plain
+from Rattle.core.specs.Lemmas.Threads.Threadless {𝓁} use in_core
+use Rattle.core.specs.Lemmas.Written
+from Rattle.core.specs.Lemmas.Written use impossible, to_clause
+use Rattle.std.contracts {𝓁} as contracts
+use Rattle.std.crate.contracts {𝓁} as private
+use Rattle.std.crate.goals {𝓁} as goals
+from Rattle.std.crate.proofs.System.Env.Block {𝓁} use inputs_used
+use Rattle.std.crate.src
+from Rattle.std.specs.Lemmas.Threadless {𝓁} use in_std
+from Rattle.std.specs.System.Env use MayChange, may_change_definition
+use Rattle.std.types {𝓁} as types
+from RattleAssertions.Assertion {𝓁} use Resources, ◌∗◌, ◌⊢◌
+from RattleAssertions.Quantifiers use exists
+from RattleContracts.Copy {𝓁} use start_reading
+from RattleContracts.Steps {𝓁, 𝓁} use leaving
+from RattleContracts.Steps use implementing
+from RattleContracts.Threads.Statics {𝓁} use finding_static
+from RattleDescriptions.DataType {𝓁} use Fixed, fixed_in
+from RattleDescriptions.Io.Started use started_with
+from RattleLanguage.Syntax use Ty
+from RattleLanguage.Types use Concrete
+from RattleLanguage.Value use Value
+from RattleOwnership.Formula {𝓁} use fown, fpoints
+from RattleOwnership.Lifetime use Lifetime
+from RattleOwnership.Meaning {𝓁} use own
+from RattleOwnership.Model use Model, nil
+from RattleOwnership.Name {𝓁} use Name, Subtype, elastic, item, sub_item
+from RattleOwnership.Observations.Observing use observed
+from RattleOwnership.References use scalar_model
+from RattleOwnership.Setting {𝓁} use
+    Setting, the_base, the_declarations, the_lifetimes, the_machine, the_notes
+from RattleOwnership.Stored.Setting {𝓁} use Defines
+from RattleSep.Places.Laws {𝓁} use points_join, points_split
+from RattleSep.Script {𝓁} use both_twice
+from RattleSep.Statements.Copies {𝓁} use past_copies
+from RattleSep.Statements.Steps {𝓁} use assigning, returning
+from RattleSpecs.Contract {𝓁} use the_logic
+from RattleSpecs.Markers {𝓁} use CopyLaws
+from RattleSpecs.Proofs.SepAssertion {𝓁} use add_emp, assoc', comm, first, itself, mono, second, ◌⨾◌
+from RattleSpecs.Proofs.SepObtaining use obtain
+from RattleSpecs.Proofs.SepQuantifiers use choosing, for_each, for_each_beside
+from RattleSpecs.Proofs.SepScript {𝓁} use begin, by, finish, have, update, ◌>>=◌, ◌>>◌
+from RattleStatements.Io.Inputs {𝓁} use InputShares, inputs_points
+from RattleStatements.Io.Started use may_change
+from RattleStatements.Proofs.Calls {𝓁} use goal_contract, known_by
+from RattleStatements.Proofs.DataType {𝓁} use same_fixed_part
+from RattleTypes.Builtin.Shared {𝓁} use borrow_peek, both_included, freeze_bytes, readable
+from RattleTypes.Observing use observed_mono, observed_twice
+from RattleTypes.Pin {𝓁} use never_pinned
+from RattleTypes.Rules.Borrows {𝓁} use fractured_included, fractured_twice
+from RattleTypes.Rules.Ownership {𝓁} use Shares, look, pack, subtype, unpack
+from RattleTypes.Rules.Threadless {𝓁} use by_shape
+from RattleTyping.Givens {𝓁} use use_among
+from RattleTyping.Items {𝓁} use arguments_of
+from std.Bool use false≢true
+from std.List use [], ◌∷◌
+from std.Option use none
+from std.Path use refl, subst, sym
+
+pub env-changes-MayChange-threads-by_hand : goals.env-changes-MayChange-threads
+env-changes-MayChange-threads-by_hand D _ _ =
+    let instance declarations = D in
+    (hlevel (by_shape, in_core, in_std), hlevel by_shape, hlevel by_shape)
+
+abbrev token_id : ℕ
+token_id = types.env-changes-MayChange-head.id
+
+mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
+  mod _ (it : Defines token_id λ a. may_change_definition (fixed_in a).self) (c : Concrete) (a : Name)
+      (m : Model) (v : Value) where
+    token_out : own (item c token_id a) m v ⊢ observed MayChange
+    token_out = unpack c m v it a λ _ _. itself
+
+    token_in : observed MayChange ⊢ own (item c token_id a) m v
+    token_in = pack m v it c a
+
+  token_copies :
+      Defines token_id (λ a. may_change_definition (fixed_in a).self)
+      → (a : Name) → CopyLaws (item (fixed_in a).self token_id a)
+  token_copies it a =
+      let c = (fixed_in a).self in
+      record {
+        is_unpin = never_pinned it (λ _. refl) c a;
+        twice = λ m v.
+            token_out it c a m v
+            ⨾ observed_twice _
+            ⨾ mono (token_in it c a m v) (token_in it c a m v);
+        read = λ κ τ m p live.
+            let seen = exists λ v. readable c κ p v ∗ observed MayChange in
+            let shares = λ (b : Name) (β : Lifetime) (below : Subtype b a).
+              let T = item c token_id b in
+              subst (λ (x : Fixed). Shares T (may_change_definition x.self) τ.lifetime κ β m p seen)
+                (sym (same_fixed_part below))
+                (record {
+                  begins = λ r G σ lasts _. by do
+                    begin [ "borrow", "alive" ]
+                    update [ "borrow", "alive" ] [ "all" ] (freeze_bytes G σ T r m p lasts)
+                    v ← obtain "all" itself
+                    _ ← obtain "all" itself
+                    have [ "all" ] [ "word", "borrow", "alive" ] itself
+                    update [ "borrow", "alive" ] [ "token", "_", "alive" ] (
+                        borrow_peek G (observed MayChange) σ (fown T m v) lasts (
+                          token_out it c b m v
+                          ⨾ observed_twice _
+                          ⨾ mono (token_in it c b m v) itself))
+                    finish [ "word", "token", "alive" ]
+                        (assoc' _ _ _ ⨾ mono (choosing _ v itself) itself);
+                  begins_pinned = tt;
+                  twice = for_each λ v.
+                      both_twice (fractured_twice _ _) (observed_twice _)
+                      ⨾ mono (choosing _ v itself) (choosing _ v itself);
+                  shortens =
+                      comm _ _
+                      ⨾ for_each_beside _ _ λ v.
+                        comm _ _
+                        ⨾ choosing _ v
+                            (both_included κ β _ _ (fractured_included κ β _) (second _));
+                }) in
+            by do
+              begin [ "token", "alive" ]
+              update [ "token", "alive" ] [ "token", "alive" ] (look c τ m p seen it a live shares)
+              v ← obtain "token" itself
+              have [ "token" ] [ "word", "token" ] (mono itself (token_in it c a m v))
+              update [ "word", "alive" ] [ "word" ] (
+                  start_reading (λ q. fpoints c q p v) τ
+                    (record {
+                      split = λ q. points_split _ _ _ _;
+                      join = λ q. points_join _ _ _ _ _;
+                    })
+                    live)
+              finish [ "word", "token" ] (choosing _ v itself);
+      }
+
+  pub env-changes-impl-Copy-for-MayChange-by_hand : goals.env-changes-impl-Copy-for-MayChange
+  env-changes-impl-Copy-for-MayChange-by_hand _ _ _ has (item _ _ a) is_it _ =
+      subst CopyLaws (λ i. item (is_it.lower.1 i) (is_it.lower.2 i) a) (token_copies has.0 a)
+  env-changes-impl-Copy-for-MayChange-by_hand _ _ _ _ (elastic _ _ _) is_it _ =
+      absurd (false≢true (sym is_it.lower.0))
+  env-changes-impl-Copy-for-MayChange-by_hand _ _ _ _ _ is_it _ = impossible is_it
+
+  -- The inputs tell an unconfined function that the program was not started as confined.
+  pub env-changes-impl-MayChange-new-by_hand : goals.env-changes-impl-MayChange-new
+  env-changes-impl-MayChange-new-by_hand G B g uses _ granted =
+      let used = goals.env-changes-impl-MayChange-new-uses in
+      let has_inputs = inputs_used G B.callees used uses refl in
+      let ids = use_among G B.callees used uses contracts.env-changes-MayChange-ownership refl in
+      implementing src.env-changes-impl-MayChange-new []
+        (goal_contract private.env-changes-impl-MayChange-new-contract none B g)
+        (known_by G B.callees used uses) refl refl
+        λ _ _ t _ _. do
+          p ← finding_static ⦃G = G.runtime.globals⦄ t has_inputs.1 "inputs" refl
+          update [ "inputs" ] [ "inputs" ] (inputs_points has_inputs.0 p)
+          it ← obtain {X = InputShares has_inputs.0} "inputs" itself
+          have [ "inputs" ] [ "started", "_" ] itself
+          past_copies refl
+          assigning refl
+          past_copies refl
+          returning refl
+          leaving [ "started" ] refl (
+              choosing _ nil (
+                observed_mono
+                  (λ π. may_change it.is_confined (started_with it.inputs) π (it.if_granted granted))
+                ⨾ token_in ids _ (arguments_of types.env-changes-MayChange-name) nil _
+                ⨾ with_plain λ _. tt))
+
+  pub env-changes-impl-MayChange-check-by_hand : goals.env-changes-impl-MayChange-check
+  env-changes-impl-MayChange-check-by_hand G B g uses _ _ =
+      let used = goals.env-changes-impl-MayChange-check-uses in
+      let ids = use_among G B.callees used uses contracts.env-changes-MayChange-ownership refl in
+      implementing src.env-changes-impl-MayChange-check []
+        (goal_contract private.env-changes-impl-MayChange-check-contract none B g)
+        (known_by G B.callees used uses) refl refl
+        λ _ _ _ _ _. do
+          have [ "pre" ] [ "token" ] (
+              first _
+              ⨾ first _
+              ⨾ token_out ids _ (arguments_of types.env-changes-MayChange-name) _ _)
+          returning refl
+          leaving [ "token" ] refl (
+              choosing _ (scalar_model Value.unit) (
+                add_emp ⨾ mono (scalar_owned G Ty.unit Value.unit) (to_clause λ _ h. h)))

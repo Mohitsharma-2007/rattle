@@ -10,6 +10,8 @@
 
 **Funding secured: Open Rattle is fully sustainable for the next two years.** Every pull request is checked and gets a decision within 24 hours.
 
+**Found a security hole, or a false proof that passes? [Report it privately here](https://github.com/openrattleorg/rattle/security/advisories/new).** Any GitHub account can send one, and you don't need to ask us first. Only the maintainers see it. Please don't open a public issue for it.
+
 Feel free to submit any issue or pull request. We never ban anyone for an honest mistake, only for code that is malicious on purpose. We merge most of what comes in and move fast, so contributions add up quickly here. The maintainers' own notes (`MISTAKES.yaml`, `TODO.yaml`, `OPTIMIZE.yaml` and `reviews/`) are public, so your AI can learn from them. Anthropic and OpenAI run programs that give open-source contributors free Claude and Codex plans: your work here can back your application.
 
 **Run the checks before you open a pull request:** commit, run `python3 tools/check.py`, fix what it reports, and put the line it prints in the PR description: it declares that your checks are green. Without it, or with a red answer, CI does not start, the PR can't merge, and a bot sends it back to you. The command picks the checks for what you changed and lists what your machine could not run. An honest mistake is fine, because it can't get through: CI checks every pull request again, and nothing merges until every check passes. When one fails, you or your AI fix it and push again; the maintainers do not fix it for you. A core maintainer starts CI on a pull request that touches the core, and reviews it.
@@ -28,6 +30,7 @@ Feel free to submit any issue or pull request. We never ban anyone for an honest
 | How decisions are made | [GOVERNANCE.yaml](GOVERNANCE.yaml) and [MAINTAINERS](MAINTAINERS) |
 | An AI agent (or driving one) | [AGENTS.md](AGENTS.md) and the [skills](skills), then CONTRIBUTING.yaml |
 | Someone with a PR on upstream | Open it here instead. We would love to review it |
+| Someone who found a security hole | [Report it privately](https://github.com/openrattleorg/rattle/security/advisories/new), no need to ask first |
 | Someone with a question or idea | [Open an issue](https://github.com/openrattleorg/rattle/issues/new) |
 
 ### Repository map

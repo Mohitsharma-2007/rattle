@@ -58,7 +58,7 @@ section.alt { background: var(--alt); }
 .cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 40px; }
 .cols h3 { font-size: 30px; margin: 0 0 12px; }
 
-.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 24px; }
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: 24px; }
 .card { display: block; text-decoration: none; color: var(--ink); background: #fff; border: 1px solid var(--line); border-top: 6px solid var(--accent); padding: 24px; transition: transform .1s; }
 .card:hover { transform: translateY(-2px); }
 .card h3 { font-size: 26px; margin: 0 0 8px; }
@@ -93,8 +93,10 @@ table.forks tr.ours td { font-weight: 700; background: #fbe9dc; }
 #support h3 { font-size: 26px; margin: 32px 0 12px; }
 .legend { font-size: 16px; }
 /* One grid per table, like a spreadsheet, at every width: never split, never
-   a list, no sideways scroll; zoom in to read a phone view. */
-table.support { width: 100%; table-layout: fixed; font-size: clamp(11px, 1.35vw, 15px); overflow-wrap: normal; word-break: normal; hyphens: manual; }
+   a list, no sideways scroll; zoom in to read a phone view. The layout is
+   auto, so that no column gets narrower than its longest word: with a fixed
+   one the words ran over the next cell. */
+table.support { width: 100%; table-layout: auto; font-size: clamp(11px, 1.35vw, 15px); overflow-wrap: normal; word-break: normal; hyphens: manual; }
 table.support th { text-align: left; padding: 10px; vertical-align: bottom; border: 1px solid var(--line); border-bottom: 2px solid var(--ink); }
 table.support thead th { text-transform: none; letter-spacing: 0; font-size: .85em; padding: 10px 6px; color: var(--ink); }
 table.support tbody th { text-transform: none; letter-spacing: 0; font-size: 1em; color: var(--ink); font-family: var(--sans); font-weight: 700; border-bottom: 1px solid var(--line); vertical-align: top; min-width: 170px; }
@@ -125,7 +127,6 @@ table.support td a { color: inherit; text-decoration: none; }
 #support .note, #original .note { font-size: 15px; color: var(--muted); margin: 8px 0 0; }
 table.support.by-platforms th:first-child { width: 25%; }
 table.support.by-platforms td { padding: 10px 6px; }
-table.support.by-platforms td:not(.s-no) { white-space: nowrap; }
 table.support.by-original th:first-child { width: 40%; }
 table.support.by-list th:first-child { width: 38%; }
 table.support.by-list th:nth-child(2) { width: 12%; }
@@ -159,6 +160,7 @@ nav.top li a.discord { animation: glow 2s ease-in-out infinite; }
 @keyframes glow { 50% { box-shadow: 0 0 0 6px rgba(88, 101, 242, .3); } }
 @media (max-width: 640px) {
   .discord-cta { flex-direction: column; align-items: flex-start; gap: 8px; }
+  .discord-cta .point { white-space: normal; }
   .discord-cta .point .side { display: none; }
   .discord-cta .point .up { display: inline; }
   @keyframes nudge { 50% { transform: translateY(-6px); } }

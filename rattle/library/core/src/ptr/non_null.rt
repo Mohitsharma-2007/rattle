@@ -4,6 +4,7 @@
 //! Making and moving a pointer that isn't null.
 
 use crate::intrinsics::{addr, align_of, retype, size_of, with_addr, wrapping_add, wrapping_mul, wrapping_sub};
+use crate::num::NonZero;
 use crate::ptr::NonNull;
 
 impl<T> NonNull<T> {
@@ -46,6 +47,14 @@ impl<T> NonNull<T> {
         addr::<T>(unsafe { retype(self) })
     }
 
+    /// `as_ptr`, with a contract that a caller's proof keeps.
+    #[inline]
+    fn raw(self) -> *mut T
+        ensures { result ≡ self }
+    {
+        unsafe { retype(self) }
+    }
+
     #[inline]
     pub const fn cast<U>(self) -> NonNull<U>
         ensures { result ≡ self }
@@ -73,5 +82,59 @@ impl<T> NonNull<T> {
     {
         let start: *mut T = unsafe { retype(self) };
         unsafe { retype(with_addr(start, wrapping_sub(addr(start), wrapping_mul(count, size_of::<T>())))) }
+    }
+
+    /// A pointer that has this address, and can reach no memory.
+    #[inline]
+    pub fn without_provenance(address: NonZero<usize>) -> Self
+        ensures { result.address ≡ address }
+    {
+        Self::of(super::without_provenance_mut(address.get()))
+    }
+
+    #[inline]
+    pub fn with_addr(self, address: NonZero<usize>) -> Self
+        ensures { result ≡ specs.addresses.at_address self address }
+    {
+        Self::of(self.raw().with_addr(address.get()))
+    }
+
+    #[inline]
+    pub unsafe fn byte_add(self, bytes: usize) -> Self
+        requires { 0 < (specs.addresses.bytes_away (2 ^ usize_bits) self (pos bytes)).address }
+        ensures { result ≡ specs.addresses.bytes_away (2 ^ usize_bits) self (pos bytes) }
+    {
+        Self::of(self.raw().wrapping_byte_add(bytes))
+    }
+
+    #[inline]
+    pub unsafe fn byte_sub(self, bytes: usize) -> Self
+        requires { 0 < (specs.addresses.bytes_away (2 ^ usize_bits) self (specs.int.negated (pos bytes))).address }
+        ensures { result ≡ specs.addresses.bytes_away (2 ^ usize_bits) self (specs.int.negated (pos bytes)) }
+    {
+        Self::of(self.raw().wrapping_byte_sub(bytes))
+    }
+
+    #[inline]
+    pub unsafe fn byte_offset(self, bytes: isize) -> Self
+        requires { 0 < (specs.addresses.bytes_away (2 ^ usize_bits) self bytes).address }
+        ensures { result ≡ specs.addresses.bytes_away (2 ^ usize_bits) self bytes }
+    {
+        Self::of(self.raw().wrapping_byte_offset(bytes))
+    }
+
+    #[inline]
+    pub unsafe fn byte_offset_from<U>(self, origin: NonNull<U>) -> isize
+        ensures { result ≡ specs.int.wrapped usize_bits (pos self.address -ℤ pos origin.address) }
+    {
+        unsafe { self.raw().byte_offset_from(origin.raw()) }
+    }
+
+    #[inline]
+    pub unsafe fn byte_offset_from_unsigned<U>(self, origin: NonNull<U>) -> usize
+        requires { origin.address ≤ self.address }
+        ensures { result ≡ self.address - origin.address }
+    {
+        unsafe { self.raw().byte_offset_from_unsigned(origin.raw()) }
     }
 }

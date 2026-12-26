@@ -1,5 +1,6 @@
 // Copyright 2026 Anthropic PBC
 // SPDX-License-Identifier: Apache-2.0
+// Modified by RattleX Contributors, 2026.
 
 //! Numbers, texts and runs of bytes, as the sections of a checked file have them.
 
@@ -58,7 +59,7 @@ impl<'a> Reader<'a> {
         let mut shift = 0;
         loop {
             let b = self.take(1)?[0];
-            if shift >= 64 {
+            if shift >= 64 || (shift == 63 && b > 1) {
                 return Err(format!("an integer too long at byte {}", self.pos));
             }
             v |= u64::from(b & 0x7f) << shift;

@@ -1,16 +1,16 @@
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> threads.rt:12:45
    |
 12 | fn bad_returned<'a>() -> &'a u8 { unsafe { &COUNT } }
    |                                             ^^^^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> threads.rt:13:32
    |
 13 | fn bad_kept() { keep(unsafe { &COUNT }) }
    |                                ^^^^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> threads.rt:14:49
    |
 14 | fn bad_stored(out: &mut &u8) { *out = unsafe { &COUNT }; }

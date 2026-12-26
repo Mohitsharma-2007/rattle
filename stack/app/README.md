@@ -1,9 +1,10 @@
 # app
 
 The `app` command creates, serves and bundles a web app (issue #264), and
-packages a desktop program as a macOS app or a Linux `.deb` or `.rpm` (issue #355). It
-uses `files` to serve, `server` for the socket and `assets` for the hashed
-names, and `compress` and `crypto` for a Linux package. Standard library only.
+packages a desktop program as a macOS app, a Linux `.deb` or `.rpm`, or a Windows
+`.msi` (issue #355). It uses `files` to serve, `server` for the socket and `assets`
+for the hashed names, `compress` and `crypto` for a Linux or Windows package, and
+`image` for a Windows icon. Standard library only.
 
 ```
 app new shop                # writes shop/: index.html, assets/, README.md
@@ -14,6 +15,7 @@ app bundle shop --out site
 app package target/shop --dmg   # writes dist/Shop.app and dist/Shop-1.0.dmg
 app package target/shop --deb   # writes dist/com.example.shop_1.0_amd64.deb
 app package target/shop --rpm   # writes dist/com.example.shop-1.0-1.x86_64.rpm
+app package shop.exe --msi      # writes dist/Shop-1.0-x64.msi
 app completions zsh         # the script that completes all this in a shell
 app doctor                  # looks for the tools a build with ui needs
 ```
@@ -85,8 +87,8 @@ the user:
 | `microphone` | `NSMicrophoneUsageDescription`, and the audio input entitlement |
 
 Without the key macOS does not ask: it ends a program that tries. A component asks and
-looks at the answer with [`ui_desktop::native`](../ui-desktop/README.md). A `.deb` or
-`.rpm` has no such permissions, so there the two keys do nothing.
+looks at the answer with [`ui_desktop::native`](../ui-desktop/README.md). A `.deb`,
+`.rpm` or `.msi` has no such permissions, so there the two keys do nothing.
 
 | Option | What |
 |---|---|
@@ -156,13 +158,74 @@ release is always 1. `rpm` from version 4.14 checks the package's SHA-256 digest
 or SHA-1 one for older versions. The package is not signed, so a system set
 to install only signed packages refuses it.
 
-Windows, Android and iOS packages are still to come.
+## A Windows package
+
+`app package PROGRAM --msi` makes a package that Windows Installer installs, for
+everyone who uses the computer. It works on any system, runs no other tool and
+downloads nothing. It reads the same `app.json` and asks for `maintainer`, whose name
+without the e-mail address Windows shows as the publisher; `description` is shown too
+if it is there. The program's name has to end in `.exe`, and its processor (x64, arm64
+or x86) is read from it.
+
+| Where | What |
+|---|---|
+| `Program Files\NAME\bin\PROGRAM.exe` | The program |
+| `Program Files\NAME\Resources\` | The files of `resources`: `..\Resources` from the program's own folder, as on macOS |
+| The Start menu | A shortcut, with the icon |
+| The list of installed apps | Its name, version, publisher and icon, and the way to remove it |
+
+To install into another folder: `msiexec /i Shop-1.0-x64.msi INSTALLDIR="D:\Shop"`.
+
+- A package replaces the one with the same `id` that is installed: an older version, or
+  another build of the same one. Over a newer version it refuses to install.
+- Windows compares three numbers, the first two up to 255 and the third up to 65535; a
+  larger number is an error.
+- A name or path that Windows can't hold is an error: `aux.txt`, `a:b`, a name that ends
+  in a dot, two files whose names differ only in capitals, or a path that is too long.
+- No program or script of the package runs when it is installed or removed. The same
+  input gives the same bytes, dated 1 January 2000.
+- The package is not signed, so Windows warns that it does not know the publisher.
+
+Android and iOS packages are still to come.
+
+## A GitHub release
+
+[`release.yml`](release.yml) is a workflow for your app's own repository. It
+publishes what you built as a GitHub release, beside a `SHA256SUMS` file in
+the format `sha256sum --check` reads. Copy it to `.github/workflows/release.yml`
+there, change its `Build` step to your build, and list the files to publish
+in `FILES`. Then push a tag that starts with `v`:
+
+```
+git tag v1.0
+git push origin v1.0
+```
+
+It writes the sums, makes a draft release and uploads the files and
+`SHA256SUMS` to it. Then it downloads them back and checks every sum, and
+only then publishes the release. It stops in these cases:
+
+- **Before any release is made:** a file in `FILES` is missing or empty,
+  `FILES` names nothing, or two files have the same name (a release names
+  each file by its own name).
+- **Leaving the release a draft:** a file or `SHA256SUMS` is missing from
+  the release, or something differs from what was built.
+
+A draft that was left behind is yours to look at and delete, and a
+second run with the same tag stops until you do.
+
+As it stands, its `Build` step fails on purpose: no Rattle compiler can be
+downloaded yet, so it doesn't guess at your build (#1371). It doesn't sign
+anything. `python3 -B stack/app/release_test.py` runs its steps with a stand-in
+for `gh`, and `stack/test.sh` runs that too.
 
 ## Library API
 
 The public modules declared in [`src/lib.rs`](src/lib.rs) are
-[`args`](src/args.rs), [`complete`](src/complete.rs), [`deb`](src/deb.rs),
-[`doctor`](src/doctor.rs), [`package`](src/package.rs), [`page`](src/page.rs),
+[`args`](src/args.rs), [`cabinet`](src/cabinet.rs),
+[`complete`](src/complete.rs), [`compound`](src/compound.rs), [`deb`](src/deb.rs),
+[`doctor`](src/doctor.rs), [`msi`](src/msi.rs),
+[`package`](src/package.rs), [`page`](src/page.rs),
 [`rpm`](src/rpm.rs), [`run`](src/run.rs),
 [`template`](src/template.rs), and [`watch`](src/watch.rs). The CLI is one
 caller; these modules can also be used directly. A small pure starting point
@@ -187,10 +250,16 @@ See [`args::parse` and `Command`](src/args.rs) for command parsing and
 
 Build and test: `stack/test.sh app`. Negative controls: `stack/controls.py app`.
 In a real browser: `python3 -B stack/app/test.py` serves a new app to
-headless Chrome, clicks its counter, then edits the page's text (the counter
+headless Chrome, sees that its button takes no click before its script listens,
+edits the page before it has asked for changes (the edit shows),
+clicks its counter, then edits the page's text (the counter
 keeps its clicks, nothing reloads), its style sheet (swapped in place) and
 its shape (the page reloads).
 On a Mac: `python3 -B stack/app/package.py` packages a program, asks `codesign`,
 `plutil` and `sips` about the app, and runs it from its mounted disk image.
 With `ar` and each `tar` of this machine: `python3 -B stack/app/deb.py` makes a `.deb`
 and reads it back; with `file` and `bsdtar`, `python3 -B stack/app/rpm.py` does so for a `.rpm`. On Debian and Ubuntu a test also has `dpkg-deb` unpack one and runs it, and on a Linux with `rpm` another asks it about a `.rpm`.
+With `msiinfo`, `msiextract` and `cabextract`, `python3 -B stack/app/msi.py` makes a `.msi` and
+reads it back. With `--install`, on Windows, it has Windows install, repair, replace and
+remove one; [`windows-packages.yml`](../../.github/workflows/windows-packages.yml) does
+that on a GitHub runner.

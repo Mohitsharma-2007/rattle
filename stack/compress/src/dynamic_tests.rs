@@ -24,10 +24,9 @@ fn block_type(stream: &[u8]) -> u8 {
 }
 
 /// Whether the code with these lengths is complete: the Kraft sum is
-/// exactly one. zlib refuses an over-subscribed or incomplete code length
-/// code outright, and an incomplete literal/length or distance code too,
-/// except the one-distance-code case of RFC 1951 section 3.2.7 (a single
-/// code of length 1), which is handled by `single_dist_code`.
+/// exactly one. Every code written here is complete. RFC 1951 section 3.2.7
+/// also allows a lone distance code of length 1, which zlib reads and stricter
+/// readers refuse.
 fn kraft_complete(lengths: &[u8], max_len: usize) -> bool {
     assert!(lengths.iter().all(|&l| l as usize <= max_len), "a length exceeds {max_len}");
     let mut count = vec![0i64; max_len + 1];
@@ -44,22 +43,6 @@ fn kraft_complete(lengths: &[u8], max_len: usize) -> bool {
         }
     }
     left == 0
-}
-
-/// zlib's exception to completeness: the one-distance-code case of RFC 1951
-/// section 3.2.7 — exactly one symbol with a code of length 1, all others
-/// unused. The literal/length code has no such exception.
-fn single_dist_code(lengths: &[u8]) -> bool {
-    let mut used = 0;
-    for &l in lengths {
-        if l > 0 {
-            if l != 1 {
-                return false;
-            }
-            used += 1;
-        }
-    }
-    used == 1
 }
 
 /// A bit reader over a DEFLATE stream, least significant bit first.
@@ -92,8 +75,7 @@ impl<'a> Bits<'a> {
 /// wrote and checks it the way a strict decoder would: HLIT, HDIST and HCLEN
 /// in their RFC 1951 section 3.2.7 ranges, no code longer than 15 bits (7
 /// for the code length code), and each table complete — the Kraft sum is
-/// exactly one — except a distance table with a single code of length 1,
-/// which RFC 1951 section 3.2.7 allows. Returns the three tables' lengths.
+/// exactly one. Returns the three tables' lengths.
 fn check_dynamic_header(stream: &[u8]) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
     assert_eq!(block_type(stream), 2, "expected a dynamic block, got {:08b}", stream[0]);
     let mut bits = Bits::new(stream);
@@ -146,10 +128,7 @@ fn check_dynamic_header(stream: &[u8]) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
         kraft_complete(&litlen, 15),
         "the literal/length code is incomplete"
     );
-    assert!(
-        kraft_complete(&dist, 15) || single_dist_code(&dist),
-        "the distance code is incomplete"
-    );
+    assert!(kraft_complete(&dist, 15), "the distance code is incomplete");
     (litlen, dist, code_len_lengths.to_vec())
 }
 
@@ -208,19 +187,24 @@ fn old_deflate_len(data: &[u8]) -> usize {
 }
 
 #[test]
-fn the_single_distance_code_exception_is_narrow() {
-    // Three codes of length 1 are over-subscribed (Kraft sum 3/2), not the
-    // single-code exception.
-    assert!(!single_dist_code(&[1, 1, 1]), "three 1-bit codes are over-subscribed");
-    assert!(!kraft_complete(&[1, 1, 1], 15), "over-subscribed is never complete");
-    // Exactly one code of length 1 is the allowed distance exception.
-    assert!(single_dist_code(&[1, 0, 0]));
-    assert!(single_dist_code(&[0, 0, 1]));
-    assert!(!single_dist_code(&[2, 0, 0]), "a code longer than one bit is not the exception");
-    assert!(!single_dist_code(&[0, 0, 0]), "no codes is not the exception");
-    // The literal/length code has no exception: even a single code of
-    // length 1 is incomplete.
-    assert!(!kraft_complete(&[0, 0, 1], 15), "a lone end-of-block code is incomplete");
+fn the_distance_code_is_complete_with_one_distance_and_with_none() {
+    assert!(!kraft_complete(&[1, 1, 1], 15), "three 1-bit codes are over-subscribed");
+    assert!(!kraft_complete(&[0, 0, 1], 15), "a lone code leaves a gap");
+    for used in [None, Some(0), Some(1), Some(16)] {
+        let mut freqs = crate::deflate::Frequencies::new();
+        if let Some(symbol) = used {
+            freqs.dist[symbol] = 5;
+        }
+        let dist = crate::dynamic::build_tables(&freqs).dist;
+        assert_eq!(dist.iter().map(|&len| u32::from(len)).sum::<u32>(), 2, "{used:?}: {dist:?}");
+        assert!(kraft_complete(&dist, 15), "{used:?}: {dist:?}");
+        assert!(used.is_none_or(|symbol| dist[symbol] == 1), "{used:?}: {dist:?}");
+    }
+    // One distance, in a whole stream.
+    let bytes: Vec<u8> = (0..=255).cycle().take(100_000).collect();
+    let packed = deflate(&bytes);
+    check_dynamic_header(&packed);
+    assert_eq!(inflate(&packed, bytes.len()), Ok(bytes));
 }
 
 #[test]
@@ -331,6 +315,8 @@ fn the_literal_length_limit_is_forced_through_the_written_block() {
     let (litlen, _dist, _code_len) = check_dynamic_header(&block);
     assert_eq!(litlen.iter().max().copied().unwrap(), 15, "the written table must hit the 15-bit limit");
     assert_eq!(inflate(&block, want.len()).as_deref(), Ok(&want[..]), "the block does not round-trip");
+    // Codes of 15 bits, cut at every byte (#1772).
+    assert_eq!(crate::decoder_tests::judge(crate::Format::Deflate, &block, want.len(), false), Ok(want.clone()));
 }
 
 #[test]
@@ -376,6 +362,8 @@ fn the_distance_limit_is_forced_through_the_written_block() {
     let (_litlen, dist, _code_len) = check_dynamic_header(&block);
     assert_eq!(dist.iter().max().copied().unwrap(), 15, "the written table must hit the 15-bit limit");
     assert_eq!(inflate(&block, want.len()).as_deref(), Ok(&want[..]), "the block does not round-trip");
+    // Codes of 15 bits, cut at every byte (#1772).
+    assert_eq!(crate::decoder_tests::judge(crate::Format::Deflate, &block, want.len(), false), Ok(want.clone()));
 }
 
 #[test]

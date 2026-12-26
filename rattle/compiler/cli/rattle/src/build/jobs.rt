@@ -126,7 +126,7 @@ pub fn new_session(
     session.set_lossy_casts(true);
     session.set_edition(listed.edition);
     session.set_variables(listed.variables.clone());
-    session.set_windows(listed.is_windows);
+    session.set_platform(listed.platform);
     session
 }
 
@@ -283,9 +283,10 @@ impl Finish<'_> {
         } else {
             pool
         };
+        let is_windows = parsed.listed.platform.is_windows();
         (
             position,
-            compile(&mut parsed.session, level, has_debug_info, pool),
+            compile(&mut parsed.session, level, is_windows, has_debug_info, pool),
         )
     }
 }
@@ -338,6 +339,7 @@ fn read_code(
 fn compile(
     session: &mut Session,
     level: Level,
+    is_windows: bool,
     has_debug_info: bool,
     pool: &Pool,
 ) -> Result<Compiled, String> {
@@ -345,6 +347,13 @@ fn compile(
         let outcome = session.object(pool);
         let object = worded(session, outcome)?;
         return Ok(Compiled::Code(object, positions_of(session, has_debug_info)));
+    }
+    if is_windows {
+        // O3 compiles each crate by itself there, so the bodies need the roots that its dependents use.
+        let outcome = session.bodies(pool);
+        let bodies = worded(session, outcome)?;
+        let wanted = mir_library::wanted_by(&bodies);
+        return Ok(Compiled::ToOptimize(bodies, wanted, positions_of(session, has_debug_info)));
     }
     let outcome = session.bodies_in_program(pool);
     let (bodies, wanted) = worded(session, outcome)?;

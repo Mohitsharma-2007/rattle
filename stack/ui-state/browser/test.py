@@ -9,23 +9,20 @@ from pathlib import Path
 import queue
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parents[1]))
+import programs  # noqa: E402
 
 
 def build(work, output):
-    flags = ["rustc", "--edition=2024", "--target=wasm32-unknown-unknown",
-             "-Dwarnings", "-Copt-level=s", "-L", work]
-    for folder in ["ui", "ui-state"]:
-        name = folder.replace("-", "_")
-        lib = work / f"lib{name}.rlib"
-        source = HERE.parents[1] / folder / "src/lib.rs"
-        subprocess.run([*flags, "--crate-type=rlib", "--crate-name", name,
-                        source, "-o", lib], check=True)
-        flags.extend(["--extern", f"{name}={lib}"])
-    subprocess.run([*flags, "--crate-type=cdylib", HERE / "example.rs", "-o", output], check=True)
+    # The page's program is rustc's until Rattle has the browser for a target.
+    built = programs.build(work / "out", ["ui-state"], {"example": (HERE / "example.rs", "--crate-type=cdylib")},
+                           flags="--target=wasm32-unknown-unknown -Copt-level=s", compiler="rustc")
+    shutil.copyfile(built["example"], output)
 
 
 def browser():
@@ -75,5 +72,6 @@ def run(work):
 
 
 if __name__ == "__main__":
-    with tempfile.TemporaryDirectory() as temp:
+    # Chrome's children may still write to its profile for a moment after it was killed.
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
         run(Path(temp))

@@ -1,0 +1,37 @@
+-- Copyright 2026 Open Rattle contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod Archive {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ◌-◌
+use Rattle.goal_lemmas.specs.Loops as loops
+use Rattle.hosted.crate.needs {𝓁} as goal
+from std.List use ◌∷◌
+from std.Path use ◌≡◌
+
+pub archive-archive_of-loop-entry-preserved :
+    goal.archive-archive_of-loop-entry-preserved-goal
+archive-archive_of-loop-entry-preserved known =
+    let entry-loop = known.loop-entry.invariant in
+    let entry-steps : known.loop-entry.entry-iterator ≡ known.in-Some.field-0.now
+          ∷ known.borrow-next.new =
+      rw known.in-Some.is at known.next.ensures.value.lower in
+    loops.counted_step entry-loop entry-steps grind_qf
+
+pub archive-archive_of-loop-entry-2-preserved :
+    goal.archive-archive_of-loop-entry-2-preserved-goal
+archive-archive_of-loop-entry-2-preserved known =
+    let entry-2-loop = known.loop-entry-2.invariant in
+    let entry-2-steps : known.loop-entry-2.entry-iterator ≡ known.in-Some-next.field-0.now
+          ∷ known.borrow-next-2.new =
+      rw known.in-Some-next.is at known.next-2.ensures.value.lower in
+    loops.counted_step entry-2-loop entry-2-steps grind_qf
+
+pub archive-impl-Archive-aim_jumps-loop-end-preserved :
+    goal.archive-impl-Archive-aim_jumps-loop-end-preserved-goal
+archive-impl-Archive-aim_jumps-loop-end-preserved known =
+    let end-loop = known.loop-end.invariant in
+    let end-steps : known.loop-end.end-iterator ≡ known.in-Some.field-0.now
+          ∷ known.borrow-next.new =
+      rw known.in-Some.is at known.next.ensures.value.lower in
+    loops.counted_step end-loop end-steps grind_qf

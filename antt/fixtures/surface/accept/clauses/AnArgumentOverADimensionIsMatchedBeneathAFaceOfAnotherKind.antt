@@ -1,0 +1,160 @@
+-- expect: accept
+-- Copyright 2026 Open Rattle contributors
+-- SPDX-License-Identifier: Apache-2.0
+-- An argument is matched after a dimension one of whose faces is no earlier constructor's value, and its type names the dimension, so that it cannot
+-- be matched as if it were declared first. The match goes into the type of the dimension (matches §14.4 (a)).
+data ℕ : Type 0 where
+  zero : ℕ
+  suc : ℕ → ℕ
+
+data Bool : Type 0 where
+  true : Bool
+  false : Bool
+
+data Eq {A : Type 0} (x : A) : A → Type 0 where
+  rf : Eq x x
+
+data S : Type 0 where
+  base : S
+  loop : (i : 𝕀) → S [ i = 0 ↦ base | i = 1 ↦ base ]
+
+data Tr : Type 0 where
+  inc : ℕ → Tr
+  squash : (x y : Tr) (i : 𝕀) → Tr [ i = 0 ↦ x | i = 1 ↦ y ]
+
+data D (s : S) : Type 0 where
+  d0 : D s
+  d1 : ℕ → D s
+
+data L (s : S) : Type 0 where
+  nil : L s
+  cons : ℕ → L s → L s
+
+data W (t : Tr) : Type 0 where
+  w0 : W t
+  w1 : ℕ → W t
+
+-- The faces are the result type's own.
+abbrev over : (u : D base → ℕ) (i : 𝕀) → (D (loop i) → ℕ) [ i = 0 ↦ u ]
+over u i d0 = u d0
+over u i (d1 n) = u (d1 n)
+
+overs : (u : D base → ℕ) (i : 𝕀) (n : ℕ) → Eq (over u i (d1 n)) (u (d1 n))
+overs u i n = rf
+
+ends : (u : D base → ℕ) (d : D base) → Eq (over u 0 d) (u d)
+ends u d = rf
+
+-- Another argument stands between the two, and one after is matched on too.
+abbrev amid : (u : ℕ → D base → Bool → ℕ) (i : 𝕀) → ((n : ℕ) → D (loop i) → Bool → ℕ) [ i = 0 ↦ u | i = 1 ↦ u ]
+amid u i n d0 true = u n d0 true
+amid u i n d0 false = u n d0 false
+amid u i n (d1 m) b = u n (d1 m) b
+
+amids : (u : ℕ → D base → Bool → ℕ) (i : 𝕀) (n : ℕ) → Eq (amid u i n d0 true) (u n d0 true)
+amids u i n = rf
+
+-- The faces are recursive fields.
+abbrev pick : (t : Tr) → W t → Tr
+pick (inc a) w0 = inc a
+pick (inc a) (w1 n) = inc n
+pick (squash x y i) w0 = squash (pick x w0) (pick y w0) i
+pick (squash x y i) (w1 n) = squash (pick x (w1 n)) (pick y (w1 n)) i
+
+picks : (x y : Tr) (i : 𝕀) (n : ℕ) → Eq (pick (squash x y i) (w1 n)) (squash (pick x (w1 n)) (pick y (w1 n)) i)
+picks x y i n = rf
+
+-- The match is recursive, and so is the face's value.
+abbrev length : L base → ℕ
+length nil = zero
+length (cons a l) = suc (length l)
+
+abbrev lengths : (i : 𝕀) → (L (loop i) → ℕ) [ i = 0 ↦ length | i = 1 ↦ length ]
+lengths i nil = zero
+lengths i (cons a l) = suc (lengths i l)
+
+steps : (i : 𝕀) (a : ℕ) (l : L (loop i)) → Eq (lengths i (cons a l)) (suc (lengths i l))
+steps i a l = rf
+
+-- The calls change what stands between the two: an argument, and another dimension.
+abbrev plus : ℕ → L base → ℕ
+plus n nil = n
+plus n (cons a l) = plus (suc n) l
+
+abbrev pluses : (i : 𝕀) → (ℕ → L (loop i) → ℕ) [ i = 0 ↦ plus ]
+pluses i n nil = n
+pluses i n (cons a l) = pluses i (suc n) l
+
+plused : (i : 𝕀) (n a : ℕ) (l : L (loop i)) → Eq (pluses i n (cons a l)) (pluses i (suc n) l)
+plused i n a l = rf
+
+abbrev falls : (i : 𝕀) → ((j : 𝕀) → (L (loop i) → ℕ) [ ]) [ i = 0 ↦ λ j x. zero ]
+falls i j nil = zero
+falls i j (cons a l) = falls i 0 l
+
+fell : (i j : 𝕀) (a : ℕ) (l : L (loop i)) → Eq (falls i j (cons a l)) (falls i 0 l)
+fell i j a l = rf
+
+-- In the case of a point the argument is matched as if it were declared first, and in the case of the path, whose faces are the point's case, it is not.
+data S2 : Type 0 where
+  pole : S2
+  cell : (i j : 𝕀) → S2 [ i = 0 ↦ pole | i = 1 ↦ pole | j = 0 ↦ pole | j = 1 ↦ pole ]
+
+data D2 (s : S2) : Type 0 where
+  c0 : D2 s
+  c1 : ℕ → D2 s
+
+abbrev h : S → 𝕀 → S2
+h base i = pole
+h (loop j) i = cell j i
+
+abbrev round : (u : (s : S) → D2 (h s 0) → ℕ) (s : S) → ((i : 𝕀) → (D2 (h s i) → ℕ) [ i = 0 ↦ u s ])
+round u base i c0 = u base c0
+round u base i (c1 n) = u base (c1 n)
+round u (loop j) i c0 = u (loop j) c0
+round u (loop j) i (c1 n) = u (loop j) (c1 n)
+
+rounds : (u : (s : S) → D2 (h s 0) → ℕ) (j i : 𝕀) (n : ℕ) → Eq (round u (loop j) i (c1 n)) (u (loop j) (c1 n))
+rounds u j i n = rf
+
+-- The face is a composition; and a coercion.
+data H : Type 0 where
+  hp : H
+  hl : (i : 𝕀) → H [ i = 0 ↦ hp | i = 1 ↦ hcom 0 1 hp [ ] ]
+
+data EH (t : H) : Type 0 where
+  h0 : EH t
+  h1 : EH t
+
+abbrev composed : (t : H) → EH t → ℕ
+composed hp h0 = zero
+composed hp h1 = suc zero
+composed (hl i) h0 = zero
+composed (hl i) h1 = suc zero
+
+data M : ℕ → Type 0 where
+  mp : (n : ℕ) → M n
+  mv : (a b : ℕ) (p : (i : 𝕀) → ℕ [ i = 0 ↦ a | i = 1 ↦ b ]) (i : 𝕀) → M b [ i = 0 ↦ mp b | i = 1 ↦ fcoe 0 1 (z. M (p z)) (mp a) ]
+
+data EM (n : ℕ) (t : M n) : Type 0 where
+  m0 : EM n t
+  m1 : EM n t
+
+abbrev coerced : (n : ℕ) (t : M n) → EM n t → ℕ
+coerced _ (mp n) m0 = zero
+coerced _ (mp n) m1 = suc zero
+coerced _ (mv a n p i) m0 = zero
+coerced _ (mv a n p i) m1 = suc zero
+
+-- The type stops naming the dimension at an instance of an outer variable, where the argument is matched as if it were declared first.
+mod _ (t : (i : 𝕀) → S [ ]) where
+  abbrev along : (u : D (t 0) → ℕ) (i : 𝕀) → (D (t i) → ℕ) [ i = 0 ↦ u ]
+  along u i d0 = u d0
+  along u i (d1 n) = u (d1 n)
+
+abbrev still : (u : D base → ℕ) (i : 𝕀) → (D base → ℕ) [ i = 0 ↦ u ]
+still u i d0 = u d0
+still u i (d1 n) = u (d1 n)
+
+stills : (u : D base → ℕ) (i : 𝕀) (n : ℕ) → Eq (along (λ i. base) u i (d1 n)) (still u i (d1 n))
+stills u i n = rf

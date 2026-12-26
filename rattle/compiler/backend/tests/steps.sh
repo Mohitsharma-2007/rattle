@@ -176,8 +176,20 @@ interpret() {
 }
 step mir core "$core"
 echo 'fn inverse(n: u8) -> u8 { 1 / n } fn main() -> u8 { inverse(0) }' > app.rs
-interpret 2> errors
+! interpret 2> errors || exit 1
 grep -q 'divide by zero' errors
+grep -q '^error: the program was stopped, since it aborted' errors
+grep -q '^aborted' app.interpret
+
+# A limit stops a program too, and the message names its option. A number that main returns is no failure.
+echo 'fn main() -> u8 { loop {} }' > app.rs
+step mir app --interface core.interface --codegen-interface core.codegen-interface app.rs
+refuses '`--max-interpreted-steps`' interpret app {core,app}.mir --max-interpreted-steps 1000
+grep -q '^ran out of steps' app.interpret
+echo 'fn main() -> u8 { 3 }' > app.rs
+interpret 2> errors
+grep -qx 'returned 3' app.interpret
+[ ! -s errors ]
 
 echo 'fn main() -> u8 { let it = 0u8; ((&raw const it).addr() >> 12) as u8 }' > app.rs
 interpret

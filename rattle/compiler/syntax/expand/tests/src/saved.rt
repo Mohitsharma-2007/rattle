@@ -6,7 +6,7 @@ use expansion::{Macro, SavedMacro, Writers};
 use syntax::Input;
 
 fn saved(rules: &str) -> SavedMacro {
-    let rules = Macro::new(ItemId::root("low"), Input::source(rules), false);
+    let rules = Macro::new(ItemId::root("low"), Input::source(rules), false, 2024);
     rules.ok().expect("rules").save()
 }
 

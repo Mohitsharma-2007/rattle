@@ -13,7 +13,9 @@ pub struct FromUtf16Error(());
 
 impl String {
     /// Each bad character becomes U+FFFD.
-    pub fn from_utf8_lossy(bytes: &[u8]) -> CowStr<'_> {
+    pub fn from_utf8_lossy(bytes: &[u8]) -> CowStr<'_>
+        ensures valid { specs.utf8.IsUtf8 bytes.now → specs.contents result ≡ bytes.now }
+    {
         if let Ok(text) = str::from_utf8(bytes) {
             return Cow::Borrowed(text);
         }
@@ -38,7 +40,14 @@ impl String {
 
     #[partial]
     #[never_panics]
-    pub fn from_utf16(units: &[u16]) -> Result<String, FromUtf16Error> {
+    pub fn from_utf16(units: &[u16]) -> Result<String, FromUtf16Error>
+        ensures {
+            elim result [
+              | Ok text ↦ specs.utf16.paired (specs.utf16.decode units.now) ≡ Some text
+              | Err _ ↦ specs.utf16.paired (specs.utf16.decode units.now) ≡ None
+            ]
+        }
+    {
         let mut text = String::with_capacity(units.len());
         for decoded in decode_utf16(units.iter().copied()) {
             text.push(decoded.ok().ok_or(FromUtf16Error(()))?);
@@ -48,7 +57,9 @@ impl String {
 
     #[partial]
     #[never_panics]
-    pub fn from_utf16_lossy(units: &[u16]) -> String {
+    pub fn from_utf16_lossy(units: &[u16]) -> String
+        ensures { result ≡ specs.utf16.replaced (specs.utf16.decode units.now) }
+    {
         let mut text = String::with_capacity(units.len());
         for decoded in decode_utf16(units.iter().copied()) {
             text.push(decoded.unwrap_or(char::REPLACEMENT_CHARACTER));

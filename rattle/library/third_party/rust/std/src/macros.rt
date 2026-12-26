@@ -160,6 +160,38 @@ macro_rules! assert {
     };
 }
 
+// These four take the place of those without the year in a `.rs` file of an edition before 2021. One argument
+// alone is the message itself there, and no template.
+
+#[macro_export]
+macro_rules! panic_2015 {
+    () => { $crate::panic!() };
+    ($message:expr $(,)?) => { $crate::panic::panic_any($message) };
+    ($($input:tt)+) => { $crate::panic!($($input)+) };
+}
+
+#[macro_export]
+macro_rules! unreachable_2015 {
+    () => { $crate::unreachable!() };
+    ($message:expr $(,)?) => { $crate::unreachable!("{}", $message) };
+    ($($input:tt)+) => { $crate::unreachable!($($input)+) };
+}
+
+#[macro_export]
+macro_rules! assert_2015 {
+    ($condition:expr $(,)?) => {
+        if $condition {} else { $crate::rt::assertion_failed($crate::asserted_text!($condition)) }
+    };
+    ($condition:expr, $($input:tt)+) => {
+        if $condition {} else { $crate::panic_2015!($($input)+) }
+    };
+}
+
+#[macro_export]
+macro_rules! debug_assert_2015 {
+    ($($input:tt)*) => { $crate::if_debug_assertions!({ $crate::assert_2015!($($input)*) }) };
+}
+
 #[macro_export]
 macro_rules! assert_eq {
     ($left:expr, $right:expr $(,)?) => {

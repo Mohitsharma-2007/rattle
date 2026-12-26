@@ -140,6 +140,18 @@ fn long_lists_that_many_nodes_copy_meet_a_limit() {
 }
 
 #[test]
+fn an_overlong_number_is_no_frame() {
+    let kernel = Kernel::open();
+    // nine continuation bytes and a last one that would take the number past 2^64
+    let overlong = [&[0xff; 9][..], &[0x02]].concat();
+    let mut answer = Vec::new();
+    assert!(!kernel.connect().exchange(&overlong, 0, &mut answer));
+    // (the door is spent, but the number was refused as no frame, not as the kernel breaking)
+    assert!(answer.is_empty());
+    assert_eq!(ask(&kernel, b"\0\0\x0aPrim.Fiber"), 0);
+}
+
+#[test]
 fn threads_shelve_bodies_and_take_them_back() {
     let kernel = &Kernel::open();
     assert_eq!(ask(kernel, SYMBOLS[0]), 0);

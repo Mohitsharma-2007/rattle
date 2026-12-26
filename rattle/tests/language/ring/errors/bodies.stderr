@@ -10,7 +10,7 @@ error: `&Ring<T, 3>` has no method `max` in scope
 11 |     ring.max();
    |          ^^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> bodies.rt:15:5
    |
 15 |     ring.push(text);

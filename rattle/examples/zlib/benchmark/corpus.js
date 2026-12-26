@@ -83,8 +83,12 @@ const heldOut = {
 async function writeWithPieces(set, name, data) {
   await Bun.write(`${set}/${name}`, data);
   for (const [suffix, size, count] of [["4k", 4096, 4], ["32k", 32768, 2]]) {
+    ok(data.length >= size, `${name} is shorter than a ${suffix} piece`);
     for (let piece = 0; piece < count; piece++) {
-      const start = Math.floor(((piece + 0.5) * data.length) / count - size / 2);
+      // Centred on its share of the file, but kept inside it: a negative start would wrap
+      // round from the end in subarray and write a short or empty piece at the wrong offset.
+      const centred = Math.floor(((piece + 0.5) * data.length) / count - size / 2);
+      const start = Math.min(Math.max(centred, 0), data.length - size);
       await Bun.write(`${set}-${suffix}/${name}@${piece}`, data.subarray(start, start + size));
     }
   }

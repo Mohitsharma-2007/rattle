@@ -78,6 +78,7 @@ rejected() {
   echo "OK   rejected: errors/$name.rt: $message"
 }
 rejected 'expected `extern "C" fn() -> ()`, found `extern "win64" fn() -> ()`' system_not_c
+rejected 'this function is in `kernel32.dll`, not in the library' system_link
 
 refused "imports \`NotInTheList\` from Windows, which is not in the list" unknown_import
 refused "imports \`WaitOnAddress\` from Windows, which is not in the list" synch_import

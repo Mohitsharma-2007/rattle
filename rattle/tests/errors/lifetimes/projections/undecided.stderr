@@ -1,4 +1,4 @@
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> undecided.rt:17:95
    |
 17 | fn bad_under_a_binder<'c, F: Fn(&u8) -> &'c u8>(x: <Calls<F> as Gives>::Out) -> &'static u8 { x }
@@ -10,7 +10,7 @@ error: an associated type here has a lifetime that this header doesn't decide; w
 18 | fn bad_bound_there<F: Fn(&u8) -> &u8>(x: <Calls<F> as Gives>::Out) -> &'static u8 { x }
    | ^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> undecided.rt:21:109
    |
 21 | fn bad_by_a_family<'c, L: for<'x> Lends<Item<'x> = &'c u8>>(x: <Borrows<L> as Gives>::Out) -> &'static u8 { x }

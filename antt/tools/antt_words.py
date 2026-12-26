@@ -43,7 +43,8 @@ ALONE = but(".", '"', "«", "»")
 # Pattern strings, in the syntax that both Python's re and VS Code's Oniguruma accept.
 NAME_CHAR = neither_space_nor(DELIMITERS)
 # matches where a word begins, but not just after a dot
-BEGINS = f"(?<!{neither_space_nor(but('.', '«'))})"
+NOT_BEFORE_WORD = neither_space_nor(but('.', '«'))
+BEGINS = f"(?<!{NOT_BEFORE_WORD})"
 # matches where a word ends, unless a dot joins it to a next segment
 ENDS = f"(?!{NAME_CHAR}|\\.{neither_space_nor(but('«'))})"
 PATTERN = "pattern(?=\\s+(?:unfoldable\\s+)?abbrev\\s)"
@@ -60,6 +61,11 @@ BYTE = re.compile(
     + r"""b'(?:\\x[0-9a-fA-F]{2}|\\[\\"'nrt0]|[ -&(-\[\]-~])'"""
     + f"(?!{NAME_CHAR})"
 )
+
+
+def after(word):
+    """Match spaces after a whole word. Both lookbehinds have fixed width."""
+    return f"(?<!{NOT_BEFORE_WORD}{word})(?<={word})\\s+"
 
 
 def leading_marks(words):
@@ -127,9 +133,12 @@ def rules():
         ("keyword", BEGINS + "package(?=\\.)"),
         ("keyword", BEGINS + PATTERN),
         ("keyword", f"^\\s*(instance)(?=\\s+(?:{marks}\\s|{signature}))"),
-        ("keyword", f"(?<=let )instance(?=\\s)(?!\\s*[:=]{ENDS})"),
+        ("keyword", f"{after('let')}(instance)(?=\\s)(?!\\s*[:=]{ENDS})"),
         # (a guess: under a signature of that name it begins a clause)
-        ("keyword", f"(?:^\\s*|(?<=pub ))(instances)(?=\\s+{NAME_CHAR}+\\s+=\\s)"),
+        (
+            "keyword",
+            f"(?:^\\s*|{after('pub')})(instances)(?=\\s+{NAME_CHAR}+\\s+=\\s)",
+        ),
         ("keyword", f"(?:^|(?<=\\{{))\\s*(from){a_use_follows}"),
         ("keyword", f"{after_a_mark}from{a_use_follows}"),
         ("sort", BEGINS + one_of(TABLE["sorts"]) + ENDS),

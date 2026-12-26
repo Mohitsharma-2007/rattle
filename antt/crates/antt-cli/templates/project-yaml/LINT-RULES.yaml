@@ -1,0 +1,14 @@
+# Every lint the project turns on or off, and why.
+# Enforced by: check_project_yaml.py (shape); the lint config is generated
+# from this list
+schema: lint-rules-v1
+document: LINT-RULES
+purpose: "Every lint the project turns on or off, and why."
+enforced_by: "check_project_yaml.py (shape); the lint config is generated from this list"
+row_shapes:
+  lints: [id, level, why]
+lints: []
+# lints row:
+# - id: the lint name
+#   level: deny, warn or allow
+#   why: the reason

@@ -81,6 +81,13 @@ impl<'a> RefPath<'a> {
     }
 
     #[inline]
+    pub fn is_empty(self) -> bool
+        ensures { result ≡ eqb (length self.bytes.now) 0 }
+    {
+        self.bytes.is_empty()
+    }
+
+    #[inline]
     pub fn as_os_str(self) -> RefOsStr<'a>
         ensures { result.bytes.now ≡ self.bytes.now }
     {
@@ -96,7 +103,9 @@ impl<'a> RefPath<'a> {
         self.as_os_str().to_str()
     }
 
-    pub fn to_string_lossy(self) -> CowStr<'a> {
+    pub fn to_string_lossy(self) -> CowStr<'a>
+        ensures valid { specs.utf8.IsUtf8 self.bytes.now → specs.contents result ≡ self.bytes.now }
+    {
         self.as_os_str().to_string_lossy()
     }
 

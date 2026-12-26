@@ -285,7 +285,9 @@ impl<'a> Builder<'a> {
         };
         self.state.io = Some(io);
 
-        if !self.is_main() {
+        if self.is_main() {
+            self.know_environment(x.field(x.lowered(required), "3"));
+        } else {
             let (entry, claim) = (
                 self.begin_entry("requires"),
                 self.own_io_clause(io, "requires", None, None),

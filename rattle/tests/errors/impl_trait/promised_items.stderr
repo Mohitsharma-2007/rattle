@@ -1,16 +1,16 @@
-error: a generic type may not live long enough
+error[short-lifetime]: a generic type may not live long enough
  --> promised_items.rs:6:1
   |
 6 | fn unbounded<'a, T>(_: &'a u8) -> impl DoubleEndedIterator<Item = &'a T> + 'a {
   | ^
 
-error: a generic type may not live long enough
+error[short-lifetime]: a generic type may not live long enough
  --> promised_items.rs:6:1
   |
 6 | fn unbounded<'a, T>(_: &'a u8) -> impl DoubleEndedIterator<Item = &'a T> + 'a {
   | ^
 
-error: a borrowed value doesn't live long enough
+error[short-lived-value]: a borrowed value doesn't live long enough
   --> promised_items.rs:19:5
    |
 19 |     }

@@ -92,6 +92,58 @@ pub fn fold(agg: Agg, values: impl Iterator<Item = Result<Value, String>>) -> Re
     }
 }
 
+/// Fold one column of one group's rows. This is fold for the common case
+/// where the argument is a column: it reads the value at `at` from each row
+/// without evaluating an expression for it. The rows and result follow fold's
+/// rules exactly.
+pub fn fold_column(agg: Agg, rows: &[&[Value]], at: usize) -> Result<Value, String> {
+    match agg {
+        Agg::Min | Agg::Max => {
+            let mut best: Option<&Value> = None;
+            for row in rows {
+                let value = &row[at];
+                if value == &Value::Null {
+                    continue;
+                }
+                best = Some(match best {
+                    None => value,
+                    Some(current) => {
+                        let order = value.sort_cmp(current);
+                        if (agg == Agg::Min && order.is_lt()) || (agg == Agg::Max && order.is_gt()) {
+                            value
+                        } else {
+                            current
+                        }
+                    }
+                });
+            }
+            Ok(best.cloned().unwrap_or(Value::Null))
+        }
+        Agg::Sum | Agg::Avg => {
+            let mut total: i128 = 0;
+            let mut n: i64 = 0;
+            for row in rows {
+                match &row[at] {
+                    Value::Null => continue,
+                    Value::Int(x) => {
+                        total += *x as i128;
+                        n += 1;
+                    }
+                    Value::Text(_) => return Err(format!("{} can't take text", word(agg))),
+                }
+            }
+            if n == 0 {
+                return Ok(Value::Null);
+            }
+            let overflow = || "an integer overflowed".to_string();
+            if agg == Agg::Sum {
+                return Ok(Value::Int(i64::try_from(total).map_err(|_| overflow())?));
+            }
+            Ok(Value::Int(i64::try_from(total / n as i128).map_err(|_| overflow())?))
+        }
+    }
+}
+
 /// Whether `expr` calls an aggregate anywhere in it.
 pub fn has_agg(expr: &Expr) -> bool {
     match expr {

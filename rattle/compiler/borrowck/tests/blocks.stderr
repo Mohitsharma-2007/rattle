@@ -1,10 +1,10 @@
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> blocks.rt:19:36
    |
 19 | fn bad_reference(key: &u8) { spawn(async move { *key }) }
    |                                    ^^^^^^^^^^^^^^^^^^^
 
-error: a borrowed value doesn't live long enough
+error[short-lived-value]: a borrowed value doesn't live long enough
   --> blocks.rt:20:56
    |
 20 | fn bad_local() { let byte = 1u8; spawn(async { byte }) }
@@ -14,37 +14,37 @@ note: the borrow is at blocks.rt:20:40
 20 | fn bad_local() { let byte = 1u8; spawn(async { byte }) }
    |                                        ^^^^^^^^^^^^^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> blocks.rt:21:36
    |
 21 | fn bad_beside(key: &u8) { let it = (lasting(key, || 1u8), key); spawn(async move { let all = it; *all.1 }) }
    |                                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> blocks.rt:22:38
    |
 22 | fn bad_promised(key: &u8) { let it = reading(key, &1); spawn(async move { it.await }) }
    |                                      ^^^^^^^^^^^^^^^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> blocks.rt:23:40
    |
 23 | fn bad_unpromised(key: &u8) { let it = unpromised(key); spawn(async move { it.await }) }
    |                                        ^^^^^^^^^^^^^^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> blocks.rt:24:38
    |
 24 | fn bad_closure(key: &u8) { let get = move || *key; spawn(async move { get() }) }
    |                                      ^^^^^^^^^^^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> blocks.rt:25:35
    |
 25 | fn bad_block(key: &u8) { let it = async move { *key }; spawn(async move { it.await }) }
    |                                   ^^^^^^^^^^^^^^^^^^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> blocks.rt:26:51
    |
 26 | fn bad_object<'a>(it: Box<dyn Fn() + 'a>) { spawn(async move { it() }) }

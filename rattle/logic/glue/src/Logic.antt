@@ -23,7 +23,7 @@ pub from RattleDescriptions.Generics.Hiding use
 pub from RattleDescriptions.Generics.Picked use DataAndLaws, picking
 pub from RattleDescriptions.Io use AtReturn, AtTheEnd, callable_with_io
 pub from RattleDescriptions.Io.Sessions use AlwaysInSessions, HoldsAfter, Log, Step
-pub from RattleDescriptions.Io.Started use started_with
+pub from RattleDescriptions.Io.Started use EnvironmentIsFixed, started_with
 pub from RattleDescriptions.Linking.Main use OnlyIf, effects_of_main, main_function
 pub from RattleDescriptions.Mode use at_any_time, throughout
 pub from RattleDescriptions.Pointers use AnyDyn, droppable_dyn, dyn_hiding, dyn_source

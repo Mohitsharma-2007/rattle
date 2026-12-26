@@ -11,6 +11,7 @@ use antt_export::part::Part;
 use antt_terms::Globals;
 use antt_terms::globals::ItemRef;
 use antt_terms::syntax::Tm;
+use antt_text::digest::Hashed as _;
 use common::HEADER;
 use common::reader::{Read, read, read_a_part};
 use std::collections::BTreeSet;
@@ -94,7 +95,11 @@ fn a_whole_item_has_its_binders_names() {
 fn a_parts_bytes_go_by_names_and_terms_alone() {
     let turned = [TYPES[1], TYPES[0], LEMMAS[2], LEMMAS[1], LEMMAS[0], TOP];
     let (a, b) = (in_order(), session(&turned, true));
-    assert_ne!(write(&a, &HEADER), write(&b, &HEADER), "PREMISE");
+    assert_ne!(
+        write(&a, &HEADER).expect("written"),
+        write(&b, &HEADER).expect("written"),
+        "PREMISE"
+    );
     assert_eq!(
         bytes(&a, &definitions(&a, &["top", "unused", "one"])),
         bytes(&b, &definitions(&b, &["one", "unused", "top"]))
@@ -128,6 +133,35 @@ fn a_withheld_body_can_only_be_named() {
         bytes(&g, &[ItemRef::Def(same)])
     });
     assert_eq!(without, with);
+}
+
+/// A whole file of a session with a withheld definition is refused, naming that definition; the
+/// lister still lists every item, with the interface digest alone for the withheld body.
+#[test]
+fn a_whole_file_with_a_withheld_body_is_refused() {
+    let mut g = session(&[&TYPES[..], &LEMMAS[1..]].concat(), false);
+    let any = g.lookup("any").expect("admitted");
+    let ty = g.def(any).expect("held").ty;
+    let one = g.prepare_withheld_definition("one", &[], ty, &[]);
+    let grant = antt_terms::trust::TrustedAdmission::granted_by_the_user();
+    let one = antt_terms::globals::PreparedItem::Def(one);
+    let checking = g.begin_checking(&[&one]);
+    (checking.worker(antt_terms::StackBudget::UNLIMITED))
+        .admit_trusted(grant, one)
+        .expect("in scope");
+    g.finish_checking(checking);
+    let refused = write(&g, &HEADER).err();
+    assert_eq!(refused.as_deref(), Some("one"));
+    let refused =
+        antt_export::file::write_under::<antt_elab::session::kernel::Decides>(&g, &HEADER).err();
+    assert_eq!(refused.as_deref(), Some("one"));
+    let one = g.lookup("one").expect("admitted");
+    let refused = antt_export::file::messages::<Vec<u8>>(&g, ItemRef::Def(one)).err();
+    assert_eq!(refused.as_deref(), Some("one"));
+    let listed = antt_export::lister::list(&g);
+    assert_eq!(listed.len(), g.item_refs().count());
+    let at = listed.iter().find(|l| &*l.name == "one").expect("listed");
+    assert_eq!(at.digests, vec![g.iface_hash(one).expect("held")]);
 }
 
 /// The standard library, as the elaborator makes it, is the same part on one thread with no cache and on eight over an empty
@@ -167,7 +201,8 @@ fn a_librarys_part_is_the_same_on_threads_and_over_a_cache() {
 #[test]
 fn a_part_has_the_sessions_digests() {
     for (path, g) in common::sessions() {
-        let session = digests(read(&write(&g, &HEADER), "a build", "a test"));
+        let file = write(&g, &HEADER).expect("written");
+        let session = digests(read(&file, "a build", "a test"));
         let all = Vec::from_iter(antt_export::lister::list(&g).iter().map(|it| it.item));
         let whole = read_a_part(&bytes(&g, &all), "a build", "a test");
         assert_eq!(digests(whole), session, "{path}");

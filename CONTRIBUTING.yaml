@@ -50,12 +50,13 @@ body:
     - '**The bot merges what it can.** It runs on a schedule and checks each open PR. If the PR touches only open paths (the lines
       in [CODEOWNERS](.github/CODEOWNERS) with no owner: docs, crates, tests, examples, `stack/`), both required checks pass
       and the static checks in [automerge_gate.py](.github/scripts/automerge_gate.py) find nothing, it merges with a merge
-      commit. Otherwise it leaves one comment saying why, in plain words; run `python3 .github/scripts/automerge_gate.py
+      commit. A core maintainer''s approval of your newest commit lets it merge a PR with owned paths the same way. Otherwise it leaves one comment saying why, in plain words; run `python3 .github/scripts/automerge_gate.py
       --explain` to see the reasons.'
     - '**A maintainer lands the rest.** A PR that touches an owned path (the trusted base, `.github/`, `tools/`, the site,
       root files) is reviewed and merged by a maintainer, who may fix it up first; you stay the author either way. Answer
       review comments by changing the code or by explaining why not.'
   - Nobody pushes to `main` directly, maintainers included.
+  - A contributor's pull request is never closed because the project renamed something; the maintainers fix the name.
   finding-and-claiming-work:
   - 'Labels follow Rust''s scheme, so you can filter for what suits you:'
   - table:
@@ -75,9 +76,11 @@ body:
       means: Category
       examples: '`C-tracking-issue`: a roadmap goal; the work happens in linked issues'
   - 'To take an issue, comment `/claim` on it, as with Rust''s `@rustbot claim`. A bot assigns it to you, and nobody needs
-    to approve that. Comment `/release` if you stop, so someone else can pick it up. You can hold two claimed issues at a
+    to approve that. Comment `/release` if you stop, so someone else can pick it up. You can hold ten claimed issues at a
     time; finish or `/release` one to take another. Tracking issues can''t be claimed: claim one of their sub-issues. A claim
-    with no activity for 30 days is released automatically each Monday.'
+    that is quiet for two days gets a friendly reminder, and after three it is released so that someone else can try. A
+    short comment keeps it yours, and an open pull request that names the issue keeps it for as long as it is open. You can
+    always `/claim` it again.'
   - 'Who reviews what is in [MAINTAINERS](MAINTAINERS), in the Linux kernel''s format. Areas marked `Orphan` or `Planned`
     have nobody yet: contribute there for a while and you can add yourself as their maintainer.'
   the-rules:
@@ -97,6 +100,10 @@ body:
     - rule: 'Name things as Rust does: Rust''s word, or a plain English one; never an invented name, brand or nickname'
       why: A newcomer reads what each thing is. [NAMING.yaml](NAMING.yaml) lists the words; `naming.py` refuses a new word or
         a retired name in CI
+    - rule: 'We write Rattle: a new file is `.rt`, or `.rs` (Rattle''s Rust dialect) inside a crate of `stack/` that the
+        Rattle compiler builds; real Rust only in `antt/`'
+      why: rustc accepts more than Rattle does, so code that only rustc builds stops being Rattle without anyone seeing it.
+        `source_language.py` refuses a file in the wrong place in CI, and the `stack-rattle` job builds the crates with Rattle
     - rule: Licensed under Apache 2.0, like upstream
       why: 'Inbound = outbound: what you send is licensed as the project is (see below)'
   commit-messages:
@@ -119,7 +126,8 @@ body:
   license-of-contributions-inbound-outbound:
   - Like Rust, we take contributions under the project's own license, with no sign-off and no CLA. By sending a change you
     agree that it is licensed under [Apache 2.0](LICENSE), as section 5 of that license already says, and that you have the
-    right to send it.
+    right to send it. Ticking the PR template''s box `I may send this under Apache 2.0` is required
+    for PRs opened from 26 December 2026, 00:00 UTC, and without it CI does not start and the PR can not merge.
   - We don't use the Linux kernel's `Signed-off-by:` (DCO). A sign-off is a personal legal statement, and an AI agent can't
     make one; a rule that most commits here could not follow would be a rule on paper only. A `Signed-off-by:` line you add
     yourself is welcome but not needed. An agent never adds one.
@@ -127,7 +135,7 @@ body:
   - 'AI-written code, proofs, tests and docs are welcome. The repo ships [AGENTS.md](AGENTS.md) and [skills](skills) for that
     purpose. What we ask is what the kernel asks: be open about the tool, and stand behind the result.'
   - '**Say what helped.** Add an `Assisted-by: Harness (model)` trailer naming both the tool and the exact model, such as
-    `Assisted-by: Claude Code (claude-opus-5-5)` or `Assisted-by: Antigravity (gemini-4-neon)`, and tick the box in the
+    `Assisted-by: Claude Code (claude-opus-5-5)` or `Assisted-by: Antigravity (gemini-4-neon)`, never the OS, device or other specs of your computer (they are private), and tick the box in the
     PR template with the same text. A bare tool name ("Antigravity", "Cursor") or a model with no version ("Claude",
     "Gemini") fails the trusted-base check, and so does an AI `Co-authored-by:` with no `Assisted-by:`. In the PR, say which parts the tool wrote, a summary of what you asked it, and how you tested the
     result. Spelling fixes, autocomplete and formatters don''t need a note.'
@@ -166,8 +174,8 @@ body:
   - 'Whatever it prints as not run (no Chrome, no bash on Windows) goes under "What I could not check". To run the offline guards at
     each commit and push too: `git config core.hooksPath tools/hooks`.'
   - 'Two checks must pass before a PR can merge, by the bot or by a maintainer: `ci-ok` and `trusted-base` (below). `ci-ok`
-    passes when the macOS build, the stack tests and the repository checks for the paths you changed passed. The Linux landing
-    gate, the platform builds, the cloud stack tests, the x86 run and the slow kernel run report separately and are advisory
+    passes when AnTT''s release build on Linux, the stack tests and the repository checks for the paths you changed passed. The Linux landing
+    gate, the macOS build (four times a day, and before a release), the platform builds, the cloud stack tests, the x86 run and the slow kernel run report separately and are advisory
     until each has passed three times in a row (#5), so a green `ci-ok` does not mean they passed.'
   - table:
     - change: AnTT
@@ -190,6 +198,9 @@ body:
     - Rattle's program logic, standard library contracts, compiler front end and driver, bootstrap, Bazel rules and reference
     - The x86 and Linux models, their Lake file and every `lean-toolchain` pin
     - All `third_party` folders and CI
+  - 'Proofs take hours, so no check of a PR runs them. When a PR changes a file that a proof reads,
+    `trusted-base` waits until `prove-crates.yml` has passed the crates it changes and those that use a contract it changes. You
+    don''t have to do anything for this: a maintainer starts the proofs with the command that the check prints.'
   conduct: Be kind and be direct. Criticize code, not people. Assume good faith in a newcomer, and in an agent's operator.
     Report abuse privately to the maintainers through [SECURITY.yaml](SECURITY.yaml)'s channel.
   syncing-with-upstream: Maintainers merge `anthropics/rattle` into `main` regularly.

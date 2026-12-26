@@ -8,6 +8,7 @@ use std::ops::Range;
 use antt_elab::cst::Cst;
 use antt_elab::cst::Decl;
 use antt_elab::cst::Expr;
+use antt_elab::cst::ExprId;
 use antt_elab::cst::Item;
 use antt_elab::cst::LamBinder;
 use antt_elab::layout::layout;
@@ -79,9 +80,10 @@ impl Product {
     }
 }
 
-/// Whether some λ in a term has this name at any other position among its binders. It skips tuple,
-/// record and implicit binders. It reads the text as a snippet at column 0, and finds no binders if
-/// that doesn't parse.
+/// Whether some λ in a term has this name at any other position among its binders. A λ that is the
+/// whole body of another goes on from its positions, since `λ a. λ b. t` is `λ a b. t`. It skips
+/// tuple, record and implicit binders. It reads the text as a snippet at column 0, and finds no
+/// binders if that doesn't parse.
 pub fn binds_elsewhere(text: &str, name: &str, position: usize) -> bool {
     // This only saves parsing. A pattern counts as `_`.
     if name != "_" && !may_spell(text, name) {
@@ -106,17 +108,35 @@ fn lambda_binders(file: &str, stack: StackBudget) -> Option<Vec<(usize, String)>
     let spelling = |token: &TokIx| tokens.text(file, *token);
 
     let mut found = Vec::new();
-    for expr in tree.exprs() {
-        if let Expr::Lam { binders, .. } = expr {
+    // The position of each λ's first binder. Parents come after their children, so in reverse order
+    // an outer λ is met before its body.
+    let mut starts = vec![0; tree.exprs().len()];
+    for (index, expr) in tree.exprs().iter().enumerate().rev() {
+        if let Expr::Lam { binders, body, .. } = expr {
             let names = binders.iter().flat_map(|binder| match binder {
                 LamBinder::Name(name) => vec![spelling(name)],
                 LamBinder::Typed(typed) => typed.names.iter().map(spelling).collect(),
                 _ => vec!["_"],
             });
-            found.extend(names.map(String::from).enumerate());
+
+            let mut position = starts[index];
+            for name in names {
+                found.push((position, name.to_string()));
+                position += 1;
+            }
+            starts[without_parentheses(&tree, *body).0 as usize] = position;
         }
     }
     Some(found)
+}
+
+fn without_parentheses(tree: &Cst, mut expr: ExprId) -> ExprId {
+    while let Expr::Seq(items) = tree.expr(expr)
+        && let [Item::Paren { inner, .. }] = items.as_slice()
+    {
+        expr = *inner;
+    }
+    expr
 }
 
 fn read(file: &str, stack: StackBudget) -> Option<Product> {

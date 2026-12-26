@@ -1,0 +1,55 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Compiles kernels to PTX, the text that NVIDIA's driver and `ptxas` take. **Nothing here is proved.**
+//!
+//! This crate has no theorem (its rule says `proved = False`), so no proved crate may depend on it, and no proved
+//! program may reach it. Only `compiler/cli/emit_ptx`, which has no verdict either, does. It isn't one of `backend`'s
+//! generators: PTX is no machine code, and the link takes none of it. See `rfcs/0000-ptx-backend.md`.
+//!
+//! - `kernels`: finds a crate's kernels, which are its exported `extern "C"` functions (a
+//!   `#[kernel]` is one), and optimizes the MIR of all
+//!   that they reach in any crate.
+//! - `module`: the functions that kernels call, each written once.
+//! - `kernel`: writes a kernel or a function: its parameters, control flow, calls, loads and stores.
+//! - `values`: writes each operation.
+//! - `aggregates`: the arrays and structs that lie in memory.
+//! - `registers`: what a register holds, and its name.
+//! - `names`: what items are called.
+//! - `builtins`: the foreign functions that stand for a thread's index, the shared memory, the barrier and atomics.
+//!
+//! Every address is generic, as in CUDA's own compilers: one pointer type leads to the device's memory, which the host
+//! passes, and to a thread's own, where the variables are that have an address.
+//!
+//! A kernel that does what this can't compile is refused, with the reason. None is compiled in part.
+
+#![targets("x86_64-linux", "x86_64-windows")]
+
+mod aggregates;
+mod builtins;
+mod kernel;
+mod kernels;
+mod module;
+mod names;
+mod registers;
+mod values;
+
+pub use kernels::compile;
+
+use mir::{Format, IntTy};
+use registers::Class;
+
+/// A constant's bits as PTX writes such a number. A float is written by its bits, so it is exact.
+fn constant(class: Class, bits: u64) -> String {
+    match class {
+        Class::Float(Format::Binary32) => format!("0f{:08X}", bits as u32),
+        Class::Float(Format::Binary64) => format!("0d{bits:016X}"),
+        Class::Int(IntTy::I8) => format!("{}", bits as u8 as i8),
+        Class::Int(IntTy::I16) => format!("{}", bits as u16 as i16),
+        Class::Int(IntTy::I32) => format!("{}", bits as u32 as i32),
+        Class::Int(IntTy::I64) => format!("{}", bits as i64),
+        // Without the letter, PTX reads a number as signed.
+        _ if bits > i64::MAX as u64 => format!("{bits}U"),
+        _ => format!("{bits}"),
+    }
+}

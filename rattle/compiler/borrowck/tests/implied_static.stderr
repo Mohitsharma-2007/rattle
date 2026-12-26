@@ -1,28 +1,28 @@
-error: a generic type may not live long enough
+error[short-lifetime]: a generic type may not live long enough
   --> implied_static.rt:17:41
    |
 17 | fn bad_method<T: Wrap>(it: T) { it.wrap(); }
    |                                         ^
 
-error: a generic type may not live long enough
+error[short-lifetime]: a generic type may not live long enough
   --> implied_static.rt:22:56
    |
 22 | fn bad_family<T: Family, G: Gives<T::Of<u8>>>(it: G) { it.give(); }
    |                                                        ^^^^^^^^^
 
-error: a generic type may not live long enough
+error[short-lifetime]: a generic type may not live long enough
   --> implied_static.rt:28:45
    |
 28 | async fn bad_output<T>() -> Option<Kept<T>> { loop {} }
    |                                             ^^^^^^^^^^^
 
-error: a generic type may not live long enough
+error[short-lifetime]: a generic type may not live long enough
   --> implied_static.rt:36:27
    |
 36 | fn bad_header<T>(it: T) { it.run() }
    |                           ^^^^^^^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> implied_static.rt:42:27
    |
 42 | fn bad_item(all: &[u8]) { all.iter().items() }

@@ -1,0 +1,28 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+// What a static of an `extern "C"` block refuses.
+
+unsafe extern "C" {
+    static plain: i32;
+    static mut changing: i32;
+    safe static calm: i32;
+}
+
+fn reads() -> i32 {
+    plain + calm
+}
+
+fn writes() {
+    changing = 1;
+}
+
+fn writes_a_constant_one() {
+    unsafe { plain = 1 };
+}
+
+fn takes_an_address() -> *const i32 {
+    &raw const plain
+}
+
+fn main() {}

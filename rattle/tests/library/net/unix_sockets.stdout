@@ -1,0 +1,15 @@
+nobody listens: Some(NotFound)
+again: Some(AddrInUse)
+listener: "listener" (pathname)
+no client: Some(WouldBlock)
+peers: true "listener" (pathname)
+to the client
+incoming: 1
+closed: Some(ConnectionRefused)
+sent: 3
+sent: 4
+received: 3 "sender" (pathname) [111, 110, 101]
+received: 4 (unnamed) [102, 111, 117, 114]
+nothing left: Some(WouldBlock)
+connected: "receiver" (pathname) 2 2
+pair: 4 4

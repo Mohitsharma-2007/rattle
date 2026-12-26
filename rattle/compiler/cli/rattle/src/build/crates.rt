@@ -5,6 +5,7 @@
 
 use cli::arguments::{Arguments, has_name, name_and_path, parse_name};
 use cli::disk;
+use driver::Platform;
 use link_versions::Versions;
 use mir_library::Layouts;
 use resolve::Interface;
@@ -24,8 +25,7 @@ pub struct Crate<'a> {
     pub has_debug_assertions: bool,
     pub edition: Option<u16>,
     pub variables: Vec<(String, String)>,
-    /// Whether a `.windows.rt` file stands in for its `.rt` file.
-    pub is_windows: bool,
+    pub platform: Platform,
     pub is_library: bool,
     /// Whether some source depends on it.
     pub is_wanted: bool,
@@ -224,7 +224,7 @@ fn parse_one<'a>(
         has_debug_assertions: arguments.has_debug_assertions(name),
         edition: arguments.edition_of(name),
         variables: arguments.variables_of(name),
-        is_windows: arguments.is_windows,
+        platform: arguments.platform,
         is_library: has_name(&arguments.library_crates, name),
         is_wanted: false,
         given: dependencies.clone(),

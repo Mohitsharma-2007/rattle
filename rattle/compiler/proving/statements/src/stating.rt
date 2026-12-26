@@ -21,7 +21,7 @@ use crate::{
     Closure, Declared, Error, Feature, Flaw, Ghost, Summaries, Summary, data, functions, opaque,
     traits,
 };
-use antt::{Factor, Location, Module, Signature, Snippet, Term};
+use antt::{Factor, Fields, Location, Module, Signature, Snippet, Term};
 use base::{ItemId, ItemPath, Name, Span, checked};
 use pool::Pool;
 use std::collections::BTreeMap;
@@ -55,6 +55,28 @@ pub struct Stated {
     pub errors: Vec<(ItemId, Location, Error)>,
     /// The crate's own.
     pub marks: Marks,
+    /// Whether to add `questions`, which only `--weak-contracts` reads.
+    pub asks_about_strength: bool,
+    /// What `--weak-contracts` asks of the contracts. Nothing cites them.
+    pub questions: Vec<Question>,
+}
+
+/// A statement that holds only if a contract says less than it seems to. Its module has nothing else.
+#[derive(Drop)]
+pub struct Question {
+    pub module: Module,
+    /// The function whose contract it is about.
+    pub item: ItemId,
+    pub location: Location,
+    pub weakness: Weakness,
+}
+
+#[derive(Clone, Drop, PartialEq, Eq)]
+pub enum Weakness {
+    /// No arguments meet the function's `requires`.
+    NeverMet,
+    /// This `ensures` holds of any result. It has the clause's name if it has one.
+    AnyResult(Option<Name>),
 }
 
 /// What an impl claims, and its crate's `proofs/` has to prove.
@@ -121,6 +143,7 @@ pub fn state_crate<'a>(
     mentions: &Mentions,
     marks: crate::summary::Marks,
     summaries: &mut Summaries,
+    asks_about_strength: bool,
     pool: &Pool,
 ) -> Stated
     panics_only_if { AnttMayPanic }
@@ -150,7 +173,7 @@ pub fn state_crate<'a>(
     data::pins::find_pin_sources(all, summaries);
 
     let reading_ends = data::ends::find_readers(all, summaries);
-    state_items(krate, written, marks, reading_ends, summaries, pool)
+    state_items(krate, written, marks, reading_ends, summaries, asks_about_strength, pool)
 }
 
 /// States some of the items again, once `state_crate` has summarized them all.
@@ -160,6 +183,7 @@ pub fn state_items<'a>(
     marks: crate::summary::Marks,
     reading_ends: Vec<ItemId>,
     summaries: &Summaries,
+    asks_about_strength: bool,
     pool: &Pool,
 ) -> Stated
     panics_only_if { AnttMayPanic }
@@ -197,6 +221,8 @@ pub fn state_items<'a>(
         shared: None,
         declared: Declared::new(),
         errors,
+        asks_about_strength,
+        questions: Vec::new(),
     };
     stated.values.take_level();
     stated
@@ -790,6 +816,40 @@ impl<'a> Written<'a> {
     fn as_written(&self, text: &str, column: usize, span: Span) -> Term {
         let in_file = Span::new(self.origin().saturating_add(span.start()), span.len());
         let snippet = Snippet::new(text, column, Location::new(self.file, in_file));
+        Term::Snippet(snippet.naming_level(level_in(self.item)))
+    }
+
+    /// Asks `item-part : (binders) → ty` in `module`, for `grind_qf` to answer.
+    pub(crate) fn ask(
+        &self,
+        stated: &mut Stated,
+        mut module: Module,
+        part: &str,
+        binders: Named,
+        ty: Term,
+        location: Location,
+        weakness: Weakness,
+    ) {
+        let tactic = Term::Tactic(Name::new("grind_qf"), Box::new(Fields::Empty));
+        let body = binders.lambdas(tactic);
+        module.set_signature(signature_with(self.item, self.item));
+        module.define_opaque(
+            &Library::PrivateContracts.name_in(self.item, part),
+            binders.into_pis(ty),
+            body,
+            Some(location),
+        );
+        stated.questions.push(Question {
+            module,
+            item: self.item.id(),
+            location,
+            weakness,
+        });
+    }
+
+    /// A claim that `rattle` writes, and not the author, in the item's scope.
+    pub(crate) fn fact(&self, text: &str) -> Term {
+        let snippet = Snippet::new(text, 0, self.location());
         Term::Snippet(snippet.naming_level(level_in(self.item)))
     }
 

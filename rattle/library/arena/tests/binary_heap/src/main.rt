@@ -1,0 +1,40 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! A `BinaryHeap` grows in an arena until that is full, and gives its greatest element first.
+
+#![total]
+
+use arena::Arena;
+use std::alloc::{Allocator, Global};
+use std::collections::BinaryHeap;
+
+fn greatest<A: Allocator>(heap: &mut BinaryHeap<u8, A>, number: u8) -> u8
+    ensures { number ≤ result }
+{
+    heap.push(number);
+    let Some(top) = heap.pop() else { return 255 };
+    top
+}
+
+fn main() -> u8 {
+    let Ok(arena) = Arena::new_in(24, Global) else { return 1 };
+    let mut heap = BinaryHeap::with_capacity_in(4, &*arena);
+    heap.push(20);
+    heap.push(41);
+    if greatest(&mut heap, 7) != 41 {
+        return 2;
+    }
+
+    let mut copy = heap.clone();
+    heap.append(&mut copy);
+    let Err(_) = heap.try_reserve(64) else { return 3 };
+    let sorted = heap.into_sorted_vec();
+    if sorted.len() != 4 || !copy.is_empty() {
+        return 4;
+    }
+    if sorted.as_slice()[3] != 20 {
+        return 5;
+    }
+    42
+}

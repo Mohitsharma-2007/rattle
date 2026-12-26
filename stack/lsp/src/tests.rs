@@ -176,6 +176,44 @@ fn a_variable_is_the_closest_one_that_is_live() {
 }
 
 #[test]
+fn a_type_parameter_is_local_to_its_item() {
+    for (text, line) in [
+        ("fn id<T>(x: <|>T) -> T { x }", 1),
+        ("struct Wrap<T> {\nvalue: <|>T }", 1),
+        ("enum Either<L, R> {\nRight(<|>R) }", 1),
+        ("type List<T> = Vec<<|>T>;", 1),
+        ("trait Read<T> {\nfn read(&self) -> <|>T; }", 1),
+        ("impl<T> Wrap<<|>T> {}", 1),
+        ("impl<T> Wrap<T> {\nfn f<U>(&self, x: U) -> &<|>T { &self.value } }", 1),
+        ("impl<T> Wrap<T> {\nfn f<U>(&self, x: U)\nwhere T: Copy, <|>U: Clone {} }", 2),
+        ("impl<T> Wrap<T> {\nfn f<T>(&self) -> <|>T {} }", 2),
+        ("fn f<T: Trait>() {\n<|>T::run(); }", 1),
+        ("fn f<t>() {\nlet t = 0;\n<|>t; }", 2),
+        ("fn f<'a, T: Map<A, B>, const N: usize,\nU: Fn(T) -> T, V>(v: <|>V) {}", 2),
+        ("struct B;\nfn f<T: Map<A, B>>(x: <|>B) {}", 1),
+        ("struct T;\nfn f<T>(x: crate::<|>T) {}", 1),
+        ("struct T;\nfn f<T>() {}\nfn g(x: <|>T) {}", 1),
+        ("struct T;\nfn f<\nT>(x: <|>T) -> T { x }", 3),
+    ] {
+        assert_eq!(line_of(text), line, "{text}");
+    }
+}
+
+#[test]
+fn a_type_parameter_and_a_struct_do_not_share_edits() {
+    let text = "pub struct T;\npub fn id<T>(arg: <|>T) -> T { arg }";
+    let files = [("lib.rt", text)];
+    assert_eq!(used(&files), ["lib.rt:2!", "lib.rt:2", "lib.rt:2"]);
+    assert!(renamed(&files, "Other").is_err());
+    let item = "pub struct <|>T;\npub fn id<T>(arg: T) -> T { arg }";
+    assert_eq!(used(&[("lib.rt", item)]), ["lib.rt:1!"]);
+    // The last T is a value, even though the type parameter is in scope.
+    let value = "pub struct <|>T;\npub fn make<T>() -> crate::T { T }";
+    assert!(renamed(&[("lib.rt", value)], "Other").is_err());
+    assert!(renamed(&[("lib.rt", "fn f<t>(<|>t: t) -> t { t }")], "other").is_err());
+}
+
+#[test]
 fn a_name_of_antt_is_not_taken_for_one_of_the_program() {
     for text in [
         "fn f(x: u8) requires { <|>x-new } {}",
@@ -425,7 +463,7 @@ fn any_text_can_be_read() {
     let text = include_str!("source.rs");
     let odd = "fn f( { let x = ; match { => } } impl for { struct A { x: , } enum B { , | |a| } ) ] } let é = 'a mod";
     // Every start of a text, as when it is typed, and every end.
-    for text in [&text[..4000], odd] {
+    for text in [&text[..4000], odd, "impl<T: Map<A, B>> Wrap<T> { fn f<'a, U>(&self, x: U) where T: Copy {} }"] {
         for (at, _) in text.char_indices() {
             for part in [&text[..at], &text[at..]] {
                 let source = crate::source::Source::new(part.to_owned());
@@ -623,6 +661,33 @@ fn a_check_that_can_not_run_says_so() {
     editor.open("src/lib.rt", "");
     let messages = editor.check();
     assert!(messages[0].contains("window/logMessage") && messages[0].contains("no such crate: core"), "{messages:?}");
+}
+
+#[test]
+fn hover_uses_the_first_supported_format() {
+    let text = "struct A {\n    /// First.\n    x: u8,\n}\nstruct B { x: u16 }\nfn f(p: A) { p.x; }";
+    let plain = ("plaintext", "x: u8\n\nFirst.\n\nx: u16");
+    let markdown = ("markdown", "```rust\nx: u8\n```\n\nFirst.\n\n---\n\n```rust\nx: u16\n```");
+    for (formats, (kind, value)) in [
+        (r#"["plaintext"]"#, plain),
+        (r#"["plaintext","markdown"]"#, plain),
+        (r#"["markdown","plaintext"]"#, markdown),
+        (r#"["other","plaintext"]"#, plain),
+        (r#"["other"]"#, markdown),
+        ("[]", markdown),
+    ] {
+        let mut editor = Editor { server: Server::new(Vec::new()), folder: Folder::new(&[]), now: Instant::now() };
+        let can = format!(r#"{{"textDocument":{{"hover":{{"contentFormat":{formats}}}}}}}"#);
+        let root = uri_of(&editor.folder.0).unwrap();
+        editor.ask("initialize", &format!(r#"{{"rootUri":"{root}","capabilities":{can}}}"#));
+        editor.open("lib.rt", text);
+        let uri = editor.folder.uri("lib.rt");
+        let place = format!(r#"{{"textDocument":{{"uri":"{uri}"}},"position":{{"line":5,"character":15}}}}"#);
+        let answer = json::decode(&editor.ask("textDocument/hover", &place)).unwrap();
+        let contents = answer.get("result").unwrap().get("contents").unwrap();
+        assert_eq!(contents.get("kind").and_then(Value::as_str), Some(kind), "{formats}");
+        assert_eq!(contents.get("value").and_then(Value::as_str), Some(value), "{formats}");
+    }
 }
 
 #[test]

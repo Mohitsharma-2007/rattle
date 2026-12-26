@@ -28,7 +28,7 @@ mod switches;
 mod tables;
 
 use ids::Signatures;
-use mid::Func;
+use mid::{Func, LaneSet};
 use o3_graph::Graph;
 pub use options::Options;
 pub use pass::Pass;
@@ -144,7 +144,7 @@ where
           Refines graph.now tables.new.signatures.old tables.new.back.allocated.old pool
     }
 {
-    let pool = expand(graph, options, tables)?;
+    let pool = expand(graph, options, x64_select::lane_set(), tables)?;
     select(
         tables.middle.spare,
         tables.function,
@@ -161,7 +161,14 @@ where
     Ok(pool)
 }
 
-fn expand<level l>(graph: &Graph, options: Options, tables: &mut Tables) -> Result<Vec<u64>, Pass>
+/// Stops before selection, for a target with its own. Leaves the result in `tables.middle.spare`, and
+/// gives the constant pool that it loads from.
+pub fn expand<level l>(
+    graph: &Graph,
+    options: Options,
+    set: LaneSet,
+    tables: &mut Tables,
+) -> Result<Vec<u64>, Pass>
 where
     l >= 1,
     logic l
@@ -180,6 +187,7 @@ where
     middle::optimize(
         tables.function,
         options,
+        set,
         &mut tables.middle,
         tables.equations,
     )

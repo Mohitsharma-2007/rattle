@@ -135,11 +135,22 @@ impl<'a> RefCStr<'a> {
         self.bytes.len() == 1
     }
 
-    pub fn to_str(self) -> Result<&'a str, Utf8Error> {
+    pub fn to_str(self) -> Result<&'a str, Utf8Error>
+        ensures {
+            elim result [
+              | Ok text ↦ specs.utf8.IsUtf8 text.now × (text.now ++ [ 0 ] ≡ self.now)
+              | Err _ ↦ (bytes : List ℕ) → bytes ++ [ 0 ] ≡ self.now → ¬ (specs.utf8.IsUtf8 bytes)
+            ]
+        }
+    {
         from_utf8(self.to_bytes())
     }
 
-    pub fn to_string_lossy(self) -> CowStr<'a> {
+    pub fn to_string_lossy(self) -> CowStr<'a>
+        ensures valid {
+            (bytes : List ℕ) → specs.utf8.IsUtf8 bytes → bytes ++ [ 0 ] ≡ self.now → specs.contents result ≡ bytes
+        }
+    {
         String::from_utf8_lossy(self.to_bytes())
     }
 
@@ -303,7 +314,15 @@ impl CString {
         bytes
     }
 
-    pub fn into_string(self) -> Result<String, IntoStringError> {
+    pub fn into_string(self) -> Result<String, IntoStringError>
+        ensures {
+            elim result [
+              | Ok text ↦ text ++ [ 0 ] ≡ self
+              | Err error ↦
+                  (error.inner ≡ self) × ((bytes : List ℕ) → bytes ++ [ 0 ] ≡ self → ¬ (specs.utf8.IsUtf8 bytes))
+            ]
+        }
+    {
         let error = match self.as_c_str().to_str() {
             Ok(text) => return Ok(String::from(text)),
             Err(error) => error,
@@ -565,11 +584,15 @@ pub struct IntoStringError {
 }
 
 impl IntoStringError {
-    pub fn into_cstring(self) -> CString {
+    pub fn into_cstring(self) -> CString
+        ensures { result ≡ self.inner }
+    {
         self.inner
     }
 
-    pub fn utf8_error(&self) -> Utf8Error {
+    pub fn utf8_error(&self) -> Utf8Error
+        ensures { result ≡ self.now.error }
+    {
         self.error
     }
 }

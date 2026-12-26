@@ -27,7 +27,7 @@ matcher-match_rule-loop-ways-preserved-2 known = elim known.match-step-in-Some.b
     | inl way_2 ↦ grind (usual, elements)
     | inr way_2 ↦ grind (usual, elements)
   ]
-  | inr (inr (inr (inr (inr way)))) ↦ elim way.after-try-fragment_end.branch [
+  | inr (inr (inr (inr (inr way)))) ↦ elim way.after-try-variable_end.branch [
     | inl way_2 ↦ grind (usual, elements)
     | inr way_2 ↦ grind (usual, elements)
   ]

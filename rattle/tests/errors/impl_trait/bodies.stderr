@@ -4,7 +4,7 @@ error: expected `u8`, found `{the impl Trait of one}`
 11 |     one(&0)
    |     ^^^^^^^
 
-error: this is assigned while it is borrowed
+error[borrow-conflict]: this is assigned while it is borrowed
   --> bodies.rt:17:14
    |
 17 |     number = 2;
@@ -14,19 +14,19 @@ note: the borrow is at bodies.rt:16:20
 16 |     let held = one(&number);
    |                    ^^^^^^^
 
-error: a borrowed value doesn't live long enough
+error[short-lived-value]: a borrowed value doesn't live long enough
   --> bodies.rt:21:51
    |
 21 | fn borrows_a_local(number: u8) -> impl Fn() -> u8 {
    |                                                   ^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> bodies.rt:25:1
    |
 25 | fn lasts_too_long(number: &u8) -> impl Copy + 'static {
    | ^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> bodies.rt:33:1
    |
 33 | fn lacks_it_at_these_lifetimes(_: &u8) -> impl Same<&u8, &'static u8> {

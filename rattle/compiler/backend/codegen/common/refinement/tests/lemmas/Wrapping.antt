@@ -102,7 +102,7 @@ mod _ (at : Placement) (host : Host at.image) (floats : Floats) (constants : ℕ
     (starts : StartsCall host site start)
     (has_function : host.setting.program.functions site.callee.id ≡ some measure) where
   abbrev pub scene : Scene
-  scene = scene_of host names floats (at.base + 97) constants measuring
+  scene = scene_of host names floats (at.base + 105) constants measuring
 
   abbrev pub Done : State (the_processor (runner_of host)) → Type 0
   Done = EndsCall host measure site start
@@ -188,7 +188,7 @@ mod _ (at : Placement) (host : Host at.image) (floats : Floats) (constants : ℕ
         × (s.register Rsp + 24 ≤ frame_base (this known))
         × (frame_base (this known) ≤ s.register Rsp + size + 40)
         × (s.register Rsp % 16 ≡ 8)
-    pub returns_to : load 8 (s.register Rsp) s.bytes ≡ at.base + 88
+    pub returns_to : load 8 (s.register Rsp) s.bytes ≡ at.base + 91
     pub in_frame :
         InFrame
           (the_start (this known))
@@ -247,8 +247,8 @@ mod _ (at : Placement) (host : Host at.image) (floats : Floats) (constants : ℕ
 
   may_open : (now : State (the_processor (runner_of host)))
       → Opened now
-      → host.chip.program_counter now.cpu.registers ≡ at.base + 97
-      → at.base + 97 < 2 ^ 47
+      → host.chip.program_counter now.cpu.registers ≡ at.base + 105
+      → at.base + 105 < 2 ^ 47
       → MayOpen scene Done now
   may_open now opened is_at is_low =
       let known = opened.known in
@@ -291,19 +291,19 @@ mod _ (at : Placement) (host : Host at.image) (floats : Floats) (constants : ℕ
     abbrev aim : Aim (this known)
     aim = aim_at known Opens
 
-    is_low : at.base + 97 < 2 ^ 47
+    is_low : at.base + 105 < 2 ^ 47
     is_low = subst⁻¹ (λ it. it < 2 ^ 47) code.returns.ends code.returns.has_text.in_user_space
 
     calls_body : (measures : Measures known) (tables : Tables) (table : ℕ) (checked : Core)
         → TablesGrow (the_processor (runner_of host)) host.setting start.tables tables
         → IsLaidOut (this known) (heap known tables).shared table measures.ty
-        → Placed known measures.layout.size tables table (push (at.base + 88) checked)
+        → Placed known measures.layout.size tables table (push (at.base + 91) checked)
         → (stack_limit (this known) ≤ checked.register Rsp)
           × (checked.register Rsp + 16 ≤ frame_base (this known))
-        → At aim tree (heap known tables) (at.base + 83) checked
+        → At aim tree (heap known tables) (at.base + 86) checked
     calls_body measures tables table checked updates is_laid_out placed has_room =
         let limits = bounds (this known) & has_room & has_top known in
-        let last = push (at.base + 88) checked in
+        let last = push (at.base + 91) checked in
         record {
           from =
               run_counted {s = checked} code.calls.1
@@ -364,18 +364,18 @@ mod _ (at : Placement) (host : Host at.image) (floats : Floats) (constants : ℕ
           × (s.register Rsp + 16 ≤ frame_base (this known))
           × (frame_base (this known) ≤ s.register Rsp + size + 32)
           × (s.register Rsp % 16 ≡ 0)
-        → Placed known size tables table (push (at.base + 88) s)
+        → Placed known size tables table (push (at.base + 91) s)
     places size tables table s registers others in_frame saves keeps has_room =
         let limits = bounds (this known) & registers & has_top known & has_room in
         let rsp = s.register Rsp in
-        let last = push (at.base + 88) s in
-        let changes = stored_or_same 8 (rsp - 8) (at.base + 88) s.bytes in
+        let last = push (at.base + 91) s in
+        let changes = stored_or_same 8 (rsp - 8) (at.base + 91) s.bytes in
         record {
           rdi = registers.0;
           rbp = registers.1;
           others = others;
           rsp = omega only limits;
-          returns_to = omega only (load-stored 8 (rsp - 8) (at.base + 88) s.bytes, is_low);
+          returns_to = omega only (load-stored 8 (rsp - 8) (at.base + 91) s.bytes, is_low);
           in_frame = frame_after_writes in_frame last.bytes λ a. elim (changes a) [
             | inl same ↦ inl same
             | inr inside ↦ inr (is_free (this known) a (omega only (inside, limits)),
@@ -404,7 +404,7 @@ mod _ (at : Placement) (host : Host at.image) (floats : Floats) (constants : ℕ
         → ((address : ℕ)
             → (frame_base (this known) + 8 ≤ address) × (address < end_of host.setting.stack)
             → s.bytes address ≡ start.cpu.bytes address)
-        → At aim tree (heap known tables) (at.base + 59) s
+        → At aim tree (heap known tables) (at.base + 62) s
     sets_aside measures tables table s updates is_laid_out registers others in_frame saves keeps =
         let in_rdi : IsLaidOut (this known) (heap known tables).shared (s.register Rdi)
             measures.ty =
@@ -433,7 +433,7 @@ mod _ (at : Placement) (host : Host at.image) (floats : Floats) (constants : ℕ
             go code.takes tt shown.size.can_read refl (
               go code.pads tt tt refl (
                 go code.aligns tt tt refl (
-                  run_check_stack at (at.base + 80) {s = aligned} (s.register Rsp) room
+                  run_check_stack at (at.base + 83) {s = aligned} (s.register Rsp) room
                     code.checks_again
                     (ap (λ it. get_or it 4 0) others, omega only facts, omega only facts, is_rsp)
                     (λ _. frame_overflows refl)
@@ -487,16 +487,20 @@ mod _ (at : Placement) (host : Host at.image) (floats : Floats) (constants : ℕ
         → (can_start (context_with host known.environment) measure ≡ true → Measures known)
         → At aim tree (first_heap (this known)) at.base (entry_core (this known))
     opens has_needs symbols is_declared may_abort if_started =
-        run_open_frame at {this = this known} {aim = aim} {tree = tree} frame_plan (at.base + 23)
+        run_open_frame at {this = this known} {aim = aim} {tree = tree} frame_plan (at.base + 26)
           (record {
             fact = (has_depth, omega);
             code = record {
               middle = _;
-              first = code.saves;
+              first = code.lowers;
               rest = record {
                 middle = _;
-                first = code.bases;
-                rest = record { middle = _; first = code.opens; rest = code.checks };
+                first = code.saves;
+                rest = record {
+                  middle = _;
+                  first = code.bases;
+                  rest = record { middle = _; first = code.opens; rest = code.checks };
+                };
               };
             };
           })
@@ -509,7 +513,7 @@ mod _ (at : Placement) (host : Host at.image) (floats : Floats) (constants : ℕ
                     inl (omega only (inside, limits)))
               ] in
             run_instantiate at {aim = aim} {tree = tree} {h = first_heap (this known)}
-              (at.base + 55) {s = s} (is_own has_needs symbols is_declared)
+              (at.base + 58) {s = s} (is_own has_needs symbols is_declared)
               (record { fact = suits; code = code.instantiates }) symbols
               (0, ap (λ (frames : List StackFrame). get_elem? frames 0) starts.has_frame)
               (may_instantiate (this known)) may_abort refl in_frame
@@ -581,14 +585,17 @@ mod _ (at : Placement) (host : Host at.image) (floats : Floats) (constants : ℕ
           same_word_at (this known) _ start.cpu.bytes cpu.bytes λ a inside.
             high a (omega only inside) ∙ placed.keeps_above a (omega only (inside, limits)) in
         let h = heap known opened.tables in
-        let above_base : effective (above Rbp 8) s ≡ base_pointer + 8 = omega only (rbp, limits) in
-        let lifted = set_register Rsp (effective (above Rbp 8) s) s in
-        let at_base : effective (above Rbp 0) lifted ≡ base_pointer = omega only (rbp, limits) in
+        let is_low : effective (above Rbp 0) s ≡ base_pointer = omega only (rbp, limits) in
+        let lowered = set_register Rsp (effective (above Rbp 0) s) s in
+        let at_base : effective (above Rsp 0) lowered ≡ base_pointer =
+          omega only (is_low, limits) in
         let restored =
-          set_register Rbp (load 8 (effective (above Rbp 0) lifted) cpu.bytes) lifted in
+          set_register Rbp (load 8 (effective (above Rsp 0) lowered) cpu.bytes) lowered in
+        let above_base : effective (above Rsp 8) restored ≡ base_pointer + 8 =
+          omega only (is_low, limits) in
         let entry_rsp : base_pointer + 8 ≡ (entry_core (this known)).register Rsp =
           omega only limits in
-        let returns_home : load 8 (effective (above Rbp 8) s) cpu.bytes
+        let returns_home : load 8 (effective (above Rsp 8) restored) cpu.bytes
             ≡ load 8 ((entry_core (this known)).register Rsp) start.cpu.bytes =
           ap (λ a. load 8 a cpu.bytes) above_base
           ∙ back
@@ -602,62 +609,65 @@ mod _ (at : Placement) (host : Host at.image) (floats : Floats) (constants : ℕ
                 (read_private (this known) h _ 8
                   λ a inside. is_free (this known) a (omega only (inside, at_base, limits)))
                 refl
-                (go code.returns
-                  (subst⁻¹ (λ it. it < 2 ^ 47) returns_home starts.is_call.passes.can_return)
-                  (read_private (this known) h _ 8
-                    λ a inside. is_free (this known) a (omega only (inside, above_base, limits)))
-                  refl
-                  (along opened.measures.gives (
-                    past_reserves (record {
-                      from = record {
-                        reaches = λ registers steps instructions shows _.
-                            let seen =
-                              λ (r : Register). ap (λ (all : Register → ℕ). all r) shows.register in
-                            arrives (
-                              exits scene measure site start starts 0 is_top _ (size_value size)
-                                [ host.chip.register registers Rax ] cpu.bytes
-                                (ap (λ n. at_node n site.callers)
-                                  (root-node (ret (size_value size))))
-                                refl opened.updates
-                                (spills_are_private scene measure site start starts 0 is_top
-                                  known.is_valid)
-                                in_frame
-                                (record {
-                                  shows = λ _ _. refl;
-                                  is_back = record {
-                                    is_at = shows.is_at ∙ returns_home;
-                                    has_popped = omega only (seen Rsp, above_base, entry_rsp);
-                                    keeps_registers =
-                                        ap (λ (all : Register → ℕ). map all callee_saved)
-                                          shows.register
-                                        ∙ λ i. [ get_or (others i) 0 0,
-                                            (ap (λ a. load 8 a cpu.bytes) at_base ∙ old_rbp) i,
-                                            get_or (others i) 1 0, get_or (others i) 2 0,
-                                            get_or (others i) 3 0, get_or (others i) 4 0 ];
-                                  };
-                                  has_results = refl;
-                                })
-                                (subst⁻¹
-                                  (λ (signature : Signature).
-                                    Holds host.setting.program.declarations
-                                      (Encodes (DescribedIn (this known) opened.tables)
-                                        start.memory)
+                (go code.raises tt tt refl (
+                  go code.returns
+                    (subst⁻¹ (λ it. it < 2 ^ 47) returns_home starts.is_call.passes.can_return)
+                    (read_private (this known) h _ 8
+                      λ a inside. is_free (this known) a (omega only (inside, above_base, limits)))
+                    refl
+                    (along opened.measures.gives (
+                      past_reserves (record {
+                        from = record {
+                          reaches = λ registers steps instructions shows _.
+                              let seen =
+                                λ (r : Register).
+                                  ap (λ (all : Register → ℕ). all r) shows.register in
+                              arrives (
+                                exits scene measure site start starts 0 is_top _ (size_value size)
+                                  [ host.chip.register registers Rax ] cpu.bytes
+                                  (ap (λ n. at_node n site.callers)
+                                    (root-node (ret (size_value size))))
+                                  refl opened.updates
+                                  (spills_are_private scene measure site start starts 0 is_top
+                                    known.is_valid)
+                                  in_frame
+                                  (record {
+                                    shows = λ _ _. refl;
+                                    is_back = record {
+                                      is_at = shows.is_at ∙ returns_home;
+                                      has_popped = omega only (seen Rsp, above_base, entry_rsp);
+                                      keeps_registers =
+                                          ap (λ (all : Register → ℕ). map all callee_saved)
+                                            shows.register
+                                          ∙ λ i. [ get_or (others i) 0 0,
+                                              (ap (λ a. load 8 a cpu.bytes) at_base ∙ old_rbp) i,
+                                              get_or (others i) 1 0, get_or (others i) 2 0,
+                                              get_or (others i) 3 0, get_or (others i) 4 0 ];
+                                    };
+                                    has_results = refl;
+                                  })
+                                  (subst⁻¹
+                                    (λ (signature : Signature).
+                                      Holds host.setting.program.declarations
+                                        (Encodes (DescribedIn (this known) opened.tables)
+                                          start.memory)
+                                        (size_value size)
+                                        (result_bytes host.setting signature
+                                          (core_of host.chip start.cpu)
+                                          (core_of host.chip
+                                            (record { registers = registers; bytes = cpu.bytes }))))
+                                    known.has_signature
+                                    (holds_of_represents host.setting.program.declarations
+                                      host.is_linked.is_for_x86
+                                      (DescribedIn (this known) opened.tables) start.memory _
                                       (size_value size)
-                                      (result_bytes host.setting signature
-                                        (core_of host.chip start.cpu)
-                                        (core_of host.chip
-                                          (record { registers = registers; bytes = cpu.bytes }))))
-                                  known.has_signature
-                                  (holds_of_represents host.setting.program.declarations
-                                    host.is_linked.is_for_x86
-                                    (DescribedIn (this known) opened.tables) start.memory _
-                                    (size_value size)
-                                    let is_word = host.follows.are_words cpu.registers Rax in
-                                      (grind_qf only (rax, is_word),
-                                        omega only (seen Rax, rax, is_word), tt)))
-                                λ context has_context.
-                                  subst (λ it. has_type it (size_value size) usize ≡ true)
-                                    (some-injective _ context (sym known.has_context ∙ has_context))
-                                    opened.measures.is_typed);
-                      };
-                    })))))))
+                                      let is_word = host.follows.are_words cpu.registers Rax in
+                                        (grind_qf only (rax, is_word),
+                                          omega only (seen Rax, rax, is_word), tt)))
+                                  λ context has_context.
+                                    subst (λ it. has_type it (size_value size) usize ≡ true)
+                                      (some-injective _ context
+                                        (sym known.has_context ∙ has_context))
+                                      opened.measures.is_typed);
+                        };
+                      }))))))))

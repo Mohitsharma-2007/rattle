@@ -22,7 +22,7 @@ error: this needs an `unsafe` block
 18 |     &COUNT
    |      ^^^^^
 
-error: this place isn't mutable
+error[immutable-place]: this place isn't mutable
   --> bodies.rt:22:14
    |
 22 |     unsafe { COUNT = 1 };

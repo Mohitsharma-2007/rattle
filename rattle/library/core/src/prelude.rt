@@ -15,7 +15,7 @@ pub use crate::iter::{
 };
 pub use crate::marker::{Copy, Send, Sized, Sync, Unconditional, Unpin};
 pub use crate::mem::{align_of, align_of_val, drop, size_of, size_of_val};
-pub use crate::ops::{Drop, Fn, FnMut, FnOnce};
+pub use crate::ops::{AsyncFn, AsyncFnMut, AsyncFnOnce, Drop, Fn, FnMut, FnOnce};
 pub use crate::option::{Expect, ExpectErr, Unwrap, UnwrapErr};
 pub use crate::option::Option::{self, None, Some};
 pub use crate::process::abort;

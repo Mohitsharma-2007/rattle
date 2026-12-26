@@ -1,0 +1,61 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! `emit_ptx`: writes a crate's kernels as PTX, which NVIDIA's driver compiles for its GPUs. **Nothing here is
+//! proved**, and the compiler's programs that have a verdict don't reach the code that this calls
+//! (`compiler/backend/ptx`).
+//!
+//!     rattle bodies --crate-name app --output app.bodies ... app.rt
+//!     emit_ptx --crate-name app --output app.ptx app.bodies core.bodies ...
+//!
+//! It takes what `rattle bodies` writes, for the crate and then for every crate below it. The crate's kernels are its
+//! exported `extern "C"` functions.
+
+#![targets("x86_64-linux", "x86_64-windows")]
+
+use cli::disk;
+use cli::header::Kind;
+use limits::CompilationConfig;
+use mir_library::Bodies;
+use pool::Pool;
+use std::process::ExitCode;
+
+const USAGE: &str = "usage: emit_ptx --crate-name NAME --output FILE BODIES...";
+
+#[unconfined]
+fn main() -> ExitCode {
+    let Ok(arguments) = std::env::try_args() else {
+        return cli::finish(Err(String::from("error: can't read the arguments as UTF-8")));
+    };
+    let words: Vec<String> = arguments.skip(1).collect();
+    cli::finish(run(&words))
+}
+
+#[unconfined]
+fn run(words: &[String]) -> Result<(), String> {
+    let (mut name, mut output, mut paths) = (None, None, Vec::new());
+    let mut rest = words.iter();
+    while let Some(word) = rest.next() {
+        match word.as_str() {
+            "--crate-name" => name = rest.next(),
+            "--output" => output = rest.next(),
+            option if option.starts_with("--") => {
+                return Err(format!("error: there is no option `{option}`\n{USAGE}"));
+            }
+            path => paths.push(path),
+        }
+    }
+    let (Some(name), Some(output)) = (name, output) else {
+        return Err(String::from(USAGE));
+    };
+    disk::remove_old_output(output)?;
+
+    let limits = CompilationConfig::default();
+    let mut crates = Vec::new();
+    for path in &paths {
+        let (_, bodies) = disk::read_with_limits::<Bodies>(path, Kind::Bodies, limits)?;
+        crates.push(bodies);
+    }
+    let text = ptx::compile(name, crates, limits, &Pool::new(1)).map_err(|error| format!("error: {error}"))?;
+    disk::write(output, text.as_bytes())
+}

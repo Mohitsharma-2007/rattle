@@ -1,4 +1,4 @@
-error: this is assigned while it is borrowed
+error[borrow-conflict]: this is assigned while it is borrowed
  --> guards.rt:8:23
   |
 8 |         _ if { flag = false; false } => 2,
@@ -8,13 +8,13 @@ note: the borrow is at guards.rt:6:11
 6 |     match &flag {
   |           ^^^^^
 
-error: a guard or an index can't change what it applies to
+error[guard-changes]: a guard or an index can't change what it applies to
   --> guards.rt:15:16
    |
 15 |         _ if { r = other; false } => 1,
    |                ^^^^^^^^^
 
-error: this variable may not have been assigned
+error[unassigned-variable]: this variable may not have been assigned
   --> guards.rt:24:15
    |
 24 |         () => n,
@@ -26,7 +26,7 @@ error: a guard could write this through a raw pointer between two tests, so matc
 30 |         match *pair {
    |                ^^^^
 
-error: this value may have been moved
+error[moved-value]: this value may have been moved
   --> guards.rt:42:14
    |
 42 |         2 => take(value),
@@ -36,13 +36,13 @@ note: the move is at guards.rt:41:14
 41 |         1 if take(value) => true,
    |              ^^^^^^^^^^^
 
-error: a guard or an index can't change what it applies to
+error[guard-changes]: a guard or an index can't change what it applies to
   --> guards.rt:61:21
    |
 61 |         (2, _) if { pair.1 = 0; holds } => 3,
    |                     ^^^^^^^^^^
 
-error: this place isn't mutable
+error[immutable-place]: this place isn't mutable
   --> guards.rt:78:46
    |
 78 |         ref mut it @ Some(_) if { look(&it); *it = None; false } => 1,

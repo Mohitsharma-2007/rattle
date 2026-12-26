@@ -22,8 +22,7 @@ A definition is abstract unless it is marked. For a client, what this page says 
 Modules, in dependency order. Those that follow Lean's core library keep its names, in the style above (`port/collections/README.md` says how Lean is rendered), and cite Lean's files in their comments. `std` accepts no axiom.
 
 - `Path` — the path type and its vocabulary: `◌≡◌`, `Path`, `PathP`, `refl`, `sym`, `◌∙◌`, chains `x ≡⟨ p ⟩ y ∎`, `ap`, `fun_ext`, `Σ_path`, `subst`, `transport`.
-  Also the connection squares (`conn`, `conn_and`), path induction `path_j`, dependent paths against paths in the end type (`from_path_p`, `to_path_p`) and the groupoid laws.
-  Not yet: `sym (sym p) ≡ p`, and `ap` and `sym` over `∙`.
+  Also the connection squares (`conn`, `conn_and`), path induction `path_j`, dependent paths against paths in the end type (`from_path_p`, `to_path_p`) and the groupoid laws, including `sym-sym`, `ap-∙`, and `sym-∙`.
   `transport` and `transport⁻¹` compute under an `unfolding` line.
 - `Identity` — the prelude's identity family `Id` against paths: both maps, both round trips, `id_ap` and `id_subst` (they compute at `Prim.refl`), and `id_fun_ext`.
 - `HLevel` — propositions and sets: closure under Π, × and Σ, dependent paths and squares in families of propositions, `Discrete`, `Stable`, and Hedberg's theorem `hedberg : Discrete A → IsSet A`.
@@ -79,7 +78,7 @@ Modules, in dependency order. Those that follow Lean's core library keep its nam
   80). The rest is not attributed.
 - `HubSpoke` — how a higher inductive type is made a set (`docs/kernel/hits.md`, "Set quotients and set truncation, inside the schema"): by `hub : (S¹ → T) → T` and `spoke : (s : S¹) (f : S¹ → T) → hub f ≡ f s`.
   Proved once, for any `T` with such data: `hub_spoke→set`, and the cases that an eliminator owes, into a family of sets (`set_hub`, `set_spoke`), of propositions (`prop_spoke`), or one set (`rec_hub`, `rec_spoke`).
-- `SetTrunc` — `∥ A ∥₂` with its eliminators, and `set_trunc_iso`: a set is its own truncation. Not yet: `∥∥₂_elim` and `∥∥₂_elim_prop` of two arguments.
+- `SetTrunc` — `∥ A ∥₂` with its eliminators (one- and two-argument, into families of sets or propositions), and `set_trunc_iso`: a set is its own truncation.
 - `M`, `W` — the M-type of a container, with its operations sealed (`M.Indexed` is the indexed one), and the indexed W-type.
 - `Former`, `Mu`, `Sorted` — type formers with finitely many children, their initial algebras, and the same over many sorts.
 - `Quot` — the set quotient `Quot R`, written `A / R` with its carrier, under Lean's names: `mk`, and `eq` or
@@ -103,11 +102,12 @@ Modules, in dependency order. Those that follow Lean's core library keep its nam
   binders' types, `λ (x : A). …`, or give the function a signature of its own, as `Quot.Int` does
   with `add`. `ind`, `ind₂` and `ind₃` read their motive off the type expected; where AnTT asks for a part of it,
   name it, `ind {β = …}`, `ind₂ {δ = …}`, as `kernel_map-injective` does.
-- `Quot.Lemmas` — `ind₂`, `ind₃`; `lift₂`, which asks that each relation be respected with the other argument
-  held; `map`, `map₂` between quotients, and `map_on S x …` with the element before the functions. For an
-  equivalence relation (`Logic`'s `Equivalence`) valued in propositions: `effective : mk a ≡ mk b → R a b`,
-  `effective_equiv`, and `discrete`, decidable equality from a decidable R. After
-  agda/cubical's `Cubical.HITs.SetQuotients` and mathlib's `Data/Quot.lean`.
+- `Quot.Lemmas` — `ind₂`, `ind₃`; `rec₂`, recursion on two quotients into a family of sets, with a dependent
+  path along each relation while the other argument is held at a class; `lift₂`, which asks that each relation be
+  respected with the other argument held; `map`, `map₂` between quotients, and `map_on S x …` with the element
+  before the functions. For an equivalence relation (`Logic`'s `Equivalence`) valued in propositions:
+  `effective : mk a ≡ mk b → R a b`, `effective_equiv`, and `discrete`, decidable equality from a decidable R.
+  After agda/cubical's `Cubical.HITs.SetQuotients` and mathlib's `Data/Quot.lean`.
   **Split quotients**: a `Normalizer R` is a function `nf` with `R a (nf a)` and `R a b → nf a ≡ nf b`.
   Over a set it gives what a quotient as such has not, a function back, `representative : A / R → A`,
   which on a class computes to `nf`, with `mk-representative`; and `split_iso`,
@@ -117,7 +117,7 @@ Modules, in dependency order. Those that follow Lean's core library keep its nam
   `kernel_lift f f' g g' h` takes a function `g` down to the quotients from one lemma
   `h : f' (g a) ≡ g' (f a)`, with no proof that `g` respects the relations; `kernel_lift₂` does so for an
   operation of two arguments; `kernel_map-lift` and `kernel_map-lift₂` say what `kernel_map` sees of them.
-  Not yet: the universal property as an equivalence; quotients of quotients; `rec` of two arguments;
+  Not yet: the universal property as an equivalence; quotients of quotients;
   effectiveness up to truncation for a relation not valued in propositions (cubical's
   `isEquivRel→TruncIso`), and with it `discrete` for such a relation.
 - `Quot.Int` — the integers as differences of naturals (HoTT Book §6.10; cubical Agda's

@@ -1,0 +1,106 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Which types a union's fields may have.
+
+ghost { from Rattle.traits.specs.Solving use Continues, IsReady };
+ghost { from Rattle.types.specs.Known use IsIn, IsTrait };
+ghost { from Rattle.types.specs.Table use Has };
+
+use crate::Error;
+use crate::bounds::own_parameters;
+use crate::check::is_wide_reference;
+use crate::proved::Solver;
+use base::ItemId;
+use types::proved::Inference;
+use types::{Definition, Head, Item, LangItem, Ty};
+use walk::Preorder;
+
+/// Nothing drops a union's fields, so each has to be of a type that says so: one that is `Copy`, a
+/// reference or a `ManuallyDrop`, or a tuple or an array of those.
+pub(crate) fn check_union_fields(
+    solver: &Solver<'_>,
+    inference: &mut Inference,
+    item: &Item,
+    definition: &Definition,
+) -> Result<(), Error>
+    requires ready { IsReady solver.now inference.old }
+    requires item { IsIn solver.now.items.now item.now }
+    ensures { Continues solver.now inference.old inference.new }
+{
+    let Some(union) = definition.variants().first() else {
+        return Ok(());
+    };
+    let Some(copy) = solver.items().known_lang(LangItem::Copy) else {
+        return Ok(());
+    };
+    if !union.is_union() {
+        return Ok(());
+    }
+    for field in union.fields() {
+        // It is an array of no values of its type. The last field holds the union's bytes.
+        let list = field.ty();
+        if item.table().has(list)
+            && item.table().head_at(list) == Head::Array
+            && !needs_no_drop(solver, inference, item, copy, list)
+        {
+            return Err(Error::UnionFieldMayDrop);
+        }
+    }
+    Ok(())
+}
+
+fn needs_no_drop(
+    solver: &Solver<'_>,
+    inference: &mut Inference,
+    item: &Item,
+    copy: ItemId,
+    ty: Ty,
+) -> bool
+    requires ready { IsReady solver.now inference.old }
+    requires item { IsIn solver.now.items.now item.now }
+    requires is_trait { IsTrait solver.now.items.now copy }
+    requires has { Has item.now.table ty }
+    ensures { Continues solver.now inference.old inference.new }
+{
+    let (items, table) = (solver.items(), item.table());
+    let mut walk = Preorder::new(ty);
+    while let Some(part) = walk.next() {
+        match table.head_at(part) {
+            Head::Reference(_) | Head::Number(_) => {}
+            Head::Named(id) if items.lang(LangItem::ManuallyDrop) == Some(id)
+                || is_wide_reference(items, id) => {}
+            Head::Array | Head::Tuple => {
+                let children = table.children_at(part);
+                for index in 0..children.len() {
+                    walk.push(children[index]);
+                }
+            }
+            _ => {
+                if !is_copy(solver, inference, item, copy, part) {
+                    return false;
+                }
+            }
+        }
+    }
+    true
+}
+
+fn is_copy(
+    solver: &Solver<'_>,
+    inference: &mut Inference,
+    item: &Item,
+    copy: ItemId,
+    ty: Ty,
+) -> bool
+    requires ready { IsReady solver.now inference.old }
+    requires item { IsIn solver.now.items.now item.now }
+    requires is_trait { IsTrait solver.now.items.now copy }
+    requires has { Has item.now.table ty }
+    ensures { Continues solver.now inference.old inference.new }
+{
+    let parameters = own_parameters(inference, item);
+    let mut goals = inference.take_goals();
+    let ty = inference.instantiate(item.table(), ty, parameters.as_slice(), &mut goals);
+    solver.solve_fully(inference, goals) && solver.witness(inference, copy, ty).is_some()
+}

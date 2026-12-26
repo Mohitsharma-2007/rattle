@@ -15,7 +15,7 @@ use crate::string::String;
 use crate::vec::Vec;
 
 /// How many connections may wait to be accepted: as many as the system allows. Linux lowers this to
-/// `net.core.somaxconn` (4096 since Linux 5.4, 128 before), and Windows reads it as `SOMAXCONN`, the provider's own limit;
+/// `net.core.somaxconn` (4096 since Linux 5.4, 128 before), and Windows is asked for the longest queue that it takes, 65535;
 /// `UnixListener` asks for the same. A listener that holds only 128 makes the kernel drop the SYN of the next client,
 /// which then waits a whole second for its retry.
 const BACKLOG: u32 = u32::MAX;

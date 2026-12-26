@@ -34,20 +34,39 @@ impl<'a, T> RefSlice<'a, T> {
     pub fn starts_with(self, needle: &[T]) -> bool
     where
         T: LoosePartialEq,
+        ensures fits { result ≡ true → length needle.now ≤ length self.now }
     {
-        after(self, needle).is_some()
+        let len = needle.len();
+        if self.len() < len {
+            return false;
+        }
+        let (front, _) = self.split_at(len);
+        are_equal(needle, front)
     }
 
     pub fn ends_with(self, needle: &[T]) -> bool
     where
         T: LoosePartialEq,
+        ensures fits { result ≡ true → length needle.now ≤ length self.now }
     {
-        before(self, needle).is_some()
+        let len = self.len();
+        let needle_len = needle.len();
+        if len < needle_len {
+            return false;
+        }
+        let (_, back) = self.split_at(len - needle_len);
+        are_equal(needle, back)
     }
 
     pub fn strip_prefix(self, prefix: &[T]) -> Option<&'a [T]>
     where
         T: LoosePartialEq,
+        ensures {
+            elim result [
+              | Some rest ↦ (length prefix.now ≤ length self.now) × (rest.now ≡ drop (length prefix.now) self.now)
+              | None ↦ ⊤
+            ]
+        }
     {
         after(self, prefix)
     }
@@ -55,14 +74,30 @@ impl<'a, T> RefSlice<'a, T> {
     pub fn strip_suffix(self, suffix: &[T]) -> Option<&'a [T]>
     where
         T: LoosePartialEq,
+        ensures {
+            elim result [
+              | Some rest ↦ (length suffix.now ≤ length self.now) × (rest.now ≡ take (length self.now - length suffix.now) self.now)
+              | None ↦ ⊤
+            ]
+        }
     {
         before(self, suffix)
+    }
+
+    pub fn strip_circumfix(self, prefix: &[T], suffix: &[T]) -> Option<&'a [T]>
+    where
+        T: LoosePartialEq,
+    {
+        before(after(self, prefix)?, suffix)
     }
 
     #[partial]
     pub fn binary_search(self, item: &T) -> Result<usize, usize>
     where
         T: LooseOrd,
+        ensures in_bounds {
+            elim result [ Ok index ↦ index < length self.now | Err index ↦ index ≤ length self.now ]
+        }
     {
         self.binary_search_by(|element| T::cmp(element, item))
     }
@@ -72,6 +107,9 @@ impl<'a, T> RefSlice<'a, T> {
     where
         K: LooseOrd + Drop,
         F: FnMut(&'a T) -> K + Unconditional + Drop,
+        ensures in_bounds {
+            elim result [ Ok index ↦ index < length self.now | Err index ↦ index ≤ length self.now ]
+        }
     {
         self.binary_search_by(|element| K::cmp(&key_of(element), key))
     }
@@ -116,6 +154,8 @@ impl<'a, T> MutSlice<'a, T> {
     pub fn sort_unstable(self)
     where
         T: LooseOrd,
+        ensures permutes { specs.sort.Permutes self }
+        ensures moves { specs.sort.Moves self }
     {
         unstable_sort(self, ByLooseOrd);
     }
@@ -124,6 +164,8 @@ impl<'a, T> MutSlice<'a, T> {
     where
         K: LooseOrd + Drop,
         F: FnMut(&T) -> K + Unconditional + Drop,
+        ensures permutes { specs.sort.Permutes self }
+        ensures moves { specs.sort.Moves self }
     {
         self.sort_unstable_by(|left, right| {
             if K::lt(&key_of(left), &key_of(right)) { Ordering::Less } else { Ordering::Greater }
@@ -134,6 +176,8 @@ impl<'a, T> MutSlice<'a, T> {
     pub fn select_nth_unstable(self, index: usize) -> Parts<'a, T>
     where
         T: LooseOrd,
+        ensures splits { specs.sort.SplitsAt self index result }
+        ensures moves { specs.sort.MovesInto self result }
         panics_only_if { length self.old ≤ index ⊎ bounds-panic }
     {
         select_nth(self, index, ByLooseOrd)
@@ -144,6 +188,8 @@ impl<'a, T> MutSlice<'a, T> {
     where
         K: LooseOrd + Drop,
         F: FnMut(&T) -> K + Unconditional + Drop,
+        ensures splits { specs.sort.SplitsAt self index result }
+        ensures moves { specs.sort.MovesInto self result }
         panics_only_if { length self.old ≤ index ⊎ bounds-panic }
     {
         self.select_nth_unstable_by(index, |left, right| {
@@ -152,12 +198,29 @@ impl<'a, T> MutSlice<'a, T> {
     }
 }
 
-fn after<'a, T: LoosePartialEq>(items: &'a [T], prefix: &[T]) -> Option<&'a [T]> {
+/// What follows the prefix. The slice's own elements are the left operands, unlike in `starts_with`, as in
+/// Rust.
+fn after<'a, T: LoosePartialEq>(items: &'a [T], prefix: &[T]) -> Option<&'a [T]>
+    ensures {
+        elim result [
+          | Some rest ↦ (length prefix.now ≤ length items.now) × (rest.now ≡ drop (length prefix.now) items.now)
+          | None ↦ ⊤
+        ]
+    }
+{
     let (front, rest) = items.split_at_checked(prefix.len())?;
-    if are_equal(prefix, front) { Some(rest) } else { None }
+    if are_equal(front, prefix) { Some(rest) } else { None }
 }
 
-fn before<'a, T: LoosePartialEq>(items: &'a [T], suffix: &[T]) -> Option<&'a [T]> {
+/// What precedes the suffix, compared as in `after`.
+fn before<'a, T: LoosePartialEq>(items: &'a [T], suffix: &[T]) -> Option<&'a [T]>
+    ensures {
+        elim result [
+          | Some rest ↦ (length suffix.now ≤ length items.now) × (rest.now ≡ take (length items.now - length suffix.now) items.now)
+          | None ↦ ⊤
+        ]
+    }
+{
     let (rest, back) = items.split_at_checked(items.len().checked_sub(suffix.len())?)?;
-    if are_equal(suffix, back) { Some(rest) } else { None }
+    if are_equal(back, suffix) { Some(rest) } else { None }
 }

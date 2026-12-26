@@ -26,13 +26,14 @@ ghost { from Rattle.backend.specs.Internal use BuildsFrom };
 ghost { from RattleLemmas.Results use IfOk };
 
 use base::ItemId;
-use codegen::{BuildError, Unit, Unlinked};
+use codegen::{BuildError, Named, Unit, Unlinked};
 pub use config::{Config, Generator, GivenUp, Optimizer, Scope};
 use fallback::Fallback;
 pub use fallbacks::take_outgrown;
 use limits::CompilationConfig;
 use link::Rope;
 use mir_library::Bodies;
+use mir::PackedFunction;
 use mir_optimizer::Outgrown;
 use o3_worker::Worker;
 use object::Definition;
@@ -120,6 +121,37 @@ where
                 retries.push(Retry { without, error });
             }
         }
+    }
+}
+
+/// What the target-independent part of O3 makes.
+#[derive(Drop)]
+pub struct OptimizedMir {
+    pub units: Vec<Unit>,
+    /// Copies of generic functions for one set of arguments. The units have them too: this says which they are.
+    pub copies: Vec<Named<PackedFunction>>,
+}
+
+/// Run the target-independent part of O3 for a generator which consumes MIR.
+pub fn optimized_mir<level l>(
+    program: Program<'_>,
+    mut config: Config,
+    pool: &Pool,
+) -> Result<Option<OptimizedMir>, BuildError>
+where
+    l >= 1,
+    logic l
+{
+    let units = passes::run(config.passes(), program, pool)?;
+    let Some(optimizer) = config.optimizer_mut() else {
+        return Ok(None);
+    };
+    let optimized = optimize::run(
+        units, Some(optimizer), program, &profile::Profile::none(), &Outgrown::none(), pool,
+    )?;
+    match optimized.units {
+        Units::Changed(units) => Ok(Some(OptimizedMir { units, copies: optimized.copies })),
+        Units::Given(_) => Ok(None),
     }
 }
 

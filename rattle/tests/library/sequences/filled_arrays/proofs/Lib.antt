@@ -1,0 +1,14 @@
+-- Copyright 2026 Open Rattle contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_copies
+from Rattle.filled_arrays.crate.needs {𝓁} use three_sevens-returns-goal
+from native.List use replicate
+
+-- A clone of a number is that number.
+pub three_sevens-returns : three_sevens-returns-goal
+unfolding replicate
+three_sevens-returns known = equal_copies _ _ known.repeat.ensures.elements

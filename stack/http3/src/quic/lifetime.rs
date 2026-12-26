@@ -46,6 +46,8 @@ pub enum Cause {
     Theirs(Frame),
     /// The peer doesn't know the connection any more.
     Reset,
+    /// The server speaks only these versions of QUIC.
+    Versions(Vec<u32>),
 }
 
 /// The end of one connection, from the start on.
@@ -178,6 +180,14 @@ impl Lifetime {
             Phase::Open => self.leave(Phase::Draining, Cause::Reset, now, period),
             Phase::Closing => (self.phase, self.is_close_due) = (Phase::Draining, false),
             Phase::Draining | Phase::Over => {}
+        }
+    }
+
+    /// The server doesn't speak this version (section 6.2). There is no connection that
+    /// could be closed, so it is over at once.
+    pub fn on_versions(&mut self, versions: Vec<u32>) {
+        if self.phase == Phase::Open {
+            (self.phase, self.cause) = (Phase::Over, Some(Cause::Versions(versions)));
         }
     }
 

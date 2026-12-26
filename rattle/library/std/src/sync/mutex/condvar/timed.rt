@@ -1,0 +1,92 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! `wait_timeout` and `wait_timeout_while`: waits that end after a while, even with no notice.
+
+use core::marker::Unconditional;
+use core::sync::atomic::{AtomicU32, Ordering};
+use core::time::Duration;
+use crate::fmt::Debug;
+use crate::sync::futex;
+use crate::time::Instant;
+use os::lock;
+use super::Condvar;
+use crate::sync::MutexGuard;
+
+impl Condvar {
+    /// Unlocks the mutex until the next notice, or for at most `timeout`. Like `wait`, it may return sooner, so
+    /// call it in a loop. `timed_out` says whether the time ran out with no notice.
+    ///
+    /// The mutex must have no level, as for `wait`. It reads the clock, which panics if Linux refuses.
+    #[partial]
+    #[unconfined]
+    pub fn wait_timeout<'a, T>(
+        &self,
+        guard: MutexGuard<'a, T>,
+        timeout: Duration,
+    ) -> (MutexGuard<'a, T>, WaitTimeoutResult)
+        requires { guard.debt.is_owed ≡ false }
+        ensures { result.0.debt.is_owed ≡ false }
+    {
+        let start = Instant::now();
+        // A notice that follows the unlock changes the count, so the wait can't miss it.
+        let seen = self.notices.load(Ordering::Acquire);
+        let guard = guard.wait_at_most(&self.notices, seen, timeout);
+        let timed_out = self.notices.load(Ordering::Acquire) == seen && start.elapsed() >= timeout;
+        (guard, WaitTimeoutResult(timed_out))
+    }
+
+    /// Waits while `condition` holds, for at most `timeout` in all. `timed_out` says whether it still held when
+    /// the time ran out.
+    #[partial]
+    #[unconfined]
+    pub fn wait_timeout_while<'a, T, F>(
+        &self,
+        mut guard: MutexGuard<'a, T>,
+        timeout: Duration,
+        mut condition: F,
+    ) -> (MutexGuard<'a, T>, WaitTimeoutResult)
+    where
+        F: FnMut(&mut T) -> bool + Unconditional + Drop,
+        requires { guard.debt.is_owed ≡ false }
+        ensures { result.0.debt.is_owed ≡ false }
+    {
+        let start = Instant::now();
+        while condition(&mut *guard) {
+            let left = timeout.saturating_sub(start.elapsed());
+            if left.is_zero() {
+                return (guard, WaitTimeoutResult(true));
+            }
+            let (next, _) = self.wait_timeout(guard, left);
+            guard = next;
+        }
+        (guard, WaitTimeoutResult(false))
+    }
+}
+
+impl<T> MutexGuard<'_, T> {
+    /// `wait`, for at most this long.
+    #[partial]
+    fn wait_at_most(self, word: &AtomicU32, expected: u32, timeout: Duration) -> Self
+        requires { self.debt.is_owed ≡ false }
+        ensures { result.debt.is_owed ≡ false }
+        panics_only_if { ⊥ }
+    {
+        let lock = self.lock;
+        unsafe { lock::release(lock) };
+        futex::wait_at_most(word, expected, timeout);
+        unsafe { lock::reacquire(lock) };
+        self
+    }
+}
+
+/// Whether a timed wait ran out of time, as in Rust.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WaitTimeoutResult(bool);
+
+impl WaitTimeoutResult {
+    /// A notice that comes as the time runs out makes it `false`.
+    pub fn timed_out(&self) -> bool {
+        self.0
+    }
+}

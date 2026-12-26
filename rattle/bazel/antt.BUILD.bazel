@@ -23,6 +23,7 @@ LIBRARIES = {
     "appendvec": ["//third_party/libc"],
     "bytes": [":antt_appendvec"],
     "cli": [
+        ":antt_cli_build_script",
         ":antt_elab",
         ":antt_ide",
         ":antt_lsp",
@@ -139,6 +140,24 @@ SHARED_FILES = {
     )
     for crate, deps in LIBRARIES.items()
 ]
+
+# The script copies antt-cli's project note templates into OUT_DIR and writes the
+# table that embeds them by.
+cargo_build_script(
+    name = "antt_cli_build_script",
+    srcs = ["crates/antt-cli/build.rs"],
+    build_script_env = {
+        # As for antt_elab_build_script: rules_rust puts the runfiles folder in it,
+        # while build.rs expects this crate's own folder (with its templates/).
+        "CARGO_MANIFEST_DIR": "external/%s/crates/antt-cli" % repo_name(),
+    },
+    crate_root = "crates/antt-cli/build.rs",
+    data = glob(["crates/antt-cli/templates/**"]),
+    edition = "2024",
+    pkg_name = "antt-cli",
+    rundir = ".",
+    version = "0.0.0",
+)
 
 # The script hashes these files into the stamp of antt's cache. It fails if a crate is missing.
 cargo_build_script(

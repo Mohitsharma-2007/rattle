@@ -1,16 +1,16 @@
-error: a generic type may not live long enough
+error[short-lifetime]: a generic type may not live long enough
   --> annotations.rt:11:33
    |
 11 | fn bad_written_bound<T>() { let _p: Option<*const Kept<T>> = None; }
    |                                 ^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> annotations.rt:12:33
    |
 12 | fn bad_no_value<'a, 'b>() { let _: &'a &'b u8; }
    |                                 ^
 
-error: a borrowed value doesn't live long enough
+error[short-lived-value]: a borrowed value doesn't live long enough
   --> annotations.rt:13:72
    |
 13 | fn bad_assigned_later() { let (r,): (&'static u8,); let x = 1; r = &x; }
@@ -20,13 +20,13 @@ note: the borrow is at annotations.rt:13:68
 13 | fn bad_assigned_later() { let (r,): (&'static u8,); let x = 1; r = &x; }
    |                                                                    ^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> annotations.rt:16:81
    |
 16 | fn bad_binding<'a>(t: Two<'static, 'static>) -> &'static u8 { let Two::<'a, 'a>(r, _) = t; r }
    |                                                                                 ^
 
-error: a borrowed value doesn't live long enough
+error[short-lived-value]: a borrowed value doesn't live long enough
   --> annotations.rt:19:88
    |
 19 | fn bad_field() { let x = 1; let t = (Two(&x, &x),); let (Two::<'static, '_>(..),) = t; }
@@ -36,7 +36,7 @@ note: the borrow is at annotations.rt:19:42
 19 | fn bad_field() { let x = 1; let t = (Two(&x, &x),); let (Two::<'static, '_>(..),) = t; }
    |                                          ^^
 
-error: a borrowed value doesn't live long enough
+error[short-lived-value]: a borrowed value doesn't live long enough
   --> annotations.rt:20:102
    |
 20 | fn bad_element<'a>(k: &'a u8) { let x = 1; let mut a = [(k,)]; let _: (&'a u8,) = a[0]; a = [(&x,)]; }
@@ -46,7 +46,7 @@ note: the borrow is at annotations.rt:20:95
 20 | fn bad_element<'a>(k: &'a u8) { let x = 1; let mut a = [(k,)]; let _: (&'a u8,) = a[0]; a = [(&x,)]; }
    |                                                                                               ^^
 
-error: a borrowed value doesn't live long enough
+error[short-lived-value]: a borrowed value doesn't live long enough
   --> annotations.rt:22:70
    |
 22 | fn bad_repeated_in_impl() { let x = 1; Two::<'static, '_>::take(&x); }
@@ -56,43 +56,43 @@ note: the borrow is at annotations.rt:22:65
 22 | fn bad_repeated_in_impl() { let x = 1; Two::<'static, '_>::take(&x); }
    |                                                                 ^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> annotations.rt:26:62
    |
 26 | fn bad_call_of_a_field(c: Callback, x: &u8) -> &'static u8 { (c.call)(x) }
    |                                                              ^^^^^^^^^^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> annotations.rt:27:64
    |
 27 | fn bad_write_to_a_field(mut c: Callback, x: &u8) -> Callback { c.byte = x; c }
    |                                                                ^^^^^^^^^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> annotations.rt:34:50
    |
 34 | fn bad_tag<T>(value: T, tag: &u8) -> Tagged<T> { Tagged(value, tag) }
    |                                                  ^^^^^^^^^^^^^^^^^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> annotations.rt:36:91
    |
 36 | fn bad_later_element(a: [&'static u8; 2], x: &u8) { let [_, mut b]: [&'static u8; 2] = a; b = x; }
    |                                                                                           ^^^^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> annotations.rt:42:29
    |
 42 | fn bad_argument<'a, 'b>() { nothing::<&'a &'b u8>() }
    |                             ^^^^^^^^^^^^^^^^^^^^^^^
 
-error: a generic type may not live long enough
+error[short-lifetime]: a generic type may not live long enough
   --> annotations.rt:43:32
    |
 43 | fn bad_generic_argument<T>() { nothing::<Kept<T>>() }
    |                                ^^^^^^^^^^^^^^^^^^^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> annotations.rt:44:46
    |
 44 | fn bad_argument_of_a_pointer<'a>() -> fn() { nothing::<Kept<&'a u8>> }

@@ -1,14 +1,11 @@
 //! The zlib format (RFC 1950): a two-byte header, a DEFLATE stream, then
 //! the Adler-32 of the original bytes. PNG keeps its pixels and its ICC
-//! profile in it (PNG section 10).
+//! profile in it (PNG section 10). Reading one is `decoder`'s work: `unzlib`
+//! gives it all the bytes at once.
 
-use crate::inflate::inflate_prefix;
+use crate::decoder::{Decoder, Format};
 use crate::{Error, deflate};
 
-/// The method that the header names: DEFLATE with a window of up to 32 KiB.
-const DEFLATE: u8 = 8;
-/// The flag bit that says a preset dictionary follows the header.
-const FDICT: u8 = 0x20;
 /// Adler-32's modulus: the largest prime below 2^16.
 const BASE: u32 = 65_521;
 /// The most bytes that can be summed before the sums must be reduced, so
@@ -49,19 +46,5 @@ pub fn zlib(data: &[u8]) -> Vec<u8> {
 /// output longer than `max` bytes. A preset dictionary is a `Header` error:
 /// nothing that reads these streams here has one to give.
 pub fn unzlib(data: &[u8], max: usize) -> Result<Vec<u8>, Error> {
-    let head = data.get(..2).ok_or(Error::Truncated)?;
-    let (cmf, flg) = (head[0], head[1]);
-    if cmf & 0x0F != DEFLATE || cmf >> 4 > 7 || (cmf as u16 * 256 + flg as u16) % 31 != 0 || flg & FDICT != 0 {
-        return Err(Error::Header);
-    }
-    let (out, used) = inflate_prefix(&data[2..], max)?;
-    let pos = 2 + used;
-    let tail = data.get(pos..pos + 4).ok_or(Error::Truncated)?;
-    if u32::from_be_bytes([tail[0], tail[1], tail[2], tail[3]]) != adler32(&out) {
-        return Err(Error::Check);
-    }
-    if pos + 4 != data.len() {
-        return Err(Error::Trailing);
-    }
-    Ok(out)
+    Decoder::new(Format::Zlib, max).all(data)
 }

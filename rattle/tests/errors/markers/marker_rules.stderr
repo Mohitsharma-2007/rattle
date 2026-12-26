@@ -4,13 +4,13 @@ error: `ByBinding` doesn't implement `Send`, since `bool` doesn't implement `Giv
 37 |     send(value);
    |     ^^^^^^^^^^^
 
-error: this has to work for every lifetime, and doesn't
+error[not-every-lifetime]: this has to work for every lifetime, and doesn't
   --> marker_rules.rt:41:5
    |
 41 |     send(value);
    |     ^^^^^^^^^^^
 
-error: this has to work for every lifetime, and doesn't
+error[not-every-lifetime]: this has to work for every lifetime, and doesn't
   --> marker_rules.rt:60:1
    |
 60 | static GENERAL: Option<Pointer<for<'a> fn(&'a u8)>> = None;

@@ -12,6 +12,7 @@ from Rattle.resolve.crate.needs {𝓁} use
     headers-type_definition-impl-Variants-a-push-returns-clause-variants-goal,
     headers-type_definition-impl-Variants-a-push-returns-in-Unit-clause-variants-goal,
     headers-type_definition-impl-Variants-a-push_discriminant-returns-clause-has-goal,
+    headers-type_definition-impl-Variants-a-push_union-returns-clause-variants-goal,
     headers-type_definition-keys_of-loop-path-preserved-goal,
     headers-type_definition-other_bounds-loop-subject-preserved-goal,
     headers-type_definition-other_bounds-trait_bound-ty-requires-clause-subject-goal,
@@ -61,6 +62,12 @@ headers-type_definition-impl-Variants-a-push-returns-clause-variants known =
 pub headers-type_definition-impl-Variants-a-push_discriminant-returns-clause-has :
     headers-type_definition-impl-Variants-a-push_discriminant-returns-clause-has-goal
 headers-type_definition-impl-Variants-a-push_discriminant-returns-clause-has known =
+    first_of
+      (grind_qf, grind usual, search bounds, grind (usual, common_steps), grind (usual, elements))
+
+pub headers-type_definition-impl-Variants-a-push_union-returns-clause-variants :
+    headers-type_definition-impl-Variants-a-push_union-returns-clause-variants-goal
+headers-type_definition-impl-Variants-a-push_union-returns-clause-variants known =
     first_of
       (grind_qf, grind usual, search bounds, grind (usual, common_steps), grind (usual, elements))
 

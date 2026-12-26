@@ -1,0 +1,17 @@
+# Copyright 2026 Open Rattle contributors
+# SPDX-License-Identifier: Apache-2.0
+
+load("//bazel:logic.bzl", "logic_test")
+
+# Compiles kernels to PTX with `emit_ptx` and checks the refusals. Running them needs an NVIDIA GPU: see run.py.
+logic_test(
+    name = "build_test",
+    size = "large",
+    args = ["$(rootpath //compiler/cli/emit_ptx)"],
+    compiler = "//bazel:rattle",
+    data = glob(["kernels/**", "operations/**", "refused/**"]) + [
+        "//compiler/cli/emit_ptx",
+        "//library/core:core_files",
+    ],
+    program = "build_check.sh",
+)

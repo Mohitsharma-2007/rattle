@@ -158,6 +158,14 @@ impl<'src> Checker<'src> {
         if self.cx.is_too_large(self.cx.ty(initial.expr)) {
             value.expr = self.reject(self.cx.span(initial.expr), Error::TypeTooLarge);
         }
+        // Before 2024, what never gives a value says nothing of its variable's type, so a later use may.
+        if self.cx.settings().diverging_is_unit
+            && !has_ref(source.pattern)
+            && self.cx.head(self.cx.ty(value.expr)) == Head::Never
+        {
+            let ty = self.fresh();
+            value.expr = self.coerce(value.expr, ty);
+        }
         self.let_after_value(begun, source, self.cx.ty(value.expr), value)
     }
 

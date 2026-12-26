@@ -16,7 +16,7 @@ error: this `match` doesn't cover `Option::None`
 15 |     match value {
    |           ^^^^^
 
-error: a borrowed value doesn't live long enough
+error[short-lived-value]: a borrowed value doesn't live long enough
   --> bodies.rt:23:1
    |
 23 | }
@@ -26,7 +26,7 @@ note: the borrow is at bodies.rt:22:5
 22 |     &local
    |     ^^^^^^
 
-error: a value that can't be dropped is lost here; pass it on, or give its type `Drop` by a derive or a bound
+error[lost-value]: a value that can't be dropped is lost here; pass it on, or give its type `Drop` by a derive or a bound
   --> bodies.rt:25:25
    |
 25 | fn linear<T>(_value: T) {}

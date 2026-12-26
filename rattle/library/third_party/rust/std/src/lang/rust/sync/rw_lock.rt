@@ -18,11 +18,15 @@ impl<T> RwLock<T> {
     }
 
     #[partial]
-    pub fn into_inner(self) -> LockResult<T> {
+    pub fn into_inner(self) -> LockResult<T>
+        ensures never_fails { elim result [ Ok _ ↦ ⊤ | Err _ ↦ ⊥ ] }
+    {
         Ok(self.0.into_inner())
     }
 
-    pub fn is_poisoned(&self) -> bool {
+    pub fn is_poisoned(&self) -> bool
+        ensures { result ≡ false }
+    {
         false
     }
 
@@ -31,27 +35,41 @@ impl<T> RwLock<T> {
 
 impl<T: Drop> RwLock<T> {
     #[partial]
-    pub fn read(&self) -> LockResult<RwLockReadGuard<'_, T>> {
+    pub fn read(&self) -> LockResult<RwLockReadGuard<'_, T>>
+        ensures never_fails { elim result [ Ok _ ↦ ⊤ | Err _ ↦ ⊥ ] }
+    {
         Ok(self.0.read())
     }
 
     #[partial]
-    pub fn try_read(&self) -> TryLockResult<RwLockReadGuard<'_, T>> {
+    pub fn try_read(&self) -> TryLockResult<RwLockReadGuard<'_, T>>
+        ensures only_busy {
+            elim result [ Ok _ ↦ ⊤ | Err error ↦ error ≡ types.lang-rust-sync-errors-TryLockError.WouldBlock ]
+        }
+    {
         self.0.try_read().map_err(|_| TryLockError::WouldBlock)
     }
 
     #[partial]
-    pub fn write(&self) -> LockResult<RwLockWriteGuard<'_, T>> {
+    pub fn write(&self) -> LockResult<RwLockWriteGuard<'_, T>>
+        ensures never_fails { elim result [ Ok _ ↦ ⊤ | Err _ ↦ ⊥ ] }
+    {
         Ok(self.0.write())
     }
 
     #[partial]
-    pub fn try_write(&self) -> TryLockResult<RwLockWriteGuard<'_, T>> {
+    pub fn try_write(&self) -> TryLockResult<RwLockWriteGuard<'_, T>>
+        ensures only_busy {
+            elim result [ Ok _ ↦ ⊤ | Err error ↦ error ≡ types.lang-rust-sync-errors-TryLockError.WouldBlock ]
+        }
+    {
         self.0.try_write().map_err(|_| TryLockError::WouldBlock)
     }
 
     #[partial]
-    pub fn get_mut(&mut self) -> LockResult<&mut T> {
+    pub fn get_mut(&mut self) -> LockResult<&mut T>
+        ensures never_fails { elim result [ Ok _ ↦ ⊤ | Err _ ↦ ⊥ ] }
+    {
         Ok(self.0.get_mut())
     }
 }

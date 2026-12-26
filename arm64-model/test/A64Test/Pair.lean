@@ -83,6 +83,22 @@ theorem ldpPostUsesOldBase :
         |> withMem 0x30 99 |> withCode 0 (encode (.ldp 1 2 3 1 0x7E))))
       (fun s => readReg s 1 == 5 && readReg s 2 == 6 && readReg s 3 == 0x30) = true := by decide
 
+-- A tagged base is looked up without its top byte; post-index writeback adds
+-- to the tagged base, so the base keeps its tag.
+theorem stpPostWritebackKeepsTag :
+    check (runN 1 ((initSt 0) |> withReg 3 0x2A00300000001000
+        |> withReg 1 7 |> withReg 2 9
+        |> withCode 0 (encode (.stp 1 2 3 1 2))))
+      (fun s => s.mem 0x300000001000 == some 7 && s.mem 0x300000001008 == some 9
+        && readReg s 3 == 0x2A00300000001010) = true := by decide
+
+theorem ldpDropsBaseTag :
+    check (runN 1 ((initSt 0) |> withReg 3 0x2A00300000001000
+        |> withMem 0x300000001000 5 |> withMem 0x300000001008 6
+        |> withCode 0 (encode (.ldp 1 2 3 2 0))))
+      (fun s => readReg s 1 == 5 && readReg s 2 == 6
+        && readReg s 3 == 0x2A00300000001000) = true := by decide
+
 -- STP XZR stores zeros; LDP into XZR discards.
 theorem stpXzrStoresZero :
     check (runN 1 (spSt 0x200 |> withMem 0x1E0 1 |> withMem 0x1E8 1

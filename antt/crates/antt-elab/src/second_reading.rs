@@ -266,13 +266,32 @@ fn take<'a>(from: &mut &'a [u8]) -> &'a [u8] {
     it
 }
 
+fn decode_usize_leb128(rest: &mut &[u8]) -> Option<usize> {
+    let mut n = 0usize;
+    let mut shift = 0u32;
+    for (idx, &b) in rest.iter().enumerate() {
+        if shift >= usize::BITS {
+            return None;
+        }
+        let low = usize::from(b & 0x7f);
+        let max_low = usize::MAX >> shift;
+        if low > max_low {
+            return None;
+        }
+        n |= low << shift;
+        if b < 0x80 {
+            *rest = &rest[idx + 1..];
+            return Some(n);
+        }
+        shift += 7;
+    }
+    None
+}
+
 /// The strings of an item's bytes, which stand first (`antt_text::binary`), and what follows them.
 fn strings(bytes: &[u8]) -> (Vec<&str>, &[u8]) {
     fn number(rest: &mut &[u8]) -> usize {
-        let digits = 1 + rest.iter().take_while(|b| **b >= 0x80).count();
-        let (it, after) = rest.split_at(digits);
-        *rest = after;
-        (it.iter().rev()).fold(0, |n, b| n << 7 | usize::from(b & 0x7f))
+        decode_usize_leb128(rest).expect("valid LEB128 length")
     }
     let mut rest = &bytes[antt_text::binary::MAGIC.len()..];
     let all = (0..number(&mut rest)).map(|_| {
@@ -685,5 +704,29 @@ impl Held<'_> {
             Some(by) if by.iter().any(another) => "unfolded",
             _ => "shut",
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::decode_usize_leb128;
+
+    #[test]
+    fn second_reading_leb128_rejects_overflow_and_truncation() {
+        // 2^64 (overflows usize on 64-bit and 32-bit) must be rejected instead of wrapping to 0.
+        let two_pow_64 = [0x80u8, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x02];
+        let mut s = &two_pow_64[..];
+        assert_eq!(decode_usize_leb128(&mut s), None);
+
+        // Unterminated continuation bytes must return None without split_at panic.
+        let unterminated = [0x80u8, 0x80];
+        let mut s2 = &unterminated[..];
+        assert_eq!(decode_usize_leb128(&mut s2), None);
+
+        // Valid values decode and advance the slice.
+        let valid = [0x80u8, 0x01, 0x42];
+        let mut s3 = &valid[..];
+        assert_eq!(decode_usize_leb128(&mut s3), Some(128));
+        assert_eq!(s3, &[0x42]);
     }
 }

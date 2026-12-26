@@ -1,0 +1,115 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Which locals are read later, for each instruction of a function. The labels of WebAssembly are ends of blocks and
+//! starts of loops, so one walk from the last instruction to the first finds it, and another for each round in which
+//! a loop turns out to read more.
+
+use crate::code::{Code, ELSE, END, GET, IF, JUMP, JUMP_IF, JUMP_TABLE, LOOP, RETURN, SET, TEE, UNREACHABLE};
+use crate::nesting::{opens, Nesting};
+use support::bitset;
+
+/// A walk from the last row to the first.
+#[derive(Drop)]
+pub struct Walk {
+    pub nesting: Nesting,
+    /// The locals that are read after the present row.
+    pub now: Vec<u64>,
+    /// For each block, those read after its label.
+    at_label: Vec<Vec<u64>>,
+    /// Which of these belongs to the block that a row opens.
+    label: Vec<u32>,
+    /// For each block that is an `if`, those read where its condition is 0.
+    at_else: Vec<Vec<u64>>,
+}
+
+impl Walk {
+    /// A walk that knows what each loop reads.
+    #[partial]
+    pub fn new(code: &Code, locals: usize) -> Walk {
+        let words = bitset::words_for(locals);
+        let mut walk = Walk {
+            nesting: Nesting::new(code),
+            now: vec![0; words],
+            at_label: Vec::new(),
+            label: vec![0; code.steps.len()],
+            at_else: Vec::new(),
+        };
+        for row in 0..code.steps.len() {
+            if opens(code.steps[row].op) {
+                walk.label[row] = walk.at_label.len() as u32;
+                walk.at_label.push(vec![0; words]);
+                walk.at_else.push(vec![0; words]);
+            }
+        }
+        let mut goes_on = true;
+        while goes_on {
+            goes_on = false;
+            bitset::clear(&mut walk.now);
+            for back in 0..code.steps.len() {
+                goes_on = walk.pass(code, code.steps.len() - 1 - back) || goes_on;
+            }
+        }
+        bitset::clear(&mut walk.now);
+        walk
+    }
+
+    pub fn is_read_later(&self, local: u32) -> bool {
+        bitset::has(&self.now, local)
+    }
+
+    fn block(&self, row: usize) -> usize {
+        self.label[row] as usize
+    }
+
+    /// Goes from after a row to before it. Says whether a loop reads more than was known.
+    pub fn pass(&mut self, code: &Code, row: usize) -> bool {
+        let step = code.steps[row];
+        match step.op {
+            GET => bitset::add(&mut self.now, step.index),
+            SET | TEE => bitset::remove(&mut self.now, step.index),
+            RETURN | UNREACHABLE => bitset::clear(&mut self.now),
+            JUMP | JUMP_IF => {
+                if step.op == JUMP {
+                    bitset::clear(&mut self.now);
+                }
+                self.join_label(row, step.index);
+            }
+            JUMP_TABLE => {
+                bitset::clear(&mut self.now);
+                for label in &code.tables[step.index as usize] {
+                    self.join_label(row, *label);
+                }
+            }
+            END => {
+                let open = self.nesting.within[row] as usize;
+                let block = self.block(open);
+                if code.steps[open].op != LOOP {
+                    bitset::copy(&mut self.at_label[block], &self.now);
+                }
+                // An `if` with one part goes on here if its condition is 0.
+                bitset::copy(&mut self.at_else[block], &self.now);
+            }
+            ELSE => {
+                let block = self.block(self.nesting.within[row] as usize);
+                bitset::copy(&mut self.at_else[block], &self.now);
+                bitset::copy(&mut self.now, &self.at_label[block]);
+            }
+            IF => {
+                let block = self.block(row);
+                bitset::union(&mut self.now, &self.at_else[block]);
+            }
+            LOOP => {
+                let block = self.block(row);
+                return bitset::union(&mut self.at_label[block], &self.now);
+            }
+            _ => {}
+        }
+        false
+    }
+
+    fn join_label(&mut self, row: usize, index: u32) {
+        let block = self.block(self.nesting.target(row, index));
+        bitset::union(&mut self.now, &self.at_label[block]);
+    }
+}

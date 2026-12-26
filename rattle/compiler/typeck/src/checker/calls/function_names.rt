@@ -71,7 +71,7 @@ impl Checker<'_> {
     }
 
     /// The same expression, where `place` is.
-    fn copied_to(&mut self, expr: Expr, place: Expr) -> Expr
+    pub(crate) fn copied_to(&mut self, expr: Expr, place: Expr) -> Expr
         requires { HasExpr self.old.cx expr × HasExpr self.old.cx place }
         ensures { Builds self.old.cx self.new.cx result }
     {
@@ -80,7 +80,7 @@ impl Checker<'_> {
     }
 
     /// The generic arguments of two names of one function, as tuples.
-    fn instances(&mut self, first: Expr, second: Expr) -> Option<(Ty, Ty)>
+    pub(crate) fn instances(&mut self, first: Expr, second: Expr) -> Option<(Ty, Ty)>
         requires { HasExpr self.old.cx first × HasExpr self.old.cx second }
         ensures {
             Grows self.old.cx self.new.cx
@@ -145,7 +145,14 @@ impl Checker<'_> {
     fn named_function(&self, index: usize) -> Option<(Expr, Expr)>
         ensures { IfSome result (λ it. HasExpr self.now.cx it.0 × HasExpr self.now.cx it.1) }
     {
-        let (closure, name) = self.named_functions.get(index).copied()?;
+        self.pair_at(self.named_functions.get(index).copied()?)
+    }
+
+    /// A closure and a name, which are still in the tree.
+    pub(crate) fn pair_at(&self, pair: (Expr, Expr)) -> Option<(Expr, Expr)>
+        ensures { IfSome result (λ it. HasExpr self.now.cx it.0 × HasExpr self.now.cx it.1) }
+    {
+        let (closure, name) = pair;
         if closure.0 >= self.cx.len() || name.0 >= self.cx.len() {
             return None;
         }

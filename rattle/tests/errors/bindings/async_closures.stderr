@@ -16,7 +16,7 @@ error: an `async` closure can't lend what it owns to its future yet, so capture 
 20 | fn only_reads(name: String) {
    |               ^^^^
 
-error: a value is dropped while it is borrowed
+error[short-lived-value]: a value is dropped while it is borrowed
   --> async_closures.rs:29:1
    |
 29 | }
@@ -26,7 +26,7 @@ note: the borrow is at async_closures.rs:27:22
 27 |     let call = async || name.len();
    |                      ^^^^^^^^^^^^^
 
-error: this value may have been moved
+error[moved-value]: this value may have been moved
   --> async_closures.rs:34:10
    |
 34 |     drop(call());

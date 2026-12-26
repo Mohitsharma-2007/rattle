@@ -38,6 +38,6 @@ pub use error::Error;
 pub use function::{copy_recipe, function_recipe, scope_recipe, startup_recipe};
 pub use impls::impl_recipe;
 pub use scratch::Scratch;
-pub use slots::{Slots, scope_id};
+pub use slots::{Slots, Wanted, scope_id};
 pub use uses::{Use, known_arguments};
 pub use writer::Written;

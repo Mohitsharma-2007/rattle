@@ -11,6 +11,7 @@ use ptx_host::cublas::{f16_bits_to_f32, f32_to_f16_bits, CublasHandle};
 use ptx_host::cuda_driver::{
     CudaContext, CudaError, CudaEvent, CudaStream, DeviceBuffer, PinnedBuffer,
 };
+use ptx_host::cudnn::{Conv2dDims, Conv2dShape, CudnnHandle};
 use ptx_host::launch::{LaunchConfig, MatmulDims, DEFAULT_BLOCK_SIZE};
 use ptx_host::ptx::{KernelKind, PtxTarget, TARGET_SM_120, TARGET_SM_70, TARGET_SM_80};
 
@@ -38,6 +39,68 @@ const MATMUL_TF32_TEST_DIMS: &[(u32, u32, u32)] = &[
     (256, 256, 256),
 ];
 const CUBLAS_TEST_DIMS: &[(u32, u32, u32)] = &[(17, 19, 23), (256, 256, 256)];
+const CUDNN_TEST_SHAPES: &[Conv2dShape] = &[
+    Conv2dShape {
+        n: 1,
+        c: 1,
+        h: 8,
+        w: 8,
+        k: 2,
+        fh: 3,
+        fw: 3,
+        pad_h: 1,
+        pad_w: 1,
+        stride_h: 1,
+        stride_w: 1,
+        dilation_h: 1,
+        dilation_w: 1,
+    },
+    Conv2dShape {
+        n: 1,
+        c: 3,
+        h: 9,
+        w: 7,
+        k: 4,
+        fh: 2,
+        fw: 5,
+        pad_h: 1,
+        pad_w: 2,
+        stride_h: 1,
+        stride_w: 1,
+        dilation_h: 1,
+        dilation_w: 1,
+    },
+    Conv2dShape {
+        n: 2,
+        c: 2,
+        h: 11,
+        w: 13,
+        k: 3,
+        fh: 3,
+        fw: 3,
+        pad_h: 1,
+        pad_w: 1,
+        stride_h: 2,
+        stride_w: 2,
+        dilation_h: 1,
+        dilation_w: 1,
+    },
+    Conv2dShape {
+        n: 1,
+        c: 2,
+        h: 10,
+        w: 12,
+        k: 3,
+        fh: 3,
+        fw: 3,
+        pad_h: 1,
+        pad_w: 2,
+        stride_h: 1,
+        stride_w: 1,
+        dilation_h: 2,
+        dilation_w: 2,
+    },
+];
 const REUSE_ITERS: usize = 100;
 const BENCH_WARMUP: usize = 10;
 const BENCH_BW_COUNT_16M: u32 = 16 * 1024 * 1024;
@@ -221,6 +284,65 @@ fn cpu_matmul_ref(a: &[f32], b: &[f32], m: usize, n: usize, k: usize) -> Vec<f64
         }
     }
     c
+}
+
+fn cpu_conv2d_ref(input: &[f32], filter: &[f32], shape: Conv2dShape, dims: Conv2dDims) -> Vec<f64> {
+    let n = shape.n as usize;
+    let c = shape.c as usize;
+    let h = shape.h as usize;
+    let w = shape.w as usize;
+    let k = shape.k as usize;
+    let fh = shape.fh as usize;
+    let fw = shape.fw as usize;
+    let pad_h = shape.pad_h as isize;
+    let pad_w = shape.pad_w as isize;
+    let stride_h = shape.stride_h as usize;
+    let stride_w = shape.stride_w as usize;
+    let dilation_h = shape.dilation_h as usize;
+    let dilation_w = shape.dilation_w as usize;
+    let out_h = dims.out_h as usize;
+    let out_w = dims.out_w as usize;
+    let mut out = vec![0.0_f64; dims.output_elems];
+
+    for batch in 0..n {
+        for kk in 0..k {
+            for oh in 0..out_h {
+                for ow in 0..out_w {
+                    let mut acc = 0.0_f64;
+                    for cc in 0..c {
+                        for ky in 0..fh {
+                            let ih = (oh * stride_h + ky * dilation_h) as isize - pad_h;
+                            if ih < 0 || ih >= h as isize {
+                                continue;
+                            }
+                            for kx in 0..fw {
+                                let iw = (ow * stride_w + kx * dilation_w) as isize - pad_w;
+                                if iw < 0 || iw >= w as isize {
+                                    continue;
+                                }
+                                let x =
+                                    input[((batch * c + cc) * h + ih as usize) * w + iw as usize];
+                                let f = filter[((kk * c + cc) * fh + ky) * fw + kx];
+                                acc += f64::from(x) * f64::from(f);
+                            }
+                        }
+                    }
+                    out[((batch * k + kk) * out_h + oh) * out_w + ow] = acc;
+                }
+            }
+        }
+    }
+    out
+}
+
+fn cudnn_test_values(len: usize, mul: usize, add: usize) -> Vec<f32> {
+    (0..len)
+        .map(|i| {
+            let v = ((i * mul + add) % 29) as i32 - 14;
+            let v = if v == 0 { 5 } else { v };
+            (v as f32) * 0.125
+        })
+        .collect()
 }
 
 fn verify_target(ctx: &CudaContext, target: PtxTarget) -> Result<(), String> {
@@ -985,6 +1107,80 @@ fn verify_cublas(ctx: &CudaContext) -> Result<(), String> {
     Ok(())
 }
 
+fn verify_cudnn(ctx: &CudaContext) -> Result<(), String> {
+    let cudnn = match CudnnHandle::new(ctx) {
+        Ok(h) => h,
+        Err(CudaError::DriverUnavailable(reason)) => {
+            println!("SKIP cuDNN: {reason}");
+            return Ok(());
+        }
+        Err(err) => return Err(format!("init cuDNN: {err}")),
+    };
+    let stream = CudaStream::new(ctx).map_err(|e| format!("create cudnn stream: {e}"))?;
+    let sentinel = f32::from_bits(SENTINEL_BITS);
+
+    for &shape in CUDNN_TEST_SHAPES {
+        let dims = shape
+            .validate()
+            .map_err(|e| format!("cudnn test shape: {e}"))?;
+        let input_host = cudnn_test_values(dims.input_elems, 7, 3);
+        let filter_host = cudnn_test_values(dims.filter_elems, 11, 5);
+        let d_input =
+            DeviceBuffer::from_slice(ctx, &input_host).map_err(|e| format!("cudnn input: {e}"))?;
+        let d_filter = DeviceBuffer::from_slice(ctx, &filter_host)
+            .map_err(|e| format!("cudnn filter: {e}"))?;
+        let mut d_output = DeviceBuffer::from_slice(ctx, &vec![sentinel; dims.output_elems])
+            .map_err(|e| format!("cudnn output: {e}"))?;
+
+        cudnn
+            .conv2d_forward(&d_input, &d_filter, &mut d_output, shape, &stream)
+            .map_err(|e| format!("cudnn conv2d {shape:?}: {e}"))?;
+        stream.sync().map_err(|e| format!("sync cudnn: {e}"))?;
+        let mut out_host = vec![0.0_f32; dims.output_elems];
+        d_output
+            .copy_to_slice(&mut out_host)
+            .map_err(|e| format!("download cudnn: {e}"))?;
+
+        let reference = cpu_conv2d_ref(&input_host, &filter_host, shape, dims);
+        let mut max_rel = 0.0_f64;
+        for (i, &actual) in out_host.iter().enumerate() {
+            let expected = reference[i];
+            assert_close(
+                &format!(
+                    "cudnn conv2d n={} c={} h={} w={} k={} fh={} fw={} idx={i}",
+                    shape.n, shape.c, shape.h, shape.w, shape.k, shape.fh, shape.fw
+                ),
+                actual,
+                expected,
+                2e-4,
+            )?;
+            let rel = (f64::from(actual) - expected).abs() / expected.abs().max(1.0);
+            if rel > max_rel {
+                max_rel = rel;
+            }
+        }
+        println!(
+            "PASS cudnn n={} c={} h={} w={} k={} fh={} fw={} pad=({},{}) stride=({},{}) dilation=({},{}) out={}x{} max_rel={max_rel:.2e}",
+            shape.n,
+            shape.c,
+            shape.h,
+            shape.w,
+            shape.k,
+            shape.fh,
+            shape.fw,
+            shape.pad_h,
+            shape.pad_w,
+            shape.stride_h,
+            shape.stride_w,
+            shape.dilation_h,
+            shape.dilation_w,
+            dims.out_h,
+            dims.out_w,
+        );
+    }
+    Ok(())
+}
+
 fn time_gpu_op<F>(
     stream: &CudaStream,
     ev_start: &CudaEvent,
@@ -1440,6 +1636,10 @@ fn run_tests(require_gpu: bool, bench: bool) -> ExitCode {
         }
     }
     if let Err(err) = verify_cublas(&ctx) {
+        eprintln!("FAIL: {err}");
+        return ExitCode::FAILURE;
+    }
+    if let Err(err) = verify_cudnn(&ctx) {
         eprintln!("FAIL: {err}");
         return ExitCode::FAILURE;
     }

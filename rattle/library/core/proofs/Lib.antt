@@ -829,7 +829,7 @@ pub from Rattle.core.crate.proofs.Unsafe.Any {𝓁} use
     any-unknown-impl-UnknownRef-a-new-by_hand
 pub from Rattle.core.crate.proofs.Sequences.Array.Answers {𝓁} use
     array-from_fn, array-impl-T-N-each_mut, array-impl-T-N-each_ref, array-impl-T-N-map,
-    array-traits-defaults-returns, clone-impl-Clone-for-T-N-clone
+    array-repeat, array-traits-defaults-returns, clone-impl-Clone-for-T-N-clone
 pub from Rattle.core.crate.proofs.Sequences.Array.Dropping use ops-impl-Drop-for-T-N-drop-by_hand
 pub from Rattle.core.crate.proofs.Sequences.Array.Iter {𝓁} use
     array-iter-clear-loop-index-preserved,
@@ -1028,7 +1028,8 @@ pub from Rattle.core.crate.proofs.Unsafe.Memory.CopyMethods {𝓁} use
     ptr-accesses-impl-mut-T-copy_from_nonoverlapping-by_hand
 pub from Rattle.core.crate.proofs.Unsafe.Memory.NonNull {𝓁} use
     ptr-non_null-impl-NonNull-T-of-by_hand, ptr-non_null-impl-NonNull-T-dangling-by_hand,
-    ptr-non_null-impl-NonNull-T-address-by_hand, ptr-non_null-impl-NonNull-T-cast-by_hand,
+    ptr-non_null-impl-NonNull-T-address-by_hand, ptr-non_null-impl-NonNull-T-raw-by_hand,
+    ptr-non_null-impl-NonNull-T-cast-by_hand,
     ptr-non_null-impl-NonNull-T-add-by_hand, ptr-non_null-impl-NonNull-T-sub-by_hand
 pub from Rattle.core.crate.proofs.Unsafe.Memory.Unaligned {𝓁} use
     ptr-unaligned-read_unaligned-by_hand, ptr-unaligned-write_unaligned-by_hand,
@@ -1041,7 +1042,9 @@ pub from Rattle.core.crate.proofs.Unsafe.Memory.Swapping {𝓁} use
     ptr-bytes-swap_nonoverlapping-by_hand
 pub from Rattle.core.crate.proofs.Unsafe.Memory.References {𝓁} use
     ptr-references-impl-const-T-as_ref-by_hand, ptr-references-impl-mut-T-2-as_ref-by_hand,
-    ptr-references-impl-mut-T-as_mut-by_hand, ptr-references-impl-NonNull-T-as_ref-by_hand,
+    ptr-references-impl-mut-T-as_mut-by_hand, ptr-references-impl-const-T-as_ref_unchecked-by_hand,
+    ptr-references-impl-mut-T-2-as_ref_unchecked-by_hand,
+    ptr-references-impl-mut-T-as_mut_unchecked-by_hand, ptr-references-impl-NonNull-T-as_ref-by_hand,
     ptr-references-impl-NonNull-T-as_mut-by_hand,
     ptr-references-impl-From-T-for-NonNull-T-from-by_hand,
     ptr-references-impl-From-mut-T-for-NonNull-T-from-by_hand,
@@ -1230,6 +1233,14 @@ pub from Rattle.core.crate.proofs.Sequences.Slice.Index {𝓁} use
     slice-index-impl-SliceIndex-a-mut-T-for-RangeToInclusive-usize-index,
     slice-index-impl-SliceIndex-a-mut-T-for-usize-get,
     slice-index-impl-SliceIndex-a-mut-T-for-usize-index, slice-index-to_mut
+pub from Rattle.core.crate.proofs.Sequences.Slice.InOrder {𝓁} use
+    slice-sortedness-impl-RefSlice-a-T-is_sorted_by-loop-later-preserved,
+    slice-sortedness-impl-RefSlice-a-T-is_sorted_by-returns-clause-asks,
+    slice-sortedness-impl-RefSlice-a-T-is_sorted_by-returns-clause-tests,
+    slice-sortedness-impl-RefSlice-a-T-is_sorted_by-returns-else-split_first-clause-asks,
+    slice-sortedness-impl-RefSlice-a-T-is_sorted_by-returns-else-split_first-clause-tests,
+    slice-sortedness-impl-RefSlice-a-T-is_sorted_by-returns-then-not-is_in_order-clause-asks,
+    slice-sortedness-impl-RefSlice-a-T-is_sorted_by-returns-then-not-is_in_order-clause-tests
 pub from Rattle.core.crate.proofs.Sequences.Slice.Lender {𝓁} use
     slice-disjoint-lender-impl-Lender-a-T-give_back-by_hand,
     slice-disjoint-lender-impl-Lender-a-T-lend-by_hand,
@@ -1539,6 +1550,20 @@ pub from Rattle.core.crate.proofs.Numbers.Integers.Word {𝓁} use
     num-signed-mixed-impl-isize-wrapping_sub_unsigned-returns,
     num-signed-mixed-impl-isize-checked_sub_unsigned-returns,
     num-unsigned-mixed-impl-usize-checked_signed_diff-returns
+
+pub from Rattle.core.crate.proofs.Numbers.Integers.OneBit {𝓁} use
+    num-unsigned-ones-impl-u8-isolate_highest_one-returns,
+    num-unsigned-ones-impl-u8-isolate_lowest_one-returns,
+    num-unsigned-ones-impl-u16-isolate_highest_one-returns,
+    num-unsigned-ones-impl-u16-isolate_lowest_one-returns,
+    num-unsigned-ones-impl-u32-isolate_highest_one-returns,
+    num-unsigned-ones-impl-u32-isolate_lowest_one-returns,
+    num-unsigned-ones-impl-u64-isolate_highest_one-returns,
+    num-unsigned-ones-impl-u64-isolate_lowest_one-returns,
+    num-unsigned-ones-impl-u128-isolate_highest_one-returns,
+    num-unsigned-ones-impl-u128-isolate_lowest_one-returns,
+    num-unsigned-ones-impl-usize-isolate_highest_one-returns,
+    num-unsigned-ones-impl-usize-isolate_lowest_one-returns
 
 pub ruleset num-unsigned-default_tactic = (more, word_width, usize_bits_cases)
 pub ruleset num-signed-default_tactic = (signed, word_width, usize_bits_cases)

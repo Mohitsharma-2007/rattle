@@ -128,7 +128,8 @@ impl Definitions {
             }
         }
         self.names_trait(module, trait_id)
-            || self.names_trait(self.names.prelude().unwrap_or(module), trait_id)
+            || (self.names_trait(self.names.prelude().unwrap_or(module), trait_id)
+                && !self.names.must_import(module, self.items.find(trait_id)))
             || self
                 .names
                 .std_preludes()

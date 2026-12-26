@@ -3,6 +3,7 @@
 
 //! The names in each module.
 
+mod ages;
 mod binding;
 mod common;
 mod crates;
@@ -20,6 +21,7 @@ ghost { from RattleLemmas.Quantifiers use All };
 mod loose;
 
 use crate::Error;
+pub(crate) use ages::Age;
 use base::{IdVec, ItemId, Name, hash_with};
 pub(crate) use binding::{Binding, Namespace, Target};
 use common::Common;
@@ -168,6 +170,8 @@ pub(crate) struct Names {
     imported: HashSet<ItemId>,
     /// For each module that picks a dialect, whether its comparisons are loose.
     loose: HashMap<ItemId, bool>,
+    /// For each file of a crate whose `.rs` files are of an older edition.
+    ages: HashMap<ItemId, Age>,
     common: Option<Common>,
     start: Option<Arc<common::Start>>,
 }
@@ -206,6 +210,7 @@ impl Names {
             rules: Rules::new(),
             imported: HashSet::new(),
             loose: HashMap::new(),
+            ages: HashMap::new(),
             common: None,
             start: None,
         }
@@ -647,7 +652,10 @@ impl Names {
     #[inline(always)]
     fn outer_module(&self, module: ItemId, name: &str) -> Option<ItemId> {
         match name {
-            _ if name == ALL_CRATES => Some(ItemId::root(ALL_CRATES)),
+            _ if name == ALL_CRATES && !self.starts_at_root(module) => {
+                Some(ItemId::root(ALL_CRATES))
+            }
+            _ if name == ALL_CRATES => Some(self.root),
             "crate" => Some(self.root),
             "self" => Some(module),
             "super" => self.named_parent(module),

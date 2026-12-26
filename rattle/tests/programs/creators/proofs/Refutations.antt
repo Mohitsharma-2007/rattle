@@ -1,0 +1,341 @@
+-- Copyright 2026 Open Rattle contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+-- What the claim refuses.
+
+from Prim.Native.Nat use ℕ, ◌≤◌
+from Prim.Native.String use String
+from Rattle.creators.specs use
+    BothAreDone, DoneIn, EachItsOwn, Ends, HasFile, IsTurn, Plan, after_failing, at_first, closes, creates,
+    gave_up, starts, writes, wrote
+from Rattle.std.specs.System.Files use is_among, misused, over, stage_in
+from Rattle.std.specs.System.Fs.Clauses use IsWrite
+from RattleDenotation.Platform use Exchange, SystemRequest
+from RattleDescriptions.Io.Sessions use Log, a_start, history, no_calls, then_call
+from RattleIntegers.Integer use negsuc, pos, ℤ
+from native.List use length, length-append
+from std.Bool use Bool, false
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- It allows no other calls by path, and reads nothing.
+abbrev is_unwanted : Exchange → Bool
+is_unwanted call = is_among call [ "unlinkat", "renameat2", "mkdirat", "newfstatat", "read" ]
+
+never : (earlier : Log) (session : ℕ) (call : Exchange)
+    → EachItsOwn (then_call earlier session call)
+    → is_unwanted call ≡ false
+never _ _ _ (_, starts _ is) i = is_unwanted (sym is i)
+never _ _ call (_, creates _ _ _ _ is) i = is_unwanted (record call { request = sym is i })
+never _ _ call (_, writes _ _ _ _ is) i = is_unwanted (record call { request = sym is.request i })
+never _ _ call (_, closes _ is) i = is_unwanted (record call { request = sym is i })
+
+-- ---- Sample calls
+
+abbrev create : (name : List ℕ) (answer : ℤ) → Exchange
+create name answer = record {
+  request = record {
+    name = "openat";
+    arguments = [ 0xffffff9c, 0x80341, 0x1b6 ];
+    sent = [ name ++ [ 0 ] ];
+  };
+  received = [];
+  result = answer;
+}
+
+abbrev p_a : List ℕ
+p_a = [ 112, 47, 97 ]
+
+abbrev creates_p_a : (session : ℕ) (answer : ℤ) → Log
+creates_p_a session answer =
+    then_call (then_call no_calls session a_start) session (create p_a answer)
+
+right_session : (answer : ℤ) → EachItsOwn (creates_p_a 1 answer)
+right_session _ = ((tt, starts refl refl), creates _ p_a refl (at_first refl refl) refl)
+
+no_plan : (plan : Plan) → ¬ ([] ≡ [ plan ])
+no_plan _ is = cc only is
+
+third_session : (answer : ℤ) → ¬ (EachItsOwn (creates_p_a 3 answer))
+third_session _ (_, starts empty _) = cc only empty
+third_session _ (_, creates plan _ is_plan _ _) = no_plan plan is_plan
+third_session _ (_, writes plan _ is_plan _ _) = no_plan plan is_plan
+third_session _ (_, closes _ is) = grind only (ap (λ (request : SystemRequest). request.name) is)
+
+-- ---- A whole run that the claim accepts
+
+abbrev write : (descriptor : ℕ) (text : List ℕ) (answer : ℤ) → Exchange
+write descriptor text answer = record {
+  request = record { name = "write"; arguments = [ descriptor, length text ]; sent = [ text ] };
+  received = [];
+  result = answer;
+}
+
+abbrev close : (descriptor : ℕ) → Exchange
+close descriptor = record {
+  request = record { name = "close"; arguments = [ descriptor ]; sent = [] };
+  received = [];
+  result = pos 0;
+}
+
+abbrev p_b : List ℕ
+p_b = [ 112, 47, 98 ]
+
+abbrev one : Plan
+one = record { inside = p_a; here = [ 97 ]; text = [ 111, 110, 101, 10 ] }
+
+abbrev two : Plan
+two = record { inside = p_b; here = [ 98 ]; text = [ 116, 119, 111, 10 ] }
+
+-- Both start. "p/b" is a folder, so Linux refuses to create it as a file (EISDIR, 21), and session 2 creates "b".
+-- Session 1 creates "p/a".
+abbrev both_create : Log
+both_create =
+    then_call
+      (then_call
+        (then_call (then_call (then_call no_calls 1 a_start) 2 a_start) 2 (create p_b (negsuc 20)))
+        1 (create p_a (pos 3)))
+      2 (create [ 98 ] (pos 4))
+
+-- Each writes its text and closes its file. Linux took only two bytes of the second text.
+abbrev whole_run : Log
+whole_run =
+    then_call
+      (then_call
+        (then_call (then_call both_create 1 (write 3 one.text (pos 4))) 1 (close 3))
+        2 (write 4 two.text (pos 2)))
+      2 (close 4)
+
+has_p_a : HasFile one 3 [ a_start, create p_a (pos 3) ]
+has_p_a = record {
+  before = [ a_start ];
+  name = p_a;
+  created = create p_a (pos 3);
+  is_all = refl;
+  turn = at_first refl refl;
+  creates = refl;
+  succeeds = refl;
+}
+
+second_turn : IsTurn two [ a_start, create p_b (negsuc 20) ] [ 98 ]
+second_turn = after_failing (create p_b (negsuc 20)) 20 refl refl refl refl
+
+has_b : HasFile two 4 [ a_start, create p_b (negsuc 20), create [ 98 ] (pos 4) ]
+has_b = record {
+  before = [ a_start, create p_b (negsuc 20) ];
+  name = [ 98 ];
+  created = create [ 98 ] (pos 4);
+  is_all = refl;
+  turn = second_turn;
+  creates = refl;
+  succeeds = refl;
+}
+
+writes_one : IsWrite 3 one.text (write 3 one.text (pos 4))
+writes_one = let fits : 4 ≤ 4 = omega in record { request = refl; at_most = fits }
+
+writes_two : IsWrite 4 two.text (write 4 two.text (pos 2))
+writes_two = let fits : 2 ≤ 4 = omega in record { request = refl; at_most = fits }
+
+is_allowed : EachItsOwn whole_run
+is_allowed =
+    (((((((((tt, starts refl refl), starts refl refl), creates two p_b refl (at_first refl refl) refl),
+      creates one p_a refl (at_first refl refl) refl), creates two [ 98 ] refl second_turn refl),
+      writes one 3 refl has_p_a writes_one), closes 3 refl), writes two 4 refl has_b writes_two),
+      closes 4 refl)
+
+-- Each session is over, so `Kept` has nothing against it either.
+first_is_over : stage_in 1 (history 1 whole_run) ≡ over
+first_is_over = refl
+
+second_is_over : stage_in 2 (history 2 whole_run) ≡ over
+second_is_over = refl
+
+both_done : BothAreDone whole_run
+both_done =
+    (record {
+      plan = one;
+      is_plan = refl;
+      calls = [ a_start, create p_a (pos 3), write 3 one.text (pos 4), close 3 ];
+      later = [];
+      ends = wrote 3 [ a_start, create p_a (pos 3) ] (write 3 one.text (pos 4)) (close 3) has_p_a writes_one refl;
+      is_all = refl;
+    },
+      record {
+        plan = two;
+        is_plan = refl;
+        calls =
+            [ a_start, create p_b (negsuc 20), create [ 98 ] (pos 4), write 4 two.text (pos 2), close 4 ];
+        later = [];
+        ends =
+            wrote 4 [ a_start, create p_b (negsuc 20), create [ 98 ] (pos 4) ] (write 4 two.text (pos 2))
+              (close 4) has_b writes_two refl;
+        is_all = refl;
+      })
+
+-- ---- What it takes to be done
+
+turn_has_start : (plan : Plan) (so_far : List Exchange) (name : List ℕ)
+    → IsTurn plan so_far name
+    → 1 ≤ length so_far
+turn_has_start _ so_far _ (at_first begun _) =
+    let is_one : length so_far ≡ 1 = ap length begun in omega only is_one
+turn_has_start _ so_far _ (after_failing _ _ begun _ _ _) =
+    let is_two : length so_far ≡ 2 = ap length begun in omega only is_two
+
+ends_late : (plan : Plan) (calls later all : List Exchange)
+    → Ends plan calls
+    → calls ++ later ≡ all
+    → 2 ≤ length all
+ends_late plan _ later _ (gave_up failed _ so_far turn _ _) is =
+    omega only (turn_has_start plan so_far plan.here turn, ap length is,
+      length-append (so_far ++ [ failed ]) later, length-append so_far [ failed ])
+ends_late _ _ later _ (wrote _ so_far write_it close_it _ _ _) is =
+    omega only (ap length is, length-append ((so_far ++ [ write_it ]) ++ [ close_it ]) later,
+      length-append (so_far ++ [ write_it ]) [ close_it ], length-append so_far [ write_it ])
+
+-- A session that is done has its start and at least one attempt in the log.
+takes_two : (log : Log) (session : ℕ) → DoneIn log session → 2 ≤ length (history session log)
+takes_two _ _ done = ends_late done.plan done.calls done.later _ done.ends done.is_all
+
+-- So a program that makes no call doesn't meet the claim, and nor does one that only starts its sessions.
+nothing_done : ¬ (BothAreDone no_calls)
+nothing_done both = let enough : 2 ≤ 0 = takes_two no_calls 1 both.0 in absurd (omega only enough)
+
+only_started : ¬ (BothAreDone (then_call (then_call no_calls 1 a_start) 2 a_start))
+only_started both =
+    let enough : 2 ≤ 1 = takes_two (then_call (then_call no_calls 1 a_start) 2 a_start) 2 both.1 in
+    absurd (omega only enough)
+
+-- ---- A session that stops early is not done
+
+-- It created "p/a" and closed it without a write. The claim allows each call, but `main` can't return then.
+abbrev unwritten : List Exchange
+unwritten = [ a_start, create p_a (pos 3), close 3 ]
+
+-- The third entry would have to be the write.
+no_write : (plan : Plan) (before so_far later : List Exchange) (name : List ℕ) (created write_it close_it : Exchange)
+    (descriptor : ℕ)
+    → IsTurn plan before name
+    → before ++ [ created ] ≡ so_far
+    → IsWrite descriptor plan.text write_it
+    → ¬ (((so_far ++ [ write_it ]) ++ [ close_it ]) ++ later ≡ unwritten)
+no_write _ before so_far later _ created write_it close_it _ (at_first begun _) is_all is_write is =
+    let flat : ◌≡◌ {A = List Exchange} (a_start ∷ created ∷ write_it ∷ close_it ∷ later)
+        (a_start ∷ create p_a (pos 3) ∷ close 3 ∷ []) =
+      subst (λ (calls : List Exchange). ((calls ++ [ write_it ]) ++ [ close_it ]) ++ later ≡ unwritten)
+        (sym is_all ∙ ap (λ (calls : List Exchange). calls ++ [ created ]) begun) is in
+    let same : write_it ≡ close 3 = cc only flat in
+    let wrong : ◌≡◌ {A = String} "write" "close" =
+      ap (λ (request : SystemRequest). request.name) is_write.request
+      ∙ ap (λ (call : Exchange). call.request.name) same in
+    grind only wrong
+no_write _ before so_far later _ created write_it close_it _ (after_failing failed _ begun _ _ _) is_all _ is =
+    let flat : ◌≡◌ {A = List Exchange} (a_start ∷ failed ∷ created ∷ write_it ∷ close_it ∷ later)
+        (a_start ∷ create p_a (pos 3) ∷ close 3 ∷ []) =
+      subst (λ (calls : List Exchange). ((calls ++ [ write_it ]) ++ [ close_it ]) ++ later ≡ unwritten)
+        (sym is_all ∙ ap (λ (calls : List Exchange). calls ++ [ created ]) begun) is in
+    cc only flat
+
+-- And it didn't give up: its first attempt made the file.
+not_unwritten : (plan : Plan) (calls later : List Exchange) → Ends plan calls → ¬ (calls ++ later ≡ unwritten)
+not_unwritten _ _ later (gave_up failed error so_far (at_first begun _) _ fails) is =
+    let flat : ◌≡◌ {A = List Exchange} (a_start ∷ failed ∷ later)
+        (a_start ∷ create p_a (pos 3) ∷ close 3 ∷ []) =
+      subst (λ (calls : List Exchange). (calls ++ [ failed ]) ++ later ≡ unwritten) begun is in
+    let same : failed ≡ create p_a (pos 3) = cc only flat in
+    let wrong : pos 3 ≡ negsuc error = sym (ap (λ (call : Exchange). call.result) same) ∙ fails in
+    cc only wrong
+not_unwritten _ _ later (gave_up failed _ so_far (after_failing first error begun _ _ fails) _ _) is =
+    let flat : ◌≡◌ {A = List Exchange} (a_start ∷ first ∷ failed ∷ later)
+        (a_start ∷ create p_a (pos 3) ∷ close 3 ∷ []) =
+      subst (λ (calls : List Exchange). (calls ++ [ failed ]) ++ later ≡ unwritten) begun is in
+    let same : first ≡ create p_a (pos 3) = cc only flat in
+    let wrong : pos 3 ≡ negsuc error = sym (ap (λ (call : Exchange). call.result) same) ∙ fails in
+    cc only wrong
+not_unwritten plan _ later (wrote descriptor so_far write_it close_it has is_write _) is =
+    no_write plan has.before so_far later has.name has.created write_it close_it descriptor has.turn has.is_all
+      is_write is
+
+closes_unwritten : ¬ (BothAreDone (then_call (creates_p_a 1 (pos 3)) 1 (close 3)))
+closes_unwritten both = not_unwritten both.0.plan both.0.calls both.0.later both.0.ends both.0.is_all
+
+-- There is no folder "p" (ENOENT, 2), and it stopped there, without trying "a".
+abbrev refused_once : List Exchange
+refused_once = [ a_start, create p_a (negsuc 1) ]
+
+-- Only a plan with one name for both tries gives up after one attempt.
+not_refused_once : (plan : Plan) (calls later : List Exchange)
+    → one ≡ plan
+    → Ends plan calls
+    → ¬ (calls ++ later ≡ refused_once)
+not_refused_once _ _ _ is_one (gave_up _ _ _ (at_first _ is_name) _ _) _ =
+    let wrong : p_a ≡ [ 97 ] =
+      ap (λ (its : Plan). its.inside) is_one ∙ is_name ∙ sym (ap (λ (its : Plan). its.here) is_one) in
+    grind only wrong
+not_refused_once _ _ later _ (gave_up failed _ so_far (after_failing first _ begun _ _ _) _ _) is =
+    let flat : ◌≡◌ {A = List Exchange} (a_start ∷ first ∷ failed ∷ later)
+        (a_start ∷ create p_a (negsuc 1) ∷ []) =
+      subst (λ (calls : List Exchange). (calls ++ [ failed ]) ++ later ≡ refused_once) begun is in
+    cc only flat
+not_refused_once plan _ later _ (wrote _ so_far write_it close_it has _ _) is =
+    let short : length (((so_far ++ [ write_it ]) ++ [ close_it ]) ++ later) ≡ 2 = ap length is in
+    absurd (omega only (short, turn_has_start plan has.before has.name has.turn, ap length has.is_all,
+      length-append has.before [ has.created ], length-append ((so_far ++ [ write_it ]) ++ [ close_it ]) later,
+      length-append (so_far ++ [ write_it ]) [ close_it ], length-append so_far [ write_it ]))
+
+stops_after_one : ¬ (BothAreDone (creates_p_a 1 (negsuc 1)))
+stops_after_one both =
+    let is_one : one ≡ both.0.plan = cc only both.0.is_plan in
+    not_refused_once both.0.plan both.0.calls both.0.later is_one both.0.ends both.0.is_all
+
+-- ---- What the claim refuses of a session that has a plan
+
+-- Session 1 may not create session 2's file.
+others_name : (answer : ℤ)
+    → ¬ (EachItsOwn (then_call (then_call no_calls 1 a_start) 1 (create p_b answer)))
+others_name _ (_, starts empty _) = cc only empty
+others_name _ (_, creates plan _ is_plan (at_first _ is_name) is) =
+    let is_one : one ≡ plan = cc only is_plan in
+    let wrong : ◌≡◌ {A = List (List ℕ)} [ p_a ++ [ 0 ] ] [ p_b ++ [ 0 ] ] =
+      ap (λ (its : Plan). [ its.inside ++ [ 0 ] ]) is_one
+      ∙ ap (λ (text : List ℕ). [ text ++ [ 0 ] ]) is_name
+      ∙ (λ i. (is i).sent) in
+    grind only wrong
+others_name _ (_, creates _ _ _ (after_failing _ _ begun _ _ _) _) = cc only begun
+others_name _ (_, writes _ _ _ _ is) =
+    grind only (ap (λ (request : SystemRequest). request.name) is.request)
+others_name _ (_, closes _ is) = grind only (ap (λ (request : SystemRequest). request.name) is)
+
+-- Nor write session 2's text to its own file.
+others_text : ¬ (EachItsOwn (then_call (creates_p_a 1 (pos 3)) 1 (write 3 two.text (pos 4))))
+others_text (_, starts empty _) = cc only empty
+others_text (_, creates _ _ _ _ is) = grind only (ap (λ (request : SystemRequest). request.name) is)
+others_text (_, writes plan _ is_plan _ is) =
+    let is_one : one ≡ plan = cc only is_plan in
+    let wrong : ◌≡◌ {A = List (List ℕ)} [ one.text ] [ two.text ] =
+      ap (λ (its : Plan). [ its.text ]) is_one ∙ (λ i. (is.request i).sent) in
+    grind only wrong
+others_text (_, closes _ is) = grind only (ap (λ (request : SystemRequest). request.name) is)
+
+-- Once it has a file, it creates no other.
+second_file : ¬ (EachItsOwn (then_call (creates_p_a 1 (pos 3)) 1 (create [ 97 ] (pos 4))))
+second_file (_, starts empty _) = cc only empty
+second_file (_, creates _ _ _ (at_first begun _) _) = cc only begun
+second_file (_, creates _ _ _ (after_failing failed error begun _ _ fails) _) =
+    let same : create p_a (pos 3) ≡ failed = cc only begun in
+    let wrong : pos 3 ≡ negsuc error = ap (λ (call : Exchange). call.result) same ∙ fails in
+    cc only wrong
+second_file (_, writes _ _ _ _ is) =
+    grind only (ap (λ (request : SystemRequest). request.name) is.request)
+second_file (_, closes _ is) = grind only (ap (λ (request : SystemRequest). request.name) is)
+
+-- ---- What `Kept` refuses, where the claim's `closes` names no file
+
+-- `closes` allows a close of any descriptor. The stage allows only the session's own: 4 is another file's.
+closes_another : stage_in 1 [ a_start, create p_a (pos 3), close 4 ] ≡ misused
+closes_another = refl
+
+-- And none before the session has a file.
+closes_without_a_file : stage_in 1 [ a_start, close 3 ] ≡ misused
+closes_without_a_file = refl

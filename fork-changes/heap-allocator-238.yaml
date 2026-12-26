@@ -1,0 +1,19 @@
+# Copyright 2026 Open Rattle contributors
+# SPDX-License-Identifier: Apache-2.0
+
+files:
+  - {"path": "rattle/library/std/proofs/Collections/Heap.antt", "change": "edited", "why": "A `BinaryHeap` takes an allocator (#238)"}
+  - {"path": "rattle/library/std/proofs/Collections/Mending.antt", "change": "edited", "why": "A `BinaryHeap` takes an allocator (#238)"}
+  - {"path": "rattle/library/std/proofs/Collections/Sinking.antt", "change": "edited", "why": "A `BinaryHeap` takes an allocator (#238)"}
+  - {"path": "rattle/library/std/proofs/Collections/Ordered/Cloning.antt", "change": "edited", "why": "A `BinaryHeap` takes an allocator (#238)"}
+  - {"path": "rattle/library/third_party/rust/std/src/collections/binary_heap.rt", "change": "edited", "why": "A `BinaryHeap` takes an allocator (#238)"}
+  - {"path": "rattle/tests/programs/library_variants.sh", "change": "edited", "why": "A `BinaryHeap` takes an allocator (#238)"}
+  - {"path": "rattle/compiler/proving/goals/src/shapes.rt", "change": "edited", "why": "A first value's law speaks of the `Global` allocator (#238)"}
+  - {"path": "rattle/compiler/proving/statements/src/names.rt", "change": "edited", "why": "A first value's law speaks of the `Global` allocator (#238)"}
+  - {"path": "rattle/compiler/proving/statements/src/scope.rt", "change": "edited", "why": "A first value's law speaks of the `Global` allocator (#238)"}
+  - {"path": "rattle/compiler/proving/proof-terms/README.md", "change": "edited", "why": "A first value's law speaks of the `Global` allocator (#238)"}
+  - {"path": "rattle/library/std/proofs/Collections/HeapFacts.antt", "change": "edited", "why": "A `BinaryHeap` takes an allocator (#238)"}
+  - {"path": "rattle/compiler/proving/statements/src/writing.rt", "change": "edited", "why": "A first value's law speaks of the `Global` allocator (#238)"}
+  - {"path": "rattle/compiler/proving/statements/proofs/Answers/Writing.antt", "change": "edited", "why": "A first value's law speaks of the `Global` allocator (#238)"}
+  - {"path": "rattle/compiler/proving/statements/proofs/Invariants.antt", "change": "edited", "why": "A first value's law speaks of the `Global` allocator (#238)"}
+  - {"path": "rattle/compiler/proving/statements/proofs/Invariants/Writing.antt", "change": "edited", "why": "A first value's law speaks of the `Global` allocator (#238)"}

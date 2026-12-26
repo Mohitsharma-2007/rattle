@@ -30,6 +30,7 @@ fn parts(item: Item<'_>) -> Parts {
     match item.kind() {
         ItemKind::Function(function) => function_parts(function),
         ItemKind::Struct(it) => ("Struct", [Some(it.name().span()), None, None]),
+        ItemKind::Union(it) => ("Union", [Some(it.name().span()), None, None]),
         ItemKind::Enum(it) => (
             "Enum",
             [
@@ -133,6 +134,16 @@ fn items() {
         "const A: u8 = 1; static mut B: u8 = 2; mod c;",
         "Const [A] [u8];Static [B] [u8];Module [c];",
     );
+}
+
+#[test]
+fn unions() {
+    check(
+        "union A { a: u8, pub b: [u8; 2] } union B<T> where T: C { a: T }",
+        "Union [A];Union [B];",
+    );
+    check("fn union() { union(); union U { a: u8 } union::<U>; }", "Function [union] [{ union(); union U { a: u8 } union::<U>; }];");
+    check("union! { a }", "Macro [union];");
 }
 
 #[test]
@@ -283,7 +294,7 @@ fn reads_the_ellipsis_that_ends_a_variadic_import() {
 fn names_the_foreign_forms_that_it_lacks() {
     let ellipsis = Error::Unsupported(Feature::Ellipsis);
     check_error("extern \"C\" { fn f(a: u8, rest: ...); }", ellipsis);
-    check_error("extern \"C\" { fn f(a: u8, .. .); }", ellipsis);
+    check_error("extern \"C\" { fn f(a: u8, .. .); }", Error::Expected(TokenKind::CloseParen));
 
     check_error("impl A fn f() {}", Error::Expected(TokenKind::OpenBrace));
 }
@@ -372,6 +383,23 @@ fn an_item_in_a_body_ends_where_it_would_in_a_file() {
     check_in_body("const fn f<const N: usize>() -> A<{ N }, { 1 }> where T: B, {}");
     check_in_body("unsafe fn f() requires { a } total_if { b } ensures c { d } {}");
     check_in_body("impl<const N: usize> A for *const B {}");
+    check_in_body("ghost x: { N } = { 1 };");
+    check_in_body("ghost x: { N };");
+    check_in_body("ghost x = { 1 };");
+    check_in_body("ghost { from a use b };");
+}
+
+#[test]
+fn a_statement_sees_every_item_start() {
+    for item in [
+        "safe fn g() {}",
+        "safe static S: u8 = 0;",
+        "async extern \"C\" fn h() {}",
+        "pub safe fn g() {}",
+        "pub safe static S: u8 = 0;",
+    ] {
+        check_in_body(item);
+    }
 }
 
 #[test]
@@ -563,6 +591,18 @@ fn a_clause_word_after_a_bound_is_refused_where_no_clause_can_follow() {
     refuse(&mut problems, "trait A: Sized + + Sized {}");
     refuse(&mut problems, "fn f() -> impl Sized + + Sized {}");
     assert!(problems.is_empty(), "{problems:#?}");
+}
+
+#[test]
+fn a_reference_to_a_type_named_pin_may_come_before_a_word_clause() {
+    for text in [
+        "struct pin; fn f(x: &pin) -> &pin total_if { true } { x }",
+        "struct pin; fn f(x: &pin) -> &pin always { true } { x }",
+        "struct pin; fn f(x: &pin) -> &pin requires { true } { x }",
+        "fn f(x: &pin mut A, y: &pin const B) {}",
+    ] {
+        assert_eq!(syntax::parse_file(text).errors().len(), 0, "{text}");
+    }
 }
 
 #[test]

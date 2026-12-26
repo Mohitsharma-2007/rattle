@@ -110,7 +110,8 @@ impl Build {
         let alone = pool.alone();
         loop {
             let start = milliseconds();
-            round::look(listed, &mut self.crates, &alone);
+            // take_changes checks built crates itself, including after a glance.
+            round::look(listed, &mut self.crates, false, &alone);
             if self.take_changes(listed, pool) {
                 return;
             }

@@ -3,11 +3,13 @@
 //! "SASL Authentication", "SCRAM-SHA-256 Authentication").
 //!
 //! The exchange, with `|` for the three steps:
-//! - the client sends `n,,n=,r=NONCE` (no channel binding, because there is
-//!   no TLS yet; the user name is empty because PostgreSQL takes it from the
-//!   start-up message, as libpq does);
+//! - the client sends `n,,n=,r=NONCE` (the user name is empty because
+//!   PostgreSQL takes it from the start-up message, as libpq does). `n,,` says
+//!   that there is no channel binding; over TLS it is `y,,` or
+//!   `p=tls-server-end-point,,` (see `binding`);
 //! - the server answers `r=NONCE+SERVER,s=SALT,i=COUNT`;
-//! - the client sends `c=biws,r=NONCE+SERVER,p=PROOF`;
+//! - the client sends `c=biws,r=NONCE+SERVER,p=PROOF`, where `c=` is the
+//!   base64 of the same `n,,`, `y,,` or `p=...,,` and of the binding's hash;
 //! - the server answers `v=SIGNATURE`, or `e=REASON`.
 //!
 //! What it keeps, each with a test:
@@ -18,7 +20,9 @@
 //! - the server's signature is verified, in constant time. Without this a
 //!   server that never knew the password could say "welcome". `Scram`
 //!   only reports success from `verify`;
-//! - the salt and the signature must be canonical base64 of sensible size.
+//! - the salt and the signature must be canonical base64 of sensible size;
+//! - what the client said about channel binding is under the proof, so nobody
+//!   on the way can change it.
 //!
 //! Not done: SASLprep (RFC 4013, RFC 7613). The password goes in as its
 //! UTF-8 bytes. For an ASCII password that is the same thing. A password
@@ -27,11 +31,15 @@
 //! server's and the sign-in fails with `28P01`, never with a wrong success.
 
 use crate::base64;
+use crate::binding::ChannelBinding;
 use crate::error::Error;
 use crypto::{ct, hmac_sha256, sha256};
 
 /// The mechanism name that goes in `SASLInitialResponse`.
 pub const MECHANISM: &str = "SCRAM-SHA-256";
+
+/// The same with channel binding.
+pub const MECHANISM_PLUS: &str = "SCRAM-SHA-256-PLUS";
 
 /// The largest salt we accept, in bytes. PostgreSQL uses 16.
 const MAX_SALT: usize = 256;
@@ -51,6 +59,7 @@ pub fn pbkdf2_sha256(password: &[u8], salt: &[u8], iterations: u32) -> [u8; 32] 
 pub struct Scram {
     nonce: String,
     first_bare: String,
+    binding: ChannelBinding,
 }
 
 /// The client after it sent the proof: what it expects the server to say.
@@ -67,10 +76,10 @@ fn escape_name(name: &str) -> String {
 impl Scram {
     /// Starts an exchange. `nonce` must be printable ASCII without `,` (use
     /// `base64::encode` of random bytes). Returns the first message.
-    pub fn start(username: &str, nonce: &str) -> (Scram, String) {
+    pub fn start(username: &str, nonce: &str, binding: ChannelBinding) -> (Scram, String) {
         let first_bare = format!("n={},r={}", escape_name(username), nonce);
-        let message = format!("n,,{first_bare}");
-        (Scram { nonce: nonce.to_string(), first_bare }, message)
+        let message = format!("{}{first_bare}", binding.header());
+        (Scram { nonce: nonce.to_string(), first_bare, binding }, message)
     }
 
     /// Reads the server's first message and answers it: the final message
@@ -107,7 +116,7 @@ impl Scram {
         let salted = pbkdf2_sha256(password, &salt, iterations);
         let client_key = hmac_sha256(&salted, b"Client Key");
         let stored_key = sha256(&client_key);
-        let without_proof = format!("c=biws,r={nonce}");
+        let without_proof = format!("c={},r={nonce}", base64::encode(&self.binding.input()));
         let auth_message = format!("{},{},{}", self.first_bare, server_first, without_proof);
         let client_signature = hmac_sha256(&stored_key, auth_message.as_bytes());
         let mut proof = client_key;

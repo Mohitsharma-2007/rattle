@@ -139,3 +139,11 @@ program_test(
     root = "hashes.rs",
     deps = ["//library/std"],
 )
+
+program_test(
+    name = "owned_room",
+    srcs = ["owned_room.rs"],
+    output = "owned_room.stdout",
+    root = "owned_room.rs",
+    deps = ["//library/std"],
+)

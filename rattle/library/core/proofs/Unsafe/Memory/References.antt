@@ -33,6 +33,7 @@ from RattleOwnership.Values use HasType, first_value, non_null_type, pointer_of
 from RattleSep.Obtaining use learn
 from RattleSep.Statements.Accesses {𝓁} use loading
 from RattleSep.Statements.Copies {𝓁} use converting, past_copies
+from RattleSep.Statements.Known use nothing_known
 from RattleSep.Statements.Scalars use as_non_null, as_raw, typed_raw
 from RattleSep.Statements.Steps {𝓁} use assigning, branching, returning
 from RattleSpecs.Contract {𝓁} use the_logic
@@ -202,6 +203,54 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
                 leaving [ "referent" ] refl (
                     some_in G options U m (ptr p)
                     ⨾ as_result _ _ _ (ap (option_model m) (sym not_null)))
+
+  pub ptr-references-impl-const-T-as_ref_unchecked-by_hand :
+      goals.ptr-references-impl-const-T-as_ref_unchecked
+  ptr-references-impl-const-T-as_ref_unchecked-by_hand G B g _ _ _ =
+      implementing src.ptr-references-impl-const-T-as_ref_unchecked [ concrete_of g.T.name ]
+        (goal_contract contracts.ptr-references-impl-const-T-as_ref_unchecked-contract none B g)
+        nothing_known refl refl
+        λ (a, _) τ t _ _. do
+          have [ "pre" ] [ "_", "_", "above", "referent" ] itself
+          above ← obtain "above" itself
+          naming_pointer 0 refl λ is_raw. is_raw
+          past_copies refl
+          converting refl (as_non_null {v = ptr (pointer_of (first_value a.values))} above) refl
+          past_copies refl
+          returning refl
+          leaving [ "referent" ] refl (as_result (Ref (a.ghost.0 0) g.T.name) (ghost_of a).model _ refl)
+
+  pub ptr-references-impl-mut-T-2-as_ref_unchecked-by_hand :
+      goals.ptr-references-impl-mut-T-2-as_ref_unchecked
+  ptr-references-impl-mut-T-2-as_ref_unchecked-by_hand G B g _ _ _ =
+      implementing src.ptr-references-impl-mut-T-2-as_ref_unchecked [ concrete_of g.T.name ]
+        (goal_contract contracts.ptr-references-impl-mut-T-2-as_ref_unchecked-contract none B g)
+        nothing_known refl refl
+        λ (a, _) τ t _ _. do
+          have [ "pre" ] [ "_", "_", "above", "referent" ] itself
+          above ← obtain "above" itself
+          naming_pointer 0 refl λ is_raw. is_raw
+          past_copies refl
+          converting refl (as_non_null {v = ptr (pointer_of (first_value a.values))} above) refl
+          past_copies refl
+          returning refl
+          leaving [ "referent" ] refl (as_result (Ref (a.ghost.0 0) g.T.name) (ghost_of a).model _ refl)
+
+  pub ptr-references-impl-mut-T-as_mut_unchecked-by_hand :
+      goals.ptr-references-impl-mut-T-as_mut_unchecked
+  ptr-references-impl-mut-T-as_mut_unchecked-by_hand G B g _ _ _ =
+      implementing src.ptr-references-impl-mut-T-as_mut_unchecked [ concrete_of g.T.name ]
+        (goal_contract contracts.ptr-references-impl-mut-T-as_mut_unchecked-contract none B g)
+        nothing_known refl refl
+        λ (a, _) τ t _ _. do
+          have [ "pre" ] [ "_", "_", "above", "referent" ] itself
+          above ← obtain "above" itself
+          naming_pointer 0 refl λ is_raw. is_raw
+          past_copies refl
+          converting refl (as_non_null {v = ptr (pointer_of (first_value a.values))} above) refl
+          past_copies refl
+          returning refl
+          leaving [ "referent" ] refl (as_result (Mut (a.ghost.0 0) g.T.name) (ghost_of a).model _ refl)
 
   pub ptr-references-impl-NonNull-T-as_ref-by_hand :
       goals.ptr-references-impl-NonNull-T-as_ref

@@ -43,6 +43,8 @@ mod testing;
 pub use bodies::{Edited, KeptBodies, add_crossings};
 pub use codegen_interface::without_signatures;
 pub use error::{Diagnostic, Error, LackingField, Rule, Stop};
+pub use expansion::{Configuration, Platform};
+pub use field_order::Misfit;
 pub use imports::Loaded;
 pub use modules::{Change, LoadError, Module};
 pub use query::Key;

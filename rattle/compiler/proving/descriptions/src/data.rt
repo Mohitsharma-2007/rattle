@@ -684,7 +684,7 @@ fn check_order(model: Written<'_>, variant: &Variant) -> Result<(), Error>
 pub(crate) fn written_variants<'a>(written: Written<'a>) -> Vec<syntax::Fields<'a>> {
     let mut variants = Vec::new();
     match written.syntax.kind() {
-        syntax::ItemKind::Struct(it) => variants.push(it.fields()),
+        syntax::ItemKind::Struct(it) | syntax::ItemKind::Union(it) => variants.push(it.fields()),
         syntax::ItemKind::Enum(it) => {
             let all = it.variants();
             for index in 0..all.len() {

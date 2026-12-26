@@ -86,6 +86,30 @@ pub enum Error {
 }
 
 impl Error {
+    /// A name for this kind of error, if `rattle --explain` has more to say of it.
+    pub fn code(self) -> Option<&'static str> {
+        match self {
+            Error::UseOfUnassigned { .. } => Some("unassigned-variable"),
+            Error::UseOfMoved { .. } => Some("moved-value"),
+            Error::AssignedTwice { .. } => Some("assigned-twice"),
+            Error::NotConsumed { .. } => Some("lost-value"),
+            Error::MovesPinned { .. } => Some("pinned-value"),
+            Error::WritesImmutable { .. } | Error::BorrowsImmutable { .. } => Some(
+                "immutable-place",
+            ),
+            Error::Conflict { kind: LoanKind::Matched, .. } => Some("guard-changes"),
+            Error::Conflict { attempt: Use::Drop | Use::EndStorage, .. } => Some(
+                "short-lived-value",
+            ),
+            Error::Conflict { .. } => Some("borrow-conflict"),
+            Error::MustOutlive { .. } => Some("short-lifetime"),
+            Error::NotGeneralEnough => Some("not-every-lifetime"),
+            Error::MissingClause => Some("missing-lifetime-clause"),
+            Error::StricterClause => Some("extra-lifetime-clause"),
+            Error::EndlessType | Error::NestedBinder | Error::IllFormed => None,
+        }
+    }
+
     pub fn message(self) -> &'static str {
         match self {
             Error::UseOfUnassigned { .. } => "this variable may not have been assigned",

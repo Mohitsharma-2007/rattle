@@ -70,7 +70,7 @@ impl std::error::Error for NotStarted {}
 /// Runs `work` on a thread of its own, from a handler or while the app makes its first state. When it is done, the
 /// app gets `event`: `data-on-added` for `added`, on its root element. Work that is not done when the program ends
 /// is cut off.
-pub fn start<T: Send + 'static>(event: &str, work: impl FnOnce() -> T + Send + 'static) -> Result<Task<T>, NotStarted> {
+pub fn start<T: std::any::Any + Send>(event: &str, work: impl FnOnce() -> T + Send + 'static) -> Result<Task<T>, NotStarted> {
     if !ui_web::emit::is_event_name(event) || ui_web::DELIVERED.contains(&event) {
         return Err(NotStarted::BadEvent);
     }
@@ -84,7 +84,7 @@ pub fn start<T: Send + 'static>(event: &str, work: impl FnOnce() -> T + Send + '
         let kept = Arc::downgrade(&answer);
         drop(answer);
         lock(&done).push((window, event, kept));
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", windows))]
         foreign::webview::wake();
     };
     std::thread::Builder::new().spawn(run).map_err(|_| NotStarted::NoThread)?;

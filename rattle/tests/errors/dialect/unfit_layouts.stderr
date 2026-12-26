@@ -1,0 +1,37 @@
+error: `repr(C)` isn't supported yet on an enum where one variant's first field needs less alignment than another variant's fields; starting that variant with an empty array such as `[u64; 0]` gives the same layout
+ --> unfit_layouts.rs:5:1
+  |
+5 | #[repr(C)]
+  | ^
+
+error: `repr(C)` isn't supported yet on an enum where one variant's first field needs less alignment than another variant's fields; starting that variant with an empty array such as `[u64; 0]` gives the same layout
+  --> unfit_layouts.rs:11:1
+   |
+11 | #[repr(C)]
+   | ^
+
+error: this `repr` isn't supported on a type with generic parameters, or that holds a union, a slice, a `dyn`, a generic type or another crate's private fields
+  --> unfit_layouts.rs:17:1
+   |
+17 | #[repr(C)]
+   | ^
+
+error: a field that is aligned to more than its struct's `packed` allows isn't supported yet
+  --> unfit_layouts.rs:23:1
+   |
+23 | #[repr(C, packed)]
+   | ^
+
+error: this `repr` isn't supported on a type with generic parameters, or that holds a union, a slice, a `dyn`, a generic type or another crate's private fields
+  --> unfit_layouts.rs:29:1
+   |
+29 | #[repr(packed(4))]
+   | ^
+
+error: a `packed` struct can't hold a type with a `repr(align)`
+  --> unfit_layouts.rs:37:1
+   |
+37 | #[repr(packed(2))]
+   | ^
+
+found 6 errors

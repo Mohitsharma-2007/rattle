@@ -41,7 +41,7 @@ def build(directory):
             flags.extend(["--extern", f"{name}={target}"])
 
     crates(CRATES)
-    for example in ("counter", "check", "native", "dialog", "picture", "offscreen", "window"):
+    for example in ("counter", "check", "native", "dialog", "picture", "offscreen", "window", "ticks"):
         subprocess.run([*flags, HERE / f"examples/{example}.rs", "-o", directory / example], check=True)
     crates(SERVER_CRATES)
     source = HERE / "examples/server.rs"
@@ -56,12 +56,20 @@ def window(directory, home):
     lines = [line.rsplit(", ", 2) for line in done.stdout.splitlines()]
     sizes = ["640 by 480, wide, turned 0", "560 by 400, wide, turned 0", "320 by 400, narrow, turned 1",
              "320 by 400, narrow, turned 1"]
-    # This Mac says whether it starts dark and whether motion is reduced. The last line has the other scheme.
+    # This computer says whether it starts dark and whether motion is reduced. The last line has the other scheme.
     schemes, motions = [line[1] for line in lines], {line[2] for line in lines}
     if (done.returncode or [line[0] for line in lines] != sizes or len(set(schemes[:3])) != 1
             or set(schemes) != {"dark", "light"} or len(motions) != 1):
         raise SystemExit(f"window: exit {done.returncode}\n{done.stdout}{done.stderr}")
     print("desktop window: its size and dark or light reach the app")
+
+
+def timers(directory, home):
+    """The app's timers run by themselves, stop with their component and start again."""
+    done = subprocess.run([directory / "ticks"], capture_output=True, text=True, timeout=60, env=home)
+    if done.returncode or done.stdout != "passed\n":
+        raise SystemExit(f"timers: exit {done.returncode}\n{done.stdout}{done.stderr}")
+    print("desktop timers: they tick, stop and start again")
 
 
 def dialogs(work, home):
@@ -201,6 +209,7 @@ def main():
                     late.cancel()
                     other.kill()
             window(directory, home)
+            timers(directory, home)
             dialogs(Path(work), home)
             pictures(Path(work), home)
             offscreen(Path(work), home)

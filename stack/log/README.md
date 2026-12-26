@@ -26,7 +26,7 @@ let router = requests.route(Router::new(), "GET", "/users/:id", Box::new(|call: 
 | A key already in the line gets `_` added | A field called `level` or `msg` cannot forge or repeat the real one, so every line is valid for `json::decode`, which refuses a key twice |
 | A `Secret` value, and a field named `authorization`, `cookie`, `set-cookie`, `password`, `passwd`, `secret`, `token`, `api_key` or `apikey` (any case), is written as `[hidden]` | This is all it does. It does not find secrets: not in a message, not in a plain field of another name (add names with `hiding`), not in a string that was copied before it was wrapped |
 | A level below the minimum writes nothing and never runs the closure that makes its fields | A debug line costs a comparison when debug is off |
-| A number over 2^53 is written as a string | JSON readers keep numbers as `f64` and would round it |
+| A whole number over 2^53 - 1 is written as a string | JSON readers keep numbers as `f64` and would round it |
 | One `write_all` of the whole line under a lock | Lines of many threads are never mixed (inside one process) |
 | A write that fails or panics loses that line, counted in `Sink::lost`, and never reaches the caller | A full disk or a closed pipe must not take the program down. The next line starts on a fresh line, so a half-written line is never joined to a good one (an empty line may appear). A panic can be caught only when built with `rustc`; under Rattle it ends the program |
 | The request line has the route pattern, never the path | A path may hold a name or a token, and the client chooses it; the pattern keeps the cardinality of the log |
@@ -38,7 +38,7 @@ No global state and no macros: the caller makes a `Logger` and passes it. `Reque
 
 Random ids: `stack/` has no random source yet ([#242](https://github.com/openrattleorg/rattle/issues/242)). `Requests::new` takes an `IdSource`, which is any `Fn(&mut [u8])`.
 
-Not here: an exporter (OpenTelemetry's protocol, OTLP, is out of scope), `tracestate` (neither read nor written), a decision to sample, log rotation, sampling, and a global logger.
+Not here: an exporter (see [`telemetry`](../telemetry/README.md)), `tracestate` (neither read nor written), a decision to sample, log rotation, sampling, and a global logger.
 
 ```sh
 stack/test.sh log

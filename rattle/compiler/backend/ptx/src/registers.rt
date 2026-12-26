@@ -1,0 +1,164 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! PTX's virtual registers, which `ptxas` or the driver maps to the processor's.
+
+use mir::{Format, IntTy};
+use std::fmt;
+
+/// What a register holds.
+///
+/// A narrow integer lies in a 32-bit register, with a sign or zeros above it. So a register always holds the number
+/// itself, and only an operation whose result may be out of range has to fit it again.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Class {
+    Bool,
+    Int(IntTy),
+    Float(Format),
+    /// A generic address, which may lead to the device's memory or the thread's.
+    Pointer,
+}
+
+/// The registers that share a type, and so a name and a count.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Bank {
+    Predicate,
+    Word,
+    Long,
+    Single,
+    Double,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Register {
+    bank: Bank,
+    number: u32,
+}
+
+impl Class {
+    pub fn is_long(self) -> bool {
+        match self {
+            Class::Pointer => true,
+            Class::Int(ty) => ty.width() == 64,
+            _ => false,
+        }
+    }
+
+    /// What a call passes for one: PTX has no calls with a predicate, so a bool is a word there.
+    pub fn passed(self) -> Class {
+        match self {
+            Class::Bool => Class::Int(IntTy::U32),
+            _ => self,
+        }
+    }
+
+    /// The type of an instruction whose result depends on the sign.
+    pub fn number_type(self) -> &'static str {
+        match self {
+            Class::Bool => "pred",
+            Class::Pointer => "u64",
+            Class::Int(ty) => match (self.is_long(), ty.is_signed()) {
+                (false, false) => "u32",
+                (false, true) => "s32",
+                (true, false) => "u64",
+                (true, true) => "s64",
+            },
+            Class::Float(Format::Binary32) => "f32",
+            Class::Float(Format::Binary64) => "f64",
+        }
+    }
+
+    /// The type of an instruction that works on bits.
+    pub fn bits_type(self) -> &'static str {
+        match self {
+            Class::Bool => "pred",
+            _ if self.size() == 8 => "b64",
+            _ => "b32",
+        }
+    }
+
+    /// The type of a value in memory, and of a parameter.
+    pub fn memory_type(self) -> &'static str {
+        match self {
+            Class::Bool | Class::Int(IntTy::U8) => "u8",
+            Class::Int(IntTy::I8) => "s8",
+            Class::Int(IntTy::U16) => "u16",
+            Class::Int(IntTy::I16) => "s16",
+            _ => self.number_type(),
+        }
+    }
+
+    /// In memory, in bytes. It is also the alignment.
+    pub fn size(self) -> u64 {
+        match self {
+            Class::Bool => 1,
+            Class::Pointer | Class::Float(Format::Binary64) => 8,
+            Class::Float(Format::Binary32) => 4,
+            Class::Int(ty) => (ty.width() / 8) as u64,
+        }
+    }
+
+    fn bank(self) -> Bank {
+        match self {
+            Class::Bool => Bank::Predicate,
+            Class::Float(Format::Binary32) => Bank::Single,
+            Class::Float(Format::Binary64) => Bank::Double,
+            _ if self.is_long() => Bank::Long,
+            _ => Bank::Word,
+        }
+    }
+}
+
+impl Bank {
+    /// Its type, and the start of its registers' names.
+    fn names(self) -> (&'static str, &'static str) {
+        match self {
+            Bank::Predicate => (".pred", "%p"),
+            Bank::Word => (".u32", "%r"),
+            Bank::Long => (".u64", "%rd"),
+            Bank::Single => (".f32", "%f"),
+            Bank::Double => (".f64", "%fd"),
+        }
+    }
+}
+
+impl fmt::Display for Register {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}{}", self.bank.names().1, self.number)
+    }
+}
+
+/// How many registers of each bank a kernel has so far.
+#[derive(Drop)]
+pub struct Registers {
+    counts: [u32; 5],
+}
+
+const BANKS: [Bank; 5] = [Bank::Predicate, Bank::Word, Bank::Long, Bank::Single, Bank::Double];
+
+impl Registers {
+    pub fn new() -> Self {
+        Registers { counts: [0; 5] }
+    }
+
+    pub fn fresh(&mut self, class: Class) -> Register {
+        let bank = class.bank();
+        let count = &mut self.counts[bank as usize];
+        let number = *count;
+        *count += 1;
+        Register { bank, number }
+    }
+
+    /// PTX's declarations of them. `%r<3>` is `%r0`, `%r1` and `%r2`.
+    pub fn declarations(&self) -> String {
+        let mut text = String::new();
+        for bank in BANKS {
+            let (ty, name) = bank.names();
+            let count = self.counts[bank as usize];
+            if count > 0 {
+                text.push_str(&format!("    .reg {ty} {name}<{count}>;\n"));
+            }
+        }
+        text
+    }
+}

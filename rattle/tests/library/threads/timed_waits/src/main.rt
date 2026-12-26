@@ -1,0 +1,114 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! A plain `Condvar`'s timed waits: one runs out, a notice ends one in time, and `wait_timeout_while` returns
+//! once its condition turns false partway, or runs out if it never does.
+
+use std::sync::{Condvar, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+
+/// Long enough for a waiter to start waiting, short enough to keep the test quick.
+fn short() -> Duration {
+    Duration::from_millis(20)
+}
+
+/// Far longer than any wait here should take.
+fn long() -> Duration {
+    Duration::from_secs(60)
+}
+
+/// With no notice, the wait runs out, and not before its time.
+#[unconfined]
+fn runs_out() -> bool {
+    let (value, changed) = (Mutex::new(0u8), Condvar::new());
+    let start = Instant::now();
+    let (guard, result) = changed.wait_timeout(value.lock(), short());
+    drop(guard);
+    result.timed_out() && start.elapsed() >= short()
+}
+
+/// Waits once for `ready`, and says whether the wait timed out. The notifier has to lock the mutex to set
+/// `ready`, so a waiter that found it false is already waiting when the notice comes.
+#[unconfined]
+fn wait_for_ready(ready: &Mutex<bool>, changed: &Condvar) -> bool {
+    let guard = ready.lock();
+    if *guard {
+        return false;
+    }
+    let (guard, result) = changed.wait_timeout(guard, long());
+    drop(guard);
+    result.timed_out()
+}
+
+#[unconfined]
+fn set_ready(ready: &Mutex<bool>, changed: &Condvar) {
+    // The waiter has time to start waiting.
+    thread::sleep(short());
+    let mut guard = ready.lock();
+    *guard = true;
+    changed.notify_one();
+    drop(guard);
+}
+
+/// A notice long before the deadline ends the wait, which doesn't time out.
+#[unconfined]
+fn notified_in_time() -> bool {
+    let (ready, changed) = (Mutex::new(false), Condvar::new());
+    let start = Instant::now();
+    let (timed_out, ()) = thread::join(|| wait_for_ready(&ready, &changed), || set_ready(&ready, &changed));
+    !timed_out && start.elapsed() < long()
+}
+
+#[unconfined]
+fn count_to_three(count: &Mutex<u8>, changed: &Condvar) {
+    for _ in 0..3u8 {
+        thread::sleep(Duration::from_millis(5));
+        let mut guard = count.lock();
+        *guard = guard.wrapping_add(1);
+        changed.notify_all();
+        drop(guard);
+    }
+}
+
+#[unconfined]
+fn wait_for_three(count: &Mutex<u8>, changed: &Condvar) -> (bool, u8) {
+    let (guard, result) = changed.wait_timeout_while(count.lock(), long(), |it| *it < 3);
+    (result.timed_out(), *guard)
+}
+
+/// The condition holds for the first notices and turns false at the third.
+#[unconfined]
+fn waits_while_it_holds() -> bool {
+    let (count, changed) = (Mutex::new(0u8), Condvar::new());
+    let ((timed_out, seen), ()) =
+        thread::join(|| wait_for_three(&count, &changed), || count_to_three(&count, &changed));
+    !timed_out && seen == 3
+}
+
+/// A condition that stays true runs out of time.
+#[unconfined]
+fn waits_while_until_the_end() -> bool {
+    let (value, changed) = (Mutex::new(0u8), Condvar::new());
+    let start = Instant::now();
+    let (guard, result) = changed.wait_timeout_while(value.lock(), short(), |_| true);
+    drop(guard);
+    result.timed_out() && start.elapsed() >= short()
+}
+
+#[unconfined]
+fn main() -> u8 {
+    if !runs_out() {
+        return 1;
+    }
+    if !notified_in_time() {
+        return 2;
+    }
+    if !waits_while_it_holds() {
+        return 3;
+    }
+    if !waits_while_until_the_end() {
+        return 4;
+    }
+    0
+}

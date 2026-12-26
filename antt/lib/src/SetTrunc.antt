@@ -5,7 +5,7 @@
 -- freely. A point for each point of A, made a set by hub and spokes (`HubSpoke`).
 from std.Circle use S¹
 from std.Equiv use Iso
-from std.HLevel use Π_set
+from std.HLevel use Π_prop, Π_set
 from std.HubSpoke use hub_spoke→set, prop_spoke, rec_hub, rec_spoke, set_hub, set_spoke
 from std.Path use refl, ◌≡◌
 
@@ -35,6 +35,22 @@ unfoldable pub ∥∥₂_elim_prop {ℓ κ} : {A : Type ℓ} (P : ∥ A ∥₂ �
     set_hub ∥ A ∥₂ hub spoke P f λ s. ∥∥₂_elim_prop P propP c (f s)
 ∥∥₂_elim_prop {A = A} P propP c (spoke s f i) =
     prop_spoke ∥ A ∥₂ hub spoke P propP s f (λ s. ∥∥₂_elim_prop P propP c (f s)) i
+
+unfoldable pub ∥∥₂_elim₂ {ℓ ℓ' κ} : {A : Type ℓ} {B : Type ℓ'} (P : ∥ A ∥₂ → ∥ B ∥₂ → Type κ)
+    → ((x : ∥ A ∥₂) (y : ∥ B ∥₂) → IsSet (P x y))
+    → ((a : A) (b : B) → P ∣ a ∣₂ ∣ b ∣₂)
+    → (x : ∥ A ∥₂) (y : ∥ B ∥₂) → P x y
+∥∥₂_elim₂ {B = B} P setP c =
+    ∥∥₂_elim (λ x. (y : ∥ B ∥₂) → P x y) (λ x. Π_set λ y. setP x y)
+      λ a. ∥∥₂_elim (P ∣ a ∣₂) (λ y. setP ∣ a ∣₂ y) (c a)
+
+unfoldable pub ∥∥₂_elim_prop₂ {ℓ ℓ' κ} : {A : Type ℓ} {B : Type ℓ'} (P : ∥ A ∥₂ → ∥ B ∥₂ → Type κ)
+    → ((x : ∥ A ∥₂) (y : ∥ B ∥₂) → IsProp (P x y))
+    → ((a : A) (b : B) → P ∣ a ∣₂ ∣ b ∣₂)
+    → (x : ∥ A ∥₂) (y : ∥ B ∥₂) → P x y
+∥∥₂_elim_prop₂ {B = B} P propP c =
+    ∥∥₂_elim_prop (λ x. (y : ∥ B ∥₂) → P x y) (λ x. Π_prop λ y. propP x y)
+      λ a. ∥∥₂_elim_prop (P ∣ a ∣₂) (λ y. propP ∣ a ∣₂ y) (c a)
 
 unfoldable pub ∥∥₂_rec {ℓ κ} : {A : Type ℓ} {B : Type κ} → IsSet B → (A → B) → ∥ A ∥₂ → B
 unfolding rec_spoke

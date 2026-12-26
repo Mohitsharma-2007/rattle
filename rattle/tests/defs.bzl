@@ -57,16 +57,19 @@ _run_test = rule(
 
 def _interpreter_test_impl(ctx):
     rattle, mir = ctx.executable._rattle, ctx.attr.program[CrateInfo].mir.to_list()
+    is_stopped = ctx.attr.status in (PANICKED, OVERFLOWED)
     text = """
-{rattle} interpret --crate-name {name} --output $TEST_TMPDIR/outcome {limits} {mir} > $TEST_TMPDIR/output || exit
+{rattle} interpret --crate-name {name} --output $TEST_TMPDIR/outcome {limits} {mir} > $TEST_TMPDIR/output
+status=$?
 cat $TEST_TMPDIR/outcome
-head -n 1 $TEST_TMPDIR/outcome | grep -qx '{outcome}' && cmp {output} $TEST_TMPDIR/output
+[ $status = {status} ] && head -n 1 $TEST_TMPDIR/outcome | grep -qx '{outcome}' && cmp {output} $TEST_TMPDIR/output
 """.format(
         rattle = rattle.short_path,
         name = ctx.attr.program.label.name,
         limits = " ".join(limit_words(ctx)),
         mir = " ".join([file.short_path for file in mir]),
-        outcome = "aborted.*" if ctx.attr.status in (PANICKED, OVERFLOWED) else "returned %d" % ctx.attr.status,
+        outcome = "aborted.*" if is_stopped else "returned %d" % ctx.attr.status,
+        status = 1 if is_stopped else 0,
         output = ctx.file.output.short_path if ctx.file.output else "/dev/null",
     )
     return _script(ctx, text, [rattle] + mir + ctx.files.output)

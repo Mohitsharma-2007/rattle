@@ -109,6 +109,12 @@ impl Decoder {
         &self.body
     }
 
+    /// Takes the data read so far, for a caller that uses a body as it
+    /// arrives. What was taken no longer counts towards `Limits::max_body`.
+    pub fn take_body(&mut self) -> Vec<u8> {
+        std::mem::take(&mut self.body)
+    }
+
     pub fn into_body(self) -> Vec<u8> {
         self.body
     }

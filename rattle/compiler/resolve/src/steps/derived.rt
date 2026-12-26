@@ -297,8 +297,9 @@ fn push_written<'s>(
     // `#[derive_where(Trait)]` asks nothing of the type's parameters.
     let bounded = paths(entry.item.attributes(), "derive")?;
     let unbounded = paths(entry.item.attributes(), "derive_where")?;
-    let is_copy = item.generics().parameters().is_empty()
-        && (has_copy(definitions, entry, &bounded) || has_copy(definitions, entry, &unbounded));
+    let is_union = matches!(entry.item.kind(), Written::Union(_));
+    let copies = has_copy(definitions, entry, &bounded) || has_copy(definitions, entry, &unbounded);
+    let is_copy = item.generics().parameters().is_empty() && copies;
     for (position, &path) in bounded.iter().chain(unbounded.iter()).enumerate() {
         if position < bounded.len() && is_macro_derive(definitions, entry, path) {
             continue;
@@ -308,7 +309,10 @@ fn push_written<'s>(
             Some(found) => found,
             None => Scope::new(definitions, entry.home.module).trait_named(path)?,
         };
-        if !is_derivable(derived.lang()) {
+        // Nothing says which field of a union to compare or to print.
+        let fits_union = matches!(derived.lang(), Some(LangItem::Copy))
+            || matches!(derived.lang(), Some(LangItem::Clone)) && copies;
+        if !is_derivable(derived.lang()) || (is_union && !fits_union) {
             return Err((path.span(), Error::NotDerivable));
         }
 

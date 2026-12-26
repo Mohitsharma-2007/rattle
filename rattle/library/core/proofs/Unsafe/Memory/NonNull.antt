@@ -93,6 +93,18 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
           returning refl
           leaving [] refl (Written.plain_result G _ _ _ λ _. ap (λ m. (pointer_from m).address) e)
 
+  pub ptr-non_null-impl-NonNull-T-raw-by_hand : goals.ptr-non_null-impl-NonNull-T-raw
+  ptr-non_null-impl-NonNull-T-raw-by_hand G B g _ _ _ =
+      implementing src.ptr-non_null-impl-NonNull-T-raw [ concrete_of g.T.name ]
+        (goal_contract private.ptr-non_null-impl-NonNull-T-raw-contract none B g)
+        nothing_known refl refl
+        λ (a, _) τ t _ _. do
+          have [ "pre" ] [ "pointer", "_" ] itself
+          e ← obtain "pointer" (first _ ⨾ scalar_out ⦃B = G.runtime.builtins⦄ Ty.non_null _ (first_value a.values))
+          converting refl as_raw refl
+          returning refl
+          leaving [] refl (Written.plain_result G Ty.raw_pointer _ (first_value a.values) λ _. ap pointer_from e)
+
   pub ptr-non_null-impl-NonNull-T-cast-by_hand : goals.ptr-non_null-impl-NonNull-T-cast
   ptr-non_null-impl-NonNull-T-cast-by_hand G B g _ _ _ =
       implementing src.ptr-non_null-impl-NonNull-T-cast [ concrete_of g.T.name, concrete_of g.U.name ]

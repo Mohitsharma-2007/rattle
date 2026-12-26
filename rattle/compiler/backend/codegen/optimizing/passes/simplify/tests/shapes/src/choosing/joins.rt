@@ -197,7 +197,8 @@ fn signed_products(r: &mut Run) {
 
 /// A flag on a sum whose wrap a line tests is a step of a chain, and so is a plain bit in such a sum
 /// that is taken away. A plain bit taken from a difference is not, though a line tests that
-/// difference.
+/// difference. The second limb of a long difference is two steps, its word and its borrow, also where
+/// it takes away a number.
 fn limb_steps(r: &mut Run) {
     words::limb_step(&mut r.f);
     assert!(scans::steps_of(r.simplified(false)) == 1);
@@ -205,6 +206,10 @@ fn limb_steps(r: &mut Run) {
     assert!(scans::steps_of(r.simplified(false)) == 1);
     words::limb_taken_twice(&mut r.f);
     assert!(scans::steps_of(r.simplified(false)) == 0);
+    for number in [None, Some(5), Some(HELD), Some(0x2246_98fc_094c_f91b)] {
+        words::limb_borrowed(&mut r.f, number);
+        assert!(scans::steps_of(r.simplified(false)) == 2);
+    }
 }
 
 /// The high word of a signed product is one line.

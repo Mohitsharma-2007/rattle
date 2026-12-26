@@ -592,6 +592,22 @@ mod _ (x : Unit) where
 }
 
 #[test]
+fn a_public_block_makes_nothing_in_it_public() {
+    let names = antt_facade::public_functions(
+        "pub mod Inner where
+  private : Unit
+  private = tt
+
+  pub shown : Unit
+  shown = tt
+",
+    );
+
+    let found = Vec::from_iter((0..names.count()).map(|index| names.get(index)));
+    assert_eq!(found, ["shown"]);
+}
+
+#[test]
 fn lists_the_fields_that_a_function_gives() {
     let names = antt_facade::given_fields(
         "abbrev pub f : (g : _) → f-given g
@@ -656,6 +672,31 @@ fn finds_a_binder_out_of_place() {
     assert!(is_misplaced("f\n× g λ (x : ℕ). x"));
 }
 
+#[test]
+fn counts_on_through_a_lambda_that_is_a_whole_body() {
+    let is_misplaced = |text| antt_facade::binds_elsewhere(text, "x", 2);
+
+    for text in [
+        "λ a b x. x",
+        "λ a b. λ x. x",
+        "λ a. λ b. λ x y. x",
+        "λ a. ((λ (b x : ℕ). x))",
+        "λ a {b}. λ x. x",
+    ] {
+        assert!(!is_misplaced(text), "{text}");
+    }
+    for text in [
+        "λ a. λ x. x",
+        "λ a b. λ c x. x",
+        "λ a. (λ b c x. x)",
+        // These start over, since they are only a part of the body.
+        "λ a b. f λ x. x",
+        "λ a b. (λ x. x) b",
+    ] {
+        assert!(is_misplaced(text), "{text}");
+    }
+}
+
 fn strings(names: antt_facade::Names) -> Vec<String> {
     Vec::from_iter((0..names.count()).map(|index| names.get(index).trim().to_string()))
 }
@@ -694,6 +735,39 @@ fn lists_an_argument_at_each_use() {
     assert_eq!(second("m.f {0} a b"), ["b"]);
     assert_eq!(second("(m.f a) b"), [""]);
     assert_eq!(second("outer.m.f a b × mm.f c d"), ["b"]);
+    assert_eq!(second("m.f a × m.f b c"), ["", "c"]);
+    assert_eq!(second("m.f × g"), [""]);
+    assert_eq!(second("m.f a (b × c)"), ["(b × c)"]);
+    assert_eq!(second("m.f a + m.f b c"), ["", "c"]);
+    assert_eq!(second("m.f a ≡ b"), [""]);
+    assert_eq!(second("m.f + g"), [""]);
+    assert_eq!(second("m.f a ∙ b"), [""]);
+}
+
+#[test]
+fn keeps_postfix_projections_with_their_arguments() {
+    for (text, projected, following) in [
+        ("f (p).0 y", "(p).0", "y"),
+        (
+            "f (tables_of w).edges.entered l",
+            "(tables_of w).edges.entered",
+            "l",
+        ),
+    ] {
+        let at = |index| strings(antt_facade::arguments(text, "f", index));
+        assert_eq!(at(0), [projected]);
+        assert_eq!(at(1), [following]);
+        assert_eq!(at(2), [""]);
+    }
+    assert_eq!(antt_facade::arguments("f (p).0", "f", 0).get(0), "   (p).0");
+}
+
+#[test]
+fn keeps_lock_clause_binder_indices_after_a_projected_argument() {
+    let text = "λ run. acquiring (λ _ _. futexes) (G-Guard).debt (λ _ _. ⊥) run λ _ _ _. ⊤";
+    let at = |index| strings(antt_facade::arguments(text, "acquiring", index));
+    assert_eq!(at(2), ["(λ _ _. ⊥)"]);
+    assert_eq!(at(4), ["λ _ _ _. ⊤"]);
 }
 
 #[test]
@@ -713,6 +787,24 @@ fn finds_each_name_that_starts_with_a_part() {
         assert!(has(text), "{text}");
     }
     assert!(!has("m.f × fg.a × g-f -- f"));
+}
+
+#[test]
+fn a_term_wrappers_name_is_not_an_argument_use() {
+    assert_eq!(antt_facade::arguments("split a b", "it", 0).count(), 0);
+    assert_eq!(antt_facade::arguments("with a b", ".it", 0).count(), 0);
+    assert_eq!(antt_facade::arguments("f a b", "it.", 0).count(), 0);
+
+    // Genuine occurrences and binders inside the term remain visible.
+    assert_eq!(strings(antt_facade::arguments("it a b", "it", 1)), ["b"]);
+    assert_eq!(
+        strings(antt_facade::arguments("m.it a b", ".it", 0)),
+        ["m.it", "", "a"]
+    );
+    assert_eq!(
+        strings(antt_facade::arguments("λ it. a", ".it", 0)),
+        ["it", "", ""]
+    );
 }
 
 #[test]

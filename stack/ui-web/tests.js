@@ -286,6 +286,20 @@ function hydrate_and_click(host, wasm) {
     check(rejected && broken.firstChild === old, "invalid snapshot leaves the server view visible");
 }
 
+function a_page_keeps_what_only_the_server_could_work_out(page, host, wasm) {
+    const text = at => at.querySelector("output").textContent + " " + at.querySelector("button").textContent;
+    check(text(page) === "323 cents 0", "the server's page: " + text(page));
+    const report = (_, why) => { throw new Error(why); };
+    const stop = mount(page, new WebAssembly.Instance(wasm).exports, {hydrate, report});
+    page.querySelector("button").click();
+    check(text(page) === "323 cents 1", "the app goes on with the server's price: " + text(page));
+    stop();
+    // Started without the server's page, the app has no price, since its Wasm can't work one out.
+    const detach = mount(host, new WebAssembly.Instance(wasm).exports);
+    check(text(host) === "ask us 0", "the app without a server: " + text(host));
+    detach();
+}
+
 function hydrate_joined_text(host, wasm) {
     const button = host.querySelector("button");
     const title = host.querySelector("h1");
@@ -503,6 +517,54 @@ async function custom_elements_in_and_out(wasm) {
     first.remove();
     await Promise.resolve();
     check(!instances[0].ui_bytes(1) && instances[1].ui_bytes(1), "removing an element stops only its app");
+
+    // Issue #1714: a failed load says ui-error, and a later connect tries again.
+    const flakyAttempts = [];
+    const loadError = new Error("the module did not load");
+    let failNext = true;
+    define("rattle-flaky", async () => {
+        flakyAttempts.push(failNext ? "failed" : "loaded");
+        if (failNext) {
+            failNext = false;
+            throw loadError;
+        }
+        return new WebAssembly.Instance(wasm).exports;
+    });
+    const waitFor = (target, type, message) => new Promise((done, fail) => {
+        const timer = setTimeout(() => {
+            target.removeEventListener(type, listener);
+            fail(new Error(message));
+        }, 1000);
+        function listener(event) {
+            clearTimeout(timer);
+            done(event);
+        }
+        target.addEventListener(type, listener, {once: true});
+    });
+    const flaky = document.createElement("rattle-flaky");
+    const flakyHolder = document.createElement("section");
+    flakyHolder.append(flaky);
+    let flakyErrors = 0, flakyReady = 0, flakyDetail;
+    flaky.addEventListener("ui-error", event => {
+        flakyErrors++;
+        flakyDetail = event.detail;
+    });
+    flaky.addEventListener("ui-ready", () => flakyReady++);
+    const failed = waitFor(flaky, "ui-error", "no ui-error after a failed load");
+    document.body.append(flakyHolder);
+    await failed;
+    check(flakyDetail === loadError &&
+          flakyErrors === 1 && flakyReady === 0 && flakyAttempts.join(",") === "failed" &&
+          !flaky.shadowRoot.firstElementChild,
+          "a failed load says ui-error once and leaves the element empty");
+    flakyHolder.remove();
+    const loaded = waitFor(flaky, "ui-ready", "no ui-ready after a later connect");
+    document.body.append(flakyHolder);
+    await loaded;
+    check(flakyErrors === 1 && flakyReady === 1 && flakyAttempts.join(",") === "failed,loaded" &&
+          flaky.shadowRoot.firstElementChild, "a later connect retries after ui-error");
+    flakyHolder.remove();
+    await Promise.resolve();
     holder.remove();
 }
 
@@ -534,6 +596,33 @@ async function scripts_talk_both_ways(wasm) {
         "a channel's newer snippet keeps it when the older one ends: " + again);
     unmount();
     host.remove();
+}
+
+// A snippet that a newer one replaced on its channel cannot dispatch its
+// late answer as if it belonged to the new one.
+async function a_replaced_snippet_cannot_dispatch(host) {
+    const memory = new WebAssembly.Memory({initial: 1});
+    const bytes = new Uint8Array(memory.buffer);
+    const put = value => new TextEncoder().encodeInto(JSON.stringify(value), bytes).written;
+    const stop = mount(host, {
+        memory,
+        ui_bytes: () => 0,
+        ui_start: () => put(["div", {"data-on-click": "go"}, []]),
+        ui_event: () => put([false, false, [], [], [
+            ["run", "late", "await new Promise(done => setTimeout(done, 10)); channel.send('old'); return 'old';"],
+            ["run", "late", "return 'new';"],
+        ]]),
+        ui_stop() {},
+    });
+    const root = host.firstElementChild;
+    const got = [];
+    root.addEventListener("late", event => got.push(event.detail));
+    root.click();
+    await new Promise(done => setTimeout(done, 30));
+    check(JSON.stringify(got) === JSON.stringify([{result: "new"}]),
+        "only the current snippet answered: " + JSON.stringify(got));
+    stop();
+    host.replaceChildren();
 }
 
 // What a component logs reaches the console once, source and message as
@@ -694,6 +783,46 @@ async function rust_calls_javascript_and_hears_back(wasm) {
     check(log()[6] === "max failed Cannot", "a missing function fails with its reason: " + log());
     unmount();
     host.remove();
+
+    // A tick waiting on its timer is cleared when the app is unmounted.
+    const tickHost = document.createElement("section");
+    document.body.append(tickHost);
+    const realSetTimeout = globalThis.setTimeout;
+    const realClearTimeout = globalThis.clearTimeout;
+    const waiting = new Map();
+    let nextTimer = 1;
+    globalThis.setTimeout = (fn, ms, ...args) => {
+        const id = nextTimer++;
+        const timer = realSetTimeout(() => {
+            waiting.delete(id);
+            fn(...args);
+        }, ms);
+        waiting.set(id, timer);
+        return id;
+    };
+    globalThis.clearTimeout = (id) => {
+        const timer = waiting.get(id);
+        if (timer !== undefined) {
+            waiting.delete(id);
+            realClearTimeout(timer);
+        } else {
+            realClearTimeout(id);
+        }
+    };
+    try {
+        const stopTicks = mount(tickHost, new WebAssembly.Instance(wasm).exports);
+        tickHost.querySelector("#tick").click();
+        for (let i = 0; i < 10 && waiting.size === 0; i++) await Promise.resolve();
+        check(waiting.size === 1, "the tick snippet scheduled one timer: " + waiting.size);
+        stopTicks();
+        check(waiting.size === 0, "unmount cleared the waiting tick timer");
+        await new Promise(done => realSetTimeout(done, 30));
+        check(waiting.size === 0, "a timer came back after unmount");
+    } finally {
+        globalThis.setTimeout = realSetTimeout;
+        globalThis.clearTimeout = realClearTimeout;
+        tickHost.remove();
+    }
 }
 
 // Every standard event reaches the app with its typed data: the example
@@ -910,4 +1039,83 @@ function the_app_speaks_the_browsers_languages(wasm) {
         delete navigator.languages;
         host.remove();
     }
+}
+
+// The page wakes the app for each tick, and lets it sleep when no timer runs.
+// The stopwatch ticks every 100 ms while its hand is on the page.
+async function timers_tick_and_stop(wasm) {
+    const host = document.createElement("section");
+    document.body.append(host);
+    const wait = ms => new Promise(done => setTimeout(done, ms));
+    const exports = new WebAssembly.Instance(wasm).exports;
+    let calls = 0;
+    const stop = mount(host, {...exports, ui_event: () => (calls++, exports.ui_event())});
+    const ticks = () => Number(host.querySelector("output").textContent);
+    const press = () => host.querySelector("button").click();
+    const face = () => host.querySelector("p").textContent;
+    check(ticks() === 0 && face() === "running", "the first frame");
+    await wait(550);
+    check(ticks() >= 2 && ticks() <= 5, "it ticks by itself: " + ticks());
+
+    press();
+    const [shown, asked] = [ticks(), calls];
+    check(face() === "stopped", "the hand is gone");
+    await wait(450);
+    check(ticks() === shown && calls === asked, "nothing runs and nothing wakes the app: " + (calls - asked));
+
+    // The time without a timer does not count towards the first tick.
+    press();
+    check(face() === "running" && ticks() === shown, "started again");
+    await wait(50);
+    check(ticks() === shown, "no tick is early: " + (ticks() - shown));
+    await wait(400);
+    check(ticks() > shown && ticks() <= shown + 4, "it ticks again: " + (ticks() - shown));
+
+    stop();
+    const last = calls;
+    await wait(250);
+    check(calls === last && host.childNodes.length === 0, "a stopped app is not woken");
+    host.remove();
+}
+
+async function a_waiting_handler_leaves_the_page_live(wasm) {
+    const host = document.createElement("section");
+    document.body.append(host);
+    let unmount = mount(host, new WebAssembly.Instance(wasm).exports);
+    const status = () => host.querySelector("output").textContent;
+    const click = n => host.querySelectorAll("button")[n].click();
+    const settled = async was => {
+        for (let i = 0; i < 200 && status() === was; i++) await new Promise(done => setTimeout(done, 5));
+    };
+    let answer, refuse;
+    globalThis.laterUrl = () => new Promise((pass, fail) => { answer = pass; refuse = fail; });
+    const asked = async () => {
+        answer = null;
+        for (let i = 0; i < 200 && !answer; i++) await new Promise(done => setTimeout(done, 5));
+        check(answer, "the page was not asked for a URL");
+    };
+    click(0);
+    check(status() === "loading", "the wait is not shown: " + status());
+    await asked();
+    click(1);
+    check(host.textContent.includes("Count 1") && status() === "loading", "an event during the wait: " + host.textContent);
+    answer("data:text/plain,hello%20later");
+    await settled("loading");
+    check(status() === "200 hello later", "two awaits in a row: " + status());
+    click(0);
+    await asked();
+    refuse(new Error("no luck"));
+    await settled("loading");
+    check(status() === 'Failed("no luck")', "a rejected promise: " + status());
+    // An answer after the app is gone reaches nothing, its successor included.
+    click(0);
+    await asked();
+    unmount();
+    unmount = mount(host, new WebAssembly.Instance(wasm).exports);
+    answer("data:text/plain,stale");
+    await new Promise(done => setTimeout(done, 20));
+    check(status() === "", "a late answer arrived: " + status());
+    unmount();
+    delete globalThis.laterUrl;
+    host.remove();
 }

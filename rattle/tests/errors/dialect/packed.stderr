@@ -1,0 +1,43 @@
+error: only a struct can be `packed`
+ --> packed.rs:4:8
+  |
+4 | #[repr(packed)]
+  |        ^^^^^^
+
+error: a struct can't be both `packed` and `align`ed
+  --> packed.rs:10:8
+   |
+10 | #[repr(packed(2), align(8))]
+   |        ^^^^^^^^^
+
+error: an alignment is a power of two, up to 4096
+  --> packed.rs:13:8
+   |
+13 | #[repr(packed(3))]
+   |        ^^^^^^^^^
+
+error: this struct is already `packed` to another alignment
+  --> packed.rs:17:11
+   |
+17 | #[repr(C, packed)]
+   |           ^^^^^^
+
+error: `transparent` has to be the only `repr`, and all fields but one have to be `()` or `PhantomData`
+  --> packed.rs:20:21
+   |
+20 | #[repr(transparent, packed)]
+   |                     ^^^^^^
+
+error: an alignment is a power of two, up to 4096
+  --> packed.rs:23:8
+   |
+23 | #[repr(packed(1, 2))]
+   |        ^^^^^^^^^^^^
+
+error: not supported yet: a `repr` other than a struct's `C`, `transparent`, `packed` or `align`, or an enum's `C` or integer type of up to 64 bits
+  --> packed.rs:26:8
+   |
+26 | #[repr(packed)]
+   |        ^^^^^^
+
+found 7 errors

@@ -57,6 +57,77 @@ refuses 'takes `--incremental`' verdict --incremental
 "$rattle" --help 2> errors | grep -q '^usage'
 [[ ! -s errors ]]
 
+# `--print` answers a question about the compiler, and runs no step.
+says() {
+    diff - <("$rattle" --print "$@" 2>&1)
+}
+says target-list << 'END'
+x86_64-linux
+x86_64-windows
+wasm32-unknown-unknown
+END
+says compiler-path <<< "$(realpath "$rattle")"
+says cfg --crate-name app --feature app/fast --feature other/slow --no-debug-assertions app --tests << 'END'
+feature="fast"
+panic="abort"
+target_abi=""
+target_arch="x86_64"
+target_endian="little"
+target_env=""
+target_family="unix"
+target_has_atomic="16"
+target_has_atomic="32"
+target_has_atomic="64"
+target_has_atomic="8"
+target_has_atomic="ptr"
+target_os="linux"
+target_pointer_width="64"
+target_vendor="unknown"
+test
+unix
+END
+"$rattle" --print cfg | grep -qx debug_assertions
+says cfg --target x86_64-windows --no-debug-assertions app --crate-name app << 'END'
+panic="abort"
+target_abi=""
+target_arch="x86_64"
+target_endian="little"
+target_env=""
+target_family="windows"
+target_has_atomic="16"
+target_has_atomic="32"
+target_has_atomic="64"
+target_has_atomic="8"
+target_has_atomic="ptr"
+target_os="windows"
+target_pointer_width="64"
+target_vendor="pc"
+windows
+END
+says cfg --target wasm32-unknown-unknown --no-debug-assertions app --crate-name app << 'END'
+panic="abort"
+target_abi=""
+target_arch="wasm32"
+target_endian="little"
+target_env=""
+target_family="wasm"
+target_has_atomic="16"
+target_has_atomic="32"
+target_has_atomic="64"
+target_has_atomic="8"
+target_has_atomic="ptr"
+target_os="unknown"
+target_pointer_width="64"
+target_vendor="unknown"
+END
+says cfg --target windows <<< "error: unknown target \`windows\`"
+says sysroot <<< "error: \`--print\` takes \`target-list\`, \`cfg\` or \`compiler-path\`, and not \`sysroot\`"
+says target-list --tests <<< "error: this \`--print\` doesn't take \`--tests\`"
+says cfg --feature app/fast <<< "error: this option names a crate, so it needs \`--crate-name\`"
+for name in $("$rattle" --print target-list); do
+    "$rattle" interface --target "$name" --crate-name core --library-crates core --output "$name.interface" "$core"
+done
+
 # An option that would do nothing is refused.
 for option in --sliced '--axiom Prim.Axiom.lem' '--interface core.interface' '--antt Lib.antt=x'; do
     refuses "doesn't take" build --unproved $option "core=$core" app=app.rt,core

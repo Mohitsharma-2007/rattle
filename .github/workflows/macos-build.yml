@@ -1,0 +1,47 @@
+# AnTT's release build on macOS arm64, four times a day, on a free GitHub-hosted Mac (public repo: no cost).
+# GitHub is short of Macs for hours at a time: of 148 runs that asked for one
+# to test main, 125 got none, and no pull request could merge while main or
+# the pull request waited (December 2026). No run ever failed on a Mac alone.
+# So the same build and the same checks gate each pull request on Linux
+# (antt.yml, job `antt`), and the Mac runs here, on main, beside the merges.
+# Three failures in a day open an issue (ci_slots.py report).
+# A release waits for this job: its workflow calls this one and needs it.
+name: macOS build
+
+on:
+  schedule:
+    - cron: "19 1,7,13,19 * * *"
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+# The newest run waits behind the one that has a Mac. A release that calls
+# this has its own name, so its run is never replaced by the timer's.
+concurrency:
+  group: macos-build-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  macos:
+    name: release build (macOS arm64)
+    if: github.event_name != 'schedule' || github.repository == 'openrattleorg/rattle'
+    runs-on: macos-latest
+    timeout-minutes: 120
+    defaults:
+      run:
+        working-directory: antt
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install the pinned toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: antt
+      - name: Build
+        run: cargo build --release -p antt -p antt-core
+      - name: Check the standard library, then again from the cache
+        run: python3 -B ../.github/scripts/antt_std_check.py target/release/antt
+      - name: The first-proof tutorial shows what antt really prints
+        run: python3 -B ../.github/scripts/first_proof.py target/release/antt

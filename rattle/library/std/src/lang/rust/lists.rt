@@ -16,6 +16,8 @@ pub trait LooseSort<'a>: Sort<'a> {
     final fn sort(self)
     where
         Self::Item: LooseOrd,
+        ensures permutes { specs.sort.Permutes (Self-Sort.items self) }
+        ensures moves { specs.sort.Moves (Self-Sort.items self) }
     {
         sort_with_buffer(self.into_items(), ByLooseOrd);
     }
@@ -24,6 +26,8 @@ pub trait LooseSort<'a>: Sort<'a> {
     where
         K: LooseOrd + Drop,
         F: FnMut(&Self::Item) -> K + Unconditional + Drop,
+        ensures permutes { specs.sort.Permutes (Self-Sort.items self) }
+        ensures moves { specs.sort.Moves (Self-Sort.items self) }
     {
         self.sort_by(|left, right| order_of(&key_of(left), &key_of(right)));
     }
@@ -32,6 +36,8 @@ pub trait LooseSort<'a>: Sort<'a> {
     where
         K: LooseOrd + Drop,
         F: FnMut(&Self::Item) -> K + Unconditional + Drop,
+        ensures permutes { specs.sort.Permutes (Self-Sort.items self) }
+        ensures moves { specs.sort.Moves (Self-Sort.items self) }
     {
         sort_by_keys(
             self.into_items(),
@@ -58,6 +64,9 @@ impl<T> VecDeque<T> {
     pub fn binary_search(&self, value: &T) -> Result<usize, usize>
     where
         T: LooseOrd,
+        ensures in_bounds {
+            elim result [ Ok index ↦ index < length self.now | Err index ↦ index ≤ length self.now ]
+        }
     {
         self.binary_search_by(|element| T::cmp(element, value))
     }
@@ -68,6 +77,9 @@ impl<T> VecDeque<T> {
     where
         K: LooseOrd + Drop,
         F: FnMut(&'a T) -> K + Unconditional + Drop,
+        ensures in_bounds {
+            elim result [ Ok index ↦ index < length self.now | Err index ↦ index ≤ length self.now ]
+        }
     {
         self.binary_search_by(|element| K::cmp(&key_of(element), key))
     }

@@ -53,6 +53,31 @@ class ForkTable(unittest.TestCase):
         self.assertIsNone(none)
         self.assertTrue(all(p.startswith(f"repos/{ft.UPSTREAM}/compare/main...") for p in asked), asked)
 
+    def test_a_failed_compare_is_not_read_as_a_fork_with_nothing_new(self):
+        # A rate limit or a 5xx must stop the build: dropping the fork would let a false ranking publish.
+        fork = {"pushed_at": "2", "owner": {"login": "o"}, "name": "r", "default_branch": "main",
+                "full_name": "o/r", "stargazers_count": 1}
+
+        def failing(err):
+            def gh_pages(path):
+                raise ft.subprocess.CalledProcessError(1, ["gh", "api", path], "", err)
+            return gh_pages
+
+        real = ft.gh_pages
+        try:
+            for err in ("gh: Not Found (HTTP 404)", "HTTP 404: Not Found"):
+                with self.subTest(err=err):
+                    ft.gh_pages = failing(err)
+                    self.assertIsNone(ft.measure(fork, "1", set()))
+            for err in ("gh: API rate limit exceeded (HTTP 403)", "gh: Server Error (HTTP 502)",
+                        "gh: Service Unavailable (HTTP 503)"):
+                with self.subTest(err=err):
+                    ft.gh_pages = failing(err)
+                    with self.assertRaises(ft.subprocess.CalledProcessError):
+                        ft.measure(fork, "1", set())
+        finally:
+            ft.gh_pages = real
+
     def test_ours_are_our_commits_less_upstreams_with_no_compare_across_networks(self):
         # Works the same once our repository is no longer a fork: no compare between the two is asked.
         asked = []

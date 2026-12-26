@@ -13,8 +13,10 @@
 # the cubical library from $CUBICAL_AGDA_LIB if set. WORKDIR keeps a copy of the library under the
 # name of the library's directory: give a fresh WORKDIR when that directory's contents change.
 set -euo pipefail
+# WORKDIR is named from where the caller stands, before the cd below; it is rm -rf'd under, so
+# resolving it against the antt tree would delete there instead.
+WORK=$(realpath -m "${1:-${XDG_CACHE_HOME:-$HOME/.cache}/agda2antt-work}")
 cd "$(dirname "$0")/../.."
-WORK=${1:-${XDG_CACHE_HOME:-$HOME/.cache}/agda2antt-work}
 CUB=${CUBICAL_AGDA_LIB:-$(printf '%s\n' /nix/store/*-cubical-0.9/cubical.agda-lib | head -1)}
 if [[ ! -f "$CUB" ]]; then
   echo "regen.sh: no cubical library at $CUB — set CUBICAL_AGDA_LIB to its cubical.agda-lib" >&2

@@ -512,6 +512,19 @@ fn raw_listen_and_unlisten_are_refused_in_query() {
 }
 
 #[test]
+fn a_carriage_return_ends_a_line_comment_before_the_keyword() {
+    // PostgreSQL ends a `--` comment at `\r` as well as `\n`, so a statement
+    // after a bare-CR comment still starts with its keyword: the guard must
+    // see it and refuse, or the server runs it while the client's record of
+    // what the connection listens on stays empty.
+    assert!(is_listen_statement("--x\rLISTEN \"chan\""));
+    assert!(is_listen_statement("--x\rUNLISTEN \"chan\""));
+    assert!(is_listen_statement("--x\r\nLISTEN \"chan\""));
+    // A comment with nothing after it still has no keyword.
+    assert!(!is_listen_statement("--x\r"));
+}
+
+#[test]
 fn a_raw_listen_in_query_is_refused_and_sends_nothing() {
     let fake = Fake::start(|peer| {
         peer.trust_login();
@@ -522,6 +535,9 @@ fn a_raw_listen_in_query_is_refused_and_sends_nothing() {
     let mut conn = Connection::connect(&fake.config(), &options()).unwrap();
     assert!(matches!(conn.query("LISTEN \"chan\"", &[]), Err(Error::BadRequest(_))));
     assert!(matches!(conn.query("UNLISTEN *", &[]), Err(Error::BadRequest(_))));
+    // A bare carriage return ends the comment for PostgreSQL too.
+    assert!(matches!(conn.query("--x\rLISTEN \"chan\"", &[]), Err(Error::BadRequest(_))));
+    assert!(matches!(conn.query("--x\rUNLISTEN \"chan\"", &[]), Err(Error::BadRequest(_))));
     assert!(!conn.is_listening());
     drop(conn);
     fake.finish();

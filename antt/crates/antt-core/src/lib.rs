@@ -122,6 +122,7 @@ fn asked(more: More) -> Result<Asked, Failed> {
         let size = |n: String| {
             let of = |unit, bits: u64| number(n.strip_suffix(unit)?)?.checked_mul(1 << bits);
             (of("MiB", 20).or(of("GiB", 30)))
+                .filter(|_| !n.starts_with('+'))
                 .ok_or((2, format!("{a} takes a size in MiB or GiB, not {n}")))
         };
         match &*a {

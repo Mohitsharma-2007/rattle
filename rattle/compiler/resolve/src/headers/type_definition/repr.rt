@@ -14,10 +14,13 @@ use types::{Form, Head, IntTy, Items, LangItem, Scalar, Table, Ty, Variant};
 
 pub(super) fn check_repr(
     entry: &Declared<'_>,
-    lacks_tag: bool,
+    has_discriminants: bool,
     variants: &[Variant],
 ) -> Outcome<()> {
-    if lacks_tag && variants.iter().any(|it| it.form() != Form::Unit) {
+    if has_discriminants
+        && !names_integer(entry)?
+        && variants.iter().any(|it| it.form() != Form::Unit)
+    {
         return Err((entry.item.span(), Error::MissingRepr));
     }
     Ok(())
@@ -31,7 +34,7 @@ pub(super) fn align_of(entry: &Declared<'_>) -> Outcome<u32> {
     let Some((align, span)) = attributes::reprs(entry.item.attributes())?.align else {
         return Ok(1);
     };
-    if !matches!(entry.item.kind(), Written::Struct(_))
+    if !matches!(entry.item.kind(), Written::Struct(_) | Written::Union(_))
         || find(entry.item.attributes(), "never_zero").is_some()
     {
         return Err((span, Error::Unsupported(Feature::Repr)));
@@ -42,9 +45,63 @@ pub(super) fn align_of(entry: &Declared<'_>) -> Outcome<u32> {
     Ok(align)
 }
 
+/// Where and how its `repr` says `packed`, if it does.
+fn packed(entry: &Declared<'_>) -> Outcome<Option<(u32, Span)>> {
+    Ok(attributes::reprs(entry.item.attributes())?.packed)
+}
+
+/// Whether its fields fit is known only once their types are, so the driver asks [`own_layout`].
+pub(super) fn check_packed(entry: &Declared<'_>) -> Outcome<()> {
+    let Some((_, span)) = packed(entry)? else {
+        return Ok(());
+    };
+    if let Written::Union(_) = entry.item.kind() {
+        return Err((span, Error::Unsupported(Feature::Repr)));
+    }
+    if !matches!(entry.item.kind(), Written::Struct(_)) {
+        return Err((span, Error::PackedEnum));
+    }
+    if find(entry.item.attributes(), "never_zero").is_some() {
+        return Err((span, Error::Unsupported(Feature::Repr)));
+    }
+    if transparent(entry)?.is_some() {
+        return Err((span, Error::NotTransparent));
+    }
+    if attributes::reprs(entry.item.attributes())?.align.is_some() {
+        return Err((span, Error::PackedAndAligned));
+    }
+    Ok(())
+}
+
+/// A layout that a `repr` asks for and that MIR has no rule for. MIR's own may still be the same.
+#[derive(Clone, Copy, Debug)]
+pub enum OwnLayout {
+    /// No field is aligned to more than this.
+    Packed(u32),
+    /// C's struct of a tag and a union. So all variants' fields start at one offset.
+    TaggedUnion,
+}
+
+pub fn own_layout(item: syntax::Item<'_>) -> Option<OwnLayout> {
+    let Ok(reprs) = attributes::reprs(item.attributes()) else {
+        return None;
+    };
+    if let Some((bytes, _)) = reprs.packed {
+        return Some(OwnLayout::Packed(bytes));
+    }
+    match item.kind() {
+        Written::Enum(it) if !is_fieldless(it) && keeps_order(item.attributes()) => Some(
+            OwnLayout::TaggedUnion,
+        ),
+        _ => None,
+    }
+}
+
 /// C would take a transparent struct as its field, which is supported only inside another struct.
 pub(super) fn fixes_layout(entry: &Declared<'_>) -> Outcome<bool> {
-    Ok(!reprs(entry)?.is_empty() && transparent(entry)?.is_none())
+    // All of a union's fields begin at its start, whatever it says.
+    let is_union = matches!(entry.item.kind(), Written::Union(_));
+    Ok((is_union || !reprs(entry)?.is_empty()) && transparent(entry)?.is_none())
 }
 
 fn is_transparent(repr: syntax::Path<'_>) -> bool {
@@ -92,38 +149,53 @@ fn is_marker(items: &Items, table: &Table, ty: Ty) -> bool {
         }
 }
 
+/// `C` alone doesn't, though it fixes the tag too.
+fn names_integer(entry: &Declared<'_>) -> Outcome<bool> {
+    for &path in &reprs(entry)? {
+        if integer_of(path).is_some() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn integer_of(repr: syntax::Path<'_>) -> Option<IntTy> {
+    match primitive(repr.as_ident()?.as_str()) {
+        Some(Scalar::Int(int)) if !int.is_wide() => Some(int),
+        _ => None,
+    }
+}
+
 pub(super) fn tag_of(entry: &Declared<'_>) -> Outcome<Option<IntTy>> {
     let (mut tag, mut c_enum) = (None, false);
     for &path in &reprs(entry)? {
         if let Written::Enum(it) = entry.item.kind()
             && !it.variants().is_empty()
             && tag.is_none()
-            && let Some(name) = path.as_ident()
-            && let Some(Scalar::Int(int)) = primitive(name.as_str())
-            && !int.is_wide()
+            && let Some(int) = integer_of(path)
         {
             tag = Some(int);
         } else if let Written::Enum(it) = entry.item.kind()
+            && !it.variants().is_empty()
             && is_c(path)
-            && is_fieldless(it)
         {
             c_enum = true;
         } else if !(matches!(entry.item.kind(), Written::Struct(_))
-            && (is_c(path) || is_transparent(path)))
+            && (is_c(path) || is_transparent(path))
+            || matches!(entry.item.kind(), Written::Union(_)) && is_c(path))
         {
             return Err((path.span(), Error::Unsupported(Feature::Repr)));
         }
     }
-    // An enum without fields under `repr(C)` is a C `int`, which is 32 bits on every target we build
-    // for; a `repr` of an integer beside it chooses the tag instead, as in Rust.
+    // An enum's tag under `repr(C)` is a C `int`, which is 32 bits on every target we build for; a
+    // `repr` of an integer beside it chooses the tag instead, as in Rust.
     if c_enum && tag.is_none() {
         tag = Some(IntTy::I32);
     }
     Ok(tag)
 }
 
-/// Whether every variant of the enum is a unit, so that `repr(C)` only fixes the tag. An enum with
-/// fields under `repr(C)` is a tagged union, which is not supported yet.
+/// Whether every variant of the enum is a unit, so that `repr(C)` only fixes the tag.
 fn is_fieldless(it: syntax::Enum<'_>) -> bool {
     let variants = it.variants();
     for index in 0..variants.len() {
@@ -131,7 +203,7 @@ fn is_fieldless(it: syntax::Enum<'_>) -> bool {
             return false;
         }
     }
-    !variants.is_empty()
+    true
 }
 
 fn is_c(repr: syntax::Path<'_>) -> bool {

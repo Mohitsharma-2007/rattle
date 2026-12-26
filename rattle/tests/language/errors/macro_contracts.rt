@@ -51,6 +51,12 @@ below!(a_sum, 1 + 2);
 below!(a_name, result);
 below!(a_suffix, 1u8);
 
+// A `$name` constant may be binary, octal, or have an underscore after its prefix.
+// These must not error; if one does, its diagnostic breaks the golden output.
+below!(a_binary, 0b1010);
+below!(a_octal, 0o17);
+below!(a_hex_underscore, 0x_ff);
+
 // These are only names, and are no error.
 macro_rules! words {
     () => { fn words(total_if: bool, always: bool) { let _: fn(); if total_if {} if always {} } };

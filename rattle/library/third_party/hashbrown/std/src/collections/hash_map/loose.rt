@@ -32,7 +32,9 @@ impl<K, V, S> LooseMap<K, V, S> {
         &self.hasher
     }
 
-    pub fn capacity(&self) -> usize {
+    pub fn capacity(&self) -> usize
+        ensures { specs.raw.size self.now.raw ≤ result }
+    {
         self.raw.capacity()
     }
 
@@ -51,24 +53,55 @@ impl<K, V, S> LooseMap<K, V, S> {
     }
 
     #[inline]
-    pub fn iter(&self) -> Iter<'_, K, V> {
+    pub fn iter(&self) -> Iter<'_, K, V>
+        ensures { result ≡ specs.raw.entries self.now.raw }
+        ensures fits { length result < 2 ^ 64 }
+    {
         self.raw.iter()
     }
 
     #[inline]
-    pub fn iter_mut(&mut self) -> IterMut<'_, K, V> {
+    pub fn iter_mut(&mut self) -> IterMut<'_, K, V>
+        ensures lends {
+            specs.iter.LendsAll
+              (record { old = specs.raw.entries self.old.raw;
+                        new = specs.raw.entries self.new.raw }) result
+        }
+        ensures keys {
+            specs.counted.firsts (specs.raw.entries self.new.raw)
+              ≡ specs.counted.firsts (specs.raw.entries self.old.raw)
+        }
+        ensures fits { result.len < 2 ^ 64 }
+    {
         self.raw.iter_mut()
     }
 
-    pub fn keys(&self) -> Keys<'_, K, V> {
+    pub fn keys(&self) -> Keys<'_, K, V>
+        ensures { result ≡ specs.counted.firsts (specs.raw.entries self.now.raw) }
+        ensures fits { length result < 2 ^ 64 }
+    {
         Keys(self.iter())
     }
 
-    pub fn values(&self) -> Values<'_, K, V> {
+    pub fn values(&self) -> Values<'_, K, V>
+        ensures { result ≡ specs.counted.seconds (specs.raw.entries self.now.raw) }
+        ensures fits { length result < 2 ^ 64 }
+    {
         Values(self.iter())
     }
 
-    pub fn values_mut(&mut self) -> ValuesMut<'_, K, V> {
+    pub fn values_mut(&mut self) -> ValuesMut<'_, K, V>
+        ensures lends {
+            specs.iter.LendsAll
+              (specs.visiting.values_in (record { old = specs.raw.entries self.old.raw;
+                                                  new = specs.raw.entries self.new.raw })) result
+        }
+        ensures keys {
+            specs.counted.firsts (specs.raw.entries self.new.raw)
+              ≡ specs.counted.firsts (specs.raw.entries self.old.raw)
+        }
+        ensures fits { result.len < 2 ^ 64 }
+    {
         ValuesMut(self.iter_mut())
     }
 
@@ -76,6 +109,8 @@ impl<K, V, S> LooseMap<K, V, S> {
     where
         K: Drop,
         S: Drop,
+        ensures { result ≡ specs.raw.entries self.raw }
+        ensures fits { length result < 2 ^ 64 }
     {
         Firsts(self.into_iter())
     }
@@ -83,11 +118,17 @@ impl<K, V, S> LooseMap<K, V, S> {
     pub(crate) fn into_firsts(self) -> Firsts<IntoIter<K, V>>
     where
         S: Drop,
+        ensures { result ≡ specs.raw.entries self.raw }
+        ensures fits { length result < 2 ^ 64 }
     {
         Firsts(self.into_iter())
     }
 
-    pub(crate) fn drain_firsts(&mut self) -> Firsts<IntoIter<K, V>> {
+    pub(crate) fn drain_firsts(&mut self) -> Firsts<IntoIter<K, V>>
+        ensures entries { result ≡ specs.raw.entries self.old.raw }
+        ensures empty { specs.raw.IsEmpty self.new.raw }
+        ensures fits { length result < 2 ^ 64 }
+    {
         Firsts(self.raw.drain())
     }
 
@@ -95,6 +136,8 @@ impl<K, V, S> LooseMap<K, V, S> {
     where
         K: Drop,
         S: Drop,
+        ensures { result ≡ specs.raw.entries self.raw }
+        ensures fits { length result < 2 ^ 64 }
     {
         Seconds(self.into_iter())
     }
@@ -104,6 +147,10 @@ impl<K, V, S> LooseMap<K, V, S> {
     where
         K: Drop,
         V: Drop,
+        ensures { specs.raw.IsEmpty self.new.raw }
+        ensures drops {
+            specs.dropping.AllEntries (specs.raw.entries self.old.raw) K-Drop.dropped V-Drop.dropped
+        }
     {
         self.raw.clear();
     }
@@ -114,6 +161,10 @@ impl<K, V, S> LooseMap<K, V, S> {
     where
         K: Drop,
         V: Drop,
+        ensures {
+            specs.visiting.InAnyOrder (specs.sifting.Retains F-FnMut.post keep)
+              (specs.raw.entries self.old.raw) (specs.raw.entries self.new.raw)
+        }
     {
         self.raw.retain(keep);
     }
@@ -123,6 +174,9 @@ impl<K, V, S> LooseMap<K, V, S> {
     pub fn drain(&mut self) -> IntoIter<K, V>
     where
         K: Drop,
+        ensures entries { result ≡ specs.raw.entries self.old.raw }
+        ensures empty { specs.raw.IsEmpty self.new.raw }
+        ensures fits { length result < 2 ^ 64 }
     {
         self.raw.drain()
     }
@@ -136,6 +190,10 @@ impl<K, V, S> LooseMap<K, V, S> {
 impl<K, V, S: Drop> IntoIterator for LooseMap<K, V, S> {
     type Item = (K, V);
     type IntoIter = IntoIter<K, V>;
+
+    ghost into_iter_gives = {
+        λ map made. (made ≡ specs.raw.entries map.raw) × length made < 2 ^ 64
+    };
 
     fn into_iter(self) -> IntoIter<K, V> {
         let LooseMap { raw, hasher: _hasher } = self;
@@ -168,7 +226,9 @@ impl<'a, K, V> Model for OccupiedEntry<'a, K, V> {
     ghost OccupiedEntry = { λ map slot. (map, slot) };
 }
 
-unsafe impl<#[may_dangle] 'a, #[may_dangle] K, #[may_dangle] V> Drop for OccupiedEntry<'a, K, V> {
+unsafe impl<#[may_dangle] 'a, level m, #[may_dangle] K, #[may_dangle] V> Drop<m> for OccupiedEntry<'a, K, V> {
+    ghost dropped = { λ it. Lift {0, m} (it.0.new ≡ it.0.old) };
+
     fn drop(&mut self);
 }
 
@@ -223,25 +283,41 @@ impl<'a, K, V> Entry<'a, K, V> {
 }
 
 impl<'a, K, V> OccupiedEntry<'a, K, V> {
-    pub fn key(&self) -> &K {
+    pub fn key(&self) -> &K
+        ensures { (value : V) × specs.raw.HasEntry self.now.0.old self.now.1 (result.now, value) }
+    {
         &self.map.used(self.slot).0
     }
 
-    pub fn get(&self) -> &V {
+    pub fn get(&self) -> &V
+        ensures { (key : K) × specs.raw.HasEntry self.now.0.old self.now.1 (key, result.now) }
+    {
         &self.map.used(self.slot).1
     }
 
-    pub fn get_mut(&mut self) -> &mut V {
+    pub fn get_mut(&mut self) -> &mut V
+        ensures writes {
+            (key : K)
+            × specs.raw.Writes self.old.1 (key, result.old) (key, result.new) self.old.0.old self.new.0.old
+        }
+        ensures goes_on { (self.new.1 ≡ self.old.1) × (self.new.0.new ≡ self.old.0.new) }
+    {
         self.map.at_mut(self.slot).1
     }
 
-    pub fn insert(&mut self, value: V) -> V {
+    pub fn insert(&mut self, value: V) -> V
+        ensures writes {
+            (key : K) × specs.raw.Writes self.old.1 (key, result) (key, value) self.old.0.old self.new.0.old
+        }
+        ensures goes_on { (self.new.1 ≡ self.old.1) × (self.new.0.new ≡ self.old.0.new) }
+    {
         mem::replace(self.get_mut(), value)
     }
 
     pub fn remove(self) -> V
     where
         K: Drop,
+        ensures { (key : K) × specs.raw.Takes self.1 (key, result) self.0.old self.0.new }
     {
         self.remove_entry().1
     }
@@ -262,12 +338,21 @@ impl<'a, K, V> OccupiedEntry<'a, K, V> {
 }
 
 impl<'a, K, V> VacantEntry<'a, K, V> {
-    pub fn key(&self) -> &K {
+    pub fn key(&self) -> &K
+        ensures { result.now ≡ self.now.1 }
+    {
         &self.key
     }
 
     #[inline]
-    pub fn insert(self, value: V) -> &'a mut V {
+    pub fn insert(self, value: V) -> &'a mut V
+        ensures {
+            (slot : ℕ) × (middle : specs.raw.Raw K V)
+            × specs.raw.Puts self.2 (self.1, value) slot self.0.old middle
+            × specs.raw.Writes slot (self.1, value) (self.1, result.new) middle self.0.new
+            × (result.old ≡ value)
+        }
+    {
         self.insert_entry(value).into_mut()
     }
 }

@@ -1,7 +1,7 @@
 -- Copyright 2026 Anthropic PBC
 -- SPDX-License-Identifier: Apache-2.0
 
--- Calls that name a file by its path. Each is a session of its own.
+-- Calls that name a file by its path. File gives each its own session. PathSession keeps them together.
 
 from Prim.Native.Nat use ℕ
 from Rattle.std.specs.System.Fs.Clauses use IsOver, after, next, progress

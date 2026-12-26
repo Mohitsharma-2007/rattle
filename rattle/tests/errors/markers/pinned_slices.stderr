@@ -34,7 +34,7 @@ error: can't take a `&mut` of this pinned place, since its type isn't `Unpin`
 39 |     (move || all.reverse())();
    |              ^^^
 
-error: a pinned value can't be moved or borrowed as `&mut`
+error[pinned-value]: a pinned value can't be moved or borrowed as `&mut`
   --> pinned_slices.rt:44:5
    |
 44 |     all

@@ -27,9 +27,11 @@ pub mod layouts;
 pub mod lifecycle;
 pub mod links;
 pub mod mapped;
+pub mod motion;
 pub mod mounted;
 pub mod observe;
 pub mod props;
+pub mod query;
 pub mod reactive;
 #[cfg(debug_assertions)]
 mod render_writes;

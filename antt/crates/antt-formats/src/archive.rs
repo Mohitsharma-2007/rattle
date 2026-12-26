@@ -95,12 +95,28 @@ pub fn places(
         if named && !begins.windows(says.len()).any(|it| it == says.as_bytes()) {
             return Err(damaged(()));
         }
-        parts.insert(name, place);
+        // Two parts under one module: one would be silently dropped, so the file is damaged.
+        if parts.insert(name, place).is_some() {
+            return Err(damaged(()));
+        }
     }
     let mut sum = [0; 32];
     file.read_exact(&mut sum).map_err(damaged)?;
     match at + 32 == length {
         true => Ok((by, root, parts, sum)),
         false => Err(damaged(())),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_duplicate_part_is_damaged() {
+        let part = |bytes: &[u8]| ("M".to_string(), bytes.to_vec());
+        assert!(listed(&written("kernel", "M", &[part(&[1]), part(&[2])])).is_err());
+        let (_, parts) = listed(&written("kernel", "M", &[part(&[1])])).unwrap();
+        assert_eq!(parts["M"], [1]);
     }
 }

@@ -1,0 +1,5 @@
+a name: the root's
+a module: the root's
+a glob: 1
+a path in an expression: the module's
+in a block: the root's

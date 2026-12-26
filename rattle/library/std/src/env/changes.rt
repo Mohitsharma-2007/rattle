@@ -1,0 +1,205 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! What `set_var` and `remove_var` have done.
+//!
+//! The strings that the program started with are never written. Each change is a node at the end of a list that
+//! only grows, so a reader takes no lock, and what it has found stays valid. No node is ever freed: every
+//! change keeps its name and value for the rest of the run, and a reader passes all the changes.
+
+use core::marker::{Copy, Owns, Send, Sync};
+use core::operations;
+use core::sync::SetOnce;
+use crate::boxed::Box;
+use crate::env::{NAMES_HAVE_SIGNS, after_name, environment, is_same_name, parts};
+use crate::ffi::AsOsStr;
+use crate::slice::ToVec;
+use crate::thread;
+use crate::vec::Vec;
+
+/// A variable's name and value.
+pub(super) type Variable = (&'static [u8], &'static [u8]);
+
+static CHANGES: Changes = Changes { first: SetOnce::new() };
+
+struct Changes {
+    first: SetOnce<&'static Change>,
+}
+
+#[derive(Drop)]
+struct Change {
+    name: &'static [u8],
+    /// `None` once the variable is removed.
+    value: Option<&'static [u8]>,
+    may_change: MayChange,
+    next: SetOnce<&'static Change>,
+}
+
+/// Only an unconfined function makes one, so a program that has one was not started as confined.
+pub(super) struct MayChange(());
+
+unsafe impl Owns for MayChange {
+    ghost Value = { Unit };
+    ghost decode = { λ _ _. tt };
+    ghost definition = { specs.env.may_change_definition Self-mir };
+}
+
+impl Copy for MayChange {}
+
+impl Clone for MayChange {
+    fn clone(&self) -> MayChange {
+        *self
+    }
+}
+
+unsafe impl Send for MayChange {}
+
+unsafe impl Sync for MayChange {}
+
+impl MayChange {
+    #[unconfined]
+    fn new() -> MayChange {
+        let _inputs = unsafe { operations::inputs() };
+        MayChange(())
+    }
+
+    pub(super) fn check(self)
+        ensures { specs.env.MayChange this-call.ends }
+    {
+    }
+}
+
+/// Sets the variable: its first entry gets the value, or there is a new entry at the end.
+///
+/// It is `unsafe` as in Rust, where another thread may be reading the environment without a lock. Here a
+/// reader on another thread finds the old value or the new one. The name and the value are kept until the
+/// program ends.
+///
+/// Panics if the name is empty, or has a `=` or a zero byte, or if the value has a zero byte.
+#[partial]
+#[unconfined]
+pub unsafe fn set_var<K: AsOsStr + Drop, V: AsOsStr + Drop>(name: K, value: V)
+    panics_only_if { ⊤ }
+{
+    let (name, value) = (name.as_ref(), value.as_ref());
+    if value.as_bytes().contains(&0) {
+        core::panicking::abort("the value of an environment variable has a zero byte");
+    }
+    add(name.as_bytes(), Some(leaked(value.as_bytes())))
+}
+
+/// Takes out every entry with this name. What `set_var` says about threads, memory and names holds here too.
+#[partial]
+#[unconfined]
+pub unsafe fn remove_var<K: AsOsStr + Drop>(name: K)
+    panics_only_if { ⊤ }
+{
+    add(name.as_ref().as_bytes(), None)
+}
+
+#[partial]
+#[unconfined]
+fn add(name: &[u8], value: Option<&'static [u8]>)
+    panics_only_if { ⊤ }
+{
+    if name.len() == 0 || name.contains(&b'=') || name.contains(&0) {
+        core::panicking::abort("the name of an environment variable is empty, or has a `=` or a zero byte");
+    }
+    let change: &'static Change = Box::leak(Box::new(Change {
+        name: leaked(name),
+        value,
+        may_change: MayChange::new(),
+        next: SetOnce::new(),
+    }));
+    let mut place = &CHANGES.first;
+    loop {
+        if let Some(earlier) = place.get() {
+            place = &earlier.next;
+        } else if place.set(change).is_ok() {
+            return;
+        } else {
+            // Another thread is adding a change here.
+            thread::yield_now();
+        }
+    }
+}
+
+fn leaked(bytes: &[u8]) -> &'static [u8] {
+    let kept: &'static Vec<u8> = Box::leak(Box::new(bytes.to_vec()));
+    kept.as_slice()
+}
+
+/// What a variable's value is by the changes, or `None` if they leave it as it was at the start.
+pub(super) fn answer(name: &[u8]) -> Option<(Option<&'static [u8]>, MayChange)> {
+    let (variable, after) = match parts(name) {
+        Some((variable, after)) => (variable, Some(after)),
+        None => (name, None),
+    };
+    let (mut next, mut last) = (CHANGES.first.get(), None);
+    for _ in 0..usize::MAX {
+        let Some(change) = next else {
+            break;
+        };
+        if is_same_name(change.name, variable) {
+            last = Some(*change);
+        }
+        next = change.next.get();
+    }
+    let change = last?;
+    let value = match after {
+        None => change.value,
+        Some(after) => value_after(variable, after),
+    };
+    Some((value, change.may_change))
+}
+
+/// The value for the name `A=B`, which is `c` where the variable `A` is `B=c`.
+fn value_after(variable: &[u8], after: &[u8]) -> Option<&'static [u8]> {
+    if NAMES_HAVE_SIGNS && let Some((all, _)) = now() {
+        for (name, value) in all {
+            if is_same_name(name, variable) && let Some(found) = after_name(after, value) {
+                return Some(found);
+            }
+        }
+    }
+    None
+}
+
+/// Every variable, or `None` if there has been no change.
+pub(super) fn now() -> Option<(Vec<Variable>, MayChange)> {
+    let first = *CHANGES.first.get()?;
+    let (mut entries, mut all) = (environment(), Vec::new());
+    'entries: for _ in 0..usize::MAX {
+        let Some(entry) = entries.next_bytes() else {
+            break;
+        };
+        if let Some(variable) = parts(entry) {
+            all.push(variable);
+        }
+    }
+    let mut next = Some(first);
+    'changes: for _ in 0..usize::MAX {
+        let Some(change) = next else {
+            break;
+        };
+        all = changed(all, change);
+        next = change.next.get().copied();
+    }
+    Some((all, first.may_change))
+}
+
+fn changed(all: Vec<Variable>, change: &Change) -> Vec<Variable> {
+    let (mut new, mut value) = (Vec::new(), change.value);
+    for variable in all {
+        if !is_same_name(variable.0, change.name) {
+            new.push(variable);
+        } else if change.value.is_some() {
+            // The first entry takes the new value, and any later one stays.
+            new.push((variable.0, value.take().unwrap_or(variable.1)));
+        }
+    }
+    if let Some(value) = value {
+        new.push((change.name, value));
+    }
+    new
+}

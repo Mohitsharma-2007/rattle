@@ -40,6 +40,12 @@ const SAMPLES: &[&str] = &[
     "instance pattern abbrev f : T",
     "instance : instance",
     "f = let instance x = y in let instance = y in instance",
+    "f = let   instance x = y in let   instance = y in instance",
+    "f = violet instance x (M.let instance y)",
+    "pub instances S = (a, b)",
+    "pub   instances S = (a, b)",
+    "xpub instances S = a",
+    "M.pub instances S = a",
     "pub from M {x = from} use from, a",
     "from x = from where open x use a",
 ];

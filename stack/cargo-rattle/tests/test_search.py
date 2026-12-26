@@ -151,6 +151,16 @@ class SearchTests(unittest.TestCase):
         _, err = self.run_search(code=1)
         self.assertIn("index-invalid", err)
 
+    def test_a_version_record_whose_vers_is_not_text_is_refused(self):
+        path = self.index.folder / "packages" / "ht" / "http.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text('{"t":"version","vers":[],"url":"https://github.com/a/b/releases/'
+                        'download/v0.1.0/http-0.1.0.zip","sha256":"%s","size":1,'
+                        '"crates":["http"]}\n' % ("0" * 64), encoding="utf-8", newline="")
+        _, err = self.run_search(code=1)
+        self.assertIn("index-invalid", err)
+        self.assertNotIn("Traceback", err)
+
     def test_a_description_has_its_control_characters_replaced(self):
         self.add("http", {"0.1.0": {}}, "bad \x1b[2J text")
         out, _ = self.run_search()

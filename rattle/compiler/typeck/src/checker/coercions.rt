@@ -156,6 +156,9 @@ impl Checker<'_> {
         requires { HasExpr self.old.cx place }
         ensures { Builds self.old.cx self.new.cx result }
     {
+        if access != Access::Shared {
+            self.use_uniquely(place);
+        }
         let ty = self.cx.reference(access, self.cx.ty(place));
         let borrow = self.cx.add(ExprKind::Borrow(access, place), ty, span);
         if access == Access::Shared && self.may_promote(place) {

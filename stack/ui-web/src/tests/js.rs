@@ -1,6 +1,11 @@
-use crate::js::{Answer, CallError, Response, call, call_snippet, fetch_snippet, is_function_name, ticks_snippet};
+use crate::js::{Answer, CallError, Response, call, call_async, call_snippet, fetch_async, fetch_snippet, is_function_name, ticks_snippet};
 use crate::script::ScriptError;
+use crate::{PAGE, start, ui_bytes, ui_event, ui_stop};
 use json::Value;
+use std::pin::pin;
+use std::task::{Context, Poll, Waker};
+use ui::element::{Element, Node};
+use ui_state::runtime::{App, Outbox};
 
 #[test]
 fn only_dotted_identifiers_name_a_function() {
@@ -10,6 +15,27 @@ fn only_dotted_identifiers_name_a_function() {
     for bad in ["", ".", "a.", ".a", "a..b", "9a", "a b", "a()", "a;b", "a[0]", "a-b", "é", "a.b\n", "alert`1`"] {
         assert!(!is_function_name(bad), "{bad:?}");
         assert_eq!(call_snippet(bad, &[]), Err(CallError::BadName(bad.into())), "{bad:?}");
+    }
+}
+
+#[test]
+fn no_name_can_run_argument_text_as_code() {
+    for bad in [
+        "eval",
+        "Function",
+        "setTimeout",
+        "setInterval",
+        "window.eval",
+        "globalThis.Function",
+        "window.setTimeout",
+        "globalThis.setInterval",
+    ] {
+        assert!(!is_function_name(bad), "{bad:?}");
+        assert_eq!(
+            call_snippet(bad, &[Value::String("alert(1)".into())]),
+            Err(CallError::BadName(bad.into())),
+            "{bad:?}"
+        );
     }
 }
 
@@ -66,7 +92,10 @@ fn a_fetch_result_reads_as_a_whole_status_and_a_body() {
 
 #[test]
 fn ticks_count_up_to_the_last_and_return_it() {
-    assert_eq!(ticks_snippet(10, 3), "for (let i = 1; i <= 3; i++) {\n  await new Promise(done => setTimeout(done, 10));\n  channel.send(i);\n}\nreturn 3;");
+    assert_eq!(
+        ticks_snippet(10, 3),
+        "const sleep = ms => new Promise(done => {\n  if (channel.signal.aborted) return done();\n  let timer;\n  const stop = () => { clearTimeout(timer); done(); };\n  timer = setTimeout(() => { channel.signal.removeEventListener(\"abort\", stop); done(); }, ms);\n  channel.signal.addEventListener(\"abort\", stop, {once: true});\n});\nfor (let i = 1; i <= 3; i++) {\n  await sleep(10);\n  if (channel.signal.aborted) break;\n  channel.send(i);\n}\nreturn 3;"
+    );
 }
 
 #[test]
@@ -74,4 +103,83 @@ fn a_call_outside_a_page_event_is_refused_like_a_script() {
     assert_eq!(call("sum", "f", &[]), Err(CallError::Script(ScriptError::NoPage)));
     assert_eq!(call("click", "f", &[]), Err(CallError::Script(ScriptError::BadChannel("click".into()))));
     assert_eq!(call("sum", "a b", &[]), Err(CallError::BadName("a b".into())));
+}
+
+struct Loader;
+impl App for Loader {
+    type State = String;
+    type Msg = String;
+    fn message(name: &str) -> Option<String> {
+        Some(name.to_owned())
+    }
+    fn update(shown: &mut String, msg: String, send: &mut Outbox<String>) {
+        if msg == "load" {
+            send.spawn(async {
+                let Ok(url) = call_async("page.url", &[]).await else { return "no url".to_owned() };
+                match fetch_async(url.as_str().unwrap_or(""), "GET", None).await {
+                    Ok(Response { status, body }) => format!("{status} {body}"),
+                    Err(error) => format!("{error:?}"),
+                }
+            });
+            "loading".clone_into(shown);
+        } else {
+            *shown = msg;
+        }
+    }
+    fn view(shown: &String) -> Element {
+        Element::node(Node::new("p").unwrap().attr("data-on-click", "load").unwrap().child(Element::text(shown)).unwrap())
+    }
+}
+
+fn dispatch(words: &[u32], text: &str) -> String {
+    let mut bytes: Vec<u8> = words.iter().flat_map(|word| word.to_le_bytes()).collect();
+    bytes.extend_from_slice(text.as_bytes());
+    ui_bytes(bytes.len());
+    PAGE.with_borrow_mut(|slot| slot.as_mut().unwrap().bytes = bytes);
+    ui_event();
+    PAGE.with_borrow(|slot| String::from_utf8(slot.as_ref().unwrap().bytes.clone()).unwrap())
+}
+
+/// The number of the one call a frame asks for.
+fn asked(frame: &str) -> u32 {
+    let (_, rest) = frame.split_once(r#"["ask","#).expect(frame);
+    rest.split_once(',').unwrap().0.parse().unwrap()
+}
+
+#[test]
+fn an_awaited_call_goes_on_with_its_own_answer() {
+    assert!(start::<Loader>(String::new()) > 0);
+    let frame = dispatch(&[0, 0, 1, 2], "");
+    assert!(frame.contains("loading") && frame.contains("url"), "{frame}");
+    let first = asked(&frame);
+    // Another call's answer changes nothing.
+    assert_eq!(dispatch(&[255, first + 9], r#"{"result":"/x"}"#), "[false,false,[]]");
+    let frame = dispatch(&[255, first], r#"{"result":"/x"}"#);
+    assert!(frame.contains(r#"fetch(\"/x\""#), "{frame}");
+    let second = asked(&frame);
+    assert_ne!(first, second);
+    assert_eq!(dispatch(&[255, first], r#"{"result":"/y"}"#), "[false,false,[]]", "the first call is over");
+    let frame = dispatch(&[255, second], r#"{"result":{"status":404,"body":"none"}}"#);
+    assert_eq!(frame, r#"[false,false,[["text",[0],"404 none"]]]"#);
+    // A failure, and a value that is not JSON, are errors the app can show.
+    for (detail, why) in [(r#"{"error":"offline"}"#, "offline"), ("null", "the value is not JSON"), (r#"{"result":1}"#, "not a response")] {
+        let call = asked(&dispatch(&[0, 0, 1, 2], ""));
+        let fetch = asked(&dispatch(&[255, call], r#"{"result":"/x"}"#));
+        assert!(dispatch(&[255, fetch], detail).contains(why), "{detail}");
+    }
+    let late = asked(&dispatch(&[0, 0, 1, 2], ""));
+    ui_stop();
+    // An app started later never hears an answer to the one before it.
+    assert!(start::<Loader>(String::new()) > 0);
+    assert_ne!(asked(&dispatch(&[0, 0, 1, 2], "")), late);
+    assert_eq!(dispatch(&[255, late], r#"{"result":"/x"}"#), "[false,false,[]]");
+    ui_stop();
+}
+
+#[test]
+fn an_awaited_call_with_no_page_or_a_bad_name_fails_at_once() {
+    let mut cx = Context::from_waker(Waker::noop());
+    let refused = |error| Poll::Ready(Err(error));
+    assert_eq!(pin!(call_async("f", &[])).poll(&mut cx), refused(CallError::Script(ScriptError::NoPage)));
+    assert_eq!(pin!(call_async("a b", &[])).poll(&mut cx), refused(CallError::BadName("a b".into())));
 }

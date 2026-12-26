@@ -45,7 +45,7 @@ unpack() {
       exit 1
     }
     case $file in
-      *.deb) ar p "$file" data.tar.zst | tar -xo --zstd -C "$root" ;;
+      *.deb) (set -o pipefail; ar p "$file" data.tar.zst | tar -xo --zstd -C "$root") ;;
       *) tar -xof "$file" -C "$root" ;;
     esac
   done < packages

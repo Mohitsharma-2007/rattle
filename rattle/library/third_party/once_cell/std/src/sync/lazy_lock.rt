@@ -26,6 +26,25 @@ impl<T, F: FnOnce() -> T + Unconditional> LazyLock<T, F> {
     pub fn force(this: &LazyLock<T, F>) -> &T {
         this.value.get_or_init(|| this.init.take().unwrap()())
     }
+
+    /// It makes the value if there is none, as `force` does.
+    #[partial]
+    pub fn force_mut(this: &mut LazyLock<T, F>) -> &mut T {
+        LazyLock::force(this);
+        this.value.get_mut().unwrap()
+    }
+}
+
+impl<T, F> LazyLock<T, F> {
+    /// It neither makes the value nor waits for it.
+    pub fn get(this: &LazyLock<T, F>) -> Option<&T> {
+        this.value.get()
+    }
+
+    /// It doesn't make the value.
+    pub fn get_mut(this: &mut LazyLock<T, F>) -> Option<&mut T> {
+        this.value.get_mut()
+    }
 }
 
 impl<T, F: FnOnce() -> T + Unconditional> Deref for LazyLock<T, F> {

@@ -5,21 +5,54 @@
 
 from RattleDescriptions.Io.Known use Run
 pub from RattleDescriptions.Io.Launched use inputs_name, started_in
-from RattleDescriptions.Io.Models use strings_in
-from RattleDescriptions.Io.Started use arguments_in, environment_in, only_started, started_with
+from RattleDescriptions.Io.Models use strings_in, strings_model
+from RattleDescriptions.Io.Started use
+    EnvironmentIsFixed, EnvironmentMayChange, arguments_in, environment_in, only_started,
+    started_by, started_with
+from RattleDescriptions.Proofs.IoModels use strings_from_marked, strings_unmarked
 from RattleLinuxInputs.Inputs use Inputs
-from RattleOwnership.Model use left_of, right_of
+from RattleOwnership.Model use Model, end_of, left_of, mark_end, number, pair, right_of
 from RattleStatements.Io.Models use strings_are
-from std.Path use ap, refl, ◌∙◌, ◌≡◌
+from std.Bool use Bool, false, true
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 
-pub are_the_inputs : (inputs : Inputs) (run : Run)
-    → started_in run ≡ started_with inputs
+mark_is_unseen : (m : Model) → strings_in (mark_end m) ≡ strings_in m
+unfolding strings_in
+mark_is_unseen = strings_from_marked
+
+pub is_unmarked : (inputs : Inputs) → end_of (started_with inputs) ≡ 0
+unfolding strings_model
+is_unmarked inputs = strings_unmarked inputs.environment
+
+is_marked : (m : Model) → end_of (mark_end m) ≡ 1
+is_marked (number _) = refl
+is_marked (pair _ rest) = is_marked rest
+
+-- Whether or not its program is marked, a run has the inputs that it was given.
+pub are_the_inputs : (is_confined : Bool) (inputs : Inputs) (run : Run)
+    → started_in run ≡ started_by is_confined (started_with inputs)
     → (arguments_in run ≡ inputs.arguments) × (environment_in run ≡ inputs.environment)
-are_the_inputs inputs _ e = (ap (λ m. strings_in (left_of m)) e ∙ strings_are inputs.arguments,
+are_the_inputs true inputs _ e = (ap (λ m. strings_in (left_of m)) e ∙ strings_are inputs.arguments,
     ap (λ m. strings_in (right_of m)) e ∙ strings_are inputs.environment)
+are_the_inputs false inputs _ e =
+    (ap (λ m. strings_in (left_of m)) e ∙ strings_are inputs.arguments,
+      ap (λ m. strings_in (right_of m)) e
+        ∙ mark_is_unseen (strings_model inputs.environment)
+        ∙ strings_are inputs.environment)
+
+pub may_change : (is_confined : Bool) (started : Model) (run : Run)
+    → is_confined ≡ false
+    → started_in run ≡ started_by is_confined started
+    → EnvironmentMayChange run
+may_change false started _ _ e = ap end_of e ∙ is_marked started
+may_change true _ _ clash _ = absurd (cc only clash)
+
+-- A program that may change its environment is never one whose environment is fixed.
+pub not_both : (run : Run) → EnvironmentMayChange run → EnvironmentIsFixed run → ⊥
+not_both _ changes is_fixed = let clash = sym changes ∙ is_fixed in absurd (omega only clash)
 
 -- So in a claim the two names mean just what they say, whatever the encoding.
 pub in_a_claim : (inputs : Inputs)
     → let run = only_started (started_with inputs) in
       (arguments_in run ≡ inputs.arguments) × (environment_in run ≡ inputs.environment)
-in_a_claim inputs = are_the_inputs inputs (only_started (started_with inputs)) refl
+in_a_claim inputs = are_the_inputs true inputs (only_started (started_with inputs)) refl

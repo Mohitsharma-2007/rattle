@@ -1,0 +1,51 @@
+takes one field, and is called:
+  has first
+  drops first
+  after the call
+  drops second
+takes one field, and is never called:
+  drops first
+  after the closure
+  drops second
+a `move` closure that reads a number:
+  8 and 8
+  after the closure
+  drops first
+  drops second
+a `move` closure that only mentions a variable:
+  is called
+  after the closure
+  drops mentioned
+a `move` closure whose match takes nothing:
+  is called
+  after the closure
+  drops left
+  drops right
+a closure in a closure:
+  has first
+  after the inner closure's call
+  after the outer closure's call
+  drops first
+  drops second
+a field in a box:
+  drops second
+  drops first
+  drops third
+  after the call
+takes one field and borrows another:
+  has second
+  drops first
+  after the call
+  drops second
+a closure that is returned:
+  drops first
+  drops second
+  14
+how many hold what is beside a name:
+  2 of 6
+  2
+only borrows:
+  4
+  13 and 13
+  drops renamed
+  drops second

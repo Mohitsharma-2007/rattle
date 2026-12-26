@@ -1,40 +1,40 @@
-error: a value that can't be dropped is lost here; pass it on, or give its type `Drop` by a derive or a bound
+error[lost-value]: a value that can't be dropped is lost here; pass it on, or give its type `Drop` by a derive or a bound
   --> linear.rt:19:9
    |
 19 |         return;
    |         ^^^^^^
 
-error: a value that can't be dropped is lost here; pass it on, or give its type `Drop` by a derive or a bound
+error[lost-value]: a value that can't be dropped is lost here; pass it on, or give its type `Drop` by a derive or a bound
   --> linear.rt:24:39
    |
 24 | fn bad_assigned_field(mut open: Open) {
    |                                       ^
 
-error: a value that can't be dropped is lost here; pass it on, or give its type `Drop` by a derive or a bound
+error[lost-value]: a value that can't be dropped is lost here; pass it on, or give its type `Drop` by a derive or a bound
   --> linear.rt:29:5
    |
 29 |     open = other;
    |     ^^^^^^^^^^^^
 
-error: a value that can't be dropped is lost here; pass it on, or give its type `Drop` by a derive or a bound
+error[lost-value]: a value that can't be dropped is lost here; pass it on, or give its type `Drop` by a derive or a bound
   --> linear.rt:33:43
    |
 33 | fn bad_put_together_again(mut open: Open) {
    |                                           ^
 
-error: a value that can't be dropped is lost here; pass it on, or give its type `Drop` by a derive or a bound
+error[lost-value]: a value that can't be dropped is lost here; pass it on, or give its type `Drop` by a derive or a bound
   --> linear.rt:80:5
    |
 80 |     number?;
    |     ^^^^^^^
 
-error: a value that can't be dropped is lost here; pass it on, or give its type `Drop` by a derive or a bound
+error[lost-value]: a value that can't be dropped is lost here; pass it on, or give its type `Drop` by a derive or a bound
   --> linear.rt:88:13
    |
 88 |             break;
    |             ^^^^^
 
-error: a value that can't be dropped is lost here; pass it on, or give its type `Drop` by a derive or a bound
+error[lost-value]: a value that can't be dropped is lost here; pass it on, or give its type `Drop` by a derive or a bound
    --> linear.rt:102:47
     |
 102 | fn bad_guarded_arm(open: Open, is_done: bool) {
@@ -44,7 +44,7 @@ note: the value is at linear.rt:102:20
 102 | fn bad_guarded_arm(open: Open, is_done: bool) {
     |                    ^^^^
 
-error: this value may have been moved
+error[moved-value]: this value may have been moved
    --> linear.rt:136:14
     |
 136 |     u8::eq(&*guard, &turn)
@@ -54,7 +54,7 @@ note: the move is at linear.rt:135:9
 135 |     let Guard { turn, value: _, lock: _ } = guard;
     |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-error: this value may have been moved
+error[moved-value]: this value may have been moved
    --> linear.rt:141:75
     |
 141 |         Guard { turn, value: _, lock: _ } => _ = core::mem::replace(&mut *guard, turn),

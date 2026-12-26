@@ -1,0 +1,92 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! `--weak-contracts`: whether antt can prove that a contract says less than it seems to.
+
+ghost { from Rattle.antt.specs.Panics use AnttMayPanic };
+
+use crate::{Interfaces, Prover};
+use antt::{Interface, Later, Location};
+use base::ItemId;
+use pool::Pool;
+use statements::{Question, Weakness};
+
+/// A clause that antt proved says nothing, or a `requires` that it proved no arguments meet.
+#[derive(Drop)]
+pub struct Weak {
+    pub location: Location,
+    pub weakness: Weakness,
+}
+
+impl Weak {
+    #[never_panics]
+    pub fn message(&self) -> String {
+        match &self.weakness {
+            Weakness::NeverMet => String::from(
+                "no arguments meet this `requires`, so each `ensures` of the function holds of any result",
+            ),
+            Weakness::AnyResult(Some(name)) => format!(
+                "`{}` holds of any result, so it says nothing about what the function returns",
+                name.as_str()
+            ),
+            Weakness::AnyResult(None) => String::from(
+                "this `ensures` holds of any result, so it says nothing about what the function returns",
+            ),
+        }
+    }
+}
+
+/// Each question is checked alone, beside the crate's checked theorem. So a refusal, a limit or an error in
+/// one says nothing of the others, and none of them can change the verdict.
+pub(super) fn find_weak(
+    prover: &Prover,
+    krate: &str,
+    questions: Vec<Question>,
+    interfaces: &Interfaces,
+    checked: &Interface,
+    pool: &Pool,
+) -> Vec<Weak>
+    panics_only_if { AnttMayPanic }
+{
+    // A private function's question has a copy of its contract, which cites itself there.
+    let path = statements::Library::PrivateContracts.path(krate);
+    let mut proved: Vec<(ItemId, Weak)> = Vec::new();
+    for question in questions {
+        let Question {
+            module,
+            item,
+            location,
+            weakness,
+        } = question;
+        // As `Assembly::assemble` has antt read the theorem.
+        let mut project = prover.project();
+        for (below, interface) in interfaces {
+            if below.as_str() != krate {
+                project.add_stored(interface, Later::Shared);
+            }
+        }
+        project.add_interface(checked);
+        // A check that exported nothing at all would need every crate's records. This one names no new
+        // item, since the theorem lists each item that the step named.
+        project.export(&path);
+        project.add_module(path.clone(), module);
+        if prover.check_on(project, pool).is_ok() {
+            proved.push((item, Weak { location, weakness }));
+        }
+    }
+
+    // Every `ensures` follows from a `requires` that no arguments meet, so only that one is worth saying.
+    let mut never_met = Vec::new();
+    for (item, weak) in &proved {
+        if weak.weakness == Weakness::NeverMet {
+            never_met.push(*item);
+        }
+    }
+    let mut found = Vec::new();
+    for (item, weak) in proved {
+        if weak.weakness == Weakness::NeverMet || !never_met.contains(&item) {
+            found.push(weak);
+        }
+    }
+    found
+}

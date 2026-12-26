@@ -1,4 +1,4 @@
-error: a value that can't be dropped is lost here; pass it on, or give its type `Drop` by a derive or a bound
+error[lost-value]: a value that can't be dropped is lost here; pass it on, or give its type `Drop` by a derive or a bound
   --> inherited_drop.rt:13:34
    |
 13 | fn unlisted(_it: Box<dyn Bytes>) {}

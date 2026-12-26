@@ -16,7 +16,7 @@
 //! Unicode, Inc. The license is in
 //! `rattle/library/core/src/third_party/unicode`.
 
-use super::{Catalog, language, lookup, normalize_locale};
+use super::{Catalog, interpolate, language, lookup, normalize_locale};
 use std::fmt::Display;
 
 /// A plural category. The names are CLDR's, and are only names: Latvian uses
@@ -77,6 +77,17 @@ impl Catalog {
             }
         }
         None
+    }
+
+    /// The message that [`Self::plural`] finds for `number`, with its
+    /// placeholders filled as [`Self::format`] does. `{number}` is the
+    /// number as given, unless `values` has a `number` of its own, such as
+    /// one written with the language's separators. Without a message, `key`
+    /// stands in for it.
+    pub fn format_plural(&self, locale: &str, key: &str, number: impl Display, values: &[(&str, &str)]) -> String {
+        let number = number.to_string();
+        let message = self.plural(locale, key, &number).unwrap_or(key);
+        interpolate(message, &[values, &[("number", number.as_str())]].concat())
     }
 }
 

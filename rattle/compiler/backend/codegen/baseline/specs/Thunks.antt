@@ -114,8 +114,9 @@ names_type generics term =
 
 abbrev pub OpensFrame : (size : ℕ) → Fragment
 OpensFrame size = Given (size ≤ 2 ^ 31) (
-    StoreWord (below Register.Rsp 8) Register.Rbp
-    ▹ Is (Instruction.Lea Register.Rbp (below Register.Rsp 8))
+    Is (Instruction.Lea Register.Rsp (below Register.Rsp 8))
+    ▹ StoreWord (above Register.Rsp 0) Register.Rbp
+    ▹ Is (Instruction.Lea Register.Rbp (above Register.Rsp 0))
     ▹ Is (Instruction.Lea Register.Rsp (below Register.Rbp size))
     ▹ CheckStack)
 
@@ -127,8 +128,9 @@ LoadsBack lowest index =
 abbrev pub Leaves : Plan → Returning → Fragment
 Leaves plan way =
     GiveResult plan way
-    ▹ Is (Instruction.Lea Register.Rsp (above Register.Rbp 8))
-    ▹ Is (Instruction.Mov Register.Rbp (Mem (above Register.Rbp 0)))
+    ▹ Is (Instruction.Lea Register.Rsp (above Register.Rbp 0))
+    ▹ Is (Instruction.Mov Register.Rbp (Mem (above Register.Rsp 0)))
+    ▹ Is (Instruction.Lea Register.Rsp (above Register.Rsp 8))
     ▹ Is Instruction.Ret
 
 abbrev pub move_from : OwnMove → Move

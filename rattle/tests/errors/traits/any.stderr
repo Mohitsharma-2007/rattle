@@ -28,10 +28,16 @@ error: this uses an `impl Trait` as `Any`, which its real type doesn't implement
 32 | fn of_one_inside_another() -> TypeId {
    | ^
 
-error: `&dyn Of<T> + Of<u8> + Both<T>` doesn't implement `Any`, since `dyn Of<T> + Of<u8> + Both<T>` doesn't implement `Spelled`
-  --> any.rt:41:5
+error: `{closure}` doesn't implement `Any`, since `{closure}` doesn't implement `Spelled`
+  --> any.rt:37:5
    |
-41 |     TypeId::of::<&'static dyn Both<T>>()
+37 |     id_of(&|| ())
+   |     ^^^^^^^^^^^^^
+
+error: `&dyn Of<T> + Of<u8> + Both<T>` doesn't implement `Any`, since `dyn Of<T> + Of<u8> + Both<T>` doesn't implement `Spelled`
+  --> any.rt:45:5
+   |
+45 |     TypeId::of::<&'static dyn Both<T>>()
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-found 6 errors
+found 7 errors

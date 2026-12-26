@@ -1,0 +1,14 @@
+# The current plan: the next milestones and what each needs.
+# Enforced by: check_project_yaml.py (shape); each milestone names the TODO
+# ids it needs
+schema: plan-v1
+document: PLAN
+purpose: "The current plan: the next milestones and what each needs."
+enforced_by: "check_project_yaml.py (shape); each milestone names the TODO ids it needs"
+row_shapes:
+  milestones: [id, goal, todo]
+milestones: []
+# milestones row:
+# - id: kebab-case id
+#   goal: what it delivers
+#   todo: TODO.yaml ids

@@ -1,0 +1,7 @@
+error: this attribute can't go here
+ --> thread_local_static.rt:7:7
+  |
+7 |     #[thread_local]
+  |       ^^^^^^^^^^^^
+
+found 1 error

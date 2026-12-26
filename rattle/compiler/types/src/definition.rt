@@ -35,6 +35,9 @@ pub use contents::Contents;
 use encoding::{DecodeError, DecodeErrorKind, Decoder, Encode, Encoder, compact};
 pub use footprint::Footprint;
 
+/// The name of the field that holds a union's bytes, which no program can write.
+pub const UNION_ROOM: &str = "<union>";
+
 /// A marker trait and its conditions.
 pub type MarkerRule = (ItemId, List<(u32, ItemId)>);
 
@@ -804,6 +807,12 @@ impl Variant {
 
     pub fn name(&self) -> &str {
         self.name.as_str()
+    }
+
+    /// Whether this is a union: each field that it was written with is an array of no elements, and
+    /// the last is the room that they share.
+    pub fn is_union(&self) -> bool {
+        matches!(self.fields().last(), Some(field) if field.name() == UNION_ROOM)
     }
 
     pub fn form(&self) -> Form {

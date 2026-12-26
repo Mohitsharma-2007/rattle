@@ -1,0 +1,11 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+// The address of a thread's own static isn't in the import table.
+
+unsafe extern "C" {
+    #[thread_local]
+    static own: i32;
+}
+
+fn main() {}

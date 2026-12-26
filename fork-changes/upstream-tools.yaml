@@ -1,0 +1,32 @@
+# Copyright 2026 Open Rattle contributors
+# SPDX-License-Identifier: Apache-2.0
+
+files:
+  - {"path": "rattle/bazel/run_tests.sh", "change": "edited", "why": "bazel run_tests.sh: the last test was dropped without a trailing newline (anthropics/rattle#299)"}
+  - {"path": "antt/bench/cross/real.sh", "change": "edited", "why": "bench/cross: an unwritable OUT silently discarded the whole run (anthropics/rattle#300)"}
+  - {"path": "antt/bench/cross/run.sh", "change": "edited", "why": "bench/cross: an unwritable OUT silently discarded the whole run (anthropics/rattle#300)"}
+  - {"path": "antt/bench/cross/run_negpath.sh", "change": "edited", "why": "bench/cross: an unwritable OUT silently discarded the whole run (anthropics/rattle#300)"}
+  - {"path": "antt/bench/workload/gen/copies.py", "change": "edited", "why": "bench copies.py: a comment after 'where' hid the constructors from renaming (anthropics/rattle#293)"}
+  - {"path": "antt/tools/carry-text/carry_text.py", "change": "edited", "why": "carry-text: a mistyped --check must not become a write (anthropics/rattle#291)"}
+  - {"path": "antt/tools/carry-nat/carry_nat.py", "change": "edited", "why": "carry-nat: a mistyped --check must not become a write (anthropics/rattle#1602)"}
+  - {"path": "antt/tools/antt_lines.py", "change": "edited", "why": "antt_lines: chained must not rewrite list syntax inside strings and comments (anthropics/rattle#292)"}
+  - {"path": "antt/tools/front-page/counts.py", "change": "edited", "why": "front-page counts: a #[cfg(test)] braced use left its ';' to be counted (anthropics/rattle#295)"}
+  - {"path": "antt/tools/second-reading/fresh.sh", "change": "edited", "why": "second-reading fresh.sh: two failed checks could pass the gate (anthropics/rattle#297)"}
+  - {"path": "antt/tools/call-twins/tree.py", "change": "edited", "why": "call-twins/tree.py: refuse a DST that is, holds, or stands inside SRC (anthropics/rattle#290)"}
+  - {"path": "antt/port/cubical/regen.sh", "change": "edited", "why": "port/cubical regen.sh: a relative WORKDIR was resolved (and rm -rf'd) in the tree (anthropics/rattle#298)"}
+  - {"path": "antt/tools/par-tests/par_tests.py", "change": "edited", "why": "par-tests: reject non-ASCII digits in --pool and leading-dash LIST (anthropics/rattle#139)"}
+  - {"path": "antt/tools/front-page/counts.py", "change": "edited", "why": "front-page/counts: match cfg(test) with word boundary and either any() order (anthropics/rattle#140)"}
+  - {"path": "antt/tools/nesting-floor/floor.py", "change": "edited", "why": "nesting-floor: let floor.py --cases pass in an Ubuntu 26.04 desktop session (anthropics/rattle#361)"}
+  - {"path": "antt/bench/cross/real.sh", "change": "edited", "why": "antt: print the usage text again, not the license header (anthropics/rattle#1427)"}
+  - {"path": "antt/bench/cross/run.sh", "change": "edited", "why": "antt: print the usage text again, not the license header (anthropics/rattle#1427)"}
+  - {"path": "antt/bench/cross/run_negpath.sh", "change": "edited", "why": "antt: print the usage text again, not the license header (anthropics/rattle#1427)"}
+  - {"path": "antt/tools/second-reading/fresh.sh", "change": "edited", "why": "antt: print the usage text again, not the license header (anthropics/rattle#1427)"}
+  - {"path": "antt/mathlib/tools/find.py", "change": "edited", "why": "mathlib: let find.py -w and -S run on macOS (anthropics/rattle#1429)"}
+  - {"path": "antt/crates/antt/tests/cli_interface.rs", "change": "edited", "why": "antt: remove the folders that the cli_interface tests leave (anthropics/rattle#1575)"}
+  - {"path": "antt/tools/call-twins/libtwins.py", "change": "edited", "why": "antt: keep multi.py and libtwins.py from leaving __pycache__ (anthropics/rattle#1588)"}
+  - {"path": "antt/tools/sketch-sweep/multi.py", "change": "edited", "why": "antt: keep multi.py and libtwins.py from leaving __pycache__ (anthropics/rattle#1588)"}
+  - {"path": "antt/tools/long-mismatches/long_mismatches.py", "change": "edited", "why": "Fix/antt tools pycache clean (anthropics/rattle#337)"}
+  - {"path": "antt/tools/paste-back/paste_back.py", "change": "edited", "why": "Fix/antt tools pycache clean (anthropics/rattle#337)"}
+  - {"path": "rattle/examples/zlib/benchmark/corpus.js", "change": "edited", "why": "zlib benchmark corpus: short files gave empty/wrong-sized pieces (anthropics/rattle#302)"}
+  - {"path": "rattle/examples/zlib/benchmark/report.js", "change": "edited", "why": "zlib benchmark report: uneven repeats printed NaN or hid a repeat (anthropics/rattle#305)"}
+  - {"path": "antt/tools/antt_lines.py", "change": "edited", "why": "A list that holds a quoted text is still rewritten"}

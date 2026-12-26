@@ -11,7 +11,7 @@
 //! **A restriction** of the context ([`crate::sem::Sem::assume`]) is a SUBSTITUTION: `i = 0` puts 0 for i, `i = j`
 //! puts one variable for the other, φ puts ⊤ for φ. The model's values are normal forms, and substitution
 //! normalizes again; so "under the face" is: every judgment first puts the restriction through what it
-//! is handed ([`Model::forced`]). There is no Kan operation here: no `coe`, no `hcom`, no `V`.
+//! is handed ([`Model::forced`]). Of the Kan operations the model has `coe` alone, and it is the parent module's.
 
 use super::{Model, Node, Val, VarId};
 use crate::sem::Ask;

@@ -4,7 +4,7 @@ mod at_once;
 mod condvar;
 mod object;
 
-pub use condvar::{Condvar, Listener};
+pub use condvar::{Condvar, Listener, WaitTimeoutResult};
 pub use object::{MutexGuardDyn, RefMutex};
 use core::cell::UnsafeCell;
 use core::marker::{Owns, PhantomData};

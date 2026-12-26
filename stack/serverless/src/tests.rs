@@ -9,6 +9,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::thread;
 
+mod clouds;
+mod edge;
+
 fn handler(f: impl Fn(&Call) -> Response + Send + Sync + 'static) -> Handler {
     Box::new(f)
 }

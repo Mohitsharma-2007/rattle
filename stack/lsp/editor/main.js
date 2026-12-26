@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // The editor's side of the Rattle language server: starts the program that the
-// user's own settings name, and shows its errors, hovers, definitions and
-// completions. It has no other parts, downloads nothing and sends nothing.
+// user's own settings name, and shows its errors, hovers, definitions,
+// references and completions. It has no other parts, downloads nothing and
+// sends nothing.
 "use strict";
 
 const vscode = require("vscode");
@@ -35,8 +36,10 @@ function activate(context) {
         })),
         workspace.onDidSaveTextDocument((document) => tell("didSave", document)),
         workspace.onDidCloseTextDocument((document) => tell("didClose", document)),
+        languages.registerDocumentSymbolProvider(FILES, {provideDocumentSymbols: symbols}),
         languages.registerHoverProvider(FILES, {provideHover: hover}),
         languages.registerDefinitionProvider(FILES, {provideDefinition: definition}),
+        languages.registerReferenceProvider(FILES, {provideReferences: references}),
         languages.registerCompletionItemProvider(FILES, {provideCompletionItems: completion}, ".", ":"),
     );
     return restart();
@@ -93,7 +96,7 @@ async function start() {
         processId: process.pid,
         rootUri: folders[0]?.uri ?? null,
         workspaceFolders: folders,
-        capabilities: {},
+        capabilities: {textDocument: {documentSymbol: {hierarchicalDocumentSymbolSupport: true}}},
     });
     if (!answer || client !== started) return;
     started.tell("initialized", {});
@@ -125,9 +128,9 @@ function tell(what, document, params = {textDocument: {uri: document.uri.toStrin
     }
 }
 
-function ask(what, document, {line, character}) {
+function ask(what, document, {line, character}, context) {
     if (!isReady) return null;
-    return client.ask(`textDocument/${what}`, {textDocument: {uri: document.uri.toString()}, position: {line, character}});
+    return client.ask(`textDocument/${what}`, {textDocument: {uri: document.uri.toString()}, position: {line, character}, context});
 }
 
 async function hover(document, position) {
@@ -140,6 +143,10 @@ async function definition(document, position) {
     return (await ask("definition", document, position))?.map(place);
 }
 
+async function references(document, position, {includeDeclaration}) {
+    return (await ask("references", document, position, {includeDeclaration}))?.map(place);
+}
+
 async function completion(document, position) {
     const found = await ask("completion", document, position);
     if (!found) return null;
@@ -149,6 +156,18 @@ async function completion(document, position) {
         return Object.assign(item, {sortText, detail});
     });
     return new vscode.CompletionList(items, found.isIncomplete);
+}
+
+async function symbols(document) {
+    if (!isReady) return null;
+    const found = await client.ask("textDocument/documentSymbol", {textDocument: {uri: document.uri.toString()}});
+    return found?.map(symbol);
+}
+
+function symbol({name, kind, range: whole, selectionRange, children = []}) {
+    const item = new vscode.DocumentSymbol(name, "", kind - 1, range(whole), range(selectionRange));
+    item.children = children.map(symbol);
+    return item;
 }
 
 function notice(method, params) {

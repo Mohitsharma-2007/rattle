@@ -62,6 +62,8 @@ pub enum Discard {
     NoToken,
     /// Too short to hold the sample of header protection.
     NoSample,
+    /// There is no key for it: it comes too early, or its key was thrown away.
+    NoKeys,
     /// The tag is wrong: another key, or the packet was changed.
     Forged,
 }
@@ -75,6 +77,7 @@ impl std::fmt::Display for Discard {
             Discard::Versions => "the list of versions is empty or cut",
             Discard::NoToken => "the Retry packet has no token",
             Discard::NoSample => "the packet is too short to sample",
+            Discard::NoKeys => "there is no key for the packet",
             Discard::Forged => "the tag does not match",
         })
     }

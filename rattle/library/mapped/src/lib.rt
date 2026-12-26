@@ -1,0 +1,86 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! An allocator that gives each block pages of its own, and gives them back when the block is freed.
+
+#![total]
+
+use core::alloc::{AllocError, Allocator};
+use core::marker::Owns;
+use core::operations::{addr, map_pages, unmap_pages, with_addr};
+
+/// Every host's page size is a multiple of this.
+const PAGE: usize = 4096;
+
+/// Any thread may use it, and free any block.
+#[derive(Clone, Copy)]
+pub struct Mapped;
+
+unsafe impl Allocator for Mapped {
+    ghost heap = { λ _. specs.the_heap };
+    ghost Extra = { specs.Extra };
+
+    fn allocate(&self, size: usize, align: usize) -> Result<*mut u8, AllocError> {
+        let block = BLOCKS.map(size, align);
+        if unsafe { addr(block) } == 0 {
+            return Err(AllocError);
+        }
+        Ok(block)
+    }
+
+    unsafe fn deallocate(&self, block: *mut u8, size: usize, align: usize) {
+        unsafe { BLOCKS.unmap(block, size, align) }
+    }
+
+    /// The host gives new pages as zeros.
+    fn allocate_zeroed(&self, size: usize, align: usize) -> Result<*mut u8, AllocError> {
+        let block = BLOCKS.map(size, align);
+        if unsafe { addr(block) } == 0 {
+            return Err(AllocError);
+        }
+        Ok(block)
+    }
+}
+
+struct Blocks {
+    /// No code uses this. Proofs file the record of live blocks under its address.
+    ledger: u8,
+}
+
+unsafe impl Owns for Blocks {
+    ghost Value = { Unit };
+    ghost decode = { λ _ _. tt };
+    ghost definition = { specs.blocks_definition };
+}
+
+unsafe impl Sync for Blocks {}
+
+static BLOCKS: Blocks = Blocks { ledger: 0 };
+
+/// These take `self` only so that a caller names the ledger.
+impl Blocks {
+    /// It gives null if the host refuses memory. An empty block has no pages.
+    fn map(&self, size: usize, align: usize) -> *mut u8
+        requires { specs.IsAlignment align }
+        ensures* { specs.maybe_block result size align }
+    {
+        unsafe {
+            if size == 0 {
+                return with_addr(0 as *const u8, align);
+            }
+            if align > PAGE {
+                return 0 as *mut u8;
+            }
+            map_pages(size)
+        }
+    }
+
+    unsafe fn unmap(&self, block: *mut u8, size: usize, align: usize)
+        requires* { specs.bytes_at block size }
+        requires* { specs.backing block size align }
+    {
+        if size == 0 {
+            return;
+        }
+        unsafe { unmap_pages(block, size) }
+    }
+}

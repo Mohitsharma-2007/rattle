@@ -11,7 +11,7 @@ enforcement:
   every-listed-edit-says-why:
   - test:.github/scripts/test_fork_changes.py::test_empty_reason
   upstream-arrives-only-through-a-reviewed-pull-request:
-  - workflow:.github/workflows/upstream-sync.yml
+  - workflow:.github/workflows/upstream-sync.yml::Merge upstream into a branch and open a pull request
 body:
   every-edit-to-an-upstream-file-is-listed: Every upstream file the fork edits, renames or deletes has a row in FORK-CHANGES.yaml (Apache 2.0 section 4(b)), and a row goes away when upstream takes the change.
   every-listed-edit-says-why: Each row names its reason, so an upstream merge knows what it may drop.

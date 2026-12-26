@@ -1,22 +1,22 @@
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> opened.rt:29:67
    |
 29 | fn bad_boxed_for_good(d: &dyn Shape) -> Box<dyn Shape> { Box::new(d.clone()) }
    |                                                                   ^^^^^^^^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> opened.rt:31:66
    |
 31 | fn bad_boxed_in_closure(d: &dyn Shape) -> Box<dyn Any> { let c = d.clone(); (move || -> Box<dyn Any> { Box::new(c) })() }
    |                                                                  ^^^^^^^^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> opened.rt:32:60
    |
 32 | fn bad_opened_in_closure(d: &dyn Shape) -> Box<dyn Any> { (|| -> Box<dyn Any> { Box::new(d.clone()) })() }
    |                                                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-error: this is assigned while it is borrowed
+error[borrow-conflict]: this is assigned while it is borrowed
   --> opened.rt:37:91
    |
 37 | fn bad_changed() -> u8 { let mut x = 1; let d: &dyn Shape = &Lent(&x); let c = d.clone(); x = 2; c.sides() }
@@ -26,7 +26,7 @@ note: the borrow is at opened.rt:37:67
 37 | fn bad_changed() -> u8 { let mut x = 1; let d: &dyn Shape = &Lent(&x); let c = d.clone(); x = 2; c.sides() }
    |                                                                   ^^
 
-error: this is assigned while it is borrowed
+error[borrow-conflict]: this is assigned while it is borrowed
   --> opened.rt:38:98
    |
 38 | fn bad_changed_before_drop() { let mut x = 1; let d: &dyn Shape = &Lent(&x); let _c = d.clone(); x = 2; }
@@ -36,7 +36,7 @@ note: the borrow is at opened.rt:38:73
 38 | fn bad_changed_before_drop() { let mut x = 1; let d: &dyn Shape = &Lent(&x); let _c = d.clone(); x = 2; }
    |                                                                         ^^
 
-error: this is assigned while it is borrowed
+error[borrow-conflict]: this is assigned while it is borrowed
   --> opened.rt:39:112
    |
 39 | fn bad_changed_in_list() { let mut x = 1; let d: &dyn Shape = &Lent(&x); let c = d.clone(); let all = vec![c]; x = 2; drop(all); }
@@ -46,7 +46,7 @@ note: the borrow is at opened.rt:39:69
 39 | fn bad_changed_in_list() { let mut x = 1; let d: &dyn Shape = &Lent(&x); let c = d.clone(); let all = vec![c]; x = 2; drop(all); }
    |                                                                     ^^
 
-error: this is assigned while it is borrowed
+error[borrow-conflict]: this is assigned while it is borrowed
   --> opened.rt:40:129
    |
 40 | fn bad_changed_in_closure() -> u8 { let mut x = 1; let d: &dyn Shape = &Lent(&x); let c = d.clone(); let f = move || c.sides(); x = 2; f() }
@@ -56,7 +56,7 @@ note: the borrow is at opened.rt:40:78
 40 | fn bad_changed_in_closure() -> u8 { let mut x = 1; let d: &dyn Shape = &Lent(&x); let c = d.clone(); let f = move || c.sides(); x = 2; f() }
    |                                                                              ^^
 
-error: a borrowed value doesn't live long enough
+error[short-lived-value]: a borrowed value doesn't live long enough
   --> opened.rt:41:115
    |
 41 | fn bad_dangles() { let _b: Box<dyn Any + '_>; let x = 1; let d: &dyn Shape = &Lent(&x); _b = Box::new(d.clone()); }
@@ -66,13 +66,13 @@ note: the borrow is at opened.rt:41:84
 41 | fn bad_dangles() { let _b: Box<dyn Any + '_>; let x = 1; let d: &dyn Shape = &Lent(&x); _b = Box::new(d.clone()); }
    |                                                                                    ^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> opened.rt:47:61
    |
 47 | fn bad_gives_longer<'a>(d: &dyn Holds<'a>) -> &'static u8 { d.clone().get() }
    |                                                             ^^^^^^^^^
 
-error: a borrowed value doesn't live long enough
+error[short-lived-value]: a borrowed value doesn't live long enough
   --> opened.rt:50:77
    |
 50 | fn bad_takes_a_local<'a>(d: &mut dyn Holds<'a>) { let y = 2; d.me().set(&y) }
@@ -82,7 +82,7 @@ note: the borrow is at opened.rt:50:73
 50 | fn bad_takes_a_local<'a>(d: &mut dyn Holds<'a>) { let y = 2; d.me().set(&y) }
    |                                                                         ^^
 
-error: a borrowed value doesn't live long enough
+error[short-lived-value]: a borrowed value doesn't live long enough
   --> opened.rt:51:131
    |
 51 | fn bad_takes_it_later() -> u8 { let mut l = Lent(&1); let d: &mut dyn Holds<'_> = &mut l; let m = d.me(); { let y = 2; m.set(&y); } *l.0 }
@@ -92,7 +92,7 @@ note: the borrow is at opened.rt:51:126
 51 | fn bad_takes_it_later() -> u8 { let mut l = Lent(&1); let d: &mut dyn Holds<'_> = &mut l; let m = d.me(); { let y = 2; m.set(&y); } *l.0 }
    |                                                                                                                              ^^
 
-error: a borrowed value doesn't live long enough
+error[short-lived-value]: a borrowed value doesn't live long enough
   --> opened.rt:52:131
    |
 52 | fn bad_hides_a_later_loan() { let _b: Box<dyn Any + '_>; let y = 2; let d: &dyn Holds<'_> = &Lent(&1); _b = Box::new(d.with(&y)); }
@@ -102,7 +102,7 @@ note: the borrow is at opened.rt:52:125
 52 | fn bad_hides_a_later_loan() { let _b: Box<dyn Any + '_>; let y = 2; let d: &dyn Holds<'_> = &Lent(&1); _b = Box::new(d.with(&y)); }
    |                                                                                                                             ^^
 
-error: a borrowed value doesn't live long enough
+error[short-lived-value]: a borrowed value doesn't live long enough
   --> opened.rt:59:151
    |
 59 | fn bad_second_use(stop: bool) -> Box<dyn Shape> { let x = 1; let d: &dyn Shape = &Lent(&x); let c = d.clone(); if stop { c.keep(); loop {} } c.keep() }
@@ -112,13 +112,13 @@ note: the borrow is at opened.rt:59:88
 59 | fn bad_second_use(stop: bool) -> Box<dyn Shape> { let x = 1; let d: &dyn Shape = &Lent(&x); let c = d.clone(); if stop { c.keep(); loop {} } c.keep() }
    |                                                                                        ^^
 
-error: a generic type may not live long enough
+error[short-lifetime]: a generic type may not live long enough
   --> opened.rt:68:100
    |
 68 | fn bad_stored<T>(it: T, d: Option<&dyn Store<T>>) -> Box<dyn Any> { if let Some(d) = d { d.me(); } Box::new(it) }
    |                                                                                                    ^^^^^^^^^^^^
 
-error: a generic type may not live long enough
+error[short-lifetime]: a generic type may not live long enough
   --> opened.rt:69:1
    |
 69 | fn bad_keyed<T>(it: T, d: Option<&dyn Keyed<Key = T>>) -> impl Any + 'static { if let Some(d) = d { d.me(); } it }

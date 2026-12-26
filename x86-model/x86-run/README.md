@@ -1,6 +1,6 @@
 # Running binaries on the model
 
-`x86-run` runs a Linux executable or script (the guest) as a process of `../x86-user`, with this machine as the outside world. It shows that the model is enough to run real programs.
+`x86-run` runs a Linux executable or script (the guest) as a process of `../x86-user`, with this machine as the outside world. It shows that the model is enough to run real programs. The host must run Linux 6.7 or later for processes (see "The host shim" below); the modeled kernel behavior is Linux 6.18, and `--boot` runs the kernel supplied to it (Linux 7.0 in `../x86-examples/linux`).
 
     lake build
     .lake/build/bin/x86-run ../x86-user/examples/hello
@@ -35,7 +35,7 @@ An origin is the `Loaded` first process, or a child or next program of a state t
 
 ## The host shim
 
-Calls about the outside world (`Signature.external` in `../x86-user`) are made on the host, but `Run/Main` answers `unshare` and refuses `clone` into a control group, `vfork` at the limit on threads and a filter for all threads if another thread has one that the caller lacks. During `execve` it refuses other threads' `close`, answers their `close_range` with zero, and drops their replies that do not fit. It gives the errors of `msync` and `EBADF` in place of an error that does not fit, and corrects a wait for a child of `vfork` whose stand-in was killed first. `Run/Host/Outside` copies a request's buffers to shared pages and turns EINTR into the row's code, `host.c` has a stand-in process make the call there, and `confine.c` limits that process. `maps.c` maps the guest's files in the stand-in, and `timers.c` keeps its timers in the runner. The shim needs Linux 6.7 or later.
+Calls about the outside world (`Signature.external` in `../x86-user`) are made on the host, but `Run/Main` answers `unshare` and refuses `clone` into a control group, `vfork` at the limit on threads and a filter for all threads if another thread has one that the caller lacks. During `execve` it refuses other threads' `close`, answers their `close_range` with zero, and drops their replies that do not fit. It gives the errors of `msync` and `EBADF` in place of an error that does not fit, and corrects a wait for a child of `vfork` whose stand-in was killed first. `Run/Host/Outside` copies a request's buffers to shared pages and turns EINTR into the row's code, `host.c` has a stand-in process make the call there, and `confine.c` limits that process. `maps.c` maps the guest's files in the stand-in, and `timers.c` keeps its timers in the runner. The host shim needs Linux 6.7 or later on the host.
 
 - The shim is trusted to answer as Linux would, except as `docs/DETAILS.md` says. The stand-in cannot reach the runner's memory beyond the shared pages. The runner's side of `host.c`, and `timers.c`, are trusted with the model's state.
 - Confinement is best effort: it guards against mistakes and promises nothing about hostile code. The guest can read any file its user can, and with `--net` send it out. Run a hostile program in a virtual machine, away from a terminal.

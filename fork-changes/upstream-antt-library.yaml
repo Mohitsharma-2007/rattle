@@ -1,0 +1,11 @@
+# Copyright 2026 Open Rattle contributors
+# SPDX-License-Identifier: Apache-2.0
+
+files:
+  - {"path": "antt/fixtures/surface/accept/cubical.antt", "change": "edited", "why": "antt: add Path groupoid/action lemmas sym-sym, ap-∙, sym-∙ (anthropics/rattle#178)"}
+  - {"path": "antt/lib/README.md", "change": "edited", "why": "antt: add Path groupoid/action lemmas sym-sym, ap-∙, sym-∙ (anthropics/rattle#178)"}
+  - {"path": "antt/third_party/redtt/lib/src/Path.antt", "change": "edited", "why": "antt: add Path groupoid/action lemmas sym-sym, ap-∙, sym-∙ (anthropics/rattle#178)"}
+  - {"path": "antt/lib/README.md", "change": "edited", "why": "antt: add two-argument dependent SetTrunc eliminators (anthropics/rattle#179)"}
+  - {"path": "antt/lib/src/SetTrunc.antt", "change": "edited", "why": "antt: add two-argument dependent SetTrunc eliminators (anthropics/rattle#179)"}
+  - {"path": "antt/lib/README.md", "change": "edited", "why": "antt: add two-quotient dependent recursor Quot.Lemmas.rec₂ (anthropics/rattle#196)"}
+  - {"path": "antt/third_party/mathlib/lib/src/Quot/Lemmas.antt", "change": "edited", "why": "antt: add two-quotient dependent recursor Quot.Lemmas.rec₂ (anthropics/rattle#196)"}

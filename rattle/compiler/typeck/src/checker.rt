@@ -166,8 +166,11 @@ struct Checker<'src> {
     is_unsafe: bool,
     has_long_array: bool,
     is_constant: bool,
-    /// The path that a `&raw const` or `&raw mut` borrows, which may name a `static mut` safely.
+    /// The path or the field that a `&raw const` or `&raw mut` borrows, which may name a `static mut` or
+    /// a union's field safely.
     raw_path: Option<Span>,
+    /// The field that an `=` writes, which may be a union's without `unsafe`.
+    assigned_field: Option<Span>,
     is_unreachable: bool,
     /// Why the method lookup that is under way can't be trusted.
     lookup_doubt: Option<Feature>,
@@ -178,6 +181,8 @@ struct Checker<'src> {
 
     /// Each function's name that got its own type: a value of that, and the name as a pointer.
     named_functions: Vec<(Expr, Expr)>,
+    /// The same for a name that was passed for an `Fn` bound.
+    forwarders: Vec<(Expr, Expr)>,
     /// The values of such types that pointers have replaced, and so are no part of the body.
     replaced_names: Vec<Expr>,
     /// Whether any closure depends on a generic parameter, once that has been asked.
@@ -213,11 +218,13 @@ impl<'src> Checker<'src> {
             has_long_array: false,
             is_constant: false,
             raw_path: None,
+            assigned_field: None,
             is_unreachable: false,
             lookup_doubt: None,
             lookup_result: None,
             lookup_calls: false,
             named_functions: Vec::new(),
+            forwarders: Vec::new(),
             replaced_names: Vec::new(),
             has_generic_closure: None,
             has_bare_let: false,
@@ -311,7 +318,7 @@ impl<'src> Checker<'src> {
                 return self.written_borrow(span, access, place, expected);
             }
             Source::RawBorrow { is_mutable, place } => {
-                if matches!(place.kind(), Source::Path(_)) {
+                if matches!(place.kind(), Source::Path(_) | Source::Field { .. }) {
                     self.raw_path = Some(self.at(place.span()));
                 }
                 return self.expr(place, None, Rest::RawBorrowed { span, is_mutable });

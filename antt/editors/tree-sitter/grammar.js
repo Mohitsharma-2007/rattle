@@ -49,6 +49,7 @@ module.exports = grammar({
     $._instance,
     $._pattern,
     $._from,
+    $._instances,
     $.block_comment,
     $._error_sentinel,
   ],
@@ -91,6 +92,7 @@ module.exports = grammar({
         $.fixity_declaration,
         $.unfolding_declaration,
         $.ruleset_declaration,
+        $.instances_declaration,
         $.signature,
         $.clause,
       ),
@@ -159,6 +161,14 @@ module.exports = grammar({
       seq(
         optional($._marks),
         keyword($, "ruleset"),
+        field("name", $.name),
+        $._rest,
+      ),
+
+    instances_declaration: ($) =>
+      seq(
+        optional($._marks),
+        alias($._instances, $.keyword),
         field("name", $.name),
         $._rest,
       ),

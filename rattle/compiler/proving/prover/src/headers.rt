@@ -58,6 +58,7 @@ pub fn state(
     below: &[Contracts],
     specs: &[antt::File],
     solved: &[SolvedItem<'_>],
+    asks_about_strength: bool,
     pool: &Pool,
 ) -> Result<(Headers, Stated, Validation), Vec<Error>>
     ensures { IfOk result λ it. AreIn source.now it.0.locations }
@@ -143,6 +144,7 @@ pub fn state(
         &mentions_in(items, whole, &own, below),
         marks,
         &mut summaries,
+        asks_about_strength,
         pool,
     );
     let mut unsupported = Unsupported::below(items.get(), source.name, below);
@@ -270,7 +272,8 @@ fn leave_out(
     let mut errors = stated.errors.clone();
     errors.retain(|it| found.has(it.0) && matches!(it.2, statements::Error::Unsupported(_)));
     let reading_ends = stated.reading_ends.clone();
-    *stated = statements::state_items(krate, own, stated.marks, reading_ends, summaries, pool);
+    let asks = stated.asks_about_strength;
+    *stated = statements::state_items(krate, own, stated.marks, reading_ends, summaries, asks, pool);
     stated.errors.append(&mut errors);
 
     // The order of thread locals still counts them.

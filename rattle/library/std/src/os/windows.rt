@@ -10,14 +10,19 @@
 //! a function's doc names the page of Microsoft's documentation that its declaration follows. Nothing here has a
 //! contract, and nothing is proved: the declarations are assumed to be Windows' (`windows-sdk/check.py` compares them
 //! with the SDK's headers).
+//!
+//! `ffi`, `fs` and `io` are what a program calls, with Rust's names and signatures.
 
 pub mod bcryptprimitives;
 pub mod consts;
 pub mod dirs;
 pub mod env;
 pub mod error;
+pub mod ffi;
 pub mod files;
+pub mod fs;
 pub mod handle;
+pub mod io;
 pub mod iphlpapi;
 pub mod kernel32;
 pub mod net;

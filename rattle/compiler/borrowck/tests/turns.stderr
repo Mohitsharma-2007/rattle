@@ -1,16 +1,16 @@
-error: this value may have been moved
+error[moved-value]: this value may have been moved
  --> turns.rt:9:76
   |
 9 | fn bad_moved_before_a_later_use(c: bool, a: Box<u8>) -> u8 { loop { if c { eat(a); continue; } return *a; } }
   |                                                                            ^^^^^^
 
-error: this value may have been moved
+error[moved-value]: this value may have been moved
  --> turns.rt:9:104
   |
 9 | fn bad_moved_before_a_later_use(c: bool, a: Box<u8>) -> u8 { loop { if c { eat(a); continue; } return *a; } }
   |                                                                                                        ^
 
-error: this value may have been moved
+error[moved-value]: this value may have been moved
   --> turns.rt:10:112
    |
 10 | fn bad_moved_by_the_second(c: bool, d: bool, mut a: Box<u8>, b: Box<u8>) { loop { if c { eat(a); a = Box::new(*b); continue; } if d { eat(b); continue; } } }
@@ -20,13 +20,13 @@ note: the move is at turns.rt:10:135
 10 | fn bad_moved_by_the_second(c: bool, d: bool, mut a: Box<u8>, b: Box<u8>) { loop { if c { eat(a); a = Box::new(*b); continue; } if d { eat(b); continue; } } }
    |                                                                                                                                       ^^^^^^
 
-error: this value may have been moved
+error[moved-value]: this value may have been moved
   --> turns.rt:10:135
    |
 10 | fn bad_moved_by_the_second(c: bool, d: bool, mut a: Box<u8>, b: Box<u8>) { loop { if c { eat(a); a = Box::new(*b); continue; } if d { eat(b); continue; } } }
    |                                                                                                                                       ^^^^^^
 
-error: this value may have been moved
+error[moved-value]: this value may have been moved
   --> turns.rt:11:79
    |
 11 | fn bad_moved_for_the_outer(c: bool, a: Box<u8>) { 'outer: loop { let _seen = *a; loop { if c { eat(a); continue 'outer; } } } }
@@ -36,13 +36,13 @@ note: the move is at turns.rt:11:96
 11 | fn bad_moved_for_the_outer(c: bool, a: Box<u8>) { 'outer: loop { let _seen = *a; loop { if c { eat(a); continue 'outer; } } } }
    |                                                                                                ^^^^^^
 
-error: this value may have been moved
+error[moved-value]: this value may have been moved
   --> turns.rt:11:96
    |
 11 | fn bad_moved_for_the_outer(c: bool, a: Box<u8>) { 'outer: loop { let _seen = *a; loop { if c { eat(a); continue 'outer; } } } }
    |                                                                                                ^^^^^^
 
-error: this value may have been moved
+error[moved-value]: this value may have been moved
   --> turns.rt:12:83
    |
 12 | fn bad_moved_in_the_inner(c: bool, d: bool, a: Box<u8>) { while c { while d { if *a == 0 { continue; } } if d { eat(a); } } }
@@ -52,31 +52,31 @@ note: the move is at turns.rt:12:113
 12 | fn bad_moved_in_the_inner(c: bool, d: bool, a: Box<u8>) { while c { while d { if *a == 0 { continue; } } if d { eat(a); } } }
    |                                                                                                                 ^^^^^^
 
-error: this value may have been moved
+error[moved-value]: this value may have been moved
   --> turns.rt:12:113
    |
 12 | fn bad_moved_in_the_inner(c: bool, d: bool, a: Box<u8>) { while c { while d { if *a == 0 { continue; } } if d { eat(a); } } }
    |                                                                                                                 ^^^^^^
 
-error: this value may have been moved
+error[moved-value]: this value may have been moved
   --> turns.rt:13:91
    |
 13 | fn bad_moved_after_the_loop(c: bool, d: bool, a: Box<u8>) { loop { if c { break; } if d { eat(a); continue; } } eat(a); }
    |                                                                                           ^^^^^^
 
-error: this value may have been moved
+error[moved-value]: this value may have been moved
   --> turns.rt:13:113
    |
 13 | fn bad_moved_after_the_loop(c: bool, d: bool, a: Box<u8>) { loop { if c { break; } if d { eat(a); continue; } } eat(a); }
    |                                                                                                                 ^^^^^^
 
-error: a variable that isn't `mut` is assigned twice
+error[assigned-twice]: a variable that isn't `mut` is assigned twice
   --> turns.rt:14:64
    |
 14 | fn bad_assigned_by_two(c: bool) { let x: u8; loop { if c { x = 1; continue; } x = 2; break; } }
    |                                                                ^
 
-error: a variable that isn't `mut` is assigned twice
+error[assigned-twice]: a variable that isn't `mut` is assigned twice
   --> turns.rt:14:83
    |
 14 | fn bad_assigned_by_two(c: bool) { let x: u8; loop { if c { x = 1; continue; } x = 2; break; } }

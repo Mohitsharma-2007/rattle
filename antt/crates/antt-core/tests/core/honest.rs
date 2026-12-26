@@ -456,6 +456,9 @@ fn a_wrong_call_ends_with_2() {
     for args in [&[][..], &["--help"], &["-j", "0", "x"], &["--show"]] {
         ends(args, 2, &[]);
     }
+    for flag in ["--memory-limit", "--process-memory", "--stack-size"] {
+        ends(&[flag, "+1GiB", &dir.at("")], 2, &[flag, "MiB or GiB"]);
+    }
     ends(&["--help"], 2, &["usage: antt-core"]);
     ends(&["--kernel", "x", "x"], 2, &["proved, new or both"]);
     ends(&["-j", "1", "-j", "2", "x"], 2, &["given twice"]);

@@ -1,34 +1,34 @@
-error: this has to work for every lifetime, and doesn't
+error[not-every-lifetime]: this has to work for every lifetime, and doesn't
   --> declared.rt:18:69
    |
 18 | trait BadStatic { fn m<T: At<'static>>(); } impl BadStatic for u8 { fn m<T: for<'a> At<'a>>() {} }
    |                                                                     ^
 
-error: this has to work for every lifetime, and doesn't
+error[not-every-lifetime]: this has to work for every lifetime, and doesn't
   --> declared.rt:19:78
    |
 19 | trait BadNamed<'x> { fn m<F: Fn(&'x u8)>(); } impl<'x> BadNamed<'x> for u8 { fn m<F: Fn(&u8)>() {} }
    |                                                                              ^
 
-error: this has to work for every lifetime, and doesn't
+error[not-every-lifetime]: this has to work for every lifetime, and doesn't
   --> declared.rt:20:76
    |
 20 | trait BadSplit { fn m<T: for<'a> Both<'a, 'a>>(); } impl BadSplit for u8 { fn m<T: for<'a, 'b> Both<'a, 'b>>() {} }
    |                                                                            ^
 
-error: this has to work for every lifetime, and doesn't
+error[not-every-lifetime]: this has to work for every lifetime, and doesn't
   --> declared.rt:21:77
    |
 21 | trait BadUnused { fn m<T: for<'z> At<'static>>(); } impl BadUnused for u8 { fn m<T: for<'a> At<'a>>() {} }
    |                                                                             ^
 
-error: this has to work for every lifetime, and doesn't
+error[not-every-lifetime]: this has to work for every lifetime, and doesn't
   --> declared.rt:22:93
    |
 22 | trait BadSecond { fn m<T: for<'a> At<'a>, U: At<'static>>(); } impl<V> BadSecond for (V,) { fn m<T: for<'a> At<'a>, U: for<'a> At<'a>>() {} }
    |                                                                                             ^
 
-error: this has to work for every lifetime, and doesn't
+error[not-every-lifetime]: this has to work for every lifetime, and doesn't
   --> declared.rt:23:118
    |
 23 | trait BadItem { fn m<T: for<'a> Lends<'a>>() where <T as Lends<'static>>::Item: At<'static>; } impl BadItem for u8 { fn m<T: for<'a> Lends<'a>>() where for<'a> <T as Lends<'a>>::Item: At<'static> {} }

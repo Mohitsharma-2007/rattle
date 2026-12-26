@@ -12,7 +12,7 @@ lang=reference/src/Encoding/Lang.antt vectors=reference/src/Encoding/Vectors.ant
 backend=bootstrap/backend/src
 
 intrinsics() {
-  grep -RhoE --include='*.rt' '#\[intrinsic = "\w+' library/{core,os,std}/src | cut -d '"' -f 2 | sort -u
+  grep -RhoE --include='*.rt' '#\[intrinsic = "\w+' library/{alloc,core,os,std}/src | cut -d '"' -f 2 | sort -u
 }
 
 gaps() {

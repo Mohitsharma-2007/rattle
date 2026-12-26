@@ -517,10 +517,9 @@ impl<'src> Parser<'src> {
     }
 
     fn here(&self, error: Error) -> (Span, Error) {
-        (
-            self.tokens.span(),
-            error.at_token(self.peek(), self.tokens.before(), self.tokens.front()),
-        )
+        let span = self.tokens.span();
+        let touches = self.tokens.previous_end() == span.start();
+        (span, error.at_token(self.peek(), self.tokens.before(), self.tokens.front(), touches))
     }
 
     #[cold]

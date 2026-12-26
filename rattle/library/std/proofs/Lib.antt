@@ -15,6 +15,7 @@ pub mod Joining
 pub mod Laws
 pub mod Splicing
 pub mod Text
+pub mod Utf16
 pub from Rattle.std.crate.proofs.Collections.Rows.Holding {𝓁} use
     in_rows as collections-btree_map-row-impl-default_tactic
 pub from Rattle.std.crate.proofs.Agreeing {𝓁} use
@@ -38,7 +39,8 @@ pub from Rattle.std.crate.proofs.Concurrency.Threads {𝓁} use
     collections-linked_list-blocks-Blocks-threads-by_hand,
     collections-linked_list-blocks-Lent-threads-by_hand
 pub from Rattle.std.crate.proofs.Concurrency.Threads {𝓁} use
-    fs-file-File-threads-by_hand, io-session-StdoutSession-threads-by_hand,
+    fs-file-File-threads-by_hand, fs-session-PathSession-threads-by_hand,
+    io-session-StdoutSession-threads-by_hand,
     io-session-StdinSession-threads-by_hand, io-vectored-IoSlice-threads-by_hand,
     sync-arc-Arc-threads-by_hand, sync-arc-object-counts-Owner-threads-by_hand,
     sync-arc-object-counts-Observer-threads-by_hand, sync-arc-weak-Weak-threads-by_hand,
@@ -152,6 +154,14 @@ pub from Rattle.std.crate.proofs.System.Fs.Sharing {𝓁} use
     fs-file-calls-impl-File-descriptor-by_hand
 pub from Rattle.std.crate.proofs.System.Fs.Status {𝓁} use
     fs-file-calls-impl-File-call_status-by_hand, fs-status-u32_at-returns
+pub from Rattle.std.crate.proofs.System.Fs.PathSessions {𝓁} use
+    fs-session-impl-Drop-for-PathSession-drop-by_hand,
+    fs-session-impl-PathSession-call_create_dir-by_hand,
+    fs-session-impl-PathSession-call_remove-by_hand,
+    fs-session-impl-PathSession-call_rename-by_hand, fs-session-impl-PathSession-end-by_hand,
+    fs-session-path_session-io-by_hand
+pub from Rattle.std.crate.proofs.System.Fs.SessionOpening {𝓁} use
+    fs-file-calls-impl-PathSession-call_open-by_hand
 pub from Rattle.std.crate.proofs.System.Fs.Streams {𝓁} use
     io-session-impl-Drop-for-StdoutSession-drop-by_hand,
     io-session-impl-StdoutSession-call_write-by_hand, io-session-stdout_session-io-by_hand,
@@ -164,6 +174,14 @@ pub from Rattle.std.crate.proofs.Collections.HeapFacts {𝓁} use
     collections-binary_heap-BinaryHeap-facts-by_hand
 pub from Rattle.std.crate.proofs.Collections.Deque.Facts {𝓁} use
     collections-vec_deque-VecDeque-facts-by_hand
+pub from Rattle.std.crate.proofs.Utf16 {𝓁} use
+    string-byte_order-units_of-loop-byte-preserved, string-byte_order-units_of-returns,
+    string-decoding-impl-String-from_utf16-loop-decoded-init,
+    string-decoding-impl-String-from_utf16-loop-decoded-preserved,
+    string-decoding-impl-String-from_utf16-returns,
+    string-decoding-impl-String-from_utf16_lossy-loop-decoded-init,
+    string-decoding-impl-String-from_utf16_lossy-loop-decoded-preserved,
+    string-decoding-impl-String-from_utf16_lossy-returns
 pub from Rattle.std.crate.proofs.Text.Facts {𝓁} use string-String-facts-by_hand
 pub from Rattle.std.crate.proofs.System.Fs.Strings {𝓁} use
     fs-path-impl-Terminated-of-loop-rest-preserved,
@@ -457,6 +475,7 @@ pub from Rattle.std.crate.proofs.Concurrency.RwLock.ObjectWriter {𝓁} use
     sync-rw_lock-object-impl-DerefUnsizedMut-a-for-RwLockWriteGuardDyn-b-D-deref_mut-by_hand,
     sync-rw_lock-object-impl-Drop-for-RwLockWriteGuardDyn-D-drop-by_hand
 pub from Rattle.std.crate.proofs.Concurrency.Sync.Condvar {𝓁} use
+    sync-mutex-condvar-timed-impl-MutexGuard-T-wait_at_most-by_hand,
     sync-mutex-impl-MutexGuard-T-wait-by_hand
 pub from Rattle.std.crate.proofs.Concurrency.Sync.Promises {𝓁} use
     sync-promise-impl-Brand-B-with_level-by_hand, sync-promise-impl-Condvar-promise-by_hand,
@@ -678,7 +697,12 @@ pub from Rattle.std.crate.proofs.System.Vectored.Transfers {𝓁} use
     io-vectored-write_vectored-by_hand, io-vectored-write_vectored-io-by_hand
 pub from Rattle.std.crate.proofs.System.Env.Answers {𝓁} use
     env-args-returns, env-environment-returns, env-var_text-returns,
-    env-var_text-returns-clause-unnamed-2, env-var_bytes-returns, env-var_bytes-returns-in-Some
+    env-var_text-returns-clause-unnamed-2, env-var_bytes-returns, env-var_bytes-returns-in-Some,
+    env-strings-vars_os-returns, env-strings-vars_os-returns-in-Some, env-value_at_start-returns,
+    env-value_at_start-returns-in-Some
 pub from Rattle.std.crate.proofs.System.Env.Block {𝓁} use
     env-address-by_hand, env-arguments_size-by_hand, env-argv_size-by_hand, env-block-by_hand,
     env-pointers-by_hand
+pub from Rattle.std.crate.proofs.System.Env.Changes {𝓁} use
+    env-changes-MayChange-threads-by_hand, env-changes-impl-Copy-for-MayChange-by_hand,
+    env-changes-impl-MayChange-check-by_hand, env-changes-impl-MayChange-new-by_hand

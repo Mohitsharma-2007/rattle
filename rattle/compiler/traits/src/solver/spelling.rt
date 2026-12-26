@@ -175,7 +175,7 @@ impl Solver<'_> {
         let (arguments, hash) = if is_hidden {
             (SmallVec::new(), HIDDEN_HASH)
         } else {
-            let arguments = template::write(self.items, inference, ty, &mut name)?;
+            let arguments = template::write(self.items, inference, self.item, ty, &mut name)?;
             (arguments, ItemId::root(name.text.as_str()).to_bits() >> 32)
         };
 

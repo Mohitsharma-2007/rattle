@@ -5,7 +5,7 @@
 
 use super::refused;
 use base::Name;
-use driver::{Error, Stop};
+use driver::{Error, Misfit, Stop};
 use limits::Limit;
 use syntax::{Feature, TokenKind};
 
@@ -114,12 +114,25 @@ pub fn compile_error(error: &Error) -> String {
         Error::TypeTooLarge => String::from(
             "this uses a type that is too large, nests too deeply or holds too many others",
         ),
+        Error::Misfit(misfit) => String::from(misfit_error(*misfit)),
         Error::ChangedByTests(name) => format!(
             "an item that is only for tests changes `{}`, by taking a name that it uses or by coming before it",
             name.as_str()
         ),
         Error::Internal(rule) =>
             format!("this couldn't be checked, which is a bug in the compiler: it broke its rule `{rule:?}`"),
+    }
+}
+
+fn misfit_error(misfit: Misfit) -> &'static str {
+    match misfit {
+        Misfit::Unknown =>
+            "this `repr` isn't supported on a type with generic parameters, or that holds a union, a slice, a `dyn`, a generic type or another crate's private fields",
+        Misfit::MovesField =>
+            "a field that is aligned to more than its struct's `packed` allows isn't supported yet",
+        Misfit::HoldsAligned => "a `packed` struct can't hold a type with a `repr(align)`",
+        Misfit::MovesVariant =>
+            "`repr(C)` isn't supported yet on an enum where one variant's first field needs less alignment than another variant's fields; starting that variant with an empty array such as `[u64; 0]` gives the same layout",
     }
 }
 
@@ -175,6 +188,8 @@ fn syntax_error(error: syntax::Error) -> String {
         Error::UnclosedBrace => "this brace is never closed",
         Error::UnendedItem => "this item has no `;` or braces at its end",
         Error::UnknownCharacter => "no token starts with this character",
+        Error::NonAsciiCharacter =>
+            "no token starts with this character; identifiers can only use ASCII letters, digits and `_`",
         Error::ForbiddenCharacter => "a source file can't hold this character",
 
         Error::TooLong => "this is too long once its macros are expanded",
@@ -185,7 +200,8 @@ fn syntax_error(error: syntax::Error) -> String {
         Error::Unsupported(Feature::Keyword) => "this keyword isn't supported yet",
         Error::Unsupported(Feature::RawName) =>
             "`r#` can't come before this word; it is for keywords such as `type`",
-        Error::Unsupported(Feature::Union) => "unions aren't supported yet",
+        Error::Unsupported(Feature::RawLifetime) =>
+            "a lifetime can't have `r#` in a `.rt` file; write `'a` for `'r#a`",
     })
 }
 
@@ -279,6 +295,8 @@ fn trait_error(error: traits::Error) -> &'static str {
             "unless it is a `ThreadLocal`, a thread local may hold only numbers, `bool`s and raw pointers, with no `drop` that has a body",
         Error::LinearThreadLocal =>
             "a thread local is never consumed, so its type has to implement `Drop`",
+        Error::UnionFieldMayDrop =>
+            "a union's fields are never dropped, so each has to be `Copy`, a reference or a `ManuallyDrop`, or a tuple or an array of those",
     }
 }
 

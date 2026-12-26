@@ -11,7 +11,10 @@
 //! (RFC 1951 sections 3.2.6 and 3.2.7) comes out shortest. Tokens are
 //! packed in a u32 each, so the token list uses at most 4 bytes per input
 //! byte. The decoder reads all three block types, and stops at a limit on
-//! the output, so a small input cannot fill the memory.
+//! the output, so a small input cannot fill the memory. It is one state
+//! machine (`decoder::Decoder`, over `inflate`) that takes its input a piece
+//! at a time and holds a 32 KiB window whatever the stream says; `inflate`,
+//! `gunzip` and `unzlib` give it all the bytes at once.
 //!
 //! The properties kept, tested in `tests.rs`:
 //! - `inflate(deflate(x)) == x` for every input tried, of every length up to
@@ -24,16 +27,29 @@
 //!   the limit;
 //! - `unzlib` refuses a header whose check bits are wrong, another method,
 //!   a preset dictionary, a wrong Adler-32 and bytes after the stream.
+//!
+//! And in `decoder_tests.rs`: every cut of the input, down to one byte, gives
+//! the bytes and the error of the whole, which are those of the decoder as
+//! it was before (`reference.rs`); see `decoder` for the rest.
+//!
+//! `encoder::Encoder` compresses an input that comes a piece at a time, with
+//! the same search and the same three forms of block, cut every 65 535
+//! bytes of input at most, and a flush; see `encoder`. `deflate`, `gzip` and
+//! `zlib` write the bytes they wrote before it (`pin_tests.rs`).
 
 pub mod crc32;
+pub mod decoder;
 pub mod deflate;
 mod dynamic;
+pub mod encoder;
 pub mod gzip;
 pub mod inflate;
 pub mod zlib;
 
 pub use crc32::crc32;
+pub use decoder::{Decoder, Format};
 pub use deflate::deflate;
+pub use encoder::Encoder;
 pub use gzip::{gunzip, gzip};
 pub use inflate::inflate;
 pub use zlib::{adler32, unzlib, zlib};
@@ -80,3 +96,15 @@ mod tests;
 
 #[cfg(test)]
 mod dynamic_tests;
+
+#[cfg(test)]
+mod reference;
+
+#[cfg(test)]
+mod decoder_tests;
+
+#[cfg(test)]
+mod encoder_tests;
+
+#[cfg(test)]
+mod pin_tests;

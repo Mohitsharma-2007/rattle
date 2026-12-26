@@ -15,12 +15,14 @@
 
 pub mod arguments;
 pub mod disk;
+mod explanations;
 pub mod exports;
 pub mod header;
 pub mod host;
 pub mod messages;
 pub mod mir_file;
 pub mod paths;
+pub mod queries;
 pub mod render;
 mod source_hash;
 pub mod steps;
@@ -46,6 +48,7 @@ pub fn compile(arguments: &Arguments<'_>, pool: &Pool) -> Result<(), String> {
         },
         Step::Imports => steps::imports(arguments, pool),
         Step::Link => steps::link(arguments, pool),
+        Step::Archive => steps::archive(arguments, pool),
         _ => Err(String::from("error: the bootstrap compiler doesn't have this step")),
     }
 }

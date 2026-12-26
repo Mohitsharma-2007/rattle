@@ -1,0 +1,98 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! What names mean in a file of an older edition.
+//!
+//! The names that its prelude lacks are still in the library, so such a file can import them.
+
+use super::{Names, Namespace, Target};
+use base::ItemId;
+use types::Item;
+
+/// When the edition of a module's file was the newest.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Age {
+    Before2018,
+    Before2021,
+    Before2024,
+    Newest,
+}
+
+impl Age {
+    /// For the year of an edition.
+    pub(crate) fn of(edition: u16) -> Self {
+        if edition < 2018 {
+            Age::Before2018
+        } else if edition < 2021 {
+            Age::Before2021
+        } else if edition < 2024 {
+            Age::Before2024
+        } else {
+            Age::Newest
+        }
+    }
+}
+
+/// The library's macros that take a message alone as it is before 2021. The older form of each has
+/// `_2015` after its name.
+const TEMPLATED: [&str; 4] = ["panic", "assert", "debug_assert", "unreachable"];
+
+impl Names {
+    pub(crate) fn set_age(&mut self, module: ItemId, age: Age) {
+        self.ages.insert(module, age);
+    }
+
+    fn age_of(&self, module: ItemId) -> Age {
+        let mut next = Some(module);
+        while !self.ages.is_empty()
+            && let Some(current) = next
+        {
+            if let Some(&own) = self.ages.get(&current) {
+                return own;
+            }
+            next = self.parent(current);
+        }
+        Age::Newest
+    }
+
+    /// Whether an import's path starts at the crate's root, as `::name` does. The crates that the crate was
+    /// given count as names of the root, as if it had an `extern crate` for each.
+    pub(crate) fn starts_at_root(&self, module: ItemId) -> bool {
+        self.age_of(module) == Age::Before2018
+    }
+
+    /// What a call in `module` means by the macro that its path leads to.
+    pub(crate) fn macro_of_edition(&self, module: ItemId, called: ItemId) -> ItemId {
+        if self.age_of(module) > Age::Before2021 {
+            return called;
+        }
+        for library in ["std", "core"] {
+            let root = ItemId::root(library);
+            for name in TEMPLATED {
+                if let Some(binding) = self.get(root, name, Namespace::Macros)
+                    && binding.target == Target::Item(called)
+                    && let Some(older) =
+                        self.get(root, &format!("{name}_2015"), Namespace::Macros)
+                {
+                    return older.target.id();
+                }
+            }
+        }
+        called
+    }
+
+    /// Whether the prelude got this name after the edition of the module's file.
+    pub(super) fn is_too_new(&self, module: ItemId, name: &str) -> bool {
+        let last_without = match name {
+            "FromIterator" | "TryFrom" | "TryInto" => Age::Before2021,
+            "Future" | "IntoFuture" => Age::Before2024,
+            _ => return false,
+        };
+        self.age_of(module) <= last_without
+    }
+
+    /// Whether the module has this trait of the prelude only if it imports it.
+    pub(crate) fn must_import(&self, module: ItemId, declared: Option<&Item>) -> bool {
+        !self.ages.is_empty() && matches!(declared, Some(it) if self.is_too_new(module, it.name()))
+    }
+}

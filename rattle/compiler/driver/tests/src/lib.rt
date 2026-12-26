@@ -25,9 +25,13 @@ mod paths;
 #[cfg(test)]
 mod statics;
 #[cfg(test)]
-mod windows_build;
+mod tails;
 #[cfg(test)]
-mod windows_files;
+mod twins;
+#[cfg(test)]
+mod web_target;
+#[cfg(test)]
+mod windows_build;
 #[cfg(test)]
 mod windows_link;
 #[cfg(test)]

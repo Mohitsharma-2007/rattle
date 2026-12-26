@@ -6,11 +6,15 @@ use std::fs;
 use std::io::{self, Cursor, Read, Write};
 use std::path::PathBuf;
 
+use http::request::{parse, Parsed};
+use http::router::Found;
+
 use crate::args::{self, Command};
 use crate::doctor::{self, Answer, Ask, State, System};
 use crate::{complete, package, page, run, template, watch};
 
 mod deb;
+mod msi;
 mod rpm;
 
 /// A fresh empty folder under the system's temporary folder.
@@ -77,6 +81,16 @@ fn only_plain_lowercase_names_are_valid() {
         assert!(!template::valid_name(bad), "{bad:?}");
         assert!(template::files(bad).is_none(), "{bad:?}");
     }
+}
+
+/// The page shows its button while the scripts still load: a click then would be lost.
+#[test]
+fn the_starter_button_can_be_pressed_only_once_its_script_listens() {
+    let files = template::files("shop").unwrap();
+    let text = |name: &str| files.iter().find(|(path, _)| *path == name).unwrap().1.as_str();
+    assert!(text("index.html").contains("<button id=\"count\" type=\"button\" disabled>"));
+    let script = text("assets/app.js");
+    assert!(script.find("button.addEventListener(\"click\"").unwrap() < script.find("button.disabled = false;").unwrap());
 }
 
 #[test]
@@ -173,7 +187,7 @@ fn serve_answers_a_folder_with_its_index_and_leaves_the_rest_to_files() {
     fs::write(dir.join(".secret"), "hidden").unwrap();
     let router = run::router(&dir).unwrap();
     let top = get(&router, "/");
-    let tag = watch::SCRIPT_TAG;
+    let tag = watch::script_tag(&watch::mark(&run::snapshot(&dir)));
     assert!(top.starts_with("HTTP/1.1 200") && top.ends_with(&format!("top page{tag}")), "{top}");
     let docs = get(&router, "/docs/");
     assert!(docs.starts_with("HTTP/1.1 200") && docs.ends_with(&format!("docs page{tag}")), "{docs}");
@@ -310,9 +324,9 @@ fn a_change_is_a_style_swap_a_page_patch_or_a_reload() {
 
 #[test]
 fn the_reload_script_goes_before_the_last_body_end() {
-    let tag = watch::SCRIPT_TAG;
-    assert_eq!(watch::inject("<body>a</body><!--</BODY>--></BODY>"), format!("<body>a</body><!--</BODY>-->{tag}</BODY>"));
-    assert_eq!(watch::inject("bare"), format!("bare{tag}"));
+    let tag = "<script src=\"/__app/reload.js\" data-seen=\"12ab\"></script>";
+    assert_eq!(watch::inject("<body>a</body><!--</BODY>--></BODY>", "12ab"), format!("<body>a</body><!--</BODY>-->{tag}</BODY>"));
+    assert_eq!(watch::inject("bare", "12ab"), format!("bare{tag}"));
 }
 
 #[test]
@@ -324,7 +338,7 @@ fn serve_streams_each_change_and_never_watches_dot_files_or_dist() {
     fs::write(dir.join("index.html"), "x").unwrap();
     let shot = run::snapshot(&dir);
     assert_eq!(shot.keys().cloned().collect::<Vec<_>>(), ["assets/style.css", "index.html"]);
-    let stream = run::changes(dir.clone(), std::time::Duration::from_millis(20));
+    let stream = run::changes(dir.clone(), std::time::Duration::from_millis(20), None);
     assert!(stream.headers().iter().any(|(n, v)| n == "Content-Type" && v == "text/event-stream"));
     assert_eq!(stream.next_piece().unwrap().unwrap(), b": watching\n\n");
     fs::write(dir.join("dist/x.css"), "ignored").unwrap();
@@ -338,6 +352,26 @@ fn serve_streams_each_change_and_never_watches_dot_files_or_dist() {
     assert!(js.starts_with("HTTP/1.1 200") && js.ends_with(watch::RELOAD_JS), "{js}");
     let page = get(&router, "/");
     assert!(page.contains("no-store") && !page.to_ascii_lowercase().contains("etag"), "{page}");
+}
+
+/// An edit can land after the page was read and before its script asks for the changes.
+#[test]
+fn an_edit_before_the_page_asks_for_changes_reloads_it() {
+    let dir = folder("early-edit");
+    fs::write(dir.join("index.html"), "old").unwrap();
+    let router = run::router(&dir).unwrap();
+    let page = get(&router, "/");
+    let mark = page.split("data-seen=\"").nth(1).unwrap().split('"').next().unwrap();
+    let first = |mark: &str| {
+        let head = format!("GET /__app/changes?seen={mark} HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        let Ok(Parsed::Done(request, _)) = parse(head.as_bytes()) else { panic!("not a request") };
+        let Found::Route(handler, params) = router.find("GET", &request.path) else { panic!("no such route") };
+        let stream = handler(&server::Call { request: &request, params, body: b"", peer: None });
+        String::from_utf8(stream.next_piece().unwrap().unwrap()).unwrap()
+    };
+    assert_eq!(first(mark), ": watching\n\n");
+    fs::write(dir.join("index.html"), "edited").unwrap();
+    assert_eq!(first(mark), "event: reload\ndata: \n\n");
 }
 
 #[test]
@@ -626,8 +660,8 @@ fn bash_completes_commands_options_folders_and_shells() {
         ("bundle shop --", "--out|"),
         ("bundle --out show", "show room|"),
         ("package sh", "shop|show room|shot.txt|"),
-        ("package shop --", "--config|--out|--sign|--dmg|--deb|--rpm|"),
-        ("package shop --dmg --", "--config|--out|--sign|--dmg|--deb|--rpm|"),
+        ("package shop --", "--config|--out|--sign|--dmg|--deb|--rpm|--msi|"),
+        ("package shop --dmg --", "--config|--out|--sign|--dmg|--deb|--rpm|--msi|"),
         ("package --dmg sho", "shop|show room|shot.txt|"),
         ("package shop --config shot", "shot.txt|"),
         ("package shop --out show", "show room|"),
@@ -663,8 +697,8 @@ fn zsh_is_asked_for_the_right_words() {
         ("new ''", "new\n2\n1:name: \n"),
         ("serve ''", "serve\n2\n--port[the port to listen on]:port: \n1:folder:_files -/\n"),
         ("bundle --out ''", "bundle\n3\n--out[the folder to write]:folder:_files -/\n1:folder:_files -/\n"),
-        ("package ''", "package\n2\n--config[the settings file]:file:_files\n--out[the folder to write]:folder:_files -/\n--sign[the identity to sign with]:identity: \n--dmg[also write a disk image]\n--deb[make a package for Debian and Ubuntu instead]\n--rpm[make a package for Fedora and openSUSE instead]\n1:file:_files\n"),
-        ("package --dmg ''", "package\n3\n--config[the settings file]:file:_files\n--out[the folder to write]:folder:_files -/\n--sign[the identity to sign with]:identity: \n--dmg[also write a disk image]\n--deb[make a package for Debian and Ubuntu instead]\n--rpm[make a package for Fedora and openSUSE instead]\n1:file:_files\n"),
+        ("package ''", "package\n2\n--config[the settings file]:file:_files\n--out[the folder to write]:folder:_files -/\n--sign[the identity to sign with]:identity: \n--dmg[also write a disk image]\n--deb[make a package for Debian and Ubuntu instead]\n--rpm[make a package for Fedora and openSUSE instead]\n--msi[make a package for Windows instead]\n1:file:_files\n"),
+        ("package --dmg ''", "package\n3\n--config[the settings file]:file:_files\n--out[the folder to write]:folder:_files -/\n--sign[the identity to sign with]:identity: \n--dmg[also write a disk image]\n--deb[make a package for Debian and Ubuntu instead]\n--rpm[make a package for Fedora and openSUSE instead]\n--msi[make a package for Windows instead]\n1:file:_files\n"),
         ("completions ''", "completions\n2\n1:shell:(bash zsh fish)\n"),
         ("doctor ''", ""),
         ("help ''", ""),
@@ -690,8 +724,8 @@ fn fish_offers_commands_options_folders_and_shells() {
         ("serve --", "--port"),
         ("bundle --", "--out"),
         ("bundle sh", "shop/|show room/"),
-        ("package --", "--config|--out|--sign|--dmg|--deb|--rpm"),
-        ("package shop --dmg --", "--config|--out|--sign|--dmg|--deb|--rpm"),
+        ("package --", "--config|--out|--sign|--dmg|--deb|--rpm|--msi"),
+        ("package shop --dmg --", "--config|--out|--sign|--dmg|--deb|--rpm|--msi"),
         ("package sh", "shop/|show room/|shot.txt"),
         ("completions ", "bash|zsh|fish"),
         ("completions z", "zsh"),

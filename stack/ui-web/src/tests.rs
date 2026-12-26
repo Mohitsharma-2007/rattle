@@ -210,7 +210,7 @@ impl App for Dial {
         };
         *value = turned as i64;
         if name == "turn" {
-            emit::emit("value-change", Value::Object(vec![("value".into(), Value::Number(turned))])).unwrap();
+            emit::emit("value-change", Value::Object(vec![("value".into(), Value::Number(turned))].into())).unwrap();
             if turned > 5.0 {
                 emit::emit("value-change", Value::Null).unwrap();
             }
@@ -360,6 +360,40 @@ fn the_server_snapshot_is_escaped_and_consumed_once() {
 }
 
 #[test]
+fn an_island_is_the_view_and_the_escaped_snapshot_of_its_app() {
+    let page = ui::markup!(div { island: hydration::island::<Counter>("islands.wasm", "counter", &41) }).unwrap();
+    let html = ui::render::render_to_string(&page);
+    let view = ui::render::render_to_string(&Counter::view(&41));
+    assert_eq!(
+        html,
+        format!(
+            r#"<div data-ui-island="counter" data-ui-src="islands.wasm" data-ui-state="&quot;&lt;41&gt;&quot;">{view}</div>"#
+        )
+    );
+}
+
+/// The table that `test_islands.py` gives to `islands.js`, so that the server
+/// and the browser take the same files.
+#[test]
+fn an_island_takes_the_files_that_the_browser_takes() {
+    let mut seen = [0, 0];
+    let table = include_str!("tests/sources.txt").lines().filter(|line| !line.starts_with('#'));
+    for line in table.chain(["no\t"]) {
+        let (wanted, source) = line.split_once('\t').unwrap();
+        let taken = hydration::island::<Counter>(source, "counter", &1);
+        match wanted {
+            "yes" => assert!(taken.is_ok(), "{source:?}: {taken:?}"),
+            _ => assert!(
+                matches!(&taken, Err(ui::element::BuildError::Island(why)) if why.contains("is no file for an island")),
+                "{source:?}: {taken:?}"
+            ),
+        }
+        seen[usize::from(wanted == "yes")] += 1;
+    }
+    assert!(seen[0] > 10 && seen[1] > 2, "{seen:?}");
+}
+
+#[test]
 fn malformed_snapshots_do_not_start_an_app() {
     for data in [b"{" as &[u8], b"42", b"\"bad\"", &[0xff]] {
         hydration::ui_seed(data.len());
@@ -370,11 +404,20 @@ fn malformed_snapshots_do_not_start_an_app() {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+mod clock;
+#[cfg(not(target_arch = "wasm32"))]
+mod frames;
+#[cfg(not(target_arch = "wasm32"))]
 mod geo;
 mod js;
 mod notify;
+mod print;
+mod share;
 mod stream;
 mod typed;
+mod vibrate;
+mod window;
+mod workers;
 
 struct Chatty;
 impl App for Chatty {

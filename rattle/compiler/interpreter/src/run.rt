@@ -137,6 +137,12 @@ impl Run {
         self.outcome
     }
 
+    /// A limit that the run reached. It may have gone on after it was refused a block.
+    #[total]
+    pub fn reached(&self) -> Option<Limit> {
+        self.reached
+    }
+
     #[total]
     pub fn stdout(&self) -> &[u8] {
         self.stdout.as_slice()

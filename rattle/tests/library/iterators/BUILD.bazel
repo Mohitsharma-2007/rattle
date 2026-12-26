@@ -70,3 +70,11 @@ program_test(
     root = "nth_char_index.rt",
     deps = ["//library/std"],
 )
+
+program_test(
+    name = "next_if_map",
+    srcs = ["next_if_map.rt"],
+    output = "next_if_map.stdout",
+    root = "next_if_map.rt",
+    deps = ["//library/std"],
+)

@@ -120,6 +120,7 @@ the_tag Own.Use = 110
 the_tag Own.ImportPath = 111
 the_tag Own.ImportAs = 112
 the_tag Own.ImportGroup = 113
+the_tag Own.Union = 114
 
 abbrev pub the_type {𝓁} : Tagged
 the_type = record { Denot = Values; tag = the_tag }

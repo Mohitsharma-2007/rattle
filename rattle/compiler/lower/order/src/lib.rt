@@ -15,14 +15,18 @@
 #![total(derives)]
 #![never_panics]
 
+mod fitting;
 mod simple;
+mod sizes;
 mod sorting;
 mod third_party;
 
 ghost { from Rattle.field_order.specs.Orders use IsOrdered };
 
+pub use fitting::{Misfit, fits_packed, fits_union};
 use mir::{Declaration, List, OrderBuf, PackedDeclaration, Repr, TypeDefinition};
 pub use simple::SimpleTypes;
+pub use sizes::{Extent, extent_of};
 use types::{Footprint, Item, Items};
 
 /// Each variant's field numbers, in their order in memory.

@@ -1,0 +1,358 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! What the kernels of `kernels/lib.rt` compute for each pair of numbers. `cpu/main.rt` computes the same with the
+//! same functions, so that `run.py` can compare the two.
+
+#![targets("x86_64-linux", "x86_64-windows")]
+
+use core::num::casts::FloatCast;
+
+/// How many results each function writes, at most.
+pub const RESULTS: usize = 48;
+
+/// Writes the results one after another.
+macro_rules! put {
+    ($out:ident; $($value:expr,)*) => {{
+        let mut _at = $out;
+        $(unsafe {
+            *_at = $value;
+            _at = _at.add(1);
+        })*
+    }};
+}
+
+/// A number that a kernel reads from and writes to 64 bits, by operations that are defined for every input. An `as`
+/// that loses bits needs a proof or an option, so none is here: `kernels/lib.rt` has those apart.
+pub trait Number: Copy {
+    /// The number that the low bits are.
+    fn take(bits: u64) -> Self;
+    /// The number, with its sign or zeros above it.
+    fn give(self) -> u64;
+}
+
+macro_rules! unsigned {
+    ($($ty:ident)*) => {$(
+        impl Number for $ty {
+            #[inline]
+            fn take(bits: u64) -> $ty {
+                (bits & $ty::MAX as u64) as $ty
+            }
+
+            #[inline]
+            fn give(self) -> u64 {
+                self as u64
+            }
+        }
+    )*};
+}
+
+macro_rules! signed {
+    ($($ty:ident $unsigned:ident)*) => {$(
+        impl Number for $ty {
+            #[inline]
+            fn take(bits: u64) -> $ty {
+                <$unsigned as Number>::take(bits).cast_signed()
+            }
+
+            #[inline]
+            fn give(self) -> u64 {
+                (self as i64).cast_unsigned()
+            }
+        }
+    )*};
+}
+
+unsigned! { u8 u16 u32 u64 }
+signed! { i8 u8 i16 u16 i32 u32 i64 u64 }
+
+macro_rules! integers {
+    ($($name:ident $ty:ident $bits:literal;)*) => {$(
+        /// # Safety
+        ///
+        /// `out` has room for `RESULTS` numbers.
+        #[inline]
+        pub unsafe fn $name(a: u64, b: u64, out: *mut u64) {
+            let (x, y) = (<$ty as Number>::take(a), <$ty as Number>::take(b));
+            let amount = <u32 as Number>::take(b);
+            put!(out;
+                x.wrapping_add(y).give(),
+                x.wrapping_sub(y).give(),
+                x.wrapping_mul(y).give(),
+                x.wrapping_neg().give(),
+                x.min(y).give(),
+                x.max(y).give(),
+                (x & y).give(),
+                (x | y).give(),
+                (x ^ y).give(),
+                (!x).give(),
+                x.wrapping_shl(amount).give(),
+                x.wrapping_shr(amount).give(),
+                (x << (amount & ($bits - 1))).give(),
+                (x >> (amount & ($bits - 1))).give(),
+                (x << 3).give(),
+                (x >> 5).give(),
+                x.rotate_left(amount & ($bits - 1)).give(),
+                x.rotate_right(amount & ($bits - 1)).give(),
+                x.leading_zeros() as u64,
+                x.trailing_zeros() as u64,
+                x.count_ones() as u64,
+                x.reverse_bits().give(),
+                (x == y) as u64,
+                (x != y) as u64,
+                (x < y) as u64,
+                (x <= y) as u64,
+                (x > y) as u64,
+                (x >= y) as u64,
+                (x.cmp(&y) as i8).give(),
+                <u8 as Number>::take(x.give()).give(),
+                <i8 as Number>::take(x.give()).give(),
+                <u16 as Number>::take(x.give()).give(),
+                <i16 as Number>::take(x.give()).give(),
+                <u32 as Number>::take(x.give()).give(),
+                <i32 as Number>::take(x.give()).give(),
+                <i64 as Number>::take(x.give()).give(),
+                quotient!($name, x, y).give(),
+                remainder!($name, x, y).give(),
+            );
+        }
+    )*};
+}
+
+/// A division that is always defined.
+macro_rules! quotient {
+    ($name:ident, $x:ident, $y:ident) => {
+        if $y == 0 || !$y == 0 { $x } else { $x / $y }
+    };
+}
+
+macro_rules! remainder {
+    ($name:ident, $x:ident, $y:ident) => {
+        if $y == 0 || !$y == 0 { $x } else { $x % $y }
+    };
+}
+
+integers! {
+    of_u8 u8 8;
+    of_i8 i8 8;
+    of_u16 u16 16;
+    of_i16 i16 16;
+    of_u32 u32 32;
+    of_i32 i32 32;
+    of_u64 u64 64;
+    of_i64 i64 64;
+}
+
+macro_rules! floats {
+    ($($name:ident $ty:ident $bits:ident;)*) => {$(
+        /// # Safety
+        ///
+        /// `out` has room for `RESULTS` numbers.
+        #[inline]
+        pub unsafe fn $name(a: u64, b: u64, out: *mut u64) {
+            let (x, y) = ($ty::from_bits(<$bits as Number>::take(a)), $ty::from_bits(<$bits as Number>::take(b)));
+            put!(out;
+                (x + y).to_bits() as u64,
+                (x - y).to_bits() as u64,
+                (x * y).to_bits() as u64,
+                (x / y).to_bits() as u64,
+                (-x).to_bits() as u64,
+                x.abs().to_bits() as u64,
+                x.sqrt().to_bits() as u64,
+                x.mul_add(y, 1.5).to_bits() as u64,
+                x.min(y).to_bits() as u64,
+                x.max(y).to_bits() as u64,
+                x.floor().to_bits() as u64,
+                x.ceil().to_bits() as u64,
+                x.trunc().to_bits() as u64,
+                x.round_ties_even().to_bits() as u64,
+                x.is_nan() as u64,
+                (x == y) as u64,
+                (x != y) as u64,
+                (x < y) as u64,
+                (x <= y) as u64,
+                (x > y) as u64,
+                (x >= y) as u64,
+                <$ty as FloatCast<u8>>::cast(x).give(),
+                <$ty as FloatCast<i8>>::cast(x).give(),
+                <$ty as FloatCast<u16>>::cast(x).give(),
+                <$ty as FloatCast<i16>>::cast(x).give(),
+                <$ty as FloatCast<u32>>::cast(x).give(),
+                <$ty as FloatCast<i32>>::cast(x).give(),
+                <$ty as FloatCast<u64>>::cast(x).give(),
+                <$ty as FloatCast<i64>>::cast(x).give(),
+                <$ty as FloatCast<f32>>::cast(x).to_bits() as u64,
+                <$ty as FloatCast<f64>>::cast(x).to_bits(),
+                x.copysign(y).to_bits() as u64,
+            );
+        }
+    )*};
+}
+
+floats! {
+    of_f32 f32 u32;
+    of_f64 f64 u64;
+}
+
+/// Loops, branches and jumps out of both.
+///
+/// # Safety
+///
+/// `out` has room for `RESULTS` numbers.
+#[inline]
+pub unsafe fn of_control(a: u64, b: u64, out: *mut u64) {
+    let (x, y) = (<u32 as Number>::take(a), <u32 as Number>::take(b));
+    let flag = (x < 100) != (y < 100);
+    put!(out;
+        divisor(x, y) as u64,
+        steps(x % 1000 + 1) as u64,
+        pair(x % 300) as u64,
+        choice(x % 9, y) as u64,
+        if flag { x as u64 } else { y as u64 },
+        (flag && x > y || !flag && x == y) as u64,
+        (flag ^ (x & 1 == 0)) as u64,
+    );
+}
+
+/// The greatest common divisor.
+fn divisor(mut a: u32, mut b: u32) -> u32 {
+    while b != 0 {
+        (a, b) = (b, a % b);
+    }
+    a
+}
+
+/// Of the Collatz sequence, until it is at 1.
+fn steps(mut n: u32) -> u32 {
+    let mut count = 0u32;
+    while n != 1 {
+        n = if n % 2 == 0 { n / 2 } else { n.wrapping_mul(3).wrapping_add(1) };
+        count = count.wrapping_add(1);
+    }
+    count
+}
+
+/// The first two numbers whose squares add up to this one, or the number itself.
+fn pair(sum: u32) -> u32 {
+    let mut a = 0u32;
+    'found: while a < 20 {
+        let mut b = a;
+        while b < 20 {
+            if b > 17 {
+                a = a.wrapping_add(1);
+                continue 'found;
+            }
+            if a.wrapping_mul(a).wrapping_add(b.wrapping_mul(b)) == sum {
+                break 'found;
+            }
+            b = b.wrapping_add(1);
+        }
+        a = a.wrapping_add(1);
+    }
+    if a < 20 { a } else { sum }
+}
+
+fn choice(kind: u32, value: u32) -> u32 {
+    match kind {
+        0 => value,
+        1 | 2 => value.wrapping_mul(7),
+        3 => return 3,
+        5 => value ^ 0xFFFF,
+        7 => value >> 9,
+        _ => 0xFFFF_FFFF,
+    }
+}
+
+/// Arrays and structs that live in memory, since their index comes from the numbers.
+///
+/// # Safety
+///
+/// `out` has room for `RESULTS` numbers.
+pub unsafe fn of_arrays(a: u64, b: u64, out: *mut u64) {
+    let (x, y) = (<u32 as Number>::take(a), <u32 as Number>::take(b));
+    let mut table = [x, y, x ^ y, 7, 0, 1, 2, 3];
+    let at = (y % 8) as usize;
+    table[at] = table[at].wrapping_add(x);
+    let mut sums = [0u64; 16];
+    let mut i = 0u32;
+    while i < 40 {
+        let slot = (x.wrapping_add(i) % 16) as usize;
+        sums[slot] = sums[slot].wrapping_add(b ^ i as u64);
+        i = i.wrapping_add(1);
+    }
+    let copy = table;
+    table[(x % 8) as usize] = 99;
+    let pairs = [Pair { small: <u8 as Number>::take(a) & 1, large: a }, Pair { small: 2, large: b }];
+    let chosen = pairs[(y % 2) as usize];
+    put!(out;
+        table[(x % 8) as usize] as u64,
+        table[at] as u64,
+        copy[(x % 8) as usize] as u64,
+        copy[((x >> 3) % 8) as usize] as u64,
+        sums[(y % 16) as usize],
+        sums[((y >> 4) % 16) as usize],
+        chosen.small as u64,
+        chosen.large,
+        pairs[(x % 2) as usize].large,
+    );
+}
+
+/// What `of_arrays` keeps in an array of structs.
+#[derive(Clone, Copy)]
+pub struct Pair {
+    pub small: u8,
+    pub large: u64,
+}
+
+/// Calls that stay calls, and variables that have an address.
+///
+/// # Safety
+///
+/// `out` has room for `RESULTS` numbers.
+#[inline]
+pub unsafe fn of_calls(a: u64, b: u64, out: *mut u64) {
+    let (x, y) = (<u32 as Number>::take(a), <u32 as Number>::take(b));
+    let (mut sum, mut long) = (x, a);
+    add_to(&mut sum, y);
+    let again = sum;
+    add_to(&mut sum, again);
+    double(&mut long);
+    put!(out;
+        sum.give(),
+        long,
+        mix(a, b),
+        differ(x < y, <u8 as Number>::take(b)) as u64,
+        negated(<i8 as Number>::take(a)).give(),
+        half(f64::from_bits(a)).to_bits(),
+    );
+}
+
+#[inline(never)]
+fn add_to(to: &mut u32, value: u32) {
+    *to = to.wrapping_add(value);
+}
+
+#[inline(never)]
+fn double(to: &mut u64) {
+    *to = to.wrapping_add(*to);
+}
+
+#[inline(never)]
+fn mix(a: u64, b: u64) -> u64 {
+    a.rotate_left(17) ^ b.wrapping_mul(0x9E37_79B9_7F4A_7C15)
+}
+
+#[inline(never)]
+fn differ(less: bool, byte: u8) -> bool {
+    less != (byte > 100)
+}
+
+#[inline(never)]
+fn negated(value: i8) -> i8 {
+    value.wrapping_neg()
+}
+
+#[inline(never)]
+fn half(value: f64) -> f64 {
+    value * 0.5
+}

@@ -1,5 +1,6 @@
 // Copyright 2026 Anthropic PBC
 // SPDX-License-Identifier: Apache-2.0
+// Modified by RattleX Contributors, 2026.
 
 //! The interface object: what a module tells its importers of its names. A row names another row of the object by its place in `globals`, and
 //! anything else by its stable name.
@@ -32,7 +33,13 @@ fn string(v: &Value) -> Result<String, String> {
 }
 
 fn place(v: &Value) -> Result<usize, String> {
-    Ok(v.as_u64().ok_or("not an index")? as usize)
+    let n = v.as_u64().ok_or("not an index")?;
+    usize::try_from(n).map_err(|_| format!("index out of range: {n}"))
+}
+
+fn count32(v: &Value, what: &'static str) -> Result<u32, String> {
+    let n = v.as_u64().ok_or(what)?;
+    u32::try_from(n).map_err(|_| format!("{what} out of range: {n}"))
 }
 
 fn mark(row: &Value, key: &str) -> Result<bool, String> {
@@ -92,17 +99,21 @@ impl Fixity {
         json!([assoc, self.level])
     }
 
-    /// `null` is no fixity.
+    /// `null` is no fixity; a row of any other shape is refused.
     pub fn of_json(v: &Value) -> Result<Option<Fixity>, String> {
-        let Some([assoc, level]) = v.as_array().map(Vec::as_slice) else {
+        if v.is_null() {
             return Ok(None);
+        }
+        let [assoc, level] = v.as_array().map(Vec::as_slice).ok_or("fixity")? else {
+            return Err(format!("fixity {v}"));
         };
         let assoc = match assoc.as_str() {
+            Some("non") => Assoc::Non,
             Some("left") => Assoc::Left,
             Some("right") => Assoc::Right,
-            _ => Assoc::Non,
+            _ => return Err(format!("fixity assoc {assoc}")),
         };
-        let level = level.as_u64().ok_or("fixity level")? as u32;
+        let level = count32(level, "fixity level")?;
         Ok(Some(Fixity { assoc, level }))
     }
 }
@@ -222,7 +233,7 @@ impl Kind {
             },
             Value::Object(o) if o.contains_key("field") => Kind::Field {
                 record: place(&o["field"])?,
-                index: (v["index"].as_u64()).ok_or("a field without its index")? as u32,
+                index: count32(&v["index"], "a field without its index")?,
                 fixity: Fixity::of_json(&v["fixity"])?,
                 public: v["pub"].as_bool().ok_or("a field without its mark")?,
                 opened: v["opened"].as_bool(),
@@ -268,7 +279,7 @@ impl StandsFor {
     }
 
     fn of_json(v: &Value) -> Result<StandsFor, String> {
-        let number = |key: &'static str| Ok::<_, String>(v[key].as_u64().ok_or(key)? as u32);
+        let number = |key: &'static str| count32(&v[key], key);
         Ok(if let Some(name) = v.get("def") {
             StandsFor::Def(string(name)?)
         } else if let Some(name) = v.get("sealed") {
@@ -430,7 +441,7 @@ impl Global {
         };
         let block = |it: &Value| {
             let it = it.as_array().filter(|it| it.len() == 3).ok_or("block")?;
-            let number = |k: usize| it[k].as_u64().map(|n| n as u32).ok_or(["b", "l", "p"][k]);
+            let number = |k: usize| count32(&it[k], ["b", "l", "p"][k]);
             Ok::<_, String>([number(0)?, number(1)?, number(2)?])
         };
         let at_least = |it: &Value| {
@@ -611,15 +622,20 @@ impl Derived {
 
     pub fn of_json(row: &Value) -> Result<Derived, String> {
         let ap = |it: &Value| {
-            let con = it[0].as_u64().ok_or("ap constructor")? as u32;
+            let con = count32(&it[0], "ap constructor")?;
             Ok::<_, String>((con, string(&it[1])?))
         };
         let tail = |it: &Value| match it.as_array().map(Vec::as_slice) {
-            Some([at, name]) => Ok((at.as_u64().ok_or("tail position")? as usize, string(name)?)),
+            Some([at, name]) => {
+                let n = at.as_u64().ok_or("tail position")?;
+                let pos =
+                    usize::try_from(n).map_err(|_| format!("tail position out of range: {n}"))?;
+                Ok((pos, string(name)?))
+            }
             _ => Err("tail".to_string()),
         };
         let tails = |it: &Value| {
-            let con = it[0].as_u64().ok_or("tails constructor")? as u32;
+            let con = count32(&it[0], "tails constructor")?;
             let all = it[1].as_array().ok_or("tails")?.iter().map(tail);
             Ok::<_, String>((con, all.collect::<Result<_, _>>()?))
         };
@@ -631,7 +647,7 @@ impl Derived {
         }
         Ok(Derived {
             data: string(&row["data"])?,
-            sort: row["sort"].as_u64().ok_or("sort")? as u32,
+            sort: count32(&row["sort"], "sort")?,
             ap: list(row, "ap")?.iter().map(ap).collect::<Result<_, _>>()?,
             tails: (list(row, "tails")?.iter().map(tails)).collect::<Result<_, _>>()?,
             named,
@@ -682,7 +698,7 @@ impl Interface {
             beside_a_child: Object(v).beside_a_child()?,
             taken_at: (taken_at.map(|(spelling, it)| Ok((spelling.clone(), string(it)?))))
                 .collect::<Result<_, String>>()?,
-            takes: Object(v).takes(),
+            takes: Object(v).takes()?,
             blocks: Object(v).blocks()?,
         })
     }
@@ -740,7 +756,7 @@ pub struct Rows {
     /// each with [`Object::taken_at`]
     pub modules: Read<Vec<Read<(Module, Read<Option<String>>)>>>,
     pub beside_a_child: Read<Vec<String>>,
-    pub takes: u32,
+    pub takes: Read<u32>,
     pub blocks: Read<Vec<Block>>,
     pub lines_named: Vec<String>,
     /// whether a row names another by its stable name
@@ -802,8 +818,11 @@ impl<'v> Object<'v> {
         passes(self.0[TAKEN_AT].get(spelling))
     }
 
-    pub fn takes(self) -> u32 {
-        self.0[TAKES].as_u64().unwrap_or(0) as u32
+    pub fn takes(self) -> Result<u32, String> {
+        match self.0.get(TAKES) {
+            None | Some(Value::Null) => Ok(0),
+            Some(n) => count32(n, TAKES),
+        }
     }
 
     /// Each after those to which it has rows.
@@ -826,10 +845,79 @@ impl<'v> Object<'v> {
     /// The kernel's names for which it has a row or derived definitions: under each key of a row, and not only under the first, by which it is read.
     pub fn items_named(self) -> impl Iterator<Item = &'v str> {
         let of_a_row = |row: &'v Value| {
-            (["def", "fieldfn", "data", "record"].into_iter())
+            (["def", "sealed", "fieldfn", "data", "record"].into_iter())
                 .filter_map(move |key| row.get("kernel")?.get(key)?.as_str())
         };
         (any(&self.0["globals"]).flat_map(of_a_row))
             .chain(any(&self.0["derived"]).filter_map(|it| it.get("data")?.as_str()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What `json` writes comes back as it went in.
+    #[test]
+    fn a_fixity_comes_back_from_its_row() {
+        for fixity in [
+            Fixity {
+                assoc: Assoc::Non,
+                level: 0,
+            },
+            Fixity {
+                assoc: Assoc::Left,
+                level: 6,
+            },
+            Fixity {
+                assoc: Assoc::Right,
+                level: u32::MAX,
+            },
+        ] {
+            assert_eq!(Fixity::of_json(&fixity.json()), Ok(Some(fixity)));
+        }
+    }
+
+    /// Only `null` is no fixity: a row of another shape is refused, not read as one that is absent.
+    #[test]
+    fn only_null_is_no_fixity() {
+        assert_eq!(Fixity::of_json(&Value::Null), Ok(None));
+        for malformed in [
+            json!(["left"]),
+            json!(["left", 6, 0]),
+            json!("left"),
+            json!(6),
+            json!({"assoc": "left", "level": 6}),
+        ] {
+            assert!(
+                Fixity::of_json(&malformed).is_err(),
+                "{malformed} must be refused, not read as no fixity"
+            );
+        }
+    }
+
+    /// An associativity that is not one of the three, or a level that is no `u32`, is refused rather than
+    /// silently becoming `non` or wrapping.
+    #[test]
+    fn a_fixity_of_an_unknown_associativity_or_a_bad_level_is_refused() {
+        for malformed in [
+            json!(["bogus", 0]),
+            json!([null, 0]),
+            json!(["non", -1]),
+            json!(["left", 4_294_967_296u64]),
+            json!(["right", "6"]),
+        ] {
+            assert!(Fixity::of_json(&malformed).is_err(), "{malformed}");
+        }
+    }
+
+    #[test]
+    fn items_named_names_a_sealed_row() {
+        let object = json!({
+            "globals": [{"kernel": {"sealed": "M.f"}}, {"kernel": {"def": "M.g"}}],
+            "derived": []
+        });
+        let named: Vec<_> = Object(&object).items_named().collect();
+        assert_eq!(named, ["M.f", "M.g"]);
     }
 }

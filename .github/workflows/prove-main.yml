@@ -1,0 +1,56 @@
+# Proves on main, each night, the crates for which anything that their proof reads
+# has changed since they last passed (.github/scripts/landing_proofs.py, due). A
+# pull request waits only for the proofs of what it changes and of the crates that
+# use it, and not for all where very many do. Here those get their turn, a few
+# dozen a night: the ones first whose own code or used contracts changed, then the
+# ones that wait longest. A red night opens one issue (nightly.yml).
+name: prove-main
+
+on:
+  schedule:
+    - cron: "23 1 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: prove-main
+  cancel-in-progress: false
+
+jobs:
+  due:
+    name: what is due
+    # The schedule runs in this repository only, not in every fork.
+    if: github.event_name != 'schedule' || github.repository == 'openrattleorg/rattle'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read   # the runs that passed
+      contents: read
+    outputs:
+      crates: ${{ steps.due.outputs.crates }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+      - name: The crates that nobody has proved as they are now
+        id: due
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: python3 -B .github/scripts/landing_proofs.py due "$GH_REPO" >> "$GITHUB_OUTPUT"
+
+  prove:
+    name: main
+    needs: due
+    if: needs.due.outputs.crates != ''
+    uses: ./.github/workflows/prove-crates.yml
+    permissions:
+      actions: read
+      contents: read
+    with:
+      commit: ${{ github.sha }}
+      crates: ${{ needs.due.outputs.crates }}

@@ -1,0 +1,7 @@
+error: this trait can't be derived
+ --> derived_union.rs:5:10
+  |
+5 | #[derive(Clone)]
+  |          ^^^^^
+
+found 1 error

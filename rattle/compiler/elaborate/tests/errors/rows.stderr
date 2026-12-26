@@ -1,28 +1,28 @@
-error: a guard or an index can't change what it applies to
+error[guard-changes]: a guard or an index can't change what it applies to
  --> rows.rt:7:12
   |
 7 |     m[0][{ m = other; 0 }]
   |            ^^^^^^^^^
 
-error: a guard or an index can't change what it applies to
+error[guard-changes]: a guard or an index can't change what it applies to
   --> rows.rt:15:12
    |
 15 |     q[0][{ q = other; 0 }] = 9;
    |            ^^^^^^^^^
 
-error: a guard or an index can't change what it applies to
+error[guard-changes]: a guard or an index can't change what it applies to
   --> rows.rt:19:12
    |
 19 |     m[0][{ m = other; 0 }]
    |            ^^^^^^^^^
 
-error: a guard or an index can't change what it applies to
+error[guard-changes]: a guard or an index can't change what it applies to
   --> rows.rt:23:12
    |
 23 |     m[0][{ m[0] = other; 0 }]
    |            ^^^^^^^^^^^^
 
-error: this is mutably borrowed while it is already borrowed
+error[borrow-conflict]: this is mutably borrowed while it is already borrowed
   --> rows.rt:27:12
    |
 27 |     m[0][{ m[0] = other; 0 }]

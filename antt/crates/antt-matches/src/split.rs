@@ -15,10 +15,10 @@
 use std::rc::Rc;
 
 use crate::deriv::{
-    CaseStart, DataHead, Frame, NodeAt, Outcome, Split, SplitForm, SplitParts, Taken,
+    Behind, CaseStart, DataHead, Frame, NodeAt, Outcome, Split, SplitForm, SplitParts, Taken,
 };
 use crate::faces;
-use crate::judge::{self, Formed};
+use crate::judge::{self, Elements, Formed, Head};
 use crate::lower::{self, carry};
 use crate::rec::at_or_beneath;
 use crate::rec::descent::{Written, field_of_a_pattern};
@@ -68,10 +68,14 @@ pub fn split<S: Sem>(
     let at_the_root = st.root_bound_from.take();
     let in_a_step = st.step_names.take();
     let alone = node.is_none() && in_a_step.is_none() && unserved.pools.is_empty();
-    let (mut split, declared) = premises(s, &mut st, x, at, node, rule)?;
-    if alone && !declared.path_constructors {
+    let (mut split, declared) = premises_at(s, &mut st, x, at, node, rule, true)?;
+    if alone && split.parts().behind.is_none() && !declared.path_constructors {
         let kept = kept_at(&st, &split);
         split = split.keeping(kept);
+    }
+    if let Some(behind) = &split.parts().behind {
+        let head = lower::behind::motive(s, &split, behind);
+        _ = (behind.head).set(st.asked(head, s, EMISSION, &[], at)?);
     }
     let head = st.asked(lower::motive(s, &split), s, EMISSION, &[], at)?;
     if declared.path_constructors {
@@ -128,6 +132,13 @@ pub fn split<S: Sem>(
             }
             method => methods.push(method?),
         }
+    }
+    if let Some(behind) = &split.parts().behind {
+        let mut own = behind.methods.take();
+        own.sort_by_key(|it| it.0);
+        let head = behind.head.get().expect("made above");
+        let own = own.into_iter().map(|it| it.1).collect();
+        return Ok(lower::behind::split(s, &split, behind, head, own));
     }
     let from = lower::bound_beneath_the_eliminator(&split, &st.delta);
     let term = match (from, at_the_root, in_a_step) {
@@ -343,6 +354,19 @@ pub fn premises<S: Sem>(
     node: Option<NodeAt<S::T>>,
     rule: Rule,
 ) -> Made<S, (Split<S::T>, Rc<Declared<S::T>>)> {
+    premises_at(s, st, x, at, node, rule, false)
+}
+
+/// [`premises`]; `behind`: whether x may stand behind a cube with a face that is no neighbor's ([`faces::behind_a_cube`]).
+fn premises_at<S: Sem>(
+    s: &mut S,
+    st: &mut State<S::T>,
+    x: Var<S>,
+    at: At<S>,
+    node: Option<NodeAt<S::T>>,
+    rule: Rule,
+    behind: bool,
+) -> Made<S, (Split<S::T>, Rc<Declared<S::T>>)> {
     let position = st.position(x).expect("4.5 and 4.8 name a live variable");
     let variable = st
         .variable(x)
@@ -390,8 +414,11 @@ pub fn premises<S: Sem>(
         return Err(st.refused(s, why, at).into());
     };
 
-    // Every face of every cube of Δ₁ is a neighbor's (14.4 (a)).
-    faces::inside_a_cube(s, st, x, at)?;
+    // Every face of every cube of Δ₁ is a neighbor's, or the term can go into the cube's type (14.4 (a)).
+    let behind = match behind {
+        true => faces::behind_a_cube(s, st, x, (sort, indices.len(), node.as_ref()), at)?,
+        false => faces::inside_a_cube(s, st, x, at).map(|()| None)?,
+    };
 
     // The type of every variable of Δ₂ that stays lives before x; before e₀ at a node with a reach.
     let (form, reach, serves, stays, parameters, block, pinned) = match node {
@@ -485,6 +512,7 @@ pub fn premises<S: Sem>(
         indices,
         index_levels,
         rests_on: declared.rests_on.clone(),
+        behind,
         taken: Default::default(),
         kept: Vec::new(),
         reach: st.entries(&reach),
@@ -744,6 +772,8 @@ fn in_its_scope<S: Sem>(
     unserved: &Unserved,
 ) -> Made<S, Tm<S>> {
     let (p, at) = (case.split.parts(), case.at);
+    // (x is not in the state for long)
+    let behind = (p.behind.as_ref()).map(|behind| (behind, st.copied(s), st.told_of(p.x.var)));
     let decl = &case.declared.cons[case.con];
     let rule = case.rule;
     let carrying = Asked::new(rule, Premise::Carrying);
@@ -859,7 +889,9 @@ fn in_its_scope<S: Sem>(
 
     let label = st.label.copied(s);
     // 14.5's check wants the state at which the subtree beneath a cube begins; with no face in Δ it is never asked.
-    let bound: Vec<Entry<S::T>> = (cube.iter().cloned().map(Entry::Cube))
+    let before_x = p.behind.iter().flat_map(|behind| &behind.before);
+    let bound: Vec<Entry<S::T>> = (before_x.cloned())
+        .chain(cube.iter().cloned().map(Entry::Cube))
         .chain(begun.after.iter().cloned())
         .collect();
     let mut beginning = faces::any_has_a_face(&st.delta).then(|| st.copied(s));
@@ -867,6 +899,10 @@ fn in_its_scope<S: Sem>(
     let first_clause = alive_here
         .first()
         .map_or(at, |a| tree::clause(f, a.clause).at);
+    let calls = faces::CallsBehind::new(case.split, &fields, &hypotheses);
+    if let (Some(_), Some((_, _, matched))) = (&calls, &behind) {
+        st.calls_behind = Some((*matched, at));
+    }
     let own = (cube.as_ref()).filter(|_| !begun.equations.is_empty());
     let outcome = the_equations(s, st, (p, decl.con), own.zip(beginning.as_mut()))?;
     let (goal, trail) = match &outcome {
@@ -884,7 +920,9 @@ fn in_its_scope<S: Sem>(
     let (around, rest) = (before.map(|it| (it, &trail)), subtree.zip(goal));
     let body = faces::steps(s, &label, around, &steps, rest, first_clause)?;
     let body = match before.filter(|_| faces::any_has_a_face(&bound)) {
-        Some(beginning) => faces::check_each(s, beginning, &bound, body, first_clause)?,
+        Some(beginning) => {
+            faces::check_each_knowing(s, beginning, &bound, body, calls.as_ref(), first_clause)?
+        }
         None => body,
     };
     if shared.is_some() {
@@ -903,9 +941,63 @@ fn in_its_scope<S: Sem>(
         after: after.into_iter().map(|it| it.0).collect(),
         kept: (kept.iter().map(|(new, was)| (new.key(), was.key()))).collect(),
     };
+    if let Some((behind, before_the_case, _)) = &behind {
+        let own = behind_the_cube(s, before_the_case, (&case, behind), &start, body.clone())?;
+        behind.methods.borrow_mut().push((case.con, own));
+    }
     let method = lower::method(s, &start, body);
     let method = label.asked(method, s, EMISSION, &[], at)?;
     Ok(method)
+}
+
+/// 14.4 (a): the method that the term of a split behind a cube has for the case ([`lower::behind`]). `st` is the state at the split, `start` and `body` what the ordinary method is made of.
+fn behind_the_cube<S: Sem>(
+    s: &mut S,
+    st: &State<S::T>,
+    (case, behind): (&Case<'_, S::T>, &Behind<S::T>),
+    start: &CaseStart<S::T>,
+    body: Tm<S>,
+) -> Made<S, Tm<S>> {
+    let (p, at) = (case.split.parts(), case.at);
+    let head = behind.head.get().expect("made at the split");
+    let here = Case {
+        split: case.split,
+        head,
+        declared: case.declared,
+        con: case.con,
+        // (there is no path constructor: no method's type looks into another)
+        earlier: &[],
+        rule: case.rule,
+        at,
+    };
+    s.scope(|s| {
+        let own = front(s, st, &here, &[])?;
+        let anew = lower::behind::anew(s, case.split, behind, &start.copies);
+        let made = lower::quote_all(s, p.data.ps.iter().map(|it| it.value)).and_then(|ps| {
+            let own = own.fields.iter().map(|z| s.var(z.0.var)).collect();
+            let whole = s.con_tm(start.con, &p.data.levels, ps, own);
+            lower::behind::there(s, case.split, behind, &anew, whole)
+        });
+        let (there, ty) = st.asked(made, s, EMISSION, &[], at)?;
+        let by = Asked::new(Rule::InsideACube, Premise::Carrying);
+        let head = judge::formed_unsettled(s, ty, |s| st.broken(s, Invariant::Telescope, at));
+        let fields = match st.asked(head, s, by, &[Typed::a_type(ty)], at)??.1 {
+            Elements::MoreThanOne(of) => judge::value_head(s, there, &of),
+            Elements::NotAsked(_) => return Err(st.broken(s, Invariant::Telescope, at).into()),
+        };
+        let fields = match st.asked(fields, s, by, &[], at)? {
+            Head::Con { con, fields } if con == start.con => {
+                Vec::from_iter(fields.into_iter().map(|field| field.value))
+            }
+            // ([`faces::behind_a_cube`] lets no type by at which a carried constructor is none)
+            _ => return Err(st.broken(s, Invariant::Telescope, at).into()),
+        };
+        let hypotheses = Vec::from_iter(own.hypotheses.iter().map(|h| (h.0, h.1.var)));
+        let method =
+            lower::behind::method(s, case.split, (start, body), anew, &fields, &hypotheses);
+        let method = st.asked(method, s, EMISSION, &[], at)?;
+        Ok(over_the_front(s, &own, method))
+    })
 }
 
 /// The equations of the case of `con`, at the state `st`. `own`: its cube, and a copy of `st`. Inside that cube the steps' terms are compared with the neighbors' part by part, so there they

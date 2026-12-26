@@ -1,0 +1,19 @@
+error: this needs an `unsafe` block
+  --> statics.rt:13:5
+   |
+13 |     plain + calm
+   |     ^^^^^
+
+error: this needs an `unsafe` block
+  --> statics.rt:17:5
+   |
+17 |     changing = 1;
+   |     ^^^^^^^^
+
+error[immutable-place]: this place isn't mutable
+  --> statics.rt:21:14
+   |
+21 |     unsafe { plain = 1 };
+   |              ^^^^^^^^^
+
+found 3 errors

@@ -1,0 +1,56 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+#![dialect(Rust)]
+
+use std::cell::Cell;
+
+/// Yields 1 and 2 with a gap, and counts how often it is asked.
+struct Gaps<'a> {
+    asked: &'a Cell<u8>,
+}
+
+impl Iterator for Gaps<'_> {
+    type Item = u8;
+
+    fn next(&mut self) -> Option<u8> {
+        self.asked.set(self.asked.get() + 1);
+        match self.asked.get() {
+            1 => Some(1),
+            3 => Some(2),
+            _ => None,
+        }
+    }
+}
+
+fn number(text: &str) -> u32 {
+    let mut chars = text.chars().peekable();
+    let mut number = 0;
+    while let Some(digit) = chars.next_if_map(|c| c.to_digit(10).ok_or(c)) {
+        number = number * 10 + digit;
+    }
+    println!("then {:?}", chars.next());
+    number
+}
+
+fn main() {
+    println!("{} {}", number("125 m"), number(""));
+
+    let words = vec![String::from("one"), String::from("two"), String::from("three")];
+    let mut words = words.into_iter().peekable();
+    println!("{:?}", words.peek());
+    println!("{:?}", words.next_if_map(|word| if word.len() == 3 { Ok(word.len()) } else { Err(word) }));
+    let refused: Option<usize> = words.next_if_map_mut(|word| {
+        word.push('!');
+        None
+    });
+    println!("{refused:?} {:?}", words.peek());
+    println!("{:?}", words.next_if_map_mut(|word| word.pop()));
+    println!("{:?} {:?}", words.next(), words.next());
+
+    let asked = Cell::new(0);
+    let mut gaps = Gaps { asked: &asked }.peekable();
+    println!("{:?}", gaps.next_if_map(Ok::<u8, u8>));
+    println!("{:?} {:?} {:?}", gaps.next_if_map(Ok::<u8, u8>), gaps.peek(), asked);
+    println!("{:?} {:?} {:?}", gaps.next(), gaps.next_if_map_mut(|n| Some(*n)), asked);
+}

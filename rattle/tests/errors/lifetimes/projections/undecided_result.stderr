@@ -1,10 +1,10 @@
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> undecided_result.rt:22:50
    |
 22 | fn bad_by_name(it: &u8) -> &'static u8 { forever(hold(one, it)) }
    |                                                  ^^^^^^^^^^^^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> undecided_result.rt:23:54
    |
 23 | fn bad_by_a_family(it: &u8) -> &'static u8 { forever(hold(lent::<u8>, it)) }
@@ -28,7 +28,7 @@ error: a lifetime of the `for` is in this result, but in no parameter
 30 | fn bad_binding<T: Lends>() { let _: &dyn for<'z, 'a> Maps<&'z u8, To = T::Of<'a>>; }
    |                                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> undecided_result.rt:39:53
    |
 39 | fn bad_projection(it: &u8) -> &'static u8 { forever(hold(any::<for<'a> fn(()) -> <&'a u8 as Maps<u8>>::To>(), it)) }

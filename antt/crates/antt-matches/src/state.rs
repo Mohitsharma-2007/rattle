@@ -1351,6 +1351,8 @@ pub struct State<T: Types> {
     pub root_bound_from: Option<Rc<Cell<usize>>>,
     /// In the state beneath a `rec` node's step alone, and there only until the next node is made.
     pub step_names: Option<InAStep<T>>,
+    /// Beneath a case of an `ind` node whose variable stands behind a cube, if the case has hypotheses (14.4 (a)): that variable, and the node's span.
+    pub calls_behind: Option<(WhyEntry<T>, T::At)>,
 }
 
 /// What becomes of the eliminator of the first split beneath a `rec` node's step (9.8a).
@@ -1402,7 +1404,8 @@ clone_struct!(State {
     dead,
     root,
     root_bound_from,
-    step_names
+    step_names,
+    calls_behind
 });
 
 /// As what a binder of the goal's Π is brought into Δ ([`State::bring_in`]).
@@ -2122,6 +2125,7 @@ impl<T: Types> State<T> {
             root: None,
             root_bound_from: None,
             step_names: None,
+            calls_behind: None,
         }
     }
 

@@ -1,0 +1,18 @@
+# Which production functions a test runs, counted from a coverage run.
+# Enforced by: check_project_yaml.py (shape); regenerated from the coverage
+# tool, never edited by hand
+schema: function-coverage-v1
+document: FUNCTION-COVERAGE
+purpose: "Which production functions a test runs, counted from a coverage run."
+enforced_by: "check_project_yaml.py (shape); regenerated from the coverage tool, never edited by hand"
+row_shapes:
+  modules: [id, functions, run_by_a_test]
+# tool: the coverage command
+tool: null
+# commit: the commit measured
+commit: null
+modules: []
+# modules row:
+# - id: module id from ARCHITECTURE.yaml
+#   functions: how many
+#   run_by_a_test: how many a test runs

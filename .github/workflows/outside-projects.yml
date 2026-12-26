@@ -1,0 +1,190 @@
+# Builds public projects that use Rattle, before a release: each one with the
+# last compiler and with the new one (#1592). A project that is worse with the
+# new one fails the job "result", and so holds the release until somebody has
+# looked. .github/outside-projects.json is the list, with a pinned commit for
+# each project, and .github/scripts/outside_projects.py says what counts.
+#
+# The projects' code is not ours. The job that runs it has a token with no
+# rights and no secret, and the code runs as a user of its own, who cannot
+# reach the runner's files. What the job hands on is one small file that
+# our script writes from the exit statuses.
+#
+# Start it by hand, or call it from the workflow that makes the release. The
+# compilers come from bootstrap.yml. Without numbers these are its two newest
+# good runs on main that still hold a compiler (source_build.py says under what
+# name). The summary says how each was made. A release names its own source run
+# and checks the bytes against the compiler that went into the package.
+name: outside-projects
+
+on:
+  workflow_call:
+    inputs:
+      for_release:
+        description: Compare the packaged compiler with a source build of an older commit
+        type: boolean
+        default: false
+      compiler_sha256:
+        description: The digest recorded before making the package
+        type: string
+        default: ""
+      new:
+        description: The run of bootstrap.yml that made the new compiler
+        type: string
+        default: ""
+      last:
+        description: The run of bootstrap.yml that made the last compiler
+        type: string
+        default: ""
+  workflow_dispatch:
+    inputs:
+      new:
+        description: The run of bootstrap.yml that made the new compiler (empty for the newest on main)
+        type: string
+        default: ""
+      last:
+        description: The run of bootstrap.yml that made the last compiler (empty for the one before)
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+# A release that calls this has its own name, so a run by hand on the same
+# tag never takes its place in the queue.
+concurrency:
+  group: outside-projects-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # No outside code runs here, so this job may read the runs of this repository.
+  compilers:
+    name: the two compilers
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      names: ${{ steps.pick.outputs.names }}
+      last: ${{ steps.pick.outputs.last }}
+      new: ${{ steps.pick.outputs.new }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github
+            tools/install
+      - name: Pick them and fetch them
+        id: pick
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          FOR_RELEASE: ${{ inputs.for_release }}
+          COMPILER_SHA256: ${{ inputs.compiler_sha256 }}
+          NEW: ${{ inputs.new }}
+          LAST: ${{ inputs.last }}
+        run: |
+          if [ "$FOR_RELEASE" = true ]; then
+            python3 -B tools/install/comparison.py > picked.json
+            jq -r '"The last compiler is the source build of \(.last.commit) in run \(.last.run)."' picked.json >> "$GITHUB_STEP_SUMMARY"
+          else
+            python3 -B .github/scripts/outside_projects.py pick "$NEW" "$LAST" > picked.json
+          fi
+          cat picked.json
+          for side in last new; do
+            run=$(jq -r ".$side.run" picked.json)
+            # comparison.py already fetched and verified the older commit's upload by ID.
+            if [ "$FOR_RELEASE" != true ] || [ "$side" = new ]; then
+              gh run download "$run" --name "$(jq -r ".$side.artifact" picked.json)" --dir "compilers/$side" ||
+                { echo "::error::could not download the compiler of bootstrap.yml run $run (gh's own words are in the log); re-run the failed jobs"; exit 1; }
+            fi
+            echo "$side=$(jq -r ".$side.commit" picked.json)" >> "$GITHUB_OUTPUT"
+          done
+          sha256sum compilers/last/rattle compilers/new/rattle
+          if [ "$FOR_RELEASE" = true ]; then
+            sum=$(sha256sum compilers/new/rattle)
+            [ "${sum%% *}" = "$COMPILER_SHA256" ] ||
+              { echo "::error::the compiler differs from the one used for the package"; exit 1; }
+          fi
+          echo "names=$(python3 -B .github/scripts/outside_projects.py matrix)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: compilers
+          path: compilers
+          retention-days: 2
+          overwrite: true
+
+  project:
+    name: ${{ matrix.name }}, ${{ matrix.side }} compiler
+    needs: compilers
+    runs-on: ubuntu-24.04
+    # The steps of a project end after 150 minutes at most (MOST_MINUTES).
+    timeout-minutes: 190
+    # The token can do nothing. A public repository needs none to be read.
+    permissions: {}
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        name: ${{ fromJSON(needs.compilers.outputs.names) }}
+        side: [last, new]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github
+      - name: The compiler needs a CPU with AVX2, as rattle/README.md says
+        run: grep -q avx2 /proc/cpuinfo || { echo "::error::this runner lacks the AVX2 rattle/README.md requires"; exit 1; }
+      - name: Room on the disk
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+      - uses: bazelbuild/setup-bazelisk@b39c379c82683a5f25d34f0d062761f62693e0b2 # v3.0.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: compilers
+          path: compilers
+      - name: Build and test it
+        env:
+          NAME: ${{ matrix.name }}
+          SIDE: ${{ matrix.side }}
+          COMMIT: ${{ matrix.side == 'new' && needs.compilers.outputs.new || needs.compilers.outputs.last }}
+        run: |
+          mkdir result
+          python3 -B .github/scripts/outside_projects.py run "$NAME" "$SIDE" "$COMMIT" "compilers/$SIDE/rattle" "result/$NAME-$SIDE.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          # A re-run keeps the upload of the attempt before it. With one name for
+          # both, the download below could take the old one. "say" reads them in
+          # the order of their names, and the last one counts.
+          name: result-${{ matrix.name }}-${{ matrix.side }}-${{ github.run_attempt }}
+          path: result
+          retention-days: 30
+
+  result:
+    name: no project is worse
+    needs: [compilers, project]
+    # A project whose job broke is "not run", which the table has to say.
+    if: ${{ !cancelled() && needs.compilers.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: result-*
+          path: results
+      - name: Compare them
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          NEW: ${{ needs.compilers.outputs.new }}
+        run: |
+          mkdir -p results
+          # A re-run keeps its checkout, and no list in a release's commit can
+          # name that commit. So whoever looked says so on main.
+          gh api -H "Accept: application/vnd.github.raw+json" "repos/$GH_REPO/contents/.github/outside-projects.json?ref=main" > reviews.json ||
+            { echo "::error::could not read main's list of projects (gh's own words are in the log): re-run the failed jobs"; exit 1; }
+          python3 -B .github/scripts/outside_projects.py say results "$NEW" reviews.json

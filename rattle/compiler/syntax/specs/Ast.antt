@@ -219,6 +219,10 @@ pub data Ast : Sort → Type 0 where
       (name : Text) (generics : Ast (many generic)) (predicates : Ast (many predicate))
       (parts : Ast fields)
       → Ast declaration
+  union_item :
+      (name : Text) (generics : Ast (many generic)) (predicates : Ast (many predicate))
+      (parts : Ast fields)
+      → Ast declaration
   enum_item :
       (name : Text) (generics : Ast (many generic)) (predicates : Ast (many predicate))
       (variants : Ast (many variant))

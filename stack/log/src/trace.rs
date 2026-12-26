@@ -1,7 +1,7 @@
 //! W3C Trace Context: the `traceparent` header, read and written strictly.
 //!
 //! Owns: `parse`, `TraceParent` and `Span`.
-//! Never absorbs: an exporter. OpenTelemetry's protocol (OTLP), sampling
+//! Never absorbs: an exporter (see the `telemetry` crate). Sampling
 //! decisions and `tracestate` are out of scope: this crate only keeps the
 //! ids of one trace through a request, so that its log lines can be found
 //! (and a collector, if there is one, can join them). `tracestate` is neither

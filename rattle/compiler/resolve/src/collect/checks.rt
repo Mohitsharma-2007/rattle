@@ -96,7 +96,7 @@ pub(crate) fn check_attributes(item: Item<'_>) -> Outcome<()> {
 
 /// Its unknown attributes may be helpers, so they are checked with its fields.
 fn is_data(item: Item<'_>) -> bool {
-    matches!(item.kind(), ItemKind::Struct(_) | ItemKind::Enum(_))
+    matches!(item.kind(), ItemKind::Struct(_) | ItemKind::Union(_) | ItemKind::Enum(_))
 }
 
 /// The grammar lets any item have any of these.

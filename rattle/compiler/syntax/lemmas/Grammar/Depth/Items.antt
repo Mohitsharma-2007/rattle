@@ -9,7 +9,7 @@ from Rattle.syntax.specs.Internal.Steps use Mark, Nested
 from Rattle.syntax.specs.Internal.Tests use
     at_angle_end, at_extern_crate, at_ghost_use, at_global_import, at_impl_generics, at_level,
     at_level_bound, at_logic, at_macro_item, at_macro_rules, at_modifier_word, at_pin, at_plain_path,
-    at_predicate_end, at_receiver, at_restart, at_restriction, at_where_end
+    at_predicate_end, at_receiver, at_restart, at_restriction, at_union, at_where_end
 from Rattle.syntax.specs.Lemmas.Grammar.Depth.Expressions use
     clause_list, condition, expression_list, initializer, plain_parameter
 from Rattle.syntax.specs.Lemmas.Grammar.Depth.Steps use
@@ -220,6 +220,11 @@ pub variant_list : Tame Start.reads M.variant_list
 unfolding M.variant_list
 variant_list = node Form.List (expect OpenBrace >> variants >> expect CloseBrace)
 
+pub union_item : Tame Start.reads M.union_item
+unfolding M.union_item
+union_item =
+    node Form.Union (skip >> token Identifier >> generic_list >> where_clause >> fields)
+
 pub enum_item : Tame Start.reads M.enum_item
 unfolding M.enum_item
 enum_item =
@@ -353,6 +358,7 @@ declaration =
     ∣ at_extern_crate ⇒ extern_crate
     ∣ at Extern ⇒ extern_item
     ∣ at_macro_rules ⇒ macro_rules
+    ∣ at_union ⇒ union_item
     ∣ fail
 
 pub item : Tame Start.nests M.item

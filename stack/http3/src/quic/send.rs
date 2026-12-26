@@ -138,6 +138,12 @@ impl Sender {
         }
     }
 
+    /// Whether nothing is on its way: the peer has all that was written so far, and
+    /// the end or the reset if there is one.
+    pub fn has_arrived(&self) -> bool {
+        self.is_done() || self.reset.is_none() && self.fin.is_none() && self.bytes.is_empty()
+    }
+
     /// The peer raised the stream's limit. A lower one came late, and is ignored.
     pub fn on_limit(&mut self, limit: u64) {
         self.limit = self.limit.max(limit);

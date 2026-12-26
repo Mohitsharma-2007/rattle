@@ -13,6 +13,7 @@ from RattleContracts.Proofs.Loading {𝓁} use static_points
 from RattleContracts.Proofs.Program {𝓁} use AreListed
 from RattleDenotation.Program use Program
 from RattleDescriptions.Crate {𝓁} use AllHold, AnyStatic, CanStart, Every, StartsWith
+from RattleDescriptions.Io.Started use started_by
 from RattleDescriptions.Linking.Starts {𝓁} use first_values, value_if_described
 from RattleDescriptions.Use {𝓁} use Host, Use, the_host, type_depth
 from RattleLanguage.Options use bind
@@ -41,9 +42,11 @@ from RattleStatements.Linking.Launching {𝓁} use
     KnownLoader, sharing_crate, static_code, static_entries
 from RattleStatements.Linking.Programs {𝓁} use HostFact, depths_within, with_facts
 from RattleStatements.Linking.Statics {𝓁} use starts_as_denoted
+from RattleTriples.Memory {𝓁} use Granted
+from RattleTriples.Permissions use usual_permissions
 from RattleTypes.Tracking {𝓁} use ended_with
 from native.Bool use leb
-from std.Bool use cond, false, true
+from std.Bool use Bool, cond, false, true
 from std.List use List, [], append-nil, ◌++◌, ◌∷◌
 from std.Logic use inl, inr
 from std.Option use Option, none, some
@@ -142,6 +145,7 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
   pub all_start : (program : Program) (placement : Placement program.declarations.target)
       → program.declarations ≡ S.declarations
       → (loading : KnownLoader) → Sees (sharing_crate loading.sharing).exports
+      → (is_confined : Bool) → (Granted usual_permissions → is_confined ≡ false)
       → (inputs : loading.launcher.Input) → loading.launcher.loader.may_give inputs ≡ true
       → (all : List AnyStatic)
       → Every
@@ -149,23 +153,25 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
             value_if_described program placement s ≡ first_values program.declarations.target s)
           all
       → Every CanStart all
-      → ended_with 1 (loading.launcher.model inputs)
+      → ended_with 1 (started_by is_confined (loading.launcher.model inputs))
           ∗ statics_bytes program placement
               (static_code all ++ (loading.launcher.loader.statics inputs ++ []))
         ⇛ mean (fstatics (static_entries S.declarations.target all ++ loading.sharing.entries))
-  all_start program placement same_types loading is_defined inputs are [] _ _ =
+  all_start program placement same_types loading is_defined is_confined if_granted inputs are [] _
+        _ =
       entailed (
         mono itself (
           along (statics_bytes program placement)
             (append-nil (loading.launcher.loader.statics inputs))))
-      ▸ loading.starts program placement inputs are same_types is_defined
-  all_start program placement same_types loading is_defined inputs are (s ∷ rest) values starts =
+      ▸ loading.starts program placement inputs is_confined if_granted are same_types is_defined
+  all_start program placement same_types loading is_defined is_confined if_granted inputs are
+        (s ∷ rest) values starts =
       by do
         begin [ "started", "this", "rest" ]
-        update [ "this" ] [ "this" ]
-            (one_starts program placement same_types s s.value values.0
+        update [ "this" ] [ "this" ] (
+            one_starts program placement same_types s s.value values.0
               (just_starts s s.constant starts.0))
         update [ "started", "rest" ] [ "rest" ] (
-            all_start program placement same_types loading is_defined inputs are rest values.1
-              starts.1)
+            all_start program placement same_types loading is_defined is_confined if_granted inputs
+              are rest values.1 starts.1)
         finish [ "this", "rest" ] itself

@@ -5,9 +5,9 @@
 
 mod projections;
 
-use crate::Error;
 use crate::token::{Placed, Tokens, read};
 use crate::trace::Stamp;
+use crate::{Configuration, Error};
 pub use projections::{Projection, projections_in};
 use syntax::{Input, Kind, Nonterminal, TokenBuf, TokenKind, Trace};
 
@@ -59,7 +59,8 @@ fn read_parts(
 ) -> Result<Vec<Placed>, Error> {
     if keeps_docs
         && parts.len() == 1
-        && let Some(documented) = &crate::docs::in_arguments(item, 0)?
+        && let Some(documented) =
+            &crate::docs::in_arguments(item, 0, Configuration::NEWEST_EDITION)?
     {
         return read(documented.input());
     }

@@ -1083,8 +1083,8 @@ fn decode_reports_with(
                 kernel_peak_charged_bytes: memory.get(3)?.as_u64()?,
             },
             counters: DeclCounters {
-                metas_created: metas.first()?.as_u64()? as u32,
-                metas_solved: metas.get(1)?.as_u64()? as u32,
+                metas_created: u32::try_from(metas.first()?.as_u64()?).ok()?,
+                metas_solved: u32::try_from(metas.get(1)?.as_u64()?).ok()?,
                 elab_micros: 0,
                 kernel_micros: 0,
             },
@@ -1585,5 +1585,31 @@ mod tests {
             decode(&odd, 0, src).unwrap_err(),
             "its report is not in this build's form"
         );
+    }
+
+    /// The meta counters of a record come back as they went in, and a record whose counters do not fit
+    /// 32 bits is not used: cutting them to 32 bits would read 2^32 as 0.
+    #[test]
+    fn a_records_meta_counters_must_fit_32_bits() {
+        let src = "f : A\n";
+        let raw = crate::token::lex(src).expect("lexes");
+        let toks = crate::layout::layout(src, raw).expect("lays out");
+        let mut d = DeclReport::new(
+            "f".into(),
+            crate::report::DeclKind::Definition,
+            Span { start: 0, end: 1 },
+            Status::Admitted,
+        );
+        d.counters.metas_created = u32::MAX;
+        d.counters.metas_solved = u32::MAX;
+        let mut recorded = encode_reports(std::slice::from_ref(&d), at_byte(0));
+        let back = decode_reports(&recorded, at_byte(0), Toks::new(src, &toks)).expect("fits");
+        assert_eq!(back[0].counters, d.counters);
+        let over = u64::from(u32::MAX) + 1;
+        recorded.0[0]["metas"][0] = serde_json::json!(over);
+        assert!(decode_reports(&recorded, at_byte(0), Toks::new(src, &toks)).is_err());
+        recorded.0[0]["metas"][0] = serde_json::json!(u32::MAX);
+        recorded.0[0]["metas"][1] = serde_json::json!(over);
+        assert!(decode_reports(&recorded, at_byte(0), Toks::new(src, &toks)).is_err());
     }
 }

@@ -17,14 +17,30 @@ A function is `unsafe` unless it is marked `safe`. It takes and returns:
 
 - numbers, `bool` and `char`;
 - raw pointers, references, `NonNull` and `extern "C" fn`, and an `Option` of the last three;
-- `#[repr(C)]` structs with no `align`, and enums with an integer `repr`, whose fields are any of these, arrays or slices. Another crate's private fields aren't checked.
+- `#[repr(C)]` structs with no `align`, and enums with a `repr(C)` or an integer `repr`, whose fields are any of these, arrays or slices. Another crate's private fields aren't checked.
 - Only as such a field: a `#[repr(transparent)]` struct around one of these. If its field is another crate's private one, it has to be a `MaybeUninit`.
 
 The check of this list is tested, and no spec states it.
 
+A block of `"win64"`, or of `"system"` in a build for Windows, may have one `#[link(name = "kernel32")]`, with `kind = "dylib"` or `"raw-dylib"` or no `kind`, so that a file which `rustc` builds too needs no second version. The compiler checks the name against [the closed list](foreign/src/windows/known_imports.rt), which has the DLL of each function that a program may import: a library or a function that is not there, and a function of another library, are errors. The list says what the program names, not all that it can reach: `GetProcAddress` is in it, and gives the address of any function of a DLL. A `link` on any other block is refused too, since our link finds those functions by name in the `--image`, whatever library they came from. So is one that asks for more, like `kind = "static"`.
+
 Rattle masks a `bool` that comes from foreign code, but not an enum. If the other side leaves stray high bits in one, the import's or callback's result is invalid, and an import's axiom is false. For two values, use a `bool`, or `repr(u32)`, on both sides.
 
 A slice parameter is two of C's: its address and its length. The other side has to declare two as well, since a struct of both can be passed differently. C may pass null for an empty one, but not for a slice in a field. An import ends its parameters with `...` when C's function is variadic, as in Rust: `unsafe extern "C" { fn printf(format: *const c_char, ...) -> c_int; }`. It needs a parameter before the `...`, and can't be `safe`, since a call may pass what the callee won't read. A call passes the fixed arguments and then any number of others, typed as a call of any function is, so that an integer literal is a `c_int` and a float literal a `c_double`. The others are what C's default argument promotions leave: a call refuses an `f32`, a `bool`, a `char`, an integer that is narrower than 32 bits, an `i128` or `u128`, and `()` (cast it to `c_int`, `c_uint` or `c_double` first), as Rust does, and one with fewer arguments than the fixed parameters. The elaborator makes an import of its own for each such call, with the symbol of the declared one and the types of this call's arguments, so that the adapter that it gets passes each as C does; the stub of every import sets `al` to 8, which System V takes as an upper bound of the vector registers that the call uses, and the adapter of `"win64"` puts a float in the first four positions into the integer register of its position as well. A pointer to a variadic import takes only its fixed parameters. No verdict covers a variadic import: the prover refuses a program that declares one, and says so, as it does for an import that has no contract.
+
+## Statics
+
+```rattle
+unsafe extern "C" {
+    static environ: *const *const c_char;
+    static mut optind: c_int;
+    safe static primes: [c_int; 4];
+}
+```
+
+A static has the type of a parameter, or is an array of such types that C sees by its address. The compiler checks only that the type has a size, not that C declares the same. As in Rust, each use of it needs `unsafe`, unless it is marked `safe`, and `&raw const optind` never does. A constant can't name one.
+
+The item is a function that gives the static's address, which [a routine in the program](hosted/src/routines.rt) reads from the image's import table. So a static that the compiler can see through isn't inlined, and a program that names one gets no verdict. A `_Thread_local` one, such as `errno`, isn't supported: its link fails or its address is wrong, so call `__errno_location`. Nor is a static in a `"win64"` or `"Rust"` block.
 
 ## Callbacks and exports
 
@@ -78,7 +94,7 @@ The build's target decides, one build at a time. A crate that lists both targets
 
 What this does not do:
 
-- Rattle's own code, which an export calls, and the runtime that it enters through, still use the red zone, and no adapter has unwind data. A program for Windows needs both before it runs there.
+- No adapter has unwind data, and neither has Rattle's own code, so a Windows exception handler cannot walk the frames of a program. Nothing is kept below `rsp`, where Windows has no red zone.
 - No verdict covers a program that has a `"win64"` import or export: the prover refuses it. A `"system"` one is the same in a build for Windows, which no step that proves takes, and is C's in a build for Linux.
 - The `xmm6` to `xmm15` of an export are kept by instructions that the adapters write as bytes, since the assembler can name no `xmm8` to `xmm14`. No proof covers those bytes.
 
@@ -168,6 +184,18 @@ rattle_exports(name = "exports", crate = ":parser")
 cc_binary(name = "image", srcs = ["main.c"], deps = [":exports"])
 rattle_join(name = "app", crate = ":parser", image = ":image")
 ```
+
+`rattle_shared_library(name = "libparser.so", crate = ":parser")` is all three for a shared object with no C of its own.
+
+`rattle_static_library(name = "parser_c", crate = ":parser")` makes `libparser_c.a`, which any linker for x86-64 Linux takes like C's own, with no image and no join. By hand, that is `rattle archive --unproved --output libparser_c.a OBJECT...`. It has all the Rattle code, as one object. These points are the archive's own:
+
+- It lacks the crate's foreign code, so link the crate's `cc_deps` and libc beside it.
+- An executable or a shared object can hold only one, and only one that calls an export, unless it is linked with `--whole-archive` or `--undefined`.
+- As the library starts, it makes its own data writable with `mprotect`, which has to be allowed. Pages have 4 KiB.
+- The file holds the program's zeros, so a large `static` makes it large.
+- A debugger or a profiler finds none of the names in the Rattle code.
+
+For both kinds, and for an image that is joined by hand:
 
 - Run or load the joined file, and not the image. An executable that isn't joined dies before its `main`.
 - An image holds one library, which exports the functions of all its crates.

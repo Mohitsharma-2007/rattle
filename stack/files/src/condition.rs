@@ -20,7 +20,8 @@
 //!   for a file edited twice in one tick, until its next change; that is the
 //!   price of not reading the file.
 //! - `Last-Modified` is never later than `now` (section 8.8.2.1), and a date
-//!   used as a validator is strong only once the file has settled (8.8.2.2).
+//!   used as a validator is strong only once the file has settled and its
+//!   time has no nanosecond part: the date names a whole second (8.8.2.2).
 //! - Entity tags are read by the grammar (a comma may be inside a tag),
 //!   and `If-Match` compares strongly, `If-None-Match` weakly (8.8.3.2).
 //! - The conditions are evaluated in the order of section 13.2.2:
@@ -46,6 +47,9 @@ pub struct Validators {
     pub opaque: String,
     /// False while the file is so young that it may change within one tick.
     pub strong: bool,
+    /// Whether `last_modified` is a strong validator too. A date has whole seconds, so it names
+    /// every version in that second unless the file's time has no nanosecond part.
+    pub date_strong: bool,
     /// Seconds since the epoch, between 1970 and `now`.
     pub last_modified: i64,
 }
@@ -57,6 +61,7 @@ impl Validators {
         Validators {
             opaque: format!("{len:x}-{secs:x}-{nanos:x}"),
             strong: now - secs >= SETTLE,
+            date_strong: now - secs >= SETTLE && nanos == 0,
             last_modified: secs.min(now.max(0)),
         }
     }
@@ -195,5 +200,5 @@ pub fn if_range_holds(field: &str, v: &Validators, now: i64) -> bool {
             _ => false,
         };
     }
-    v.strong && date::parse(field, now) == Some(v.last_modified)
+    v.date_strong && date::parse(field, now) == Some(v.last_modified)
 }

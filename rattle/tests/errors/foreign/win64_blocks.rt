@@ -12,6 +12,6 @@ unsafe extern "win64-unwind" {
 }
 
 unsafe extern "win64" {
-    // A static of a block isn't supported, whatever the convention.
+    // Only an `extern "C"` block can have a static.
     static NAME: u32;
 }

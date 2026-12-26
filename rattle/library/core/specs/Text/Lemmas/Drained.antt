@@ -5,12 +5,13 @@
 from Prim.Native.Nat use ℕ
 from Rattle.core.specs.Traits.Iterator use Drains, Lifted, Steps, YieldsFirst, listed
 from Rattle.core.specs.Text.Spelling use Spelling, Spells
-from Rattle.core.specs.Text.Utf16 use Decodes, Decoding, IsNext, Pairs, alone, decode, is_high
+from Rattle.core.specs.Text.Utf16 use
+    Decodes, Decoding, IsNext, Pairs, alone, decode, is_high, undecoded
 from RattleGenerated.Prelude use Result
 from std.Bool use false
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr
-from std.Option use none, some
+from std.Option use Option, none, some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 mod _ {A B : Type 0} (spells : A → List B → Type 0) where
@@ -41,6 +42,12 @@ mod _ {A B : Type 0} (spells : A → List B → Type 0) where
               ap (λ it. x ∷ it) is ∙ sym (ap (λ it. it ++ ((x ∷ next.current) ++ rest)) was_empty))
       ]
 
+not_high : (first : ℕ) (rest : List ℕ)
+    → is_high first ≡ false
+    → decode (first ∷ rest) ≡ alone first ∷ decode rest
+not_high _ [] _ = refl
+not_high _ (_ ∷ _) test = grind only test
+
 mod _ {ℓ} where
   abbrev units : Steps {ℓ} (List ℕ) ℕ
   units = Lifted {ℓ} YieldsFirst
@@ -57,12 +64,6 @@ mod _ {ℓ} where
   ends : (before : Decoding (List ℕ)) (rest : List ℕ) → IsNext units before none rest → left before ≡ []
   ends _ _ (inl was_unread) = absurd (grind only was_unread)
   ends _ _ (inr (nothing_unread, step)) = grind only (nothing_unread, step.lower)
-
-  not_high : (first : ℕ) (rest : List ℕ)
-      → is_high first ≡ false
-      → decode (first ∷ rest) ≡ alone first ∷ decode rest
-  not_high _ [] _ = refl
-  not_high _ (_ ∷ _) test = grind only test
 
   pub drains_decoding : (before : Decoding (List ℕ)) (results : List (Result ℕ ℕ))
       → Drains (Decodes units) before results
@@ -81,5 +82,43 @@ mod _ {ℓ} where
                   → it ∷ results ≡ decode (left before)) [
               | none ↦ λ stepped how_paired. grind only (later, now, is_high_first, stepped.lower, how_paired)
               | some unit ↦ λ stepped how_paired. grind only (later, now, is_high_first, stepped.lower, how_paired)
+            ] step pairs
+      ]
+
+-- One step of a decoder, over any iterator that yields the units that are left.
+mod _ {ℓ} (steps : Steps {ℓ} (List ℕ) ℕ)
+    (gives : (before after : List ℕ) (unit : ℕ) → steps before (some unit) after → before ≡ unit ∷ after)
+    (stops : (before after : List ℕ) → steps before none after → (before ≡ []) × (after ≡ [])) where
+  begins_with : (before : Decoding (List ℕ)) (first : ℕ) (rest : List ℕ)
+      → IsNext steps before (some first) rest
+      → undecoded before ≡ first ∷ rest
+  begins_with _ _ _ (inl was_unread) = grind only was_unread
+  begins_with before first rest (inr (nothing_unread, step)) =
+      grind only (nothing_unread, gives before.source rest first step)
+
+  pub decodes_none : (before after : Decoding (List ℕ))
+      → Decodes steps before none after
+      → decode (undecoded before) ≡ []
+  decodes_none _ _ (inl was_unread, _) = absurd (grind only was_unread)
+  decodes_none before after (inr (nothing_unread, step), _) =
+      grind only (nothing_unread, stops before.source after.source step)
+
+  pub decodes_one : (before after : Decoding (List ℕ)) (it : Result ℕ ℕ)
+      → Decodes steps before (some it) after
+      → decode (undecoded before) ≡ it ∷ decode (undecoded after)
+  decodes_one before after it (first, rest, is_next, how) =
+      let now = ap decode (begins_with before first rest is_next) in
+      elim how [
+        | inl single ↦ grind only (now, single, not_high first rest single.0)
+        | inr paired ↦
+            let (is_high_first, second, step, pairs) = paired in
+            elim second as (λ unit.
+                  steps rest unit after.source
+                  → Pairs steps first unit it after.unread
+                  → decode (undecoded before) ≡ it ∷ decode (undecoded after)) [
+              | none ↦ λ stepped how_paired.
+                  grind only (now, is_high_first, stops rest after.source stepped, how_paired)
+              | some unit ↦ λ stepped how_paired.
+                  grind only (now, is_high_first, gives rest after.source unit stepped, how_paired)
             ] step pairs
       ]

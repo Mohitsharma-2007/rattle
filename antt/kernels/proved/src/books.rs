@@ -70,20 +70,34 @@ pub fn join(a: &mut Advice, t: &Table) -> Items {
     t.items.share()
 }
 
+fn decode_rank_leb128(slice: &[u8]) -> Option<u128> {
+    let mut n = 0u128;
+    let mut shift = 0u32;
+    for &b in slice {
+        if shift >= 128 {
+            return None;
+        }
+        let low = u128::from(b & 127);
+        if shift == 126 && low > 3 {
+            return None;
+        }
+        n |= low << shift;
+        if b < 128 {
+            return Some(n);
+        }
+        shift += 7;
+    }
+    None
+}
+
 fn rank(p: &Part, frame: &[u8]) -> Option<u128> {
     let Body::Def(at, kind, ..) = p.body else {
         return None;
     };
-    let bytes = &frame[at..=at + frame[at..].iter().position(|&b| b < 128)?];
+    let tail = frame.get(at..)?;
+    let parsed = decode_rank_leb128(tail)?;
     // (a seal that is open is looked through first)
-    Some(if kind == 2 {
-        u128::MAX
-    } else {
-        bytes
-            .iter()
-            .rev()
-            .fold(0, |n, &b| n << 7 | u128::from(b & 127))
-    })
+    Some(if kind == 2 { u128::MAX } else { parsed })
 }
 
 /// The table and id of each item that the nodes name.
@@ -148,6 +162,8 @@ pub fn enter(t: &mut Table, p: &Part, Notes(rank, used, below): Notes) -> Res {
     if let Body::Def(_, 3, ..) = p.body {
         advice::cof::install(&mut t.m.adv, p.id, below.ok_or(INVALID_SEAL)?);
     }
+    // (a limit in the grammar's item tables leaves the table torn, as a commit that did not return)
+    t.torn = true;
     learn(t, key_of(p), rank, used);
     t.items.add(p);
     t.items.trusted += usize::from(p.trusted);
@@ -347,4 +363,33 @@ fn term<'a>(
     }
     nodes.push(node);
     nodes.len() as u64 - 1
+}
+
+#[cfg(test)]
+mod tests {
+    use super::decode_rank_leb128;
+
+    #[test]
+    fn rank_leb128_rejects_u128_overflow_and_truncation() {
+        // 2^128 encoded as 19-byte LEB128 ([0x80; 18, 0x04]) must be rejected, not wrapped to 0.
+        let mut two_pow_128 = [0x80u8; 19];
+        two_pow_128[18] = 0x04;
+        assert_eq!(decode_rank_leb128(&two_pow_128), None);
+
+        // Overlong 20-byte encoding must be rejected.
+        let mut twenty_bytes = [0x80u8; 20];
+        twenty_bytes[19] = 0x00;
+        assert_eq!(decode_rank_leb128(&twenty_bytes), None);
+
+        // Unterminated input must return None.
+        assert_eq!(decode_rank_leb128(&[0x80, 0x80, 0x80]), None);
+        assert_eq!(decode_rank_leb128(&[]), None);
+
+        // u128::MAX ([0xff; 18, 0x03]) must decode accurately.
+        let mut max = [0xffu8; 19];
+        max[18] = 0x03;
+        assert_eq!(decode_rank_leb128(&max), Some(u128::MAX));
+        assert_eq!(decode_rank_leb128(&[0x00]), Some(0));
+        assert_eq!(decode_rank_leb128(&[0x80, 0x01]), Some(128));
+    }
 }

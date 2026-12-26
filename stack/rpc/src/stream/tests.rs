@@ -78,6 +78,14 @@ fn a_dropped_stream_resumes_after_the_last_event_and_gives_each_once() {
     });
 }
 
+#[test]
+fn a_stream_is_written_until_the_connection_closes() {
+    let events = Events::new(std::iter::once(Ok(("1".to_string(), 1u32))));
+    let response = events.into_values().into_response();
+    assert!(response.is_streamed());
+    assert!(!response.is_chunked());
+}
+
 /// A transport whose every call fails, counting them.
 struct Down(AtomicUsize);
 

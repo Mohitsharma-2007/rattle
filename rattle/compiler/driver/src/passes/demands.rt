@@ -28,6 +28,7 @@ use base::{ItemId, Span};
 use elaborate::Elaborated;
 use known::{Admission, Listing};
 use lower::Lowered;
+use resolve::OwnLayout;
 use stack::Machine;
 use std::sync::Arc;
 use syntax::ParsedFile;
@@ -287,15 +288,36 @@ impl<'a> Demands<'a, '_, '_> {
         let member = &found.member;
         let items = self.scope.definitions.items();
         out.add_promises(items, found.item());
-        let outcome = self.declare(found.item(), &mut out);
+        let outcome = self.declare(member, found.item(), &mut out);
         out.add_if_linked(self.tested, found.item(), &mut self.scratch.lower);
         out.end_item(self.tested, &[], member.id, false, &mut self.scratch.lower);
         ended(member, out, outcome)
     }
 
-    fn declare(&mut self, item: &Item, out: &mut Output) -> Result<(), Failure> {
+    fn declare(
+        &mut self,
+        member: &Member,
+        item: &Item,
+        out: &mut Output,
+    ) -> Result<(), Failure> {
         check_declaration(self.scope, self.scratch, self.tested, item)?;
         let items = self.scope.definitions.items();
+        let fits = match resolve::own_layout(member.written.item()) {
+            Some(OwnLayout::Packed(limit)) => field_order::fits_packed(
+                items,
+                item,
+                limit,
+                &mut out.simple_types,
+            ),
+            Some(OwnLayout::TaggedUnion) => field_order::fits_union(
+                items,
+                item,
+                &mut out.simple_types,
+            ),
+            None => Ok(()),
+        };
+        fits.map_err(|misfit| Failure::at_item(item.id(), Error::Misfit(misfit)))?;
+
         let orders = field_order::choose(items, item, &mut out.simple_types);
         if item.is_hidden() || !items.hides_in(item.table()) {
             return lower_declaration(self.scratch, self.tested, item, orders, &mut out.lowered);

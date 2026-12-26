@@ -1,5 +1,7 @@
 schema: todo
 document: TODO
+row_shapes:
+  items: [id, task, done_when, refs]
 rule: Each row is open work with one done_when probe and live refs.
 items:
 - id: linux-ci-green
@@ -15,5 +17,32 @@ items:
 - id: arm64-s2-model
   task: ARM64 plan stage S2 (#7) - A64 integer user-mode model in Lean with AnTT twin, co-simulated on this Mac's native ARM64 and against Sail-arm (read its BSD-3-Clause-Clear license first)
   done_when:
-    command: test -d arm-model
-  refs: [x86-model/x86/lean]
+    command: "grep -A3 'id: proofs-arm64-model$' FUNCTIONALITY-CHECKLIST.yaml | grep -q 'openrattle: \"Yes\"'"
+  refs: [arm64-model, x86-model/x86/lean]
+
+# === docs-sweep automated findings (this block MUST stay last) ===
+# Written by noler-docs-sweep.sh and committed by it. It is rewritten from
+# the marker to end-of-file on every sweep, so do not add anything below
+# it and do not edit it in place expecting the edit to survive. Fix the
+# underlying condition instead; the block then disappears by itself.
+docs_sweep_findings:
+  - id: unpushed-document-commits
+    found: 2026-12-25
+    found_by: noler-docs-sweep.sh (the automated SSD document backup)
+    title: Commits here have never reached GitHub
+    detail: >-
+      This checkout is ahead of its upstream, and the unpushed commits
+      touch a non-document path (.github/scripts/ci_queue.py), so the
+      backup will not publish them. Nothing in the working tree looks
+      wrong, which is why this went unnoticed: the commits exist only on
+      this SSD, so losing the volume loses them. The automated document
+      backup walks every repository here every ten minutes and cannot fix
+      this one itself.
+    action: >-
+      Review the unpushed commits, then push them yourself once the
+      source work in them is finished.
+    why_the_backup_did_not_fix_it: >-
+      The sweep pushes only a fast-forward whose commits touch documents
+      alone. Anything needing a rebase, or carrying source, is left for
+      the agent who owns that work -- an automated backup must never
+      resolve a conflict, or commit code that another agent has not finished.

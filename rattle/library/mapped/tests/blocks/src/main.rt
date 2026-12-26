@@ -1,0 +1,66 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! Blocks that have pages of their own start as zeros, keep their contents as they grow, and may be freed by
+//! another thread. Their addresses come back, since all rounds together ask for more than there are.
+
+use core::alloc::Allocator;
+use mapped::Mapped;
+use std::thread;
+
+/// A host with less memory than this may refuse it.
+const LARGE: usize = 1 << 31;
+/// So many of these blocks don't fit in 48 bits of addresses.
+const ROUNDS: usize = 140000;
+
+fn aligned(address: usize, align: usize) -> bool {
+    address % align == 0
+}
+
+fn main() {
+    // One byte, one page, a byte more than a page, and more.
+    for size in [1, 4096, 4097, 16384, 16385, 1000000] {
+        let mut block = Vec::with_capacity_in(size, Mapped);
+        for at in 0..size {
+            block.push(at as u8);
+        }
+        assert!(aligned(block.as_ptr() as usize, 4096));
+        assert!(block.iter().enumerate().all(|(at, byte)| *byte == at as u8));
+    }
+
+    // It moves to larger blocks.
+    let mut grown = Vec::new_in(Mapped);
+    for number in 0..100000u32 {
+        grown.push(number);
+    }
+    assert!(grown.iter().enumerate().all(|(at, number)| *number == at as u32));
+
+    let (there, here) = thread::join(|| Box::new_in(20u8, Mapped), || Box::new_in(22u8, Mapped));
+    assert_eq!(*there + *here, 42);
+    thread::join(move || drop(there), move || drop(grown));
+
+    // New pages are zeros, though the block before them was written to.
+    for _ in 0..100 {
+        let block = Mapped.allocate_zeroed(20000, 8).unwrap();
+        unsafe {
+            for at in 0..20000 {
+                assert_eq!(*block.add(at), 0);
+                *block.add(at) = 255;
+            }
+            Mapped.deallocate(block, 20000, 8);
+        }
+    }
+
+    // An empty block needs no pages, and an alignment over a page is refused.
+    let empty = Mapped.allocate(0, 65536).unwrap();
+    assert_eq!(empty as usize, 65536);
+    unsafe { Mapped.deallocate(empty, 0, 65536) };
+    assert!(Mapped.allocate(8, 8192).is_err());
+    assert!(Mapped.allocate(usize::MAX, 1).is_err());
+
+    // Only the first page of each is touched.
+    for _ in 0..ROUNDS {
+        let mut block = Vec::with_capacity_in(LARGE, Mapped);
+        block.push(7u8);
+        assert_eq!(block[0], 7);
+    }
+}

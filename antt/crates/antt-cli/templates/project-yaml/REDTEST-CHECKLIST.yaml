@@ -1,0 +1,49 @@
+# Every production module mapped to the checks that test it (see skills/redtest).
+# Generate this file with a script committed in your repository, and fail CI
+# when the committed file differs from what the script produces.
+schema: redtest-checklist-v1
+document: REDTEST-CHECKLIST
+enforced_by: "the generator named under generator runs with --check in CI"
+row_shapes:
+  modules: [id, production_files, check_ids]
+  checks: [id, labels, production_refs, automatic_entry, status]
+project:
+  name: owner/repo
+  scope: what this checklist covers
+generator:
+  path: tools/redtest_checklist.py
+  regenerate: "python3 tools/redtest_checklist.py"
+  check: "python3 tools/redtest_checklist.py --check"
+inventory:
+  discovery: git ls-files
+  tracked_files: 0
+  # every tracked file in exactly one class
+  classes: {production: 0, test: 0, vendored: 0, tooling: 0, docs: 0}
+  exclusions: {}
+test_inventory:
+  harnesses: []
+  # - harness: "rattle tests"
+  #   files: 0
+  gaps: []
+modules: []
+# - id: app-core
+#   production_files: 0
+#   check_ids: [unit-tests]
+checks: []
+# - id: unit-tests
+#   labels: {en: "what the check proves"}
+#   production_refs: [app-core]
+#   automatic_entry: "the command CI runs"
+#   implementation: {product: implemented, test: implemented}
+#   execution: {state: not_run, evidence: null, blocked_reason: null}
+#   environment: {minimum: host}
+#   negative_control: {required: true, detection: null, note: "a plausible wrong change this check must catch"}
+#   freshness: {state: missing}
+#   status: Not tested   # Pass | Fail | Not coded | Not tested | Needs device
+summary:
+  checks: 0
+  status: {pass: 0, fail: 0, not_coded: 0, not_tested: 0, needs_device: 0}
+  modules: 0
+  modules_without_a_check: 0
+  unmapped: []
+  limits: Mapped is not tested; a module with a check but no current receipt is untested.

@@ -106,7 +106,7 @@ rows:
     rust: "async closures and AsyncFn (Rust 1.85)"
     openrattle: "No"
     issue: 225
-    reason: "REFERENCE.md: an async closure can't lend its captures yet, and there is no AsyncFn."
+    reason: "AsyncFn, AsyncFnMut and AsyncFnOnce bounds work (rattle/tests/dialect/async_bounds). REFERENCE.md: an async closure can't lend its captures to its future yet, so one that changes a capture is only AsyncFnOnce."
   - id: lang-macros-by-example
     area: language
     feature: "Macros by example (macro_rules!)"
@@ -153,14 +153,14 @@ rows:
     rust: "union"
     openrattle: "No"
     issue: 228
-    reason: "REFERENCE.md lists union as missing. Needed for some C interop."
+    reason: "A union is defined, made from one field, and read and written by field in unsafe code (tests/dialect/unions). It can't be matched, held by a constant or passed to C by value, and fields of different types must have sizes known where it is declared."
   - id: lang-repr-c
     area: language
     feature: "repr(C) and repr(packed) layouts"
     rust: "#[repr(C)], #[repr(packed)]"
     openrattle: "No"
     issue: 229
-    reason: "REFERENCE.md lists repr(C) and repr(packed) as missing; C and Python interop need repr(C)."
+    reason: "repr(C) works on structs and on enums, and repr(packed) and repr(packed(N)) on structs, tested in rattle/tests/dialect/c_layouts against rustc's sizes and offsets. Still refused: a packed struct with a field aligned to more than N, and a repr(C) enum where a variant's first field needs less alignment than another variant's fields. MIR has no layout rule for either."
   - id: lang-inline-asm
     area: language
     feature: "Inline assembly (asm!) and core::arch intrinsics"
@@ -186,7 +186,7 @@ rows:
     rust: "build.rs"
     openrattle: "No"
     issue: 232
-    reason: "REFERENCE.md lists build scripts as missing; tied to the package manager design (rfcs/0000-packages.md)."
+    reason: "REFERENCE.md lists build scripts as missing; tied to the package manager design (rfcs/0157-packages.md)."
   - id: lang-ffi-c
     area: language
     feature: "Call C functions, and be called from C"
@@ -228,14 +228,14 @@ rows:
     rust: "Reproducible rustc builds"
     openrattle: "No"
     issue: 233
-    reason: "Two machines got the same bytes from source at 163b03906 (rattle/docs/bootstrap-linux.md). It stays No: no test repeats the bootstrap and compares its hash."
+    reason: "Two machines got the same bytes from source at 163b03906 (rattle/docs/bootstrap-linux.md). The weekly bootstrap.yml now builds it twice and compares the bytes. It stays No until that has passed once."
   - id: compiler-llvm-backend
     area: compiler
     feature: "Cross-compile to every Rust target through an LLVM backend (unproved)"
     rust: "rustc_codegen_llvm; rustc --target <triple>"
     openrattle: "No"
     issue: 779
-    reason: "RFC rfcs/0000-llvm-backend.md; step L1 (integer subset on x86-64 Linux, checked against the proved backend) is next."
+    reason: "RFC rfcs/0787-llvm-backend.md; step L1 (integer subset on x86-64 Linux, checked against the proved backend) is next."
     done_steps: [the written design]
     open_steps: [L1 integers on x86-64 Linux, L2 memory and structs, L3 ARM64 and RISC-V Linux, L4 macOS, L5 iOS, L6 Android, L7 WebAssembly, L8 Windows, L9 the compiler itself on macOS and Windows]
   - id: compiler-prebuilt-release
@@ -244,13 +244,16 @@ rows:
     rust: "rustup"
     openrattle: "No"
     issue: 1371
+    reason: "release.yml makes a signed and checksummed package for x86-64 Linux from a tag and stops at a draft release; tools/install/install.sh checks the signature and the sum and links rattle and cargo-rattle into ~/.local/bin; install.yml tests the script on Linux and macOS and builds and runs hello world with the installed package on Linux (tools/install/README.md). It stays No: no release is published, the package lacks the notices that rattle/bootstrap/notices.sh gathers for the compiler, macOS has no package until #290, and the checker (AnTT) is not in the package."
+    done_steps: [a workflow that makes the signed package from a tag, an install script that checks the signature and the sum, hello world built in CI with the installed package]
+    open_steps: [the release key set by the owner, the notices of everything linked into the compiler in the package, a published release, macOS - a package once the compiler runs there, the checker in the package, package managers]
   - id: compiler-library-outputs
     area: compiler
     feature: "Build a library that C can link: shared and static"
     rust: "crate-type = [cdylib, staticlib]"
     openrattle: "No"
     issue: 1363
-    reason: "rattle builds programs and its own libraries only."
+    reason: "On x86-64 Linux, rattle_shared_library makes a .so, and rattle_static_library or `rattle archive` an .a. There is no .dylib or .dll, and cargo-rattle can't ask for either."
   - id: compiler-lto
     area: compiler
     feature: "Link-time optimization across crates"
@@ -271,7 +274,7 @@ rows:
     rust: "play.rust-lang.org"
     openrattle: "No"
     issue: 1370
-    reason: "The proof checker runs in the browser; the compiler does not yet."
+    reason: "stack/playground is a page of recorded examples. Neither the compiler nor antt runs in the browser."
   - id: compiler-debug-info
     area: compiler
     feature: "Debug information: line tables and unwind tables"
@@ -304,6 +307,14 @@ rows:
     test_name: "index out of bounds: the len is 2 but the index is 2"
     reason: "Indexing a slice or Vec out of bounds, and Vec insert, remove, swap_remove and split_off past the end, panic with Rust's words and both numbers. A slice range out of bounds still prints the shorter message shared with str."
     achieved_at: 2026-12-21
+  - id: compiler-separate-units
+    area: compiler
+    feature: "Compile only the parts of a crate that changed"
+    rust: "rustc's incremental compilation, codegen units"
+    openrattle: "Yes"
+    origin: upstream
+    evidence: [rattle/compiler/backend/codegen/src/separate.rt, rattle/tests/unproved/run.sh, .github/workflows/rattle-programs.yml]
+    achieved_at: 2026-12-23
   - id: compiler-stack-overflow-message
     area: compiler
     feature: "A stack overflow prints a message instead of a bare trap"
@@ -419,8 +430,8 @@ rows:
     rust: "allocator_api (nightly)"
     openrattle: "No"
     issue: 238
-    reason: "REFERENCE.md: Vec and Box take an allocator; String, the maps, VecDeque, Rc and Arc don't."
-    done_steps: [Vec, Box]
+    reason: "REFERENCE.md: Vec, Box and BinaryHeap take an allocator; String, the maps, VecDeque, Rc and Arc don't."
+    done_steps: [Vec, Box, BinaryHeap]
     open_steps: [String, the maps, VecDeque, Rc, Arc]
   - id: lib-linux-mmap-io-uring
     area: library
@@ -428,7 +439,9 @@ rows:
     rust: "libc and io-uring crates"
     openrattle: "No"
     issue: 239
-    reason: "REFERENCE.md: os::linux has only some system calls."
+    reason: "library/mapped gives each block its own pages. Protecting pages, mapping files and io_uring are missing."
+    done_steps: [an allocator of mapped pages]
+    open_steps: [mprotect, file mappings, io_uring]
   - id: lib-async-executor
     area: library
     feature: "An async runtime: executor, timers and non-blocking sockets"
@@ -533,14 +546,14 @@ rows:
     evidence: [antt/editors/tree-sitter, antt/editors/antt.tmLanguage.json]
   - id: tool-project-yaml
     area: tooling
-    feature: "antt init --project-notes writes the project YAML notes a repository lacks, only when asked"
+    feature: "antt check of a project writes the project YAML notes its repository lacks; they are mandatory"
     rust: "cargo new"
     openrattle: "Owner added function"
     origin: fork
     evidence: [antt/crates/antt-cli/src/project_yaml.rs, docs/templates/project-yaml]
     test_file: antt/crates/antt/tests/cli_init.rs
-    test_name: a_check_writes_no_project_notes
-    owner_decision: "we can put blank in the repo? so people that pick up our language, have their own development checklist etc? to be filled in by their own repo agent (22 Dec 2026: only when the user asks for them, never from antt check)"
+    test_name: a_check_of_a_project_writes_the_missing_notes
+    owner_decision: "we can put blank in the repo? so people that pick up our language, have their own development checklist etc? to be filled in by their own repo agent (24 Dec 2026: mandatory, written by antt check, with nothing to turn it off; the opt-in of 22 Dec is taken back)"
     achieved_at: 2026-12-22
   - id: tool-agent-toolkit
     area: tooling
@@ -572,9 +585,14 @@ rows:
     area: tooling
     feature: "Tests, examples, benches and several programs in one package"
     rust: "tests/, examples/, benches/, src/bin/"
-    openrattle: "No"
+    openrattle: "Yes"
     issue: 1366
-    reason: "cargo rattle test runs the rattle_test targets of a module; it does not look for these folders."
+    origin: fork
+    evidence: [stack/cargo-rattle/cargo-rattle, stack/cargo-rattle/README.md]
+    test_file: stack/cargo-rattle/tests/test_package_targets.py
+    test_name: test_bin_and_example_each_start_the_right_program
+    reason: "A file of tests/ is a program with a main, not a set of #[test] functions; Bazel's rattle_test runs those. CI runs this test against a stand-in for the compiler; rattle-programs.yml builds and runs a sample package with the real one each week."
+    achieved_at: 2026-12-23
   - id: tool-docs-generator
     area: tooling
     feature: "API docs generated from doc comments"
@@ -782,9 +800,9 @@ rows:
     rust: "Rust UI libraries: desktop renderers"
     openrattle: "No"
     issue: 261
-    reason: "macOS done: stack/ui-desktop opens a native window with the system's web view, and stack/ui-desktop/test.py drives a real one. Windows and Linux are missing."
-    done_steps: [macOS - a native window, macOS - a test drives a real window]
-    open_steps: [Windows - a native window, Windows - a test drives a real window, Linux - a native window, Linux - a test drives a real window]
+    reason: "macOS done: stack/ui-desktop opens a native window with the system's web view, and stack/ui-desktop/test.py drives a real one. Windows has the window too, without menus, shortcuts and pictures (stack/ui-desktop/README.md), and stack/ui-desktop/click.py clicks in a real one. Linux is missing."
+    done_steps: [macOS - a native window, macOS - a test drives a real window, Windows - a native window, Windows - a test drives a real window]
+    open_steps: [Linux - a native window, Linux - a test drives a real window]
   - id: ui-mobile-renderer
     area: frontend
     feature: "A mobile renderer for iOS and Android"
@@ -1347,7 +1365,7 @@ rows:
     rust: "Rust UI libraries: app bundlers"
     openrattle: "No"
     issue: 355
-    reason: "app package makes a signed macOS .app and a .dmg from a built program (stack/app/src/package.rs, stack/app/package.py), and an unsigned .deb and .rpm (stack/app/src/deb.rs, stack/app/src/rpm.rs, stack/app/deb.py, stack/app/rpm.py); .msi, .apk, .ipa and notarising are missing."
+    reason: "app package makes a signed macOS .app and a .dmg from a built program (stack/app/src/package.rs, stack/app/package.py), and an unsigned .deb, .rpm and .msi (stack/app/src/deb.rs, stack/app/src/rpm.rs, stack/app/src/msi.rs, stack/app/deb.py, stack/app/rpm.py, stack/app/msi.py); .apk, .ipa, a signature in the .msi and notarising are missing."
   - id: ui-formatter
     area: frontend
     feature: "Formatter for markup inside the macro"
@@ -1440,7 +1458,7 @@ rows:
     issue: 151
     origin: fork
     evidence: [stack/http/src/head.rt, stack/http/README.md, rattle/examples/http/README.md]
-    test_file: stack/http/src/head.rs
+    test_file: stack/http/src/read_head.rs
     test_name: text_is_that_of_head_rt
     reason: "stack/http/src/head.rt is proved against the grammar with Bazel; the test fails when the text that the server runs differs from the proved one. No CI job runs the proof yet (#640). It covers request heads, not bodies."
     achieved_at: 2026-12-22
@@ -1579,11 +1597,14 @@ rows:
     area: backend
     feature: "HTTP/3 over QUIC"
     rust: "quinn, h3"
-    openrattle: "No"
+    openrattle: "Yes"
+    origin: fork
+    evidence: [stack/http3/src/quic/connection.rs, stack/http3/src/quic/places.rs, stack/https/src/h3.rs]
+    test_file: stack/https/src/tests/h3.rs
+    test_name: a_client_gets_the_answers_that_it_would_get_over_http_2
     issue: 273
-    reason: "stack/http3 reads, writes and protects the packets of QUIC version 1 (RFC 9000, RFC 9001), compresses header fields with QPACK (RFC 9204, checked against Appendix B), reads and writes the frames, settings, requests and responses of HTTP/3 (RFC 9114), acknowledges packets (RFC 9000 section 13.2), finds lost ones and controls congestion (RFC 9002), carries streams with every limit on them (RFC 9000 sections 2 to 4), and has a connection's IDs, address validation, idle timeout and closing (sections 5.1, 8 and 10). Still missing: the TLS handshake, the connection that joins these parts, and the server's UDP socket."
-    done_steps: [packets and their protection, header compression, frames and requests, acknowledgements and lost packets, streams and their limits, connection IDs and closing]
-    open_steps: [the TLS handshake, the connection that joins the parts, the UDP socket of the server]
+    reason: "stack/http3 reads, writes and protects the packets of QUIC version 1 (RFC 9000, RFC 9001), compresses header fields with QPACK (RFC 9204, checked against Appendix B), reads and writes the frames, settings, requests and responses of HTTP/3 (RFC 9114), acknowledges packets (RFC 9000 section 13.2), finds lost ones and controls congestion (RFC 9002), carries streams with every limit on them (RFC 9000 sections 2 to 4), has a connection's IDs, address validation with Retry and tokens, idle timeout and closing (sections 5.1, 8 and 10), and joins these parts with the TLS handshake in one connection, and has the server's side of HTTP/3 on a connection's streams (RFC 9114), tested in memory. stack/https serves the routes of stack/server with it on a UDP socket, tested against curl. A client that moves to another address keeps its connection (RFC 9000 section 9). Not in it: 0-RTT, server push, WebSockets over HTTP/3, a client side, and a run against a browser."
+    achieved_at: 2026-12-22
   - id: server-websocket
     area: backend
     feature: "WebSockets"
@@ -1618,6 +1639,27 @@ rows:
     issue: 276
     reason: "Layers, CORS and gzip are here; logging is stack/log as a layer. Timeouts are the server's per-read and per-write TIMEOUT: a handler cannot be cut off without unsafe (stack/middleware/README.md)."
     achieved_at: 2026-12-20
+  - id: server-rate-limit
+    area: backend
+    feature: "Limit how many requests a client may make"
+    rust: "tower_governor, tower's RateLimit"
+    openrattle: "Yes"
+    origin: fork
+    evidence: [stack/middleware/src/limit.rs]
+    test_file: stack/middleware/src/limit/tests.rs
+    test_name: a_burst_passes_and_the_next_is_refused_with_the_time_to_wait
+    reason: "Counted in one process: two servers behind one address each allow the whole rate."
+    achieved_at: 2026-12-23
+  - id: server-csrf
+    area: backend
+    feature: "Refuse requests that another site makes with a user's cookies"
+    rust: "tower-http's csrf layer, axum_csrf"
+    openrattle: "Yes"
+    origin: fork
+    evidence: [stack/middleware/src/csrf.rs]
+    test_file: stack/middleware/src/csrf/tests.rs
+    test_name: cross_site_same_site_and_unknown_values_are_refused
+    achieved_at: 2026-12-23
   - id: server-cookies-sessions
     area: backend
     feature: "Cookies and signed sessions"
@@ -1638,7 +1680,7 @@ rows:
     test_file: stack/auth/src/tests.rs
     test_name: the_hs256_example_of_rfc_7515_verifies
     issue: 278
-    reason: "Passwords use PBKDF2-HMAC-SHA-256 (RFC 8018), not Argon2; tokens are HS256 only until the signatures of rfcs/0000-https.md land."
+    reason: "Passwords use PBKDF2-HMAC-SHA-256 (RFC 8018), not Argon2; tokens are HS256 only until the signatures of rfcs/0398-https.md land."
     achieved_at: 2026-12-20
   - id: server-graceful-shutdown
     area: backend
@@ -1777,16 +1819,18 @@ rows:
     rust: "google-cloud-rust"
     openrattle: "No"
     issue: 1417
-    reason: "The Cloud Run deploy file works (cloud-deploy-templates); no storage client yet."
+    reason: "stack/google-storage gets and puts and heads and deletes an object, tested against a test server on one machine. It has never stored an object in a real bucket."
+    done_steps: [the four calls with a test, a token from the metadata service or a key file, checksums both ways]
+    open_steps: [a run that stores and reads an object in a real bucket]
   - id: infra-aws
     area: cloud
     feature: "AWS: read and write S3 with signed requests from a Rattle server"
     rust: "aws-sdk-rust"
     openrattle: "No"
     issue: 1416
-    reason: "stack/object-store signs requests and reads and writes objects, tested against a fake server; it speaks plain http only and has never run against AWS."
-    done_steps: [signed requests, read and write and delete an object against a test server]
-    open_steps: [https, a run against AWS]
+    reason: "stack/object-store signs requests and reads and writes objects over https, tested against a test server; it has never run against AWS with an account."
+    done_steps: [signed requests, read and write and delete an object against a test server, https]
+    open_steps: [a run against AWS]
   - id: infra-azure
     area: cloud
     feature: "Azure: a deploy file for Container Apps"
@@ -1800,18 +1844,18 @@ rows:
     rust: "object_store (S3-compatible API)"
     openrattle: "No"
     issue: 1416
-    reason: "The S3 client (stack/object-store) speaks plain http only and has never run against Oracle Cloud, which offers the same API."
-    done_steps: [the S3 client]
-    open_steps: [https, a run against Oracle Cloud]
+    reason: "The S3 client (stack/object-store) speaks https, but has never run against Oracle Cloud, which offers the same API, with an account."
+    done_steps: [the S3 client, https]
+    open_steps: [a run against Oracle Cloud]
   - id: infra-backblaze
     area: cloud
     feature: "Backblaze: read and write B2 storage"
     rust: "object_store (S3-compatible API)"
     openrattle: "No"
     issue: 1416
-    reason: "The S3 client (stack/object-store) speaks plain http only and has never run against B2, which offers the same API."
-    done_steps: [the S3 client]
-    open_steps: [https, a run against Backblaze]
+    reason: "The S3 client (stack/object-store) speaks https, but has never run against B2, which offers the same API, with an account."
+    done_steps: [the S3 client, https]
+    open_steps: [a run against Backblaze]
 
   # ------------------------------------------------------------------
   # platform: where the tools run and what programs target
@@ -1839,8 +1883,8 @@ rows:
     rust: "Tier 1"
     openrattle: "Yes"
     origin: fork
-    evidence: [.github/workflows/antt.yml]
-    test_file: .github/workflows/antt.yml
+    evidence: [.github/workflows/macos-build.yml]
+    test_file: .github/workflows/macos-build.yml
     test_name: macos-latest
     achieved_at: 2026-12-20
   - id: platform-antt-windows
@@ -2017,7 +2061,7 @@ rows:
     rust: "PyO3, maturin"
     openrattle: "No"
     issue: 302
-    reason: "Designed in rfcs/0000-python-interop.md; needs repr(C)."
+    reason: "Designed in rfcs/0075-python-interop.md; needs repr(C)."
     done_steps: [the written design]
     open_steps: [C layout for structs, an extension module, a wheel]
   - id: python-pytorch-ops
@@ -2043,6 +2087,16 @@ rows:
     openrattle: "Yes"
     origin: upstream
     evidence: [rattle/tests/language/forms/plain/main.rt, rattle/tests/language/global_paths]
+  - id: lang-rs-editions
+    area: language
+    feature: "Editions 2015, 2018 and 2021 for .rs files"
+    rust: "edition in Cargo.toml, rustc --edition"
+    openrattle: "No"
+    evidence: [rattle/tests/dialect/README.md, rattle/tests/dialect/late_temporaries/BUILD.bazel, rattle/tests/dialect/edition_2018/BUILD.bazel, rattle/tests/dialect/edition_2021/BUILD.bazel, rattle/tests/dialect/expr_2021/BUILD.bazel, rattle/tests/dialect/older_panics/BUILD.bazel, rattle/tests/dialect/older_c_strings/BUILD.bazel, rattle/tests/dialect/older_paths/BUILD.bazel, rattle/tests/dialect/older_fragments/BUILD.bazel, rattle/tests/dialect/older_captures/BUILD.bazel, rattle/tests/dialect/older_never/BUILD.bazel]
+    issue: 1500
+    reason: "Refused: `use *` for the whole root in 2015, and syntax that only 2015 has, such as `async` as a name; a difference that rattle/tests/dialect/README.md (Older editions) doesn't list follows 2024."
+    done_steps: [the drop order of temporaries, what a closure captures, into_iter on arrays and boxed slices, the traits of the prelude, the type after a panic, panic! with one argument, C strings in macros and the paths of 2015, each with a test program]
+    open_steps: [use * for the root in 2015, names of 2015 that are keywords since]
   - id: lang-type-aliases
     area: language
     feature: "Type aliases"
@@ -2410,7 +2464,7 @@ rows:
     rust: "unused/dead_code/deprecated warnings; #[allow], #[deny], #[expect]"
     openrattle: "No"
     issue: 878
-    reason: "erase/attribute.rt says there are no lints: those attributes are accepted and ignored."
+    reason: "`rattle lint` finds unused variables, parameters, private items, imports and `mut`, and an unused Result or #[must_use] of a function of the same crate, and a use of the crate's own deprecated items. It obeys allow, warn, deny, forbid and expect, and reports an unfulfilled #[expect] of unused_variables and unused_mut where it can be sure. Still missing: warnings from an ordinary build, an unused result or a deprecated item of another crate, #[must_use] on a type, a deprecated field or method that needs types, unreachable code, and an unfulfilled #[expect] of any other lint."
   - id: compiler-opt-levels
     area: compiler
     feature: "Optimized builds"
@@ -2516,6 +2570,17 @@ rows:
     openrattle: "Yes"
     origin: upstream
     evidence: [rattle/library/std/src/path, rattle/library/std/src/env, rattle/tests/library/paths, rattle/tests/ffi/environment/src/main.rt]
+  - id: lib-env-changes
+    area: library
+    feature: "env::set_var and env::remove_var"
+    rust: "std::env"
+    openrattle: "Yes"
+    issue: 1152
+    origin: fork
+    achieved_at: 2026-12-23
+    evidence: [rattle/library/std/src/env/changes.rt, rattle/tests/library/process/changed_variables.rs]
+    test_file: rattle/tests/ffi/doubled_variables/src/main.rt
+    test_name: "fn are_listed"
   - id: lib-ffi-strings
     area: library
     feature: "CString, CStr and OsStr"
@@ -2608,35 +2673,55 @@ rows:
     rust: "clippy"
     openrattle: "No"
     issue: 878
-    reason: "There are no lints yet; see compiler-warnings."
+    reason: "`rattle lint` has only the compiler's lints for unused code (unused_variables, dead_code, unused_imports, unused_mut and unused_must_use), deprecated and unfulfilled_lint_expectations, and no style or correctness check; see compiler-warnings."
   - id: tool-bench
     area: tooling
     feature: "Benchmarks"
     rust: "cargo bench, criterion"
-    openrattle: "No"
+    openrattle: "Yes"
     issue: 880
-    reason: "No benchmark harness; stack/ crates time by hand."
+    origin: fork
+    evidence: [stack/cargo-rattle/cargo-rattle, stack/cargo-rattle/README.md, .github/workflows/rattle-programs.yml]
+    test_file: stack/cargo-rattle/tests/test_bench.py
+    test_name: test_a_program_is_built_with_the_library_and_timed_and_compared
+    reason: "cargo rattle bench times whole programs in benches/, not one function, and measures its noise. rattle-programs.yml runs the test with the real compiler each week; other CI runs use a stand-in."
+    achieved_at: 2026-12-23
   - id: tool-coverage
     area: tooling
     feature: "Code coverage reports"
     rust: "-C instrument-coverage, cargo llvm-cov"
-    openrattle: "No"
+    openrattle: "Yes"
     issue: 880
-    reason: "The backend emits no coverage counters."
+    origin: fork
+    evidence: [stack/cargo-rattle/cargo-rattle, stack/cargo-rattle/README.md, .github/workflows/rattle-programs.yml]
+    test_file: stack/cargo-rattle/tests/test_coverage.py
+    test_name: test_how_often_each_line_ran
+    reason: "cargo rattle coverage runs a program built from a marked copy of its source and reports which lines ran and how often, also as lcov. With --test it runs the package's #[test] functions instead. rattle-programs.yml runs the test with the real compiler each week; other CI runs use a stand-in. Not there: branches and regions, HTML."
+    achieved_at: 2026-12-24
   - id: tool-fuzzing
     area: tooling
     feature: "Fuzz testing of a user's crate"
     rust: "cargo fuzz"
-    openrattle: "No"
+    openrattle: "Yes"
     issue: 880
-    reason: "cargo rattle supports user-crate fuzz testing, but it is not coverage-guided and its automated subprocess tests use a compiler stand-in."
+    origin: fork
+    evidence: [stack/cargo-rattle/cargo-rattle, stack/cargo-rattle/README.md, .github/workflows/rattle-programs.yml]
+    test_file: stack/cargo-rattle/tests/test_fuzz.py
+    test_name: test_coverage_leads_to_a_panic_behind_five_conditions
+    reason: "cargo rattle fuzz, guided by which statements an input reaches. rattle-programs.yml runs the test with the real compiler each week; other CI runs use a stand-in. Not there: cmin, sanitizers, dictionaries, structured inputs, many inputs in one process."
+    achieved_at: 2026-12-23
   - id: tool-doc-tests
     area: tooling
     feature: "Examples in doc comments run as tests"
     rust: "rustdoc --test"
-    openrattle: "No"
+    openrattle: "Yes"
     issue: 880
-    reason: "Doc comments are kept for docs, but their code blocks are never run."
+    origin: fork
+    evidence: [stack/cargo-rattle/cargo-rattle, stack/cargo-rattle/README.md, .github/workflows/rattle-programs.yml]
+    test_file: stack/cargo-rattle/tests/test_doc_tests.py
+    test_name: test_each_example_is_built_and_run
+    reason: "cargo rattle test --doc. rattle-programs.yml runs the test with the real compiler each week; other CI runs use a stand-in. Not read: #[doc] attributes and doc comments from macros."
+    achieved_at: 2026-12-23
   - id: tool-workspaces-features
     area: tooling
     feature: "Workspaces, feature flags and a lock file"
@@ -2657,18 +2742,19 @@ rows:
     rust: "Rust UI libraries: window-size and media-query hooks"
     openrattle: "No"
     issue: 882
-    reason: "Part done, macOS desktop only: stack/ui-desktop feeds the window's size, dark or light and reduced motion to stack/ui-state's signals. In a browser, on Windows and on Linux nothing does yet."
-    done_steps: [the signals in the shared code, macOS - the window feeds them]
-    open_steps: [Web - the page feeds them, Windows - the window feeds them, Linux - the window feeds them]
+    reason: "Part done, desktop on macOS and Windows only: stack/ui-desktop feeds the window's size, dark or light and reduced motion to stack/ui-state's signals (stack/ui-desktop/test.py and click.py). In a browser and on Linux nothing does yet."
+    done_steps: [the signals in the shared code, macOS - the window feeds them, Windows - the window feeds them]
+    open_steps: [Web - the page feeds them, Linux - the window feeds them]
   - id: ui-translations
     area: frontend
     feature: "Translations for apps in several languages"
     rust: "Rust UI libraries: i18n helpers"
-    openrattle: "No"
-    issue: 882
-    reason: "Catalog lookup, key fallback, values in named placeholders, plural forms, the choice of a locale from the browser's list of languages and reactive locale changes are implemented and tested; filling the placeholders of a plural form remains."
-    done_steps: [look up a text by key, values in named places, plural forms, the user language and changing it]
-    open_steps: [values inside a plural form]
+    openrattle: "Yes"
+    origin: fork
+    evidence: [stack/ui/src/i18n.rs, stack/ui/src/i18n/plural.rs, stack/ui-state/src/i18n.rs]
+    test_file: stack/ui-state/src/tests/i18n.rs
+    test_name: filled_messages_follow_the_locale_and_wake_their_readers
+    achieved_at: 2026-12-23
   - id: lang-inline-format-args
     area: language
     feature: "Variables named inside format strings"
@@ -2710,14 +2796,14 @@ rows:
     rust: "#[link(name = ..)], extern \"system\", extern { static X: T; }"
     openrattle: "No"
     issue: 886
-    reason: "REFERENCE.md lists all three as refused."
+    reason: "Statics in extern \"C\" blocks work on x86-64 Linux (tests/ffi/statics). REFERENCE.md lists #[link] and extern \"system\" as refused."
   - id: lang-volatile-global-alloc
     area: language
     feature: "Volatile memory access and a custom global allocator"
     rust: "ptr::read_volatile, #[global_allocator] with GlobalAlloc"
     openrattle: "No"
     issue: 886
-    reason: "REFERENCE.md: read_volatile and GlobalAlloc are refused."
+    reason: "Volatile reads and writes work (rattle/tests/dialect/volatile). GlobalAlloc is still refused."
   - id: lib-net-ipv6-dns
     area: library
     feature: "IPv6 addresses and DNS lookups"
@@ -2732,6 +2818,14 @@ rows:
     openrattle: "Yes"
     origin: upstream
     evidence: [rattle/library/std/src/net/tcp.rt, rattle/library/std/src/net/udp.rt]
+  - id: lib-net-unix-sockets
+    area: library
+    feature: "Unix domain sockets: streams, listeners and datagrams"
+    rust: "std::os::unix::net"
+    openrattle: "Yes"
+    origin: upstream
+    evidence: [rattle/library/std/src/os/unix/net.rt, rattle/tests/library/net/unix_sockets.rs, .github/workflows/rattle-programs.yml]
+    achieved_at: 2026-12-23
   - id: lib-fs-directories-metadata
     area: library
     feature: "Directories, metadata, permissions, symlinks and canonical paths"
@@ -2753,6 +2847,14 @@ rows:
     openrattle: "Yes"
     origin: upstream
     evidence: [rattle/library/std/src/signal.rt]
+  - id: lib-backtrace
+    area: library
+    feature: "Backtraces that name the calls that led to a point"
+    rust: "std::backtrace::Backtrace"
+    openrattle: "No"
+    evidence: [rattle/library/std/src/backtrace.rt]
+    issue: 1494
+    reason: "Only the types exist, so that an error that carries one compiles. `Backtrace::capture` follows `RUST_BACKTRACE` and `RUST_LIB_BACKTRACE`, but a backtrace has no frames, since nothing can walk the stack."
   - id: lib-alloc-layout
     area: library
     feature: "Layouts and raw allocation"
@@ -2961,18 +3063,25 @@ rows:
     area: frontend
     feature: "Async closures as event handlers"
     rust: "Rust UI libraries: async event handlers"
-    openrattle: "No"
-    issue: 887
-    reason: "The async App/Runtime API is partial: no renderer polls Runtime::event_at_async; ui-web and ui-live still call event_at, and there is no end-to-end async renderer test."
-    done_steps: [async handlers in the shared code]
-    open_steps: [Web - the page waits for them, macOS - the window waits for them, a test of one in a renderer]
+    openrattle: "Yes"
+    origin: fork
+    evidence: [stack/ui-state/src/runtime.rs, stack/ui-web/src/js.rs, stack/ui-web/examples/later.rs, stack/ui-desktop/examples/check.rs]
+    test_file: stack/ui-state/src/tests/events.rs
+    test_name: a_spawned_future_leaves_the_app_live_and_ends_in_a_message
+    achieved_at: 2026-12-23
+    web_test: stack/ui-web/tests.js::a_waiting_handler_leaves_the_page_live
+    macos_test: stack/ui-desktop/test.py::main
   - id: ui-server-only-code
     area: frontend
     feature: "Code marked to run only on the server"
     rust: "Rust UI libraries: server-only blocks"
-    openrattle: "No"
-    issue: 887
-    reason: "Nothing in stack/ui-server strips server code from the client build."
+    openrattle: "Yes"
+    origin: fork
+    evidence: [stack/ui/src/server_only.rs, stack/ui-web/examples/server_only.rs, stack/ui-web/test.py]
+    test_file: stack/ui/src/tests/server_only.rs
+    test_name: a_client_build_holds_no_marked_code
+    achieved_at: 2026-12-23
+    web_test: stack/ui-web/test.py::server_only
   - id: ui-component-registry
     area: frontend
     feature: "Fetch ready-made components into a project from the CLI"
@@ -3020,39 +3129,59 @@ rows:
     area: frontend
     feature: "Intervals and timeouts owned by a component, stopped when it unmounts"
     rust: "Rust UI libraries: interval and timeout hooks"
-    openrattle: "No"
+    openrattle: "Yes"
     issue: 1469
-    reason: "stack/ui-state/src/timers.rs has Scope::interval and Scope::timeout, stopped on unmount; no renderer drives them yet."
-    done_steps: [intervals and timeouts that stop with their component]
-    open_steps: [Web - the page drives them, macOS - the window drives them]
+    origin: fork
+    evidence: [stack/ui-state/src/timers.rs, stack/ui-web/src/clock.rs]
+    test_file: stack/ui-state/src/tests/timers.rs
+    test_name: removing_a_parent_cancels_its_descendants_timers_and_releases_their_bodies
+    web_test: stack/ui-web/tests.js::timers_tick_and_stop
+    macos_test: stack/ui-desktop/test.py::timers
+    reason: "Scope::interval and Scope::timeout stop with their component. An app returns its Timers from App::timers; the web page and the macOS window wake it when the next one is due and sleep when none is."
+    achieved_at: 2026-12-22
   - id: ui-web-workers
     area: frontend
     feature: "Heavy work in a browser worker, so the page stays responsive"
     rust: "Rust UI libraries: web workers"
-    openrattle: "No"
-    issue: 1367
-    reason: "App code runs on the page's main thread."
+    openrattle: "Yes"
+    origin: fork
+    evidence: [stack/ui-web/src/workers.rs, stack/ui-web/work.js]
+    test_file: stack/ui-web/test_work.py
+    test_name: run
+    achieved_at: 2026-12-23
+    reason: "A function runs in a worker while the page draws a frame at least every 50 ms; stack/ui-web/test_work.py runs it in Chrome."
   - id: ui-islands
     area: frontend
     feature: "Islands: only the interactive parts of a page are shipped and hydrated"
     rust: "Rust UI libraries: islands"
-    openrattle: "No"
+    openrattle: "Yes"
     issue: 1368
-    reason: "A page hydrates as one tree."
+    origin: fork
+    evidence: [stack/ui/src/island.rs, stack/ui-web/islands.js, stack/ui-web/src/hydration.rs, stack/ui-web/examples/islands.rs]
+    test_file: stack/ui-web/test_islands.py
+    test_name: run
+    reason: "island: in markup! marks a part of a static page; the Wasm holds that part and not the static sections, and stack/ui-web/test_islands.py checks both and runs it in Chrome."
+    achieved_at: 2026-12-25
   - id: ui-query-cache
     area: frontend
     feature: "Cached server data with refetch and invalidation"
     rust: "Rust UI libraries: query caches"
-    openrattle: "No"
-    issue: 1369
-    reason: "Two components that load the same data make two requests."
+    openrattle: "Yes"
+    origin: fork
+    evidence: [stack/ui-state/src/query.rs]
+    test_file: stack/ui-state/src/tests/query.rs
+    test_name: two_readers_of_one_key_make_one_request
+    achieved_at: 2026-12-23
   - id: ui-optimistic-updates
     area: frontend
     feature: "Show a change at once and take it back when the server refuses it"
     rust: "Rust UI libraries: optimistic updates"
-    openrattle: "No"
-    issue: 1369
-    reason: "Apps write this by hand."
+    openrattle: "Yes"
+    origin: fork
+    evidence: [stack/ui-state/src/query.rs]
+    test_file: stack/ui-state/src/tests/query.rs
+    test_name: a_refused_action_brings_the_old_value_back
+    achieved_at: 2026-12-23
   - id: ui-write-in-render-warning
     area: frontend
     feature: "Warn when a component writes a signal while it renders"
@@ -3127,37 +3256,46 @@ rows:
     area: tooling
     feature: "Print the dependency graph"
     rust: "cargo tree"
-    openrattle: "No"
-    issue: 897
-    reason: "stack/cargo-rattle has no tree command."
+    openrattle: "Yes"
+    origin: fork
+    evidence: [stack/cargo-rattle/cargo-rattle]
+    test_file: stack/cargo-rattle/tests/test_tree.py
+    test_name: test_the_tree_is_drawn_like_cargo_tree
+    achieved_at: 2026-12-22
   - id: tool-cargo-vendor
     area: tooling
     feature: "Copy every dependency's source into the repo"
     rust: "cargo vendor"
-    openrattle: "No"
-    issue: 897
-    reason: "stack/cargo-rattle has no vendor command."
+    openrattle: "Yes"
+    origin: fork
+    evidence: [stack/cargo-rattle/cargo-rattle]
+    test_file: stack/cargo-rattle/tests/test_vendor.py
+    test_name: test_every_package_is_copied_into_its_folder_and_the_paths_are_printed
+    achieved_at: 2026-12-22
   - id: tool-cargo-install
     area: tooling
     feature: "Build and install a binary package"
     rust: "cargo install"
     openrattle: "No"
     issue: 897
-    reason: "stack/cargo-rattle has no install command."
+    reason: "`cargo rattle install` builds a program in a local module with Bazel and copies it; it cannot install a package by name yet."
   - id: tool-cargo-update
     area: tooling
     feature: "Move dependencies to newer versions within their bounds"
     rust: "cargo update"
     openrattle: "No"
     issue: 897
-    reason: "Dependencies are pinned by sha256 and changed by hand."
+    reason: "`cargo rattle update` works against an index folder; the public index holds no package yet (#405)."
   - id: tool-cargo-metadata
     area: tooling
     feature: "Machine-readable package and dependency data"
     rust: "cargo metadata"
-    openrattle: "No"
-    issue: 897
-    reason: "stack/cargo-rattle has no metadata command."
+    openrattle: "Yes"
+    origin: fork
+    evidence: [stack/cargo-rattle/cargo-rattle]
+    test_file: stack/cargo-rattle/tests/test_metadata.py
+    test_name: test_format_version_and_one_line
+    achieved_at: 2026-12-22
 
   # ------------------------------------------------------------------
   # frontend, cloud and compute in detail: one row per input, control and
@@ -3412,184 +3550,284 @@ rows:
     area: frontend
     feature: "Styled scroll bar and scroll area"
     rust: "Rust UI libraries: scroll area component"
-    openrattle: "No"
-    issue: 1450
-    reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
+    openrattle: "Yes"
+    origin: fork
+    evidence: [stack/ui-primitives/src/scroll_area.rs]
+    test_file: stack/ui-primitives/src/tests/scroll_area.rs
+    test_name: the_thumb_is_dragged_by_where_it_was_taken
+    achieved_at: 2026-12-23
   - id: ui-virtual-list
     area: frontend
     feature: "Virtual list: only the visible rows are built"
     rust: "Rust UI libraries: virtual lists"
-    openrattle: "No"
-    issue: 1450
-    reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
+    openrattle: "Yes"
+    origin: fork
+    evidence: [stack/ui-primitives/src/virtual_list.rs]
+    test_file: stack/ui-primitives/src/tests/virtual_list.rs
+    test_name: a_hundred_thousand_rows_build_fewer_than_a_hundred_elements
+    achieved_at: 2026-12-23
   - id: ui-pull-to-refresh
     area: frontend
     feature: "Pull to refresh"
     rust: "Rust UI libraries: pull to refresh"
-    openrattle: "No"
-    issue: 1468
-    reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
+    openrattle: "Yes"
+    origin: fork
+    evidence: [stack/ui-primitives/src/pull_to_refresh.rs]
+    test_file: stack/ui-primitives/test_touch.py
+    test_name: pull_to_refresh
+    achieved_at: 2026-12-23
+    reason: "A pull from the top or a button loads again; stack/ui-primitives/test_touch.py pulls it with an emulated finger in Chrome."
   - id: ui-resizable-panels
     area: frontend
     feature: "Split panels the user can resize"
     rust: "Rust UI libraries: resizable panels"
-    openrattle: "No"
-    issue: 1457
-    reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
+    openrattle: "Yes"
+    origin: fork
+    evidence: [stack/ui-primitives/src/resizable_panels.rs]
+    test_file: stack/ui-primitives/src/tests/resizable_panels.rs
+    test_name: a_divider_is_dragged_as_far_as_the_smallest_sizes
+    achieved_at: 2026-12-23
   - id: ui-context-menu
     area: frontend
     feature: "Right-click menu"
     rust: "Rust UI libraries: context menu component"
-    openrattle: "No"
-    issue: 1453
-    reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
+    openrattle: "Yes"
+    origin: fork
+    evidence: [stack/ui-primitives/src/context_menu.rs]
+    test_file: stack/ui-primitives/src/tests/context_menu.rs
+    test_name: the_menu_key_opens_it_and_the_keys_of_a_menu_work_in_it
+    achieved_at: 2026-12-23
   - id: ui-combobox
     area: frontend
     feature: "Drop-down with search (combobox)"
     rust: "Rust UI libraries: combobox component"
-    openrattle: "No"
-    issue: 1451
-    reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
+    openrattle: "Yes"
+    origin: fork
+    evidence: [stack/ui-primitives/src/combobox.rs]
+    test_file: stack/ui-primitives/src/tests/combobox.rs
+    test_name: typing_filters_by_any_part_and_enter_chooses_the_active_match
+    achieved_at: 2026-12-23
   - id: ui-number-field
     area: frontend
     feature: "Number field with step buttons"
     rust: "Rust UI libraries: number inputs"
-    openrattle: "No"
-    issue: 1451
-    reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
+    openrattle: "Yes"
+    origin: fork
+    evidence: [stack/ui-primitives/src/number_field.rs]
+    test_file: stack/ui-primitives/src/tests/number_field.rs
+    test_name: half_typed_text_is_left_alone_until_the_box_is_left
+    achieved_at: 2026-12-23
   - id: ui-date-picker
     area: frontend
     feature: "Date picker and calendar"
     rust: "Rust UI libraries: calendar component"
-    openrattle: "No"
-    issue: 1452
-    reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
+    openrattle: "Yes"
+    origin: fork
+    evidence: [stack/ui-primitives/src/date_picker.rs, stack/ui-primitives/src/calendar.rs, stack/ui-primitives/src/week.rs]
+    test_file: stack/ui-primitives/src/tests/date_picker.rs
+    test_name: a_day_is_chosen_with_keys_alone
+    achieved_at: 2026-12-23
   - id: ui-color-picker
     area: frontend
     feature: "Colour picker"
     rust: "Rust UI libraries: colour picker component"
-    openrattle: "No"
-    issue: 1452
-    reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
+    openrattle: "Yes"
+    origin: fork
+    evidence: [stack/ui-primitives/src/color_picker.rs]
+    test_file: stack/ui-primitives/src/tests/color_picker.rs
+    test_name: a_colour_can_be_typed
+    achieved_at: 2026-12-23
   - id: ui-alert-dialog
     area: frontend
     feature: "Alert dialog that must be answered"
     rust: "Rust UI libraries: alert dialog component"
-    openrattle: "No"
-    issue: 1453
-    reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
+    openrattle: "Yes"
+    origin: fork
+    evidence: [stack/ui-primitives/src/alert_dialog.rs]
+    test_file: stack/ui-primitives/src/tests/alert_dialog.rs
+    test_name: only_an_answer_closes_it
+    achieved_at: 2026-12-23
   - id: ui-hover-card
     area: frontend
     feature: "Hover card"
     rust: "Rust UI libraries: hover card component"
-    openrattle: "No"
-    issue: 1453
-    reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
+    openrattle: "Yes"
+    origin: fork
+    evidence: [stack/ui-primitives/src/hover_card.rs]
+    test_file: stack/ui-primitives/src/tests/hover_card.rs
+    test_name: it_stays_open_while_the_pointer_or_focus_is_on_it
+    achieved_at: 2026-12-23
   - id: ui-progress-bar
     area: frontend
     feature: "Progress bar"
     rust: "Rust UI libraries: progress component"
-    openrattle: "No"
+    openrattle: "Yes"
     issue: 1454
-    reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
+    origin: fork
+    evidence: [stack/ui-primitives/src/progress.rs]
+    test_file: stack/ui-primitives/src/tests/progress.rs
+    test_name: the_tree_has_a_named_progressbar_with_its_range_and_value
+    achieved_at: 2026-12-23
   - id: ui-spinner
     area: frontend
     feature: "Loading spinner and skeleton"
     rust: "Rust UI libraries: skeleton component"
-    openrattle: "No"
+    openrattle: "Yes"
     issue: 1454
-    reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
+    origin: fork
+    evidence: [stack/ui-primitives/src/loading.rs]
+    test_file: stack/ui-primitives/src/tests/loading.rs
+    test_name: a_skeleton_announces_loading_with_one_hidden_line_for_each
+    achieved_at: 2026-12-23
   - id: ui-avatar-badge
     area: frontend
     feature: "Avatar and badge"
     rust: "Rust UI libraries: avatar component"
-    openrattle: "No"
+    openrattle: "Yes"
     issue: 1454
-    reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
+    origin: fork
+    evidence: [stack/ui-primitives/src/avatar.rs, stack/ui-primitives/src/badge.rs]
+    test_file: stack/ui-primitives/src/tests/avatar.rs
+    test_name: an_avatar_shows_the_image_and_falls_back_to_initials_when_it_fails
+    achieved_at: 2026-12-23
   - id: ui-breadcrumb
     area: frontend
     feature: "Breadcrumb"
     rust: "Rust UI libraries: breadcrumb component"
-    openrattle: "No"
+    openrattle: "Yes"
     issue: 1454
-    reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
+    origin: fork
+    evidence: [stack/ui-primitives/src/breadcrumb.rs]
+    test_file: stack/ui-primitives/src/tests/breadcrumb.rs
+    test_name: the_tree_is_a_named_navigation_with_the_current_page_last
+    achieved_at: 2026-12-23
   - id: ui-pagination
     area: frontend
     feature: "Pagination"
     rust: "Rust UI libraries: pagination component"
-    openrattle: "No"
+    openrattle: "Yes"
     issue: 1454
-    reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
+    origin: fork
+    evidence: [stack/ui-primitives/src/pagination.rs]
+    test_file: stack/ui-primitives/src/tests/pagination.rs
+    test_name: the_tree_is_a_named_navigation_with_the_current_page_marked
+    achieved_at: 2026-12-23
   - id: ui-navigation-menu
     area: frontend
     feature: "Navigation menu and sidebar"
     rust: "Rust UI libraries: navigation menu component"
-    openrattle: "No"
-    issue: 1455
-    reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
+    openrattle: "Yes"
+    origin: fork
+    evidence: [stack/ui-primitives/src/navigation_menu.rs, stack/ui-primitives/src/sidebar.rs]
+    test_file: stack/ui-primitives/src/tests/navigation_menu.rs
+    test_name: it_is_a_named_landmark_of_links_that_says_where_the_user_is
+    achieved_at: 2026-12-23
   - id: ui-toolbar
     area: frontend
     feature: "Toolbar and toggle group"
     rust: "Rust UI libraries: toolbar component"
-    openrattle: "No"
-    issue: 1455
-    reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
+    openrattle: "Yes"
+    origin: fork
+    evidence: [stack/ui-primitives/src/toolbar.rs, stack/ui-primitives/src/toggle_group.rs]
+    test_file: stack/ui-primitives/src/tests/toolbar.rs
+    test_name: arrows_go_through_the_buttons_and_the_groups
+    achieved_at: 2026-12-23
   - id: ui-data-table
     area: frontend
     feature: "Table with sorting and filters"
     rust: "Rust UI libraries: data table component"
-    openrattle: "No"
-    issue: 1456
-    reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
+    openrattle: "Yes"
+    origin: fork
+    evidence: [stack/ui-primitives/src/data_table.rs]
+    test_file: stack/ui-primitives/src/tests/data_table.rs
+    test_name: a_column_sorts_up_down_and_not_at_all
+    achieved_at: 2026-12-23
   - id: ui-tree-view
     area: frontend
     feature: "Tree view"
     rust: "Rust UI libraries: tree view component"
-    openrattle: "No"
-    issue: 1456
-    reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
+    openrattle: "Yes"
+    origin: fork
+    evidence: [stack/ui-primitives/src/tree_view.rs]
+    test_file: stack/ui-primitives/src/tests/tree_view.rs
+    test_name: right_opens_or_goes_in_and_left_closes_or_goes_out
+    achieved_at: 2026-12-23
   - id: ui-carousel
     area: frontend
     feature: "Carousel"
     rust: "Rust UI libraries: carousel component"
-    openrattle: "No"
-    issue: 1457
-    reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
+    openrattle: "Yes"
+    origin: fork
+    evidence: [stack/ui-primitives/src/carousel.rs]
+    test_file: stack/ui-primitives/src/tests/carousel.rs
+    test_name: the_pointer_and_focus_hold_it
+    achieved_at: 2026-12-23
   - id: ui-rich-text
     area: frontend
     feature: "Rich text editor"
     rust: "Rust UI libraries: rich text editing"
     openrattle: "No"
     issue: 1458
-    reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
+    reason: "The document of the editor is there, with no browser: stack/ui-primitives/src/rich_text.rs has the blocks, bold, italic and links, the selection, undo by the word, compositions of an input method, and the reading of pasted HTML. It stays No: nothing takes typing in a page yet, and the issue asks for browser tests of typing, undo, pasting hostile HTML and an input method."
+    done_steps: [the document with its edits and undo, pasted HTML read down to what the editor knows]
+    open_steps: [the surface that takes typing in a browser, browser tests of typing and undo and pasting and an input method]
   - id: ui-charts
     area: frontend
     feature: "Chart components"
     rust: "Rust UI libraries: chart libraries"
-    openrattle: "No"
-    issue: 1459
-    reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
+    openrattle: "Yes"
+    origin: fork
+    evidence: [stack/ui-charts/src/lib.rs, stack/ui-charts/src/line.rs, stack/ui-charts/src/bar.rs, stack/ui-charts/src/pie.rs]
+    test_file: stack/ui-charts/src/tests/table.rs
+    test_name: the_table_has_the_same_numbers_for_a_screen_reader
+    achieved_at: 2026-12-23
+  - id: ui-histogram
+    area: frontend
+    feature: "Histograms of measurements"
+    rust: "Rust UI libraries: histogram charts"
+    openrattle: "Yes"
+    issue: 1754
+    origin: fork
+    evidence: [stack/ui-charts/src/histogram.rs]
+    test_file: stack/ui-charts/src/tests/histogram.rs
+    test_name: measurements_on_an_edge_are_counted_once
+    achieved_at: 2026-12-24
   - id: ui-dark-mode
     area: frontend
     feature: "Dark mode that follows the system"
     rust: "Rust UI libraries: system theme hooks"
-    openrattle: "No"
+    openrattle: "Yes"
     issue: 1467
-    reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
+    origin: fork
+    evidence: [stack/ui-state/src/window.rs, stack/ui-web/src/window.rs]
+    test_file: stack/ui-web/test_theme.py
+    test_name: run
+    achieved_at: 2026-12-23
+    reason: "The window reports its size, dark or light color scheme and wish for less motion to a ui_state::window::Window; stack/ui-web/test_theme.py follows all three in Chrome."
   - id: ui-right-to-left
     area: frontend
     feature: "Right-to-left languages"
     rust: "Rust UI libraries: right-to-left layout"
-    openrattle: "No"
+    openrattle: "Yes"
     issue: 1467
-    reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
+    origin: fork
+    evidence: [stack/ui/src/i18n/direction.rs, stack/ui-primitives/src/key.rs]
+    test_file: stack/ui-primitives/test_rtl.py
+    test_name: run
+    achieved_at: 2026-12-23
+    reason: "The locale gives the page's direction, and keys, pointer positions and scroll bars follow it; stack/ui-primitives/test_rtl.py looks in Chrome where things are in both directions."
   - id: ui-motion
     area: frontend
     feature: "Spring and keyframe animations from code"
     rust: "Rust UI libraries: animation libraries"
-    openrattle: "No"
+    openrattle: "Yes"
     issue: 1467
-    reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
+    origin: fork
+    evidence: [stack/ui-state/src/motion.rs, stack/ui-web/src/frames.rs]
+    test_file: stack/ui-web/test_motion.py
+    test_name: run
+    achieved_at: 2026-12-23
+    reason: "Springs and keyframes move a number, frame by frame, and end at once for people who ask for less motion; stack/ui-web/test_motion.py reads what Chrome draws."
   - id: ui-gestures
     area: frontend
     feature: "Swipe with a finger"
@@ -3613,16 +3851,26 @@ rows:
     area: frontend
     feature: "Vibration and haptics"
     rust: "Rust UI libraries: haptics plugins"
-    openrattle: "No"
+    openrattle: "Yes"
     issue: 1460
-    reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
+    origin: fork
+    evidence: [stack/ui-web/src/vibrate.rs]
+    test_file: stack/ui-web/test_share.py
+    test_name: run
+    achieved_at: 2026-12-23
+    reason: "In a browser: plays a pattern or stops it, and says when the browser refuses or cannot; stack/ui-web/test_share.py tries each answer in Chrome."
   - id: ui-share-sheet
     area: frontend
     feature: "Share sheet"
     rust: "Rust UI libraries: share plugins"
-    openrattle: "No"
+    openrattle: "Yes"
     issue: 1460
-    reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
+    origin: fork
+    evidence: [stack/ui-web/src/share.rs]
+    test_file: stack/ui-web/test_share.py
+    test_name: run
+    achieved_at: 2026-12-23
+    reason: "In a browser: opens the share sheet with a title, text and link, and says what became of it; stack/ui-web/test_share.py tries each answer in Chrome."
   - id: ui-push-notifications
     area: frontend
     feature: "Push notifications"
@@ -3655,9 +3903,14 @@ rows:
     area: frontend
     feature: "Print a page"
     rust: "Rust UI libraries: print support"
-    openrattle: "No"
+    openrattle: "Yes"
     issue: 1467
-    reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
+    origin: fork
+    evidence: [stack/ui-web/src/print.rs]
+    test_file: stack/ui-web/test_print.py
+    test_name: run
+    achieved_at: 2026-12-23
+    reason: "Prints the page or one part of it; stack/ui-web/test_print.py counts the sheets that Chrome makes and reads what is on them."
   - id: infra-azure-blob
     area: cloud
     feature: "Azure: read and write Blob Storage"
@@ -3669,16 +3922,22 @@ rows:
     area: cloud
     feature: "AWS: a deploy file for containers on ECS"
     rust: "community templates"
-    openrattle: "No"
-    issue: 1418
-    reason: "No ECS deploy file yet."
+    openrattle: "Yes"
+    origin: fork
+    evidence: [stack/deploy/src/ecs.rs]
+    test_file: stack/deploy/src/tests.rs
+    test_name: an_ecs_template_has_the_service_and_its_two_roles
+    achieved_at: 2026-12-23
   - id: infra-oracle-containers
     area: cloud
     feature: "Oracle Cloud: a deploy file for Container Instances"
     rust: "community templates"
-    openrattle: "No"
-    issue: 1418
-    reason: "No Oracle Cloud deploy file yet."
+    openrattle: "Yes"
+    origin: fork
+    evidence: [stack/deploy/src/container_instances.rs]
+    test_file: stack/deploy/src/tests.rs
+    test_name: an_oracle_instance_runs_without_root_on_a_read_only_root
+    achieved_at: 2026-12-23
   - id: infra-kubernetes-managed
     area: cloud
     feature: "The Kubernetes deploy file run on GKE, EKS, AKS and OKE"
@@ -3694,21 +3953,27 @@ rows:
     rust: "community runtimes"
     openrattle: "No"
     issue: 1421
-    reason: "Only the AWS Lambda loop exists (cloud-serverless)."
+    reason: "stack/serverless serves requests and CloudEvents, tested against a stand-in that sends what the public documentation describes (src/tests/clouds.rs). It has never run on Google Cloud."
+    done_steps: [the loop and its test on one machine]
+    open_steps: [a run on Cloud Run]
   - id: infra-functions-azure
     area: cloud
     feature: "Azure: serverless functions"
     rust: "community runtimes"
     openrattle: "No"
     issue: 1421
-    reason: "Only the AWS Lambda loop exists (cloud-serverless)."
+    reason: "stack/serverless serves the custom handler of the Functions host, tested against a stand-in that sends what the public documentation describes (src/tests/clouds.rs). It has never run on Azure."
+    done_steps: [the loop and its test on one machine]
+    open_steps: [a run in the Azure Functions host]
   - id: infra-functions-oracle
     area: cloud
     feature: "Oracle Cloud: serverless functions"
     rust: "community runtimes"
     openrattle: "No"
     issue: 1421
-    reason: "Only the AWS Lambda loop exists (cloud-serverless)."
+    reason: "stack/serverless serves the container contract of Fn, tested against a stand-in that sends what the public documentation describes (src/tests/clouds.rs). It has never run on Oracle Cloud."
+    done_steps: [the loop and its test on one machine]
+    open_steps: [a run on Oracle Cloud]
   - id: infra-postgres-managed
     area: cloud
     feature: "Managed Postgres on each cloud, over TLS"
@@ -3724,56 +3989,72 @@ rows:
     rust: "docker push from CI"
     openrattle: "No"
     issue: 1424
-    reason: "Nothing is pushed today, see cloud-registry."
+    reason: "stack/cloud/deploy-google.yml, deploy-aws.yml and deploy-azure.yml push an image with the short-lived identity token of the run; stack/cloud/deploy_test.py runs their steps with stand-ins. No image was pushed to a real registry, and Oracle Cloud has no workflow because its documented sign-in needs a stored key."
+    done_steps: [example workflows for Google Cloud and AWS and Azure, a test of their steps with stand-ins]
+    open_steps: [a real run for each cloud that is linked in the pull request, Oracle Cloud]
   - id: infra-secrets
     area: cloud
     feature: "Read secrets from each cloud's secret store"
     rust: "the cloud SDKs"
     openrattle: "No"
     issue: 1425
-    reason: "Configuration comes from the environment only (backend-config-env)."
+    reason: "stack/secret-store reads the stores of AWS, Google Cloud, Azure and Oracle Cloud, tested against the documented answers on one machine. It has never read a real secret with an account."
+    done_steps: [one call by name and version for AWS and Google Cloud and Azure and Oracle Cloud, a secret that is never printed]
+    open_steps: [a run that reads a real secret in each cloud, keys and tokens from the metadata service]
   - id: infra-queues
     area: cloud
     feature: "Message queues: send and receive jobs"
     rust: "the cloud SDKs"
     openrattle: "No"
     issue: 1426
-    reason: "Background jobs run inside one server (backend-jobs); no queue client yet."
+    reason: "stack/cloud-jobs works with a queue of Amazon SQS, tested against a test server on one machine. It has never used a real queue."
+    done_steps: [send and receive and delete with a wait that doubles after a failure]
+    open_steps: [a run against a real queue, the queues of the other clouds]
   - id: infra-scheduler
     area: cloud
     feature: "Run a job on a schedule from the cloud"
     rust: "cloud schedulers"
     openrattle: "No"
     issue: 1426
-    reason: "Schedules run inside one server only (backend-jobs)."
+    reason: "stack/cloud-jobs checks the signed call of Google Cloud Scheduler, tested with calls made on one machine. No real scheduler has ever called it."
+    done_steps: [a forged or foreign call is refused]
+    open_steps: [a run with a job of the real scheduler, the schedulers of the other clouds]
   - id: infra-static-cdn
     area: cloud
     feature: "Publish a static site to storage behind a CDN"
     rust: "community tools"
     openrattle: "No"
     issue: 1427
-    reason: "Static pages build (ui-ssg); no command publishes them."
+    reason: "stack/publish-site sends a folder to S3-compatible storage, tested against a test server on one machine. It has never completed an upload to a real bucket."
+    done_steps: [only changed files are sent and pages go last, cache headers for hashed files]
+    open_steps: [a run that publishes a site to a real bucket behind a CDN]
   - id: infra-metrics-export
     area: cloud
     feature: "Send logs and metrics to each cloud's monitoring"
     rust: "opentelemetry"
     openrattle: "No"
     issue: 1428
-    reason: "Logs are JSON lines and a metrics endpoint exists (cloud-health-metrics); nothing sends them on."
+    reason: "stack/telemetry sends logs and spans and metrics with OTLP over HTTP, tested against a collector on one machine. It has never sent to the monitoring of a cloud."
+    done_steps: [a queue with a limit and one sending thread, lost lines are counted]
+    open_steps: [a run against the monitoring of each cloud]
   - id: infra-deploy-action
     area: cloud
     feature: "Deploy from GitHub Actions to each cloud"
     rust: "community actions"
     openrattle: "No"
     issue: 1424
-    reason: "CI builds and tests the image (cloud-multi-arch-ci); no step deploys it."
+    reason: "The same workflows run the pushed digest on Cloud Run, on Elastic Container Service and on Container Apps, and fail when it is not what runs at the end; stack/cloud/deploy_test.py runs their steps with stand-ins. No cloud has run them, and Oracle Cloud has none."
+    done_steps: [example workflows for Google Cloud and AWS and Azure, a test of their steps with stand-ins]
+    open_steps: [a real run for each cloud that is linked in the pull request, Oracle Cloud]
   - id: infra-as-code
     area: cloud
     feature: "Describe the whole setup as code"
     rust: "Terraform, Pulumi"
     openrattle: "No"
     issue: 1423
-    reason: "No templates yet."
+    reason: "stack/deploy writes a setup for Google Cloud with the app and a database and a bucket. OpenTofu checks it in CI, but it has never made a real setup."
+    done_steps: [the file for Google Cloud with no secret in it, a check of every resource and argument by OpenTofu]
+    open_steps: [a run that makes the setup in a real project, a setup for the other clouds]
   - id: compute-launch-nvidia
     area: compute
     feature: "NVIDIA: load a kernel, copy memory and launch it"
@@ -3944,16 +4225,24 @@ rows:
     area: frontend
     feature: "Scroll and fling with a finger"
     rust: "Rust UI libraries: gesture libraries"
-    openrattle: "No"
-    issue: 1468
-    reason: "A browser scrolls the page by itself; no scroll area of ours is tested with touch yet."
+    openrattle: "Yes"
+    origin: fork
+    evidence: [stack/ui-primitives/src/scroll_area.rs]
+    test_file: stack/ui-primitives/test_touch.py
+    test_name: scroll_area
+    achieved_at: 2026-12-23
+    reason: "The browser scrolls and flings our scroll area and the page stays still; stack/ui-primitives/test_touch.py does it with an emulated finger in Chrome."
   - id: ui-long-press-menu
     area: frontend
     feature: "Long-press menu"
     rust: "Rust UI libraries: gesture libraries"
-    openrattle: "No"
-    issue: 1468
-    reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
+    openrattle: "Yes"
+    origin: fork
+    evidence: [stack/ui-primitives/src/context_menu.rs, stack/ui-state/src/gestures.rs]
+    test_file: stack/ui-primitives/test_touch.py
+    test_name: long_press_menu
+    achieved_at: 2026-12-23
+    reason: "A long press opens the context menu and its lift is no click; stack/ui-primitives/test_touch.py holds an emulated finger in Chrome."
   - id: ui-app-menu-bar
     area: frontend
     feature: "App menu bar with your own menus"
@@ -3974,7 +4263,7 @@ rows:
     rust: "the cloud SDKs"
     openrattle: "No"
     issue: 1429
-    reason: "No client yet."
+    reason: "DynamoDB only (`stack/cloud-db`). Firestore and Cosmos DB are missing."
   - id: infra-warehouse
     area: cloud
     feature: "Data warehouses: load rows and run queries"
@@ -3986,9 +4275,14 @@ rows:
     area: cloud
     feature: "AI models hosted by a cloud, called from a server"
     rust: "the cloud SDKs"
-    openrattle: "No"
+    openrattle: "Yes"
+    origin: fork
+    evidence: [stack/ai-models/src/lib.rs, stack/ai-models/src/stream.rs, stack/ai-models/README.md]
+    test_file: stack/ai-models/src/tests.rs
+    test_name: a_recorded_answer_is_read_whole_and_streamed
     issue: 1431
-    reason: "No client yet."
+    reason: "The chat completions API, whole or streamed, tested against answers recorded from vLLM; no answer of a hosted service has been read yet."
+    achieved_at: 2026-12-23
   - id: infra-spanner
     area: cloud
     feature: "Google Cloud: Spanner database"
@@ -4009,14 +4303,16 @@ rows:
     rust: "community crates"
     openrattle: "No"
     issue: 70
-    reason: "The Lambda runtime works (cloud-serverless); nothing handles its CDN events yet."
+    reason: "stack/serverless handles the four CDN events behind a small Node.js function, tested with events of the documented form. It has not run on the real service."
+    done_steps: [the four events with what each may change, the Node.js function that starts the program, an answer by the app's own router]
+    open_steps: [a run on the real service, another bucket as the origin, the deploy file]
   - id: infra-entra-sign-in
     area: cloud
     feature: "Azure: sign in with Entra ID"
     rust: "the cloud SDKs"
     openrattle: "No"
     issue: 1409
-    reason: "No client yet."
+    reason: "The settings are in stack/openid; nobody has signed in with a real account yet."
   - id: infra-oracle-autonomous
     area: cloud
     feature: "Oracle Cloud: Autonomous Database"
@@ -4037,14 +4333,18 @@ rows:
     rust: "community crates"
     openrattle: "No"
     issue: 1411
-    reason: "No client yet."
+    reason: "stack/openid does it against a test provider; nobody has signed in with a real account yet."
   - id: infra-github-releases
     area: cloud
     feature: "GitHub: publish built programs as a release"
     rust: "community crates"
-    openrattle: "No"
+    openrattle: "Yes"
     issue: 1433
-    reason: "No action or command publishes an app yet."
+    origin: fork
+    evidence: [stack/app/release.yml, stack/app/README.md]
+    test_file: stack/app/release_test.py
+    test_name: test_every_built_file_is_published_with_its_sum
+    achieved_at: 2026-12-23
   - id: compute-launch-intel
     area: compute
     feature: "Intel: load a kernel, copy memory and launch it"
@@ -4183,7 +4483,9 @@ rows:
     rust: "Rust GPU and Python crates"
     openrattle: "No"
     issue: 1446
-    reason: "Not built yet."
+    reason: "Partial: the ptx-host example runs one 2-D convolution through cuDNN from a Rust host. Rattle-side and other chip makers' neural libraries are still open."
+    done_steps: [NVIDIA - one 2-D convolution through cuDNN from a Rust host]
+    open_steps: [NVIDIA - the same from Rattle code, Other chips - the same for the other makers]
   - id: compute-reductions
     area: compute
     feature: "Reductions: one result from a whole array"
@@ -4213,7 +4515,7 @@ rows:
     rust: "Rust GPU and Python crates"
     openrattle: "No"
     issue: 22
-    reason: "Planned as stack/gpu; see rfcs/0000-ptx-backend.md."
+    reason: "Planned as stack/gpu; see rfcs/0993-ptx-backend.md."
   - id: compute-profilers
     area: compute
     feature: "Rattle kernels show up in the chip maker's profiler"
@@ -4273,14 +4575,14 @@ rows:
     rust: "oauth2, openidconnect"
     openrattle: "No"
     issue: 1409
-    reason: "No client yet."
+    reason: "The settings are in stack/openid; nobody has signed in with a real account yet."
   - id: signin-apple
     area: cloud
     feature: "Sign in with Apple on a website"
     rust: "oauth2, openidconnect"
     openrattle: "No"
     issue: 1410
-    reason: "No client yet."
+    reason: "The settings are in stack/openid; nobody has signed in with a real account yet."
   - id: signin-facebook
     area: cloud
     feature: "Sign in with Facebook"
@@ -4308,7 +4610,7 @@ rows:
     rust: "oauth2, openidconnect"
     openrattle: "No"
     issue: 1411
-    reason: "No client yet."
+    reason: "stack/openid does it against a test provider; nobody has signed in with a real account yet."
   - id: signin-linkedin
     area: cloud
     feature: "Sign in with LinkedIn"
@@ -4322,7 +4624,7 @@ rows:
     rust: "oauth2, openidconnect"
     openrattle: "No"
     issue: 1409
-    reason: "No client yet."
+    reason: "The settings are in stack/openid; nobody has signed in with a real account yet."
   - id: signin-steam
     area: cloud
     feature: "Sign in with Steam: website, session tickets, player name"
@@ -4334,9 +4636,13 @@ rows:
     area: cloud
     feature: "Sign in with any OpenID Connect provider"
     rust: "oauth2, openidconnect"
-    openrattle: "No"
+    openrattle: "Yes"
     issue: 1408
-    reason: "No client yet."
+    origin: fork
+    evidence: [stack/openid/src/lib.rs, stack/openid/src/waiting.rs]
+    test_file: stack/openid/src/tests.rs
+    test_name: a_person_signs_in
+    achieved_at: 2026-12-23
   - id: signin-apps
     area: cloud
     feature: "Sign in from an app through the system's browser"
@@ -4373,23 +4679,35 @@ rows:
     area: cloud
     feature: "Read the signed-in person's name and email from the provider"
     rust: "oauth2, openidconnect"
-    openrattle: "No"
+    openrattle: "Yes"
     issue: 1414
-    reason: "No client yet."
+    origin: fork
+    evidence: [stack/openid/src/profile.rs]
+    test_file: stack/openid/src/tests.rs
+    test_name: the_name_and_the_address_come_from_the_provider_and_may_be_missing
+    achieved_at: 2026-12-23
   - id: signin-refresh
     area: cloud
     feature: "Stay signed in: renew a provider's token"
     rust: "oauth2, openidconnect"
-    openrattle: "No"
+    openrattle: "Yes"
     issue: 1414
-    reason: "No client yet."
+    origin: fork
+    evidence: [stack/openid/src/lib.rs]
+    test_file: stack/openid/src/tests.rs
+    test_name: a_renewal_leaves_the_refresh_token_to_use_next
+    achieved_at: 2026-12-23
   - id: signin-revoke
     area: cloud
     feature: "Sign out at the provider: revoke its token"
     rust: "oauth2, openidconnect"
-    openrattle: "No"
+    openrattle: "Yes"
     issue: 1414
-    reason: "No client yet."
+    origin: fork
+    evidence: [stack/openid/src/lib.rs]
+    test_file: stack/openid/src/tests.rs
+    test_name: a_token_that_was_given_back_is_dead
+    achieved_at: 2026-12-23
   - id: signin-passkeys
     area: cloud
     feature: "Sign in with a passkey (WebAuthn)"
@@ -4429,9 +4747,13 @@ rows:
     area: cloud
     feature: "Cloud save on your own server"
     rust: "community crates"
-    openrattle: "No"
+    openrattle: "Yes"
+    origin: fork
+    evidence: [stack/cloud-save/src/lib.rs, stack/cloud-save/src/folder.rs, stack/cloud-save/src/routes.rs, stack/cloud-save/src/remote.rs, stack/cloud-save/README.md]
+    test_file: stack/cloud-save/src/tests.rs
+    test_name: two_devices_in_conflict_over_the_network
     issue: 1434
-    reason: "No client yet."
+    achieved_at: 2026-12-23
   - id: games-google
     area: cloud
     feature: "Scores and achievements: Google Play Games"
@@ -4476,9 +4798,9 @@ rows:
     rust: "object_store (S3-compatible API)"
     openrattle: "No"
     issue: 1416
-    reason: "The S3 client (stack/object-store) has no TLS yet, and R2 is reached over https only."
-    done_steps: [the S3 client]
-    open_steps: [https, a run against Cloudflare]
+    reason: "The S3 client (stack/object-store) speaks https, but has never run against R2, which offers the same API, with an account."
+    done_steps: [the S3 client, https]
+    open_steps: [a run against Cloudflare]
   - id: infra-cloudflare-containers
     area: cloud
     feature: "Cloudflare: a deploy file for Containers"

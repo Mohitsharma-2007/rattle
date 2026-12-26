@@ -7,7 +7,8 @@ from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌
 from RattleTableAssembly.Assembly use handler, r11, rax, rsp
 from RattleTableAssembly.Compile use frame_bytes, is_skip, max_variables
 from RattleTableAssembly.Machine use
-    Activation, IsCallers, IsWellFormed, Registers, Rules, Stack, bottom, changed, scratch_at
+    Activation, IsCallers, IsWellFormed, Registers, Rules, Stack, bottom, ceiling, changed,
+    scratch_at
 from RattleTableAssembly.Proofs.Registers use HasFrame, changed-other, is_scoped
 from RattleTableRuntime.Language use
     Expression, Statement, assign, atomic_exchange, atomic_read, attempt, compare, count_to,
@@ -81,7 +82,7 @@ mod _ {it : Activation} {frame count : ℕ} {base stack : Stack} {variables : Va
     {scratch_word : ℕ → ℕ} (before : InFrame it frame base count variables scratch_word stack) where
   pub setting_variable : (to address stored n : ℕ)
       → to < count
-      → address + 8 * (to + 1) ≡ frame
+      → address ≡ frame + 8 * (to + 1)
       → stored ≡ n
       → InFrame it frame base count
           (with_value to n variables)
@@ -101,7 +102,7 @@ mod _ {it : Activation} {frame count : ℕ} {base stack : Stack} {variables : Va
           fits = fits;
         };
         keeps_callers = λ other above.
-            changed-other stack address stored other (omega only (at, above))
+            changed-other stack address stored other (omega only (fits, at, inside, above))
             ∙ before.keeps_callers other above;
       }
 
@@ -134,7 +135,7 @@ mod _ {it : Activation} {frame count : ℕ} {base stack : Stack} {variables : Va
   pub below_frame : (after : Stack) (new_words : ℕ → ℕ)
       → HasScratch it frame base new_words after
       → ((address : ℕ)
-          → IsCallers it (frame + 1 - frame_bytes) address
+          → frame ≤ address × ((address < scratch_at it) ⊎ (ceiling it ≤ address))
           → after address ≡ stack address)
       → InFrame it frame base count variables new_words after
   below_frame after new_words has_scratch same =
@@ -152,7 +153,7 @@ mod _ {it : Activation} {frame count : ℕ} {base stack : Stack} {variables : Va
       }
 
   pub setting_below : (address n : ℕ)
-      → bottom it ≤ address × address + frame_bytes ≤ frame
+      → bottom it ≤ address × address < frame
       → InFrame it frame base count variables scratch_word (changed stack address n)
   setting_below address n between =
       below_frame _ _

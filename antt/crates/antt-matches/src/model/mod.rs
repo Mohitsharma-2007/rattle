@@ -18,8 +18,9 @@
 //!
 //! **Dimensions** ([`cube`]): 𝕀 with 0, 1 and variables; faces, 𝔽 and `[φ]`; a context restricted to a face;
 //! extension types, with their boundary met at a neutral too; path constructors, which compute to a
-//! declared face's value where the face holds, and the eliminator at them (14.2). **No Kan operation:**
-//! no `coe`, no `hcom`, no `V`; a declared face whose value is none of a constructor applied or a recursive
+//! declared face's value where the face holds, and the eliminator at them (14.2). **Of the Kan operations `coe` alone**, which
+//! computes at one dimension twice, at a constructor of a data type with no index, and at a constant line of one with no parameter
+//! either; no `hcom`, no `V`; a declared face whose value is none of a constructor applied or a recursive
 //! field is opaque, and of the kind Composite, at which section 14 only ever refuses. **Cubical subtypes**
 //! `A [ φ ↦ u ]`, with what goes in and comes out, which the surface text does not write.
 //!
@@ -165,6 +166,8 @@ enum Node {
     ExtLam(Vec<VarId>, Val),
     /// A neutral `e @ r̄`: no face of e's type holds at r̄.
     ExtApp(Val, Vec<Val>),
+    /// A neutral `coe r s (i. A) t`.
+    Coe(Rc<CoeNode>),
     /// A cubical subtype `A [ φₖ ↦ uₖ ]`: a pretype.
     Sub {
         ty: Val,
@@ -231,6 +234,17 @@ struct ElimNode {
     methods: Vec<Val>,
     indices: Vec<Val>,
     scrutinee: Val,
+}
+
+/// The parts of a `coe` that does not compute.
+#[derive(Clone, Debug)]
+struct CoeNode {
+    from: Val,
+    to: Val,
+    /// Bound in the line.
+    dim: VarId,
+    line: Val,
+    of: Val,
 }
 
 /// Where a variable comes from.
@@ -424,6 +438,8 @@ pub enum Term {
     ExtLam(Vec<VarId>, Rc<Term>),
     /// `e @ r̄`.
     ExtApp(Rc<Term>, Vec<Rc<Term>>),
+    /// `coe r s (i. A) t`: r, s, i, A, t.
+    Coe(Rc<Term>, Rc<Term>, VarId, Rc<Term>, Rc<Term>),
     /// `A [ φₖ ↦ uₖ ]`.
     Sub(Rc<Term>, Vec<(Face, Rc<Term>)>),
     /// Into a subtype.
@@ -595,6 +611,12 @@ impl Model {
                 Term::ExtApp(e, dims) => {
                     go(m, e, bound, out);
                     all(m, dims, bound, out);
+                }
+                Term::Coe(r, s, i, line, t) => {
+                    all(m, &[r.clone(), s.clone(), t.clone()], bound, out);
+                    bound.push(*i);
+                    go(m, line, bound, out);
+                    bound.pop();
                 }
                 Term::Sub(ty, faces) => {
                     go(m, ty, bound, out);
@@ -1053,6 +1075,14 @@ impl Model {
                 let (e, dims) = (self.subst(e, map)?, self.subst_all(&dims, map)?);
                 self.ext_app_value(e, &dims)?
             }
+            Node::Coe(c) => {
+                let (from, to) = (self.subst(c.from, map)?, self.subst(c.to, map)?);
+                let (line, of) = (
+                    self.subst_beneath(c.dim, c.line, map)?,
+                    self.subst(c.of, map)?,
+                );
+                self.coe_value(from, to, c.dim, line, of)?
+            }
             Node::Sub { ty, faces } => {
                 let ty = self.subst(ty, map)?;
                 let mut under = Vec::new();
@@ -1160,6 +1190,44 @@ impl Model {
             }
         }
         Ok(self.put(Node::Con(c, args)))
+    }
+
+    /// `coe from to (dim. line) of`. At a constructor each field is carried, along its own type at the earlier fields on their way.
+    fn coe_value(&mut self, from: Val, to: Val, dim: VarId, line: Val, of: Val) -> Ask<Val> {
+        self.tick()?;
+        if self.one_dimension(from, to) {
+            return Ok(of);
+        }
+        if let Node::Data(sort, ps, indices) = self.node(line).clone()
+            && indices.is_empty()
+        {
+            if ps.is_empty() {
+                return Ok(of);
+            }
+            if let Node::Con(c, mut args) = self.node(of).clone() {
+                let tele = self.cons[c.0 as usize].fields.clone();
+                let base = self.params_of_data(sort, &ps);
+                let (at, mut on_the_way) = (self.var_value(dim), Vec::new());
+                for arg in args.iter_mut().take(tele.len()) {
+                    let ty = self.entry_type(&tele, &base, &on_the_way)?;
+                    // (within a field `to` is `at` already: carried twice there too, a list would take 2ⁿ steps)
+                    let carried = self.coe_value(from, to, dim, ty, *arg)?;
+                    on_the_way.push(match self.one_dimension(to, at) {
+                        true => carried,
+                        false => self.coe_value(from, at, dim, ty, *arg)?,
+                    });
+                    *arg = carried;
+                }
+                return self.con_at(c, args);
+            }
+        }
+        Ok(self.put(Node::Coe(Rc::new(CoeNode {
+            from,
+            to,
+            dim,
+            line,
+            of,
+        }))))
     }
 
     /// `e @ r̄`. At a `⟨ī⟩ t` it computes; **at a neutral it is the boundary's value where a face of e's type holds
@@ -1842,6 +1910,7 @@ impl Model {
                 },
                 None => None,
             },
+            Node::Coe(c) => Some(self.subst(c.line, &[(c.dim, c.to)])?),
             Node::OutS(x) => match self.type_of_neutral(x)? {
                 Some(xty) => match *self.node(xty) {
                     Node::Sub { ty, .. } => Some(ty),
@@ -2325,6 +2394,23 @@ impl Model {
                 }
                 Neutrals::Convert(_) => Neutrals::Convert(self.type_of_neutral(a)?),
             },
+            (Node::Coe(c), Node::Coe(d)) => {
+                let ends = [(c.from, d.from), (c.to, d.to)];
+                let (map, fresh) = self.fresh_for(&[c.dim]);
+                let lines = [
+                    self.subst(c.line, &map)?,
+                    self.subst(d.line, &[(d.dim, fresh[0])])?,
+                ];
+                let start = self.subst(c.line, &[(c.dim, c.from)])?;
+                if ends.iter().all(|(r, s)| self.one_dimension(*r, *s))
+                    && self.conv_types(lines[0], lines[1])?
+                    && self.conv(c.of, d.of, start)?
+                {
+                    Neutrals::Convert(self.type_of_neutral(a)?)
+                } else {
+                    Neutrals::Differ
+                }
+            }
             (Node::OutS(x), Node::OutS(y)) => match self.conv_neutrals(x, y)? {
                 Neutrals::Differ => Neutrals::Differ,
                 Neutrals::Convert(_) => Neutrals::Convert(self.type_of_neutral(a)?),
@@ -2453,6 +2539,7 @@ impl Model {
             Node::App(f, _) => self.blocked(*f),
             Node::Proj(p, _) | Node::ExtApp(p, _) | Node::OutS(p) => self.blocked(*p),
             Node::J { q, .. } => self.blocked(*q),
+            Node::Coe(c) => self.blocked(c.of),
             Node::Elim(e) => self.blocked(e.scrutinee),
             Node::Prim(prim, s, args) if args.len() == self.arity(*prim, *s) => match prim {
                 Prim::Ap(c) => {
@@ -2560,6 +2647,7 @@ impl Model {
             }
             Node::ExtLam(_, body) | Node::InS(body) | Node::OutS(body) => self.mentions(*body, xs),
             Node::ExtApp(e, dims) => self.mentions(*e, xs) || any(dims),
+            Node::Coe(c) => any(&[c.from, c.to, c.line, c.of]),
             Node::J {
                 ty,
                 a,
@@ -3393,6 +3481,17 @@ impl Sem for Model {
         Rc::new(Term::ExtApp(e, dims))
     }
 
+    fn coe(
+        &mut self,
+        from: Rc<Term>,
+        to: Rc<Term>,
+        dim: VarId,
+        line: Rc<Term>,
+        t: Rc<Term>,
+    ) -> Rc<Term> {
+        Rc::new(Term::Coe(from, to, dim, line, t))
+    }
+
     fn pi_dim(&mut self, x: VarId, cod: Rc<Term>) -> Rc<Term> {
         Rc::new(Term::Pi(x, Rc::new(Term::Interval), cod))
     }
@@ -3970,6 +4069,10 @@ impl Model {
             ),
             Node::ExtLam(dims, body) => Term::ExtLam(dims.clone(), self.read_back(*body)),
             Node::ExtApp(e, dims) => Term::ExtApp(self.read_back(*e), self.read_back_all(dims)),
+            Node::Coe(c) => {
+                let [from, to, line, of] = [c.from, c.to, c.line, c.of].map(|v| self.read_back(v));
+                Term::Coe(from, to, c.dim, line, of)
+            }
             Node::Sub { ty, faces } => Term::Sub(
                 self.read_back(*ty),
                 (faces.iter())
@@ -4088,6 +4191,11 @@ impl Model {
             Term::ExtApp(e, dims) => {
                 let (e, dims) = (self.eval_term(e)?, self.eval_all(dims)?);
                 self.ext_app_value(e, &dims)?
+            }
+            Term::Coe(r, s, i, line, t) => {
+                let (from, to) = (self.eval_term(r)?, self.eval_term(s)?);
+                let (line, of) = (self.eval_term(line)?, self.eval_term(t)?);
+                self.coe_value(from, to, *i, line, of)?
             }
             Term::Sub(ty, faces) => {
                 let ty = self.eval_term(ty)?;
@@ -4248,6 +4356,10 @@ impl Model {
                     })
                     .collect();
                 format!("({} [ {} ])", self.show_term(ty), rows.join(" | "))
+            }
+            Term::Coe(r, s, i, line, t) => {
+                let [r, s, line, t] = [r, s, line, t].map(|t| self.show_term(t));
+                format!("(coe {r} {s} ({}. {line}) {t})", name(i))
             }
             Term::InS(t) => format!("(in_s {})", self.show_term(t)),
             Term::OutS(t) => format!("(out_s {})", self.show_term(t)),

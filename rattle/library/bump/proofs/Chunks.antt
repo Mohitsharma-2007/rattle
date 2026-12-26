@@ -9,10 +9,11 @@ use Rattle.bump.contracts {𝓁} as contracts
 use Rattle.bump.crate.contracts {𝓁} as private
 use Rattle.bump.crate.goals {𝓁} as goals
 from Rattle.bump.crate.invariants {𝓁} use TOP
-from Rattle.bump.crate.proofs.Cell {𝓁} use close_cell, content, open_cell, top_in
+from Rattle.bump.crate.proofs.Cell {𝓁} use
+    TopType, close_cell, content, open_cell, top_defining
 use Rattle.bump.crate.src
 use Rattle.bump.mir
-from Rattle.bump.specs use chunk_size, top_definition, unused, zeros_between
+from Rattle.bump.specs use chunk_size, top_definition, unused, unused_below, zeros_between
 use Rattle.bump.types {𝓁} as types
 use Rattle.core.mir as core_mir
 from Rattle.core.specs.Lemmas.Steps.Fallible {𝓁} use may_map_pages
@@ -25,6 +26,7 @@ from Rattle.core.specs.Lemmas.Steps.ByHand {𝓁} use
 from Rattle.core.specs.Lemmas.Steps.Entering {𝓁} use entered, passed_on
 from Rattle.core.specs.Lemmas.Steps.Invoking use invoking
 from Rattle.core.specs.Lemmas.Steps.Wrappers {𝓁} use without_parameters
+from Rattle.core.specs.Lemmas.Threads.PointerCell {𝓁} use pointer_in
 from Rattle.core.specs.Lemmas.Unsafe.Zeroed {𝓁} use no_zero_bytes, zero_bytes, zeros_split
 use Rattle.core.specs.Lemmas.Written
 from Rattle.core.specs.Lemmas.Written use asked_possible, fact_among
@@ -37,6 +39,7 @@ from RattleDescriptions.Use {𝓁} use a_thread_local, mir_type, of_the_host
 from RattleLanguage.Target use address_space
 from RattleLanguage.Value use Pointer, no_provenance, ptr
 from RattleOwnership.Meaning {𝓁} use mean
+from RattleOwnership.Model use nil
 from RattleOwnership.Proofs.Lifetime use ⊑_static
 from RattleOwnership.Setting {𝓁} use
     Setting, the_base, the_declarations, the_lifetimes, the_machine, the_notes
@@ -139,7 +142,8 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
                 λ _. Written.asking_fallibly refl B.wanted asked.1.0
           l ←
               finding_thread_local t (has (a_thread_local _ src.TOP TOP) refl)
-                (no_zero_bytes null ⨾ top_in is_top null) "cell" refl
+                (no_zero_bytes null ⨾ pointer_in TopType unused_below top_defining is_top nil null)
+                "cell" refl
           update [ "cell", "alive", "thread" ] [ "cell" ] (
               open_cell is_top (fact (mir_type types.Top-head.id mir.Top) refl)
                 (fact (mir_type core_types.cell-UnsafeCell-head.id core_mir.cell-UnsafeCell)
@@ -350,7 +354,8 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
                   assigning refl
                   l ←
                       finding_thread_local t (has (a_thread_local _ src.TOP TOP) refl)
-                        (no_zero_bytes null ⨾ top_in is_top null) "cell" refl
+                        (no_zero_bytes null ⨾ pointer_in TopType unused_below top_defining is_top nil null)
+                        "cell" refl
                   update [ "cell", "alive", "thread" ] [ "cell" ] (
                       open_cell is_top (fact (mir_type types.Top-head.id mir.Top) refl)
                         (fact (mir_type core_types.cell-UnsafeCell-head.id core_mir.cell-UnsafeCell)

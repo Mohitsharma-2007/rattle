@@ -1,0 +1,122 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The goals of the Rust dialect's `BinaryHeap`. Its order needs no law, so what is known of
+-- `raise`, `lower_root` and `sift_down` is only what holds for any comparison: they permute.
+from RattleGenerated.Prelude use ThisTarget
+mod LooseHeap {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ◌-◌
+from Rattle.core.specs.Traits.Cmp use Perm
+from Rattle.core.specs.Lemmas.Unsafe.Elements use has_some, same_or_not, set_permutes
+from Rattle.core.specs.Sequences.Sorting use always_less
+use Rattle.std.crate.needs {𝓁} as needs
+from Rattle.std.crate.proofs.Collections.Heap {𝓁} use is_empty, last_first, popped_perm, same_perm
+from Rattle.std.crate.proofs.Collections.Mending {𝓁} use either_first
+from Rattle.std.crate.proofs.Collections.Sinking {𝓁} use permutes
+from native.List use length, lengths, set, take
+from std.List use List, [], ◌++◌, ◌∷◌
+use std.List.Perm
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub collections-binary_heap-sifting-sink-returns :
+    needs.collections-binary_heap-sifting-sink-returns-goal
+collections-binary_heap-sifting-sink-returns _ known =
+    let back = λ (it : List _). Perm it known.args.elements.old in
+    subst back (sym known.end-elements) (
+      elim known.if-place-len.branch [
+        | inl way ↦
+            subst back (sym way.elements-is)
+              (Perm.symm (permutes ((way.sift_down.ensures.value always_less (inr λ _ _. refl)).1).0))
+        | inr way ↦ subst back (sym way.elements-is) Perm.rfl
+      ])
+
+pub lang-rust-collections-binary_heap-impl-BinaryHeap-T-3-push-returns :
+    needs.lang-rust-collections-binary_heap-impl-BinaryHeap-T-3-push-returns-goal
+lang-rust-collections-binary_heap-impl-BinaryHeap-T-3-push-returns _ known =
+    let old = known.args.self.old.field-0 in
+    let is_list : known.as_mut_slice.result.old ≡ old ++ [ known.args.value ] = grind in
+    let is_new : known.args.self.new.field-0 ≡ known.borrow.new = grind in
+    same_perm is_new (
+      Perm.trans ((known.raise.ensures.value always_less (inr λ _ _. refl)).1).0
+        (same_perm is_list (last_first old known.args.value)))
+
+pub lang-rust-collections-binary_heap-impl-BinaryHeap-T-3-pop-returns-in_err-last :
+    needs.lang-rust-collections-binary_heap-impl-BinaryHeap-T-3-pop-returns-in_err-last-goal
+lang-rust-collections-binary_heap-impl-BinaryHeap-T-3-pop-returns-in_err-last _ known =
+    let old = known.args.self.old.field-0 in
+    let empty : length old ≡ 0 = elim (same_or_not (length old) 0) [
+      | inl empty ↦ empty
+      | inr more ↦ absurd (grind (has_some old (length old - 1) (omega only more)).1)
+    ] in
+    (is_empty old empty, is_empty known.args.self.new.field-0 (grind lengths))
+
+pub lang-rust-collections-binary_heap-impl-BinaryHeap-T-3-pop-returns-then-is_empty :
+    needs.lang-rust-collections-binary_heap-impl-BinaryHeap-T-3-pop-returns-then-is_empty-goal
+lang-rust-collections-binary_heap-impl-BinaryHeap-T-3-pop-returns-then-is_empty _ known =
+    let old = known.args.self.old.field-0 in
+    let last = known.in_ok-last.field-0 in
+    let is_new : known.args.self.new.field-0 ≡ take (length old - 1) old = grind in
+    same_perm (ap (λ it. last ∷ it) is_new) (popped_perm old {x = last} grind)
+
+pub lang-rust-collections-binary_heap-impl-BinaryHeap-T-3-pop-returns :
+    needs.lang-rust-collections-binary_heap-impl-BinaryHeap-T-3-pop-returns-goal
+lang-rust-collections-binary_heap-impl-BinaryHeap-T-3-pop-returns _ known =
+    let old = known.args.self.old.field-0 in
+    let last = known.in_ok-last.field-0 in
+    let top = known.replace-greatest.result in
+    let rest = take (length old - 1) old in
+    let any = inr λ _ _. refl in
+    let is_list : set known.as_mut_slice-elements.result.old 0 known.borrow-replace.new
+        ≡ set rest 0 last =
+      grind in
+    let is_new : known.args.self.new.field-0 ≡ known.borrow-raise-2.new = grind in
+    let sifted = same_perm is_new (
+      Perm.trans ((known.raise.ensures.value always_less any).1).0 (
+        Perm.trans ((known.lower_root-place.ensures.lowers always_less any).1).0
+          (same_perm is_list Perm.rfl))) in
+    Perm.trans (Perm.cons top sifted)
+      (Perm.trans (set_permutes rest 0 last {x = top} grind) (popped_perm old {x = last} grind))
+
+pub lang-rust-collections-binary_heap-make_heap-loop-place-init :
+    needs.lang-rust-collections-binary_heap-make_heap-loop-place-init-goal
+lang-rust-collections-binary_heap-make_heap-loop-place-init _ _ = Perm.rfl
+
+pub lang-rust-collections-binary_heap-make_heap-loop-place-preserved :
+    needs.lang-rust-collections-binary_heap-make_heap-loop-place-preserved-goal
+lang-rust-collections-binary_heap-make_heap-loop-place-preserved _ known =
+    Perm.trans known.sink.ensures.value known.loop-place.invariant
+
+pub lang-rust-collections-binary_heap-impl-BinaryHeap-T-3-mend_from-loop-place-init :
+    needs.lang-rust-collections-binary_heap-impl-BinaryHeap-T-3-mend_from-loop-place-init-goal
+lang-rust-collections-binary_heap-impl-BinaryHeap-T-3-mend_from-loop-place-init _ known =
+    same_perm known.as_mut_slice-elements.ensures.before Perm.rfl
+
+pub lang-rust-collections-binary_heap-impl-BinaryHeap-T-3-mend_from-loop-place-preserved :
+    needs.lang-rust-collections-binary_heap-impl-BinaryHeap-T-3-mend_from-loop-place-preserved-goal
+lang-rust-collections-binary_heap-impl-BinaryHeap-T-3-mend_from-loop-place-preserved _ known =
+    Perm.trans ((known.raise.ensures.value always_less (inr λ _ _. refl)).1).0
+      known.loop-place.invariant
+
+pub lang-rust-collections-binary_heap-make_heap-returns :
+    needs.lang-rust-collections-binary_heap-make_heap-returns-goal
+lang-rust-collections-binary_heap-make_heap-returns _ known = grind (known.loop-place.invariant)
+
+pub lang-rust-collections-binary_heap-impl-BinaryHeap-T-3-mend_from-returns :
+    needs.lang-rust-collections-binary_heap-impl-BinaryHeap-T-3-mend_from-returns-goal
+lang-rust-collections-binary_heap-impl-BinaryHeap-T-3-mend_from-returns _ known =
+    grind (known.loop-place.invariant)
+
+pub lang-rust-collections-binary_heap-impl-BinaryHeap-T-3-append-returns-clause-moves :
+    needs.lang-rust-collections-binary_heap-impl-BinaryHeap-T-3-append-returns-clause-moves-goal
+lang-rust-collections-binary_heap-impl-BinaryHeap-T-3-append-returns-clause-moves _ known =
+    let old = known.args.self.old.field-0 in
+    let other = known.args.other.old.field-0 in
+    Perm.trans known.mend_from.ensures.value (
+      elim known.if-len-len.branch [
+        | inl way ↦
+            let sum : known.borrow-append-2.new ≡ other ++ old = grind in
+            same_perm sum (either_first other old)
+        | inr way ↦
+            let sum : known.borrow-append-2.new ≡ old ++ other = grind in
+            same_perm sum Perm.rfl
+      ])

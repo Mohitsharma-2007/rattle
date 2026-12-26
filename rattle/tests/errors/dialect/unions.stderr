@@ -1,0 +1,67 @@
+error: this needs an `unsafe` block
+  --> unions.rs:11:5
+   |
+11 |     bits.whole
+   |     ^^^^^^^^^^
+
+error: this needs an `unsafe` block
+  --> unions.rs:15:10
+   |
+15 |     &mut bits.bytes
+   |          ^^^^^^^^^^
+
+error: this needs an `unsafe` block
+  --> unions.rs:19:5
+   |
+19 |     bits.whole += 1;
+   |     ^^^^^^^^^^
+
+error: a union is made from exactly one of its fields, with no `..base`
+  --> unions.rs:23:5
+   |
+23 |     Bits { whole: 1, bytes: [0; 2] }
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: a union is made from exactly one of its fields, with no `..base`
+  --> unions.rs:27:5
+   |
+27 |     Bits {}
+   |     ^^^^^^^
+
+error: a union is made from exactly one of its fields, with no `..base`
+  --> unions.rs:31:5
+   |
+31 |     Bits { whole: 1, ..bits }
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: expected `u16`, found `bool`
+  --> unions.rs:35:19
+   |
+35 |     Bits { whole: true }
+   |                   ^^^^
+
+error: `Bits` has no visible field `half`
+  --> unions.rs:39:19
+   |
+39 |     unsafe { bits.half }
+   |                   ^^^^
+
+error: a union can't be matched, so read a field of it instead, as in `value.field`
+  --> unions.rs:44:9
+   |
+44 |         Bits { whole } => whole,
+   |         ^^^^
+
+error: a union can't be matched, so read a field of it instead, as in `value.field`
+  --> unions.rs:49:9
+   |
+49 |     let Bits { whole } = bits;
+   |         ^^^^
+
+error[immutable-place]: this place can't be borrowed as mutable
+  --> unions.rs:54:5
+   |
+54 |     bits.whole = 1;
+   |     ^^^^^^^^^^
+
+found 11 errors

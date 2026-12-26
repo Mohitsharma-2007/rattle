@@ -1,9 +1,9 @@
 //! `https://` and `wss://` against a live `openssl s_server`, over loopback, with a test CA that each test makes
 //! with `openssl req` and `openssl x509` and throws away.
 //!
-//! What the client offers today is ChaCha20-Poly1305 with X25519 or P-256 key exchange, so the server is started with
-//! the suite and one group (`-ciphersuites TLS_CHACHA20_POLY1305_SHA256 -groups X25519`); AES-GCM is not here yet. Where `openssl` is not installed (or is not OpenSSL 3.0 or newer) a
-//! test prints why and passes: a skip, not a check. The tests need to start a process, which Rattle's `std` cannot,
+//! The server is started with one suite and one group (`-ciphersuites TLS_CHACHA20_POLY1305_SHA256 -groups X25519`),
+//! and in one test with `TLS_AES_128_GCM_SHA256` alone. Where `openssl` is not installed (or is not OpenSSL 3.0 or
+//! newer) a test prints why and passes: a skip, not a check. The tests need to start a process, which Rattle's `std` cannot,
 //! so they are built only where a panic unwinds (as the live tests of `tls`), and only on Unix, for the socket
 //! that the server listens on.
 //!
@@ -46,7 +46,7 @@ fn openssl(args: &[&str], folder: &Path) -> Result<Vec<u8>, String> {
 }
 
 /// Why the live tests cannot run here, or `None` if they can.
-fn why_not() -> Option<String> {
+pub(super) fn why_not() -> Option<String> {
     let version = match Command::new("openssl").arg("version").output() {
         Ok(out) if out.status.success() => String::from_utf8_lossy(&out.stdout).trim().to_string(),
         _ => return Some("no `openssl` program on the path, so no live server to test against".to_string()),
@@ -73,10 +73,10 @@ macro_rules! live {
     };
 }
 
-struct Folder(PathBuf);
+pub(super) struct Folder(pub(super) PathBuf);
 
 impl Folder {
-    fn new() -> Folder {
+    pub(super) fn new() -> Folder {
         static COUNT: AtomicUsize = AtomicUsize::new(0);
         let name = format!("rattle-client-tls-{}-{}", std::process::id(), COUNT.fetch_add(1, Ordering::SeqCst));
         let path = std::env::temp_dir().join(name);
@@ -92,24 +92,24 @@ impl Drop for Folder {
 }
 
 #[derive(Clone, Copy)]
-enum Kind {
+pub(super) enum Kind {
     P256,
     P384,
     Rsa,
 }
 
 #[derive(Clone, Copy)]
-enum When {
+pub(super) enum When {
     Valid,
     Expired,
     NotYet,
 }
 
 /// A certificate made for the test, as the files that the server and the client need.
-struct Issued {
-    key: String,
-    pem: String,
-    der: Vec<u8>,
+pub(super) struct Issued {
+    pub(super) key: String,
+    pub(super) pem: String,
+    pub(super) der: Vec<u8>,
 }
 
 fn generate_key(folder: &Path, kind: Kind, file: &str) {
@@ -122,7 +122,7 @@ fn generate_key(folder: &Path, kind: Kind, file: &str) {
 }
 
 /// A self-signed CA called `cn`, with its files `NAME.key`, `NAME.pem` and the DER of the certificate.
-fn make_ca(folder: &Path, name: &str, cn: &str) -> Issued {
+pub(super) fn make_ca(folder: &Path, name: &str, cn: &str) -> Issued {
     let (key, pem) = (format!("{name}.key"), format!("{name}.pem"));
     generate_key(folder, Kind::P256, &key);
     openssl(
@@ -139,7 +139,7 @@ fn make_ca(folder: &Path, name: &str, cn: &str) -> Issued {
 }
 
 /// An intermediate CA `cn`, signed by `issuer`.
-fn make_intermediate(folder: &Path, name: &str, cn: &str, issuer: &Issued) -> Issued {
+pub(super) fn make_intermediate(folder: &Path, name: &str, cn: &str, issuer: &Issued) -> Issued {
     let (key, pem, csr, ext) = (format!("{name}.key"), format!("{name}.pem"), format!("{name}.csr"), format!("{name}.ext"));
     generate_key(folder, Kind::P256, &key);
     openssl(&["req", "-new", "-key", &key, "-subj", &format!("/CN={cn}"), "-out", &csr], folder).unwrap();
@@ -155,13 +155,26 @@ fn make_intermediate(folder: &Path, name: &str, cn: &str, issuer: &Issued) -> Is
 }
 
 /// A server certificate for `names` (`DNS:localhost,IP:127.0.0.1`), signed by `issuer`.
-fn make_leaf(folder: &Path, name: &str, kind: Kind, names: &str, when: When, issuer: &Issued) -> Issued {
+pub(super) fn make_leaf(folder: &Path, name: &str, kind: Kind, names: &str, when: When, issuer: &Issued) -> Issued {
+    make_leaf_for("serverAuth", folder, name, kind, names, when, issuer)
+}
+
+/// `make_leaf` with another `purpose` as the extended key usage: `clientAuth` for a client.
+pub(super) fn make_leaf_for(
+    purpose: &str,
+    folder: &Path,
+    name: &str,
+    kind: Kind,
+    names: &str,
+    when: When,
+    issuer: &Issued,
+) -> Issued {
     let (key, pem, csr, ext) = (format!("{name}.key"), format!("{name}.pem"), format!("{name}.csr"), format!("{name}.ext"));
     generate_key(folder, kind, &key);
     openssl(&["req", "-new", "-key", &key, "-subj", "/CN=server", "-out", &csr], folder).unwrap();
     std::fs::write(
         folder.join(&ext),
-        format!("subjectAltName={names}\nbasicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=serverAuth\n"),
+        format!("subjectAltName={names}\nbasicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage={purpose}\n"),
     )
     .unwrap();
     match when {
@@ -203,7 +216,7 @@ fn make_leaf(folder: &Path, name: &str, kind: Kind, names: &str, when: When, iss
     Issued { key, pem, der }
 }
 
-fn roots_of(certificates: &[&Issued]) -> Arc<Roots> {
+pub(super) fn roots_of(certificates: &[&Issued]) -> Arc<Roots> {
     Arc::new(Roots::from_der(certificates.iter().map(|c| &c.der[..])).unwrap())
 }
 
@@ -262,8 +275,8 @@ mod behind {
     }
 }
 
-/// `openssl s_server` behind a loopback port. It speaks TLS 1.3 with the one suite and the one group that this client
-/// offers. Dropped, it is stopped.
+/// `openssl s_server` behind a loopback port. It speaks TLS 1.3 with one suite and one group of those that this
+/// client offers. Dropped, it is stopped.
 ///
 /// The server listens where [`behind`] says, and this test holds the port and passes the bytes on. So no test picks a
 /// port and gives it up again for a server to take, which another test could take first.
@@ -280,6 +293,17 @@ impl Server {
     }
 
     fn start(folder: &Path, leaf: &Issued, chain: Option<&Issued>, mode: &[&str], piped: bool) -> Server {
+        Server::with_suite("TLS_CHACHA20_POLY1305_SHA256", folder, leaf, chain, mode, piped)
+    }
+
+    fn with_suite(
+        suite: &str,
+        folder: &Path,
+        leaf: &Issued,
+        chain: Option<&Issued>,
+        mode: &[&str],
+        piped: bool,
+    ) -> Server {
         static NUMBER: AtomicUsize = AtomicUsize::new(0);
         let name = format!("server{}.sock", NUMBER.fetch_add(1, Ordering::Relaxed));
         let mut command = Command::new("openssl");
@@ -287,7 +311,7 @@ impl Server {
             .arg("s_server")
             .args(behind::args(&name))
             .args(["-tls1_3", "-quiet"])
-            .args(["-ciphersuites", "TLS_CHACHA20_POLY1305_SHA256", "-groups", "X25519"])
+            .args(["-ciphersuites", suite, "-groups", "X25519"])
             .args(["-cert", &leaf.pem, "-key", &leaf.key])
             .args(["-alpn", "http/1.1"]);
         if let Some(chain) = chain {
@@ -393,6 +417,20 @@ fn a_get_over_https_gives_the_file_for_each_kind_of_leaf_key() {
             assert_eq!(answer.body, body, "{name} {host}");
         }
     }
+}
+
+#[test]
+fn a_server_that_has_only_aes_128_gcm_is_reached_over_https() {
+    live!();
+    let folder = Folder::new();
+    let ca = make_ca(&folder.0, "ca", "Test CA");
+    let body = page(3000);
+    std::fs::write(folder.0.join("page.txt"), &body).unwrap();
+    let leaf = make_leaf(&folder.0, "leaf", Kind::P256, "DNS:localhost", When::Valid, &ca);
+    let server = Server::with_suite("TLS_AES_128_GCM_SHA256", &folder.0, &leaf, None, &["-WWW"], false);
+    let url = format!("https://localhost:{}/page.txt", server.port);
+    let answer = send(&get(&url), &options_with(roots_of(&[&ca]))).unwrap();
+    assert_eq!((answer.status, answer.body), (200, body));
 }
 
 #[test]
@@ -654,6 +692,7 @@ fn a_connection_that_ends_without_close_notify_is_an_error_in_the_middle_of_the_
     let proxy = Proxy::start(server.address(), Cut::After(100_000));
     let error = send(&get(&format!("https://localhost:{}/big.txt", proxy.port)), &options).unwrap_err();
     assert_eq!(error, Error::Tls(TlsError::Truncated));
+    assert!(error.is_cut_off());
     proxy.finish();
 
     // After every byte of the body, but without the `close_notify`: this is the cut that looks like a whole answer.

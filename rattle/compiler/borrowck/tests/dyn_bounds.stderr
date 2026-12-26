@@ -1,16 +1,16 @@
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> dyn_bounds.rt:48:5
    |
 48 |     it
    |     ^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> dyn_bounds.rt:52:5
    |
 52 |     it
    |     ^^
 
-error: a borrowed value doesn't live long enough
+error[short-lived-value]: a borrowed value doesn't live long enough
   --> dyn_bounds.rt:63:1
    |
 63 | }
@@ -20,19 +20,19 @@ note: the borrow is at dyn_bounds.rt:61:20
 61 |     let holder = S(&local);
    |                    ^^^^^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> dyn_bounds.rt:86:5
    |
 86 |     it.get()
    |     ^^^^^^^^
 
-error: this has to work for every lifetime, and doesn't
+error[not-every-lifetime]: this has to work for every lifetime, and doesn't
    --> dyn_bounds.rt:104:5
     |
 104 |     it
     |     ^^
 
-error: this has to work for every lifetime, and doesn't
+error[not-every-lifetime]: this has to work for every lifetime, and doesn't
    --> dyn_bounds.rt:115:5
     |
 115 |     it

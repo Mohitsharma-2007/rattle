@@ -448,7 +448,7 @@ pub(crate) fn starts_word(byte: u8) -> bool {
 pub(crate) fn fragment_named(name: &str) -> Result<Fragment, Error> {
     Ok(match name {
         "block" => Fragment::Block,
-        "expr" => Fragment::Expr,
+        "expr" | "expr_2021" => Fragment::Expr,
         "ident" => Fragment::Ident,
         "item" => Fragment::Item,
         "lifetime" => Fragment::Lifetime,

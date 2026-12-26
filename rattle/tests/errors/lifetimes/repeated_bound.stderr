@@ -1,4 +1,4 @@
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> repeated_bound.rt:13:5
    |
 13 |     byte

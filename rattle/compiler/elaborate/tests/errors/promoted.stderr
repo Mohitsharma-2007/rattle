@@ -1,10 +1,10 @@
-error: a value is dropped while it is borrowed
+error[short-lived-value]: a value is dropped while it is borrowed
   --> promoted.rt:19:59
    |
 19 | fn bad_cell() -> &'static Pair<UnsafeCell<u8>> { &WITH_CELL }
    |                                                           ^
 
-error: a borrowed value doesn't live long enough
+error[short-lived-value]: a borrowed value doesn't live long enough
   --> promoted.rt:22:60
    |
 22 | fn bad_something_to_change() -> &'static mut [u8] { &mut [1] }

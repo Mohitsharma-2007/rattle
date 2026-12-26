@@ -13,7 +13,7 @@ from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
 from std.Path use ap, refl, ◌≡◌
 
 mod _ {A : Type 0} where
-  set_last : (list : List A) (x y : A) → set (list ++ [ x ]) (length list) y ≡ list ++ [ y ]
+  pub set_last : (list : List A) (x y : A) → set (list ++ [ x ]) (length list) y ≡ list ++ [ y ]
   set_last [] _ _ = refl
   set_last (z ∷ rest) x y = ap (λ it. z ∷ it) (set_last rest x y)
 

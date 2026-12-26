@@ -1,0 +1,25 @@
+// Copyright 2026 Anthropic PBC
+// SPDX-License-Identifier: Apache-2.0
+
+// A `u16` operation that is inlined must drop the high bits of its operands first. The operands come from
+// an atomic, so that the compiler can't work out the results itself.
+
+#![allow(unused_parens)]
+use std::sync::atomic::{AtomicU32, Ordering};
+
+static SEED: AtomicU32 = AtomicU32::new(0);
+
+pub fn m_max(a: u32, b: u32) -> u32 { ((a as u16).max((b as u16))) as u32 }
+pub fn m_min(a: u32, b: u32) -> u32 { ((a as u16).min((b as u16))) as u32 }
+pub fn m_mid(a: u32, b: u32) -> u32 { ((a as u16).midpoint((b as u16))) as u32 }
+pub fn m_absdiff(a: u32, b: u32) -> u32 { ((a as u16).abs_diff((b as u16))) as u32 }
+
+#[unconfined]
+fn main() {
+    SEED.store(65536u32, Ordering::Relaxed);
+    let a: u32 = SEED.load(Ordering::Relaxed);
+    println!("max(0,1)      {}", m_max(a, 1u32));
+    println!("min(0,1)      {}", m_min(a, 1u32));
+    println!("midpoint(0,0) {}", m_mid(a, 0u32));
+    println!("abs_diff(0,1) {}", m_absdiff(a, 1u32));
+}

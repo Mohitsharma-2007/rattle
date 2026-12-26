@@ -30,21 +30,23 @@ StartsTable id =
     ▹ UnlessFilled Rsi (below Rax 16) (Is (Mov Rsi (Reg Rax)) ▹ WithRecipe id starting)
 
 pub record HasWrapper (at : Placement) (id : FunctionId) : Type 0 where
-  pub saves : Is (Store Bits64 (below Rsp 8) Rbp) at at.base (at.base + 5)
-  pub bases : Is (Lea Rbp (below Rsp 8)) at (at.base + 5) (at.base + 10)
-  pub opens : Is (Lea Rsp (below Rbp 16)) at (at.base + 10) (at.base + 14)
-  pub checks : CheckStack at (at.base + 14) (at.base + 23)
-  pub instantiates : StartsTable id at (at.base + 23) (at.base + 55)
-  pub finds : Is (Mov Rdi (Mem (above Rax 24))) at (at.base + 55) (at.base + 59)
-  pub takes : Is (Alu Sub Rsp (Mem (size_in Rdi))) at (at.base + 59) (at.base + 63)
-  pub pads : Is (Alu Sub Rsp (small 1)) at (at.base + 63) (at.base + 67)
-  pub aligns : Is (Alu And Rsp (Imm (minus 16))) at (at.base + 67) (at.base + 71)
-  pub checks_again : CheckStack at (at.base + 71) (at.base + 80)
-  pub passes : Is (Mov Rsi (Reg Rsp)) at (at.base + 80) (at.base + 83)
-  pub calls : RefersTo Call (at.base + 97) at (at.base + 83) (at.base + 88)
-  pub closes : Is (Lea Rsp (above Rbp 8)) at (at.base + 88) (at.base + 92)
-  pub restores : Is (Mov Rbp (Mem (above Rbp 0))) at (at.base + 92) (at.base + 96)
-  pub returns : Is Ret at (at.base + 96) (at.base + 97)
+  pub lowers : Is (Lea Rsp (below Rsp 8)) at at.base (at.base + 5)
+  pub saves : Is (Store Bits64 (above Rsp 0) Rbp) at (at.base + 5) (at.base + 9)
+  pub bases : Is (Lea Rbp (above Rsp 0)) at (at.base + 9) (at.base + 13)
+  pub opens : Is (Lea Rsp (below Rbp 16)) at (at.base + 13) (at.base + 17)
+  pub checks : CheckStack at (at.base + 17) (at.base + 26)
+  pub instantiates : StartsTable id at (at.base + 26) (at.base + 58)
+  pub finds : Is (Mov Rdi (Mem (above Rax 24))) at (at.base + 58) (at.base + 62)
+  pub takes : Is (Alu Sub Rsp (Mem (size_in Rdi))) at (at.base + 62) (at.base + 66)
+  pub pads : Is (Alu Sub Rsp (small 1)) at (at.base + 66) (at.base + 70)
+  pub aligns : Is (Alu And Rsp (Imm (minus 16))) at (at.base + 70) (at.base + 74)
+  pub checks_again : CheckStack at (at.base + 74) (at.base + 83)
+  pub passes : Is (Mov Rsi (Reg Rsp)) at (at.base + 83) (at.base + 86)
+  pub calls : RefersTo Call (at.base + 105) at (at.base + 86) (at.base + 91)
+  pub closes : Is (Lea Rsp (above Rbp 0)) at (at.base + 91) (at.base + 95)
+  pub restores : Is (Mov Rbp (Mem (above Rsp 0))) at (at.base + 95) (at.base + 99)
+  pub raises : Is (Lea Rsp (above Rsp 8)) at (at.base + 99) (at.base + 104)
+  pub returns : Is Ret at (at.base + 104) (at.base + 105)
 
 goes_ahead : (from by : ℕ) → from < 2 ^ 47 → by < 256 → displace from by ≡ from + by
 unfolding sign_extend
@@ -52,14 +54,14 @@ goes_ahead _ _ is_low is_near = grind_qf only (is_low, is_near)
 
 mod _ (linked : Linked) (base : ℕ) (id : FunctionId)
     (loaded : IsLoaded linked base (wrapper id)) where
-  is_inside : (linked.start ≤ base) × (base + 97 ≤ linked.end)
+  is_inside : (linked.start ≤ base) × (base + 105 ≤ linked.end)
   is_inside = loaded.is_inside
 
   abbrev pub placement : Placement
   placement = record {
     image = linked;
     base = base;
-    offset = λ _. 55;
+    offset = λ _. 58;
     has_label = λ _. omega only loaded.is_inside;
   }
 
@@ -69,17 +71,18 @@ mod _ (linked : Linked) (base : ℕ) (id : FunctionId)
   has_wrapper =
       let abort = Symbol.Runtime Runtime.Overflow in
       let i0 =
-        are_listed placement base [ does (Store Bits64 (below Rsp 8) Rbp),
-            does (Lea Rbp (below Rsp 8)), does (Lea Rsp (below Rbp 16)),
-            does (Alu Cmp Rsp (Reg R15)), names (JumpIf Less) abort, does (Mov Rax (Reg R10)),
-            does (Mov Rsi (Mem (below Rax 16))), does (Alu Cmp Rsi (small 0)),
-            does (Relative (JumpIf NotEqual) 15), does (Mov Rsi (Reg Rax)),
-            names (LoadAddress Rdi) (Symbol.Recipe id),
+        are_listed placement base [ does (Lea Rsp (below Rsp 8)),
+            does (Store Bits64 (above Rsp 0) Rbp), does (Lea Rbp (above Rsp 0)),
+            does (Lea Rsp (below Rbp 16)), does (Alu Cmp Rsp (Reg R15)), names (JumpIf Less) abort,
+            does (Mov Rax (Reg R10)), does (Mov Rsi (Mem (below Rax 16))),
+            does (Alu Cmp Rsi (small 0)), does (Relative (JumpIf NotEqual) 15),
+            does (Mov Rsi (Reg Rax)), names (LoadAddress Rdi) (Symbol.Recipe id),
             names Call (Symbol.Runtime (Runtime.Table 0)), does (Mov Rdi (Mem (above Rax 24))),
             does (Alu Sub Rsp (Mem (size_in Rdi))), does (Alu Sub Rsp (small 1)),
             does (Alu And Rsp (Imm (minus 16))), does (Alu Cmp Rsp (Reg R15)),
-            names (JumpIf Less) abort, does (Mov Rsi (Reg Rsp)), does (Relative Call 9),
-            does (Lea Rsp (above Rbp 8)), does (Mov Rbp (Mem (above Rbp 0))), does Ret ]
+            names (JumpIf Less) abort, does (Mov Rsi (Reg Rsp)), does (Relative Call 14),
+            does (Lea Rsp (above Rbp 0)), does (Mov Rbp (Mem (above Rsp 0))),
+            does (Lea Rsp (above Rsp 8)), does Ret ]
           (omega only) loaded in
       let i1 = i0.1 in
       let i2 = i1.1 in
@@ -103,35 +106,38 @@ mod _ (linked : Linked) (base : ℕ) (id : FunctionId)
       let i20 = i19.1 in
       let i21 = i20.1 in
       let i22 = i21.1 in
-      let is_low : base + 97 < 2 ^ 47 = omega only (is_inside, linked.in_user_space) in
+      let i23 = i22.1 in
+      let i24 = i23.1 in
+      let is_low : base + 105 < 2 ^ 47 = omega only (is_inside, linked.in_user_space) in
       record {
-        saves =
-            subst (λ it. Is (Store Bits64 (below Rsp 8) Rbp) placement it (base + 5)) (omega only)
+        lowers =
+            subst (λ it. Is (Lea Rsp (below Rsp 8)) placement it (base + 5)) (omega only)
               (i0.0 grind_qf);
-        bases = i1.0 grind_qf;
-        opens = i2.0 grind_qf;
-        checks = record { middle = _; first = i3.0 tt; rest = i4.0 };
+        saves = i1.0 grind_qf;
+        bases = i2.0 grind_qf;
+        opens = i3.0 grind_qf;
+        checks = record { middle = _; first = i4.0 tt; rest = i5.0 };
         instantiates = record {
           middle = _;
-          first = i5.0 tt;
+          first = i6.0 tt;
           rest = record {
             label = 0;
             code = record {
               middle = _;
-              first = i6.0 grind_qf;
+              first = i7.0 grind_qf;
               rest = record {
                 middle = _;
                 first = record {
                   middle = _;
-                  first = i7.0 grind_qf;
-                  rest = (15, i8.0 omega, goes_ahead _ 15 (omega only is_low) omega ∙ omega only);
+                  first = i8.0 grind_qf;
+                  rest = (15, i9.0 omega, goes_ahead _ 15 (omega only is_low) omega ∙ omega only);
                 };
                 rest = record {
                   middle = _;
                   first = record {
                     middle = _;
-                    first = i9.0 tt;
-                    rest = record { middle = _; first = i10.0; rest = i11.0 };
+                    first = i10.0 tt;
+                    rest = record { middle = _; first = i11.0; rest = i12.0 };
                   };
                   rest = (refl, refl);
                 };
@@ -139,14 +145,15 @@ mod _ (linked : Linked) (base : ℕ) (id : FunctionId)
             };
           };
         };
-        finds = i12.0 grind_qf;
-        takes = i13.0 grind_qf;
-        pads = i14.0 grind_qf;
-        aligns = i15.0 grind_qf;
-        checks_again = record { middle = _; first = i16.0 tt; rest = i17.0 };
-        passes = i18.0 tt;
-        calls = (9, i19.0 omega, goes_ahead _ 9 (omega only is_low) omega ∙ omega only);
-        closes = i20.0 grind_qf;
-        restores = i21.0 grind_qf;
-        returns = i22.0 tt;
+        finds = i13.0 grind_qf;
+        takes = i14.0 grind_qf;
+        pads = i15.0 grind_qf;
+        aligns = i16.0 grind_qf;
+        checks_again = record { middle = _; first = i17.0 tt; rest = i18.0 };
+        passes = i19.0 tt;
+        calls = (14, i20.0 omega, goes_ahead _ 14 (omega only is_low) omega ∙ omega only);
+        closes = i21.0 grind_qf;
+        restores = i22.0 grind_qf;
+        raises = i23.0 grind_qf;
+        returns = i24.0 tt;
       }

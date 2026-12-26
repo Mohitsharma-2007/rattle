@@ -48,6 +48,8 @@ if (window === window.top) mount(document.getElementById("app"), {
         return ask("start");
     },
     ui_event: () => ask("event", memory),
+    // The program has a clock of its own.
+    ui_clock() {},
     ui_log: () => ask("log"),
     ui_stop: () => ask("stop"),
 });

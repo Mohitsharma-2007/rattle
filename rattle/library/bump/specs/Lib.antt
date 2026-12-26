@@ -5,6 +5,7 @@
 pub mod Allows
 from Prim.Native.Nat use ℕ, ◌%◌, ◌-◌
 use Rattle.bump.types as types
+from Rattle.core.specs.Threads.PointerCell use pointer_cell
 from Rattle.core.specs.Unsafe.Allocator.Static use Backing, ledger_type, static_heap
 from Rattle.core.specs.Unsafe.Allocator.Words use HeapModel
 from Rattle.core.specs.Unsafe.Span use IsSpan, at_address
@@ -15,6 +16,7 @@ from RattleLanguage.Types use Concrete, Declarations
 from RattleLanguage.Value use Pointer, ptr
 from RattleOwnership.Formula use Definition, Formula, fborrow, feither, fhere, fpoints, ftrue, ◌⋆◌
 from RattleOwnership.Formula.Binders use fgiven, fsome, ftruth
+from RattleOwnership.Model use Model
 from RattleOwnership.Name use Name
 pub from RattleOwnership.Place.Alignments use IsAlignment
 from RattleOwnership.Values use
@@ -53,14 +55,8 @@ mod _ {𝓁} ⦃D : Declarations⦄ where
   abbrev pub unused : (top : Pointer) → Formula {𝓁}
   unused top = zeros_between top (top.address - top.address % chunk_size) top.address
 
-  abbrev pub top_at : Pointer → Formula {𝓁}
-  top_at cell = fsome Pointer λ top. fpoints raw_pointer_type whole cell (ptr top) ⋆ unused top
+  abbrev pub unused_below : Model → Pointer → Formula {𝓁}
+  unused_below _ = unused
 
   abbrev pub top_definition : (Self : Concrete) → Definition {𝓁}
-  top_definition Self = record {
-    owned = λ _ v. unused (pointer_of (first_value (values_in (first_value (values_in v)))));
-    lent = λ κ _ l. fhere λ home.
-        fgiven (IsPlace Self l)
-          (fthread_cell home l.address (fborrow κ (top_at (field_pointer Self 0 0 l))));
-    pinned = none;
-  }
+  top_definition = pointer_cell unused_below

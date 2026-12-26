@@ -98,6 +98,8 @@ pub enum Implementation {
     Upcast,
     /// In an `extern "Rattle"` block.
     Linked,
+    /// It gives the address of a static in an `extern "C"` block, which has this symbol.
+    Address(Name),
 }
 
 impl Encode for Implementation {
@@ -130,6 +132,10 @@ impl Encode for Implementation {
             Implementation::Pointed => 7u8.encode(out),
             Implementation::Upcast => 8u8.encode(out),
             Implementation::Linked => 9u8.encode(out),
+            Implementation::Address(it) => {
+                10u8.encode(out);
+                it.encode(out);
+            }
         }
     }
 
@@ -146,6 +152,7 @@ impl Encode for Implementation {
             7 => Ok(Implementation::Pointed),
             8 => Ok(Implementation::Upcast),
             9 => Ok(Implementation::Linked),
+            10 => Ok(Implementation::Address(Name::decode(input)?)),
             _ => Err(input.error(DecodeErrorKind::InvalidValue)),
         }
     }

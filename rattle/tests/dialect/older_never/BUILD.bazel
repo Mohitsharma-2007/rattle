@@ -1,0 +1,32 @@
+# Copyright 2026 The Open Rattle contributors
+# SPDX-License-Identifier: Apache-2.0
+
+load("//tests:defs.bzl", "program_test")
+
+[
+    program_test(
+        name = "never_" + edition,
+        srcs = ["main.rs"],
+        crate_edition = edition,
+        output = edition + ".txt",
+        # No proof is generated for `Any` at some of its types.
+        proved = False,
+        root = "main.rs",
+        deps = ["//library/std"],
+    )
+    for edition in ("2018", "2021", "2024")
+]
+
+[
+    program_test(
+        name = "never_later_" + edition,
+        srcs = ["later/main.rs"],
+        crate_edition = edition,
+        output = "later/" + edition + ".txt",
+        # No proof is generated for `Any` at some of its types.
+        proved = False,
+        root = "later/main.rs",
+        deps = ["//library/std"],
+    )
+    for edition in ("2018", "2021")
+]

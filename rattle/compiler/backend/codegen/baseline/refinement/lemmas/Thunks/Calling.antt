@@ -393,7 +393,7 @@ mod _ (at : Placement) (this : Activation at.image) ⦃whole : IsWhole this⦄ (
                   (is_out _ _ ending.in_frame (record {
                     has_result = holds_moves _ holds λ i _.
                         result_past_frame this.host.setting (word_signature this) (entry_core this)
-                          t _ _ _ i;
+                          t _ _ _ _ i;
                     is_back = (refl, refl);
                     keeps_registers = cc only ending.keeps_others;
                   })) in

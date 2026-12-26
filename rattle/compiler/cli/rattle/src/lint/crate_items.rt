@@ -1,0 +1,185 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! What the crate has under each path and name, by its text alone.
+
+use super::imports::names_in;
+use super::page::{Entry, Page, Place};
+use super::tokens::bare;
+use base::ItemId;
+use std::collections::{HashMap, HashSet};
+use syntax::{Function, Ident, Item, ItemKind, Type, TypeKind};
+
+#[derive(Drop)]
+pub struct CrateItems<'a> {
+    root: Option<ItemId>,
+    /// The module that each is in.
+    parents: HashMap<ItemId, ItemId>,
+    functions: HashMap<ItemId, Vec<Item<'a>>>,
+    /// Every item that a module has by a name.
+    placed: HashSet<ItemId>,
+    /// The path that each imported name stands for.
+    imports: HashMap<ItemId, Vec<&'a str>>,
+    /// Those of a type, by its name and theirs.
+    methods: HashMap<(&'a str, &'a str), Vec<Item<'a>>>,
+    named: HashMap<&'a str, Vec<Item<'a>>>,
+}
+
+impl<'a> CrateItems<'a> {
+    #[never_panics]
+    pub fn new(pages: &[Page<'a>]) -> Self {
+        let mut all = CrateItems {
+            // The root's file comes before those that it declares.
+            root: pages.first().map(|it| it.module.id()),
+            parents: HashMap::new(),
+            functions: HashMap::new(),
+            placed: HashSet::new(),
+            imports: HashMap::new(),
+            methods: HashMap::new(),
+            named: HashMap::new(),
+        };
+        for page in pages {
+            for &Entry { item, place, module, owner } in &page.items {
+                if let ItemKind::Use(import) = item.kind() {
+                    for (path, name, _) in names_in(import) {
+                        all.imports.insert(module.child(name), path);
+                    }
+                }
+                let Some(name) = name_of(item) else {
+                    continue;
+                };
+                let name = name.bare();
+                all.named.entry(name).or_default().push(item);
+                if place == Place::Module {
+                    all.placed.insert(module.child(name));
+                }
+                match (item.kind(), place) {
+                    (ItemKind::Module { .. }, _) => {
+                        all.parents.insert(module.child(name), module);
+                    }
+                    (ItemKind::Function(_), Place::Module) => {
+                        all.functions.entry(module.child(name)).or_default().push(item);
+                    }
+                    (ItemKind::Function(_), Place::Impl) => {
+                        if let Some(owner) = owner {
+                            all.methods.entry((owner, name)).or_default().push(item);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        all
+    }
+
+    /// Whether `inner` is that module or one below it.
+    #[never_panics]
+    pub fn is_within(&self, inner: ItemId, outer: ItemId) -> bool {
+        let mut module = inner;
+        // A module may be listed twice, but never within itself.
+        for _ in 0..self.parents.len().saturating_add(1) {
+            if module == outer {
+                return true;
+            }
+            match self.parents.get(&module) {
+                Some(&parent) => module = parent,
+                None => return false,
+            }
+        }
+        false
+    }
+
+    /// The crate's items with that name, wherever they are.
+    #[never_panics]
+    pub fn named(&self, name: &str) -> &[Item<'a>] {
+        self.named.get(name).map_or(&[], |all| all.as_slice())
+    }
+
+    /// The functions that a path in `module` means, if only the crate's modules and imports lead there.
+    #[never_panics]
+    pub fn functions_at(&self, module: ItemId, path: &[&'a str]) -> &[Item<'a>] {
+        let found = self.place_of(module, path, true).and_then(|it| self.functions.get(&it));
+        found.map_or(&[], |all| all.as_slice())
+    }
+
+    /// The path from the crate's root to the function or other item that a path in `module` means. It
+    /// gives `None` if another crate or a glob has a part in it.
+    #[never_panics]
+    pub fn place_of(
+        &self,
+        module: ItemId,
+        path: &[&'a str],
+        is_function: bool,
+    ) -> Option<ItemId> {
+        let (mut here, mut left) = (module, path.to_vec());
+        left.reverse();
+        // Imports may go in a circle.
+        for _ in 0..64 {
+            let Some(name) = left.pop() else {
+                return Some(here);
+            };
+            here = match name {
+                "crate" => self.root?,
+                "self" => here,
+                "super" => *self.parents.get(&here)?,
+                _ => {
+                    let inner = here.child(bare(name));
+                    let is_here = match (left.is_empty(), is_function) {
+                        (true, true) => self.functions.contains_key(&inner),
+                        (true, false) => self.placed.contains(&inner),
+                        (false, _) => self.parents.contains_key(&inner),
+                    };
+                    if is_here {
+                        inner
+                    } else {
+                        left.extend(self.imports.get(&inner)?.iter().rev().copied());
+                        here
+                    }
+                }
+            };
+        }
+        None
+    }
+
+    #[never_panics]
+    pub fn methods_of(&self, owner: &'a str, name: &'a str) -> &[Item<'a>] {
+        self.methods.get(&(owner, name)).map_or(&[], |all| all.as_slice())
+    }
+}
+
+/// A named impl has one too.
+#[never_panics]
+pub fn name_of(item: Item<'_>) -> Option<Ident<'_>> {
+    match item.kind() {
+        ItemKind::Function(it) => Some(it.name()),
+        ItemKind::Struct(it) => Some(it.name()),
+        ItemKind::Union(it) => Some(it.name()),
+        ItemKind::Enum(it) => Some(it.name()),
+        ItemKind::Trait(it) => Some(it.name()),
+        ItemKind::Impl(it) => it.name(),
+        ItemKind::TypeAlias { name, .. }
+        | ItemKind::Const { name, .. }
+        | ItemKind::Static { name, .. }
+        | ItemKind::Module { name, .. }
+        | ItemKind::MacroRules { name, .. } => Some(name),
+        _ => None,
+    }
+}
+
+/// The last name of a type's path.
+#[never_panics]
+pub fn type_name(ty: Type<'_>) -> Option<&str> {
+    match ty.kind() {
+        TypeKind::Path(path) => {
+            let segments = path.segments();
+            let last = segments.get(segments.len().checked_sub(1)?)?;
+            Some(last.name().bare())
+        }
+        _ => None,
+    }
+}
+
+#[never_panics]
+pub fn result_name(function: Function<'_>) -> Option<&str> {
+    type_name(function.result()?)
+}

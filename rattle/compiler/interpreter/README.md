@@ -13,7 +13,10 @@ faulted: Overflow
   thread 0, in factorial at [4]: an assignment
 ```
 
-`rattle interpret` does the same for a crate's `main`, and takes a `--seed`.
+`rattle interpret` does the same for a crate's `main`, and takes a `--seed`. It writes how the run ended to its `--output`, and its own status says only whether the program finished:
+
+- **0** if `main` returned or the program exited, with any number. That number is in the file, on its first line, as in `returned 3`. It never becomes the command's status, where it couldn't be told from the command's own failure.
+- **1** if something stopped the program: a panic, a fault, a deadlock, a limit, or a part of the program that the interpreter doesn't have, such as a system call. The file is written all the same, and the last message on stderr says why, with the option that raises the limit if there is one. The status is also 1, but with no file, if the program couldn't be run at all.
 
 A position such as `[2, 4]` means the fourth statement inside the function's second, in whichever branch was taken.
 

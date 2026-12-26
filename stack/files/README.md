@@ -23,6 +23,7 @@ The decisions are pure, in modules that never see the file system or the clock, 
 | `mime` | The content type from the extension |
 | `plan` | Status, fields and which bytes of the file, from a request and the file's length and time |
 | `location` | Where the redirect from `/folder` to `/folder/` points: the same path with a slash added, the query kept, every control character, space, `#`, backslash and non-ASCII byte sent as `%XX` |
+| `listing` | Encodes links and escapes labels for an optional folder listing |
 | `serve` | Finds and opens the file, sends it in pieces. The only module with I/O |
 
 ## What it answers
@@ -36,7 +37,7 @@ The decisions are pure, in modules that never see the file system or the clock, 
 | A range that starts past the end, or `bytes=-0` | 416 with `Content-Range: bytes */20` |
 | Several ranges, a malformed one, another unit, `Range` on `HEAD` | The whole file, 200 (section 14.2 lets a server ignore `Range`). Several ranges would need a multipart answer, and overlapping ones are a known way to make a server work hard |
 | Any other method | 405 with `Allow: GET, HEAD` from `respond`. Through `mount`, only `GET` is routed, so `server` answers 405 with `Allow: GET` |
-| A path that ends in `/` | The `index.html` below it. A folder without one is 404, never listed. `/folder` without the slash is 404 by default; with `redirect(true)` it answers 301 to `/folder/` when the folder has an `index.html` |
+| A path that ends in `/` | The `index.html` below it. A folder without one is 404 unless `list_directories(true)` is on. `/folder` without the slash is 404 by default; with `redirect(true)` it answers 301 to `/folder/` when the folder has an `index.html` |
 | A folder, a device, something that does not resolve | 404. A file the process may not read is 403 |
 
 A `Range` is checked after the conditions (a 304 or 412 wins over it), and only for `GET`.
@@ -88,9 +89,17 @@ By the last extension, in any case. Text types say `charset=utf-8`; the files ar
 
 `Files::new(..)?.redirect(true)` answers a request for `/folder` (no trailing slash) with a 301 to `/folder/` when the folder holds an `index.html`. The query is kept, and the location is the same path with a slash added, with every control character, space, `#`, backslash and non-ASCII byte sent as `%XX`: `#` starts a fragment (RFC 3986 section 3.5) and a client would cut the target there, a backslash is not a URI character (RFC 3986 section 2.3) and a client reads it as a slash, and the controls are the bytes `Response::header` refuses in a value, so the field can always be sent. A `%` is never encoded, so an escape already in the path stays as it is; a prefix that starts with `//` or `/\` is refused, so the location can never point outside the site (never `//host` — a client reads a backslash as a slash, so `/\host` would be the same). A folder without an index, or the default without the option, answers 404 for the slash-less form. A path whose decoded form already ends in a slash (a raw `%2f`) already is the slash form: it names the `index.html` file and is answered like the slash form, never redirected to a double slash.
 
+## Directory listings
+
+`Files::new(..)?.list_directories(true)` shows an HTML listing at the mount prefix and at paths ending in a slash when there is no servable `index.html`. An index file takes precedence. The existing redirect option still redirects slash-less folders with an index. Use the trailing slash to reach a listing for a folder below the mount prefix.
+
+Names are sorted by their UTF-8 spelling. A link for a folder ends in a slash. The same path and root rules apply to the entries. Listings omit dotfiles, `.well-known` too, and links to them, even with `serve_dotfiles(true)`; a folder whose name starts with a dot has no listing. Names that the server cannot address, including those without valid UTF-8, are omitted, and so are files and folders whose link would be refused. The page percent-encodes names in links and escapes their labels in HTML.
+
+A folder with more than 1,000 disk entries gets a page saying it is too large to list, with no entries shown. The cap includes names that the listing would omit, so work stays bounded even when most names are hidden or unusable. Listing links also respect the mounted router's depth limit of 16 names. Generated listings do not use the file validators, range responses or immutable caching. The folder is read on the thread that answers the request, so on a slow disk a listing can keep other requests waiting.
+
 ## Not here
 
-Compression and pre-compressed files, `Cache-Control` for an ordinary folder (set none: a browser may then cache for a tenth of the age that `Last-Modified` shows, and revalidates with the tag; `immutable(true)` below is for a folder whose names change with their bytes), multipart `Range` answers, and a directory listing. A middleware crate ([#276](https://github.com/openrattleorg/rattle/issues/276)) is the place for the first two.
+Compression and pre-compressed files, `Cache-Control` for an ordinary folder (set none: a browser may then cache for a tenth of the age that `Last-Modified` shows, and revalidates with the tag; `immutable(true)` below is for a folder whose names change with their bytes), and multipart `Range` answers. A middleware crate ([#276](https://github.com/openrattleorg/rattle/issues/276)) is the place for the first two.
 
 ## Checklist row
 

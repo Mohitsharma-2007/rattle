@@ -1,52 +1,52 @@
-error: a generic type may not live long enough
+error[short-lifetime]: a generic type may not live long enough
   --> family_bounds.rt:32:5
    |
 32 |     lasts(it)
    |     ^^^^^^^^^
 
-error: a generic type may not live long enough
+error[short-lifetime]: a generic type may not live long enough
   --> family_bounds.rt:39:5
    |
 39 |     lasts(it)
    |     ^^^^^^^^^
 
-error: a generic type may not live long enough
+error[short-lifetime]: a generic type may not live long enough
   --> family_bounds.rt:76:5
    |
 76 |     by.keep(it)
    |     ^^^^^^^^^^^
 
-error: a generic type may not live long enough
+error[short-lifetime]: a generic type may not live long enough
   --> family_bounds.rt:83:5
    |
 83 |     by(&ZERO, None, it)
    |     ^^^^^^^^^^^^^^^^^^^
 
-error: a generic type may not live long enough
+error[short-lifetime]: a generic type may not live long enough
   --> family_bounds.rt:90:5
    |
 90 |     by(&ZERO, None, it)
    |     ^^^^^^^^^^^^^^^^^^^
 
-error: a generic type may not live long enough
+error[short-lifetime]: a generic type may not live long enough
    --> family_bounds.rt:115:5
     |
 115 |     lasts(it)
     |     ^^^^^^^^^
 
-error: a generic type may not live long enough
+error[short-lifetime]: a generic type may not live long enough
    --> family_bounds.rt:130:5
     |
 130 |     lasts(it)
     |     ^^^^^^^^^
 
-error: a generic type may not live long enough
+error[short-lifetime]: a generic type may not live long enough
    --> family_bounds.rt:146:5
     |
 146 |     lasts(it)
     |     ^^^^^^^^^
 
-error: a generic type may not live long enough
+error[short-lifetime]: a generic type may not live long enough
    --> family_bounds.rt:153:5
     |
 153 |     lasts(it)

@@ -1,0 +1,148 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! How much room a type takes, which decides what a union reserves.
+
+use crate::SimpleTypes;
+use crate::simple::plain_definition;
+use types::{Definition, Head, Item, Items, LangItem, Table, Ty};
+
+/// How many types a search looks at, so that one that holds itself ends.
+const MOST_TYPES: u32 = 10_000;
+
+/// It is transparent, so it takes the room of its argument.
+const MAYBE_UNINIT: &str = "core::mem::maybe_uninit::MaybeUninit";
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Extent {
+    pub size: u64,
+    pub align: u64,
+}
+
+#[derive(Drop)]
+struct Search<'a> {
+    items: &'a Items,
+    krate: &'a str,
+    held: &'a mut SimpleTypes,
+    left: u32,
+}
+
+/// The size and alignment of a type in this table, if they are known before code is generated. The
+/// crate that asks sees the private fields of its own types only.
+pub fn extent_of(
+    items: &Items,
+    krate: &str,
+    table: &Table,
+    ty: Ty,
+    held: &mut SimpleTypes,
+) -> Option<Extent> {
+    let mut search = Search {
+        items,
+        krate,
+        held,
+        left: MOST_TYPES,
+    };
+    search.of(table, ty)
+}
+
+impl Search<'_> {
+    fn of(&mut self, table: &Table, ty: Ty) -> Option<Extent> {
+        self.left = self.left.checked_sub(1)?;
+        if !table.has(ty) {
+            return None;
+        }
+
+        let children = table.children_at(ty);
+        match table.head_at(ty) {
+            Head::Array => {
+                let (element, count) = (*children.get(0)?, *children.get(1)?);
+                if !table.has(count) {
+                    return None;
+                }
+                let Head::Number(count) = table.head_at(count) else {
+                    return None;
+                };
+                let Extent { size, align } = self.of(table, element)?;
+                Some(Extent {
+                    size: size.checked_mul(count)?,
+                    align,
+                })
+            }
+            Head::MaybeUninit => self.of(table, *children.get(0)?),
+            Head::Named(id) if self.items.lang(LangItem::ManuallyDrop) == Some(id) =>
+                self.of(table, *children.get(0)?),
+            Head::Named(id) => {
+                let items = self.items;
+                let item = items.find(id)?;
+                match plain_definition(item) {
+                    Some(it) if is_in_order(it) => self.of_struct(item, it),
+                    _ if item.path().as_str() == MAYBE_UNINIT => self.of(table, *children.get(0)?),
+                    _ => self.of_simple(table, ty),
+                }
+            }
+            _ => self.of_simple(table, ty),
+        }
+    }
+
+    fn of_simple(&mut self, table: &Table, ty: Ty) -> Option<Extent> {
+        let layout = self.held.layout_in(self.items, self.krate, table, ty)?;
+        Some(Extent {
+            size: layout.size(),
+            align: layout.align(),
+        })
+    }
+
+    /// As C lays it out. The fields of a union before its last have no size, so only its room counts,
+    /// which is measured again, since another union that it holds may have been declared after it.
+    fn of_struct(&mut self, item: &Item, definition: &Definition) -> Option<Extent> {
+        let [variant] = definition.variants() else {
+            return None;
+        };
+        let (mut size, mut align) = (0u64, definition.align() as u64);
+        for field in variant.fields() {
+            let table = item.table();
+            if variant.is_union() {
+                if let Some(element) = element_of(table, field.ty()) {
+                    let it = self.of(table, element)?;
+                    size = size.max(it.size);
+                    align = align.max(it.align);
+                }
+            } else {
+                let it = self.of(table, field.ty())?;
+                size = round_up(size, it.align)?.checked_add(it.size)?;
+                align = align.max(it.align);
+            }
+        }
+        Some(Extent {
+            size: round_up(size, align)?,
+            align,
+        })
+    }
+}
+
+fn element_of(table: &Table, ty: Ty) -> Option<Ty> {
+    if table.has(ty)
+        && let Head::Array = table.head_at(ty)
+    {
+        return table.children_at(ty).get(0).copied();
+    }
+    None
+}
+
+/// Whether its fields are all here, and in memory in the order that they are listed.
+fn is_in_order(definition: &Definition) -> bool {
+    match definition.variants() {
+        [only] =>
+            !definition.is_enum()
+                && !only.has_hidden_fields()
+                && (definition.has_repr() || definition.is_transparent()),
+        _ => false,
+    }
+}
+
+fn round_up(size: u64, align: u64) -> Option<u64> {
+    match size.checked_rem(align)? {
+        0 => Some(size),
+        over => size.checked_add(align.saturating_sub(over)),
+    }
+}

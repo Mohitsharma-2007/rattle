@@ -1,0 +1,125 @@
+-- Copyright 2026 Open Rattle contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Each thread's session may try to create "p/a" or "p/b", and if that fails, "a" or "b". To the file that it created
+-- it may try once to write its own text, and it may close it. The threads may take turns in any order.
+--
+-- If `main` returns, each session has either failed both times, or tried that write once and closed its file. Any
+-- attempt may fail, and nothing says that `main` returns.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌
+pub from Rattle.std.specs.System.Files use Kept
+from Rattle.std.specs.System.Fs.Clauses use
+    Ghost, IsClose, IsCreate, IsPath, IsStart, IsWrite, OpenFile
+from Rattle.std.specs.Lemmas.Fs use Means
+from RattleDenotation.Platform use Exchange
+from RattleDescriptions.Io.Known use MayBe, Session
+from RattleDescriptions.Io.Sessions use Log, a_start, history, no_calls, then_call
+from RattleIntegers.Integer use negsuc, pos
+from native.List use length
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+
+-- Each name omits the zero at its end.
+pub record Plan : Type 0 where
+  pub inside : List ℕ
+  pub here : List ℕ
+  pub text : List ℕ
+
+-- Only sessions 1 and 2 may make a file.
+abbrev pub plans : (session : ℕ) → List Plan
+plans (suc zero) =
+    [ record { inside = [ 112, 47, 97 ]; here = [ 97 ]; text = [ 111, 110, 101, 10 ] } ]
+plans (suc (suc zero)) =
+    [ record { inside = [ 112, 47, 98 ]; here = [ 98 ]; text = [ 116, 119, 111, 10 ] } ]
+plans _ = []
+
+abbrev pub IsPlan : (session : ℕ) → Plan → Type 0
+IsPlan session plan = plans session ≡ [ plan ]
+
+-- The attempts to create a file that come before one that may succeed.
+pub data IsTurn (plan : Plan) (so_far : List Exchange) (name : List ℕ) : Type 0 where
+  at_first : so_far ≡ [ a_start ] → plan.inside ≡ name → IsTurn plan so_far name
+  after_failing : (failed : Exchange) (error : ℕ)
+      → so_far ≡ [ a_start, failed ]
+      → plan.here ≡ name
+      → IsCreate (plan.inside ++ [ 0 ]) failed
+      → failed.result ≡ negsuc error
+      → IsTurn plan so_far name
+
+pub record HasFile (plan : Plan) (descriptor : ℕ) (so_far : List Exchange) : Type 0 where
+  pub before : List Exchange
+  pub name : List ℕ
+  pub created : Exchange
+  pub is_all : before ++ [ created ] ≡ so_far
+  pub turn : IsTurn plan before name
+  pub creates : IsCreate (name ++ [ 0 ]) created
+  pub succeeds : created.result ≡ pos descriptor
+
+pub data IsNext (session : ℕ) (so_far : List Exchange) (call : Exchange) : Type 0 where
+  starts : so_far ≡ [] → IsStart call → IsNext session so_far call
+  creates : (plan : Plan) (name : List ℕ)
+      → IsPlan session plan
+      → IsTurn plan so_far name
+      → IsCreate (name ++ [ 0 ]) call
+      → IsNext session so_far call
+  writes : (plan : Plan) (descriptor : ℕ)
+      → IsPlan session plan
+      → HasFile plan descriptor so_far
+      → IsWrite descriptor plan.text call
+      → IsNext session so_far call
+  -- `Kept` says that it closes its own file, and nothing after that.
+  closes : (descriptor : ℕ) → IsClose descriptor call → IsNext session so_far call
+
+abbrev pub EachItsOwn : Log → Type 0
+EachItsOwn no_calls = Unit {0}
+EachItsOwn (then_call earlier session call) =
+    EachItsOwn earlier × IsNext session (history session earlier) call
+
+-- Either both attempts to create a file failed, or it wrote to the file and closed it. The write may have failed.
+pub data Ends (plan : Plan) : List Exchange → Type 0 where
+  gave_up : (failed : Exchange) (error : ℕ) (so_far : List Exchange)
+      → IsTurn plan so_far plan.here
+      → IsCreate (plan.here ++ [ 0 ]) failed
+      → failed.result ≡ negsuc error
+      → Ends plan (so_far ++ [ failed ])
+  wrote : (descriptor : ℕ) (so_far : List Exchange) (write close : Exchange)
+      → HasFile plan descriptor so_far
+      → IsWrite descriptor plan.text write
+      → IsClose descriptor close
+      → Ends plan ((so_far ++ [ write ]) ++ [ close ])
+
+pub record DoneIn (log : Log) (session : ℕ) : Type 0 where
+  pub plan : Plan
+  pub is_plan : IsPlan session plan
+  pub calls : List Exchange
+  pub later : List Exchange
+  pub ends : Ends plan calls
+  pub is_all : calls ++ later ≡ history session log
+
+abbrev pub BothAreDone : Log → Type 0
+BothAreDone log = DoneIn log 1 × DoneIn log 2
+
+-- ---- One thread
+
+abbrev pub IsClaim {κ} : Ghost {κ} → Type κ
+IsClaim ghost = Means ghost EachItsOwn
+
+abbrev pub IsFresh : Session → (id : ℕ) → Type 0
+IsFresh paths id = (paths.calls ≡ [ a_start ]) × (paths.id ≡ id)
+
+abbrev pub IsToCreate : Session → (inside here text : List ℕ) → Type 0
+IsToCreate paths inside here text =
+    (paths.calls ≡ [ a_start ])
+    × IsPlan paths.id (record { inside = inside; here = here; text = text })
+    × IsPath inside × IsPath here × 0 < length text
+
+abbrev pub IsToFill : OpenFile → (text : List ℕ) → Type 0
+IsToFill file text =
+    (plan : Plan) × IsPlan file.session.id plan
+    × HasFile plan file.descriptor file.session.calls
+    × (plan.text ≡ text)
+    × 0 < length text
+
+abbrev pub IsDone : Session → Type 0
+IsDone paths = (now : Log) → MayBe paths.run now → DoneIn now paths.id

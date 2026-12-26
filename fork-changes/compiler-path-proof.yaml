@@ -1,0 +1,5 @@
+# Copyright 2026 Open Rattle contributors
+# SPDX-License-Identifier: Apache-2.0
+
+files:
+  - {"path": "rattle/compiler/cli/proofs/Answers/Render.antt", "change": "edited", "why": "The loop in `render::error` takes its value under another name since `error` matches on a code first (#1151)"}

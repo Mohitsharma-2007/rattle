@@ -48,6 +48,7 @@ allowances = [
   ("program::hosted_reserve", no_more),
   ("program::impl-Program::link", unrestricted),
   ("program::impl-Program::link_shared", unrestricted),
+  ("program::link_archive", unrestricted),
   ("program::link_calling", unrestricted),
   ("program::link_hosted", unrestricted),
   ("program::link_program", unrestricted),

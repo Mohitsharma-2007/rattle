@@ -16,7 +16,7 @@ error: can't move from behind a reference or a pointer, or out of a static or an
 17 |     if let &[only] = slice {}
    |              ^^^^
 
-error: this is assigned while it is borrowed
+error[borrow-conflict]: this is assigned while it is borrowed
   --> patterns.rt:22:9
    |
 22 |         slice[0] = 1;
@@ -26,13 +26,13 @@ note: the borrow is at patterns.rt:21:12
 21 |     if let [first, ..] = slice {
    |            ^^^^^^^^^^^
 
-error: a guard or an index can't change what it applies to
+error[guard-changes]: a guard or an index can't change what it applies to
   --> patterns.rt:29:27
    |
 29 |         [Some(only)] if { slice[0] = None; true } => *only = 1,
    |                           ^^^^^^^^^^^^^^^
 
-error: a guard or an index can't change what it applies to
+error[guard-changes]: a guard or an index can't change what it applies to
   --> patterns.rt:37:22
    |
 37 |         it if { it = false; false } => {}
@@ -74,7 +74,7 @@ error: can't move from behind a reference or a pointer, or out of a static or an
 78 |         [_, rest @ ..] if { let taken = rest; true } => {}
    |                                         ^^^^
 
-error: this value may have been moved
+error[moved-value]: this value may have been moved
   --> patterns.rt:85:9
    |
 85 |     let [_, second] = array;
@@ -90,7 +90,7 @@ error: a constant in a pattern needs a type that derives `PartialEq`
 101 |     if let ONE = *value {}
     |            ^^^
 
-error: a value that can't be dropped is lost here; pass it on, or give its type `Drop` by a derive or a bound
+error[lost-value]: a value that can't be dropped is lost here; pass it on, or give its type `Drop` by a derive or a bound
    --> patterns.rt:104:49
     |
 104 | fn loses_an_element(array: [Alike; 2]) -> Alike {

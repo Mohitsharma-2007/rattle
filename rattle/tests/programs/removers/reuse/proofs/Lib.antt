@@ -1,0 +1,64 @@
+-- Copyright 2026 Open Rattle contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+mod Guarantee
+use Rattle.reuse.crate.needs as needs
+from Rattle.reuse.specs use Anything
+from Rattle.std.specs.Lemmas.Fs use ghost_for, may_do, may_start, means_it, within_claim
+from Rattle.std.specs.System.Fs.Clauses use MayDo
+from RattleDenotation.Platform use Exchange
+from RattleDescriptions.Io.Known use HasEnded, Session, after
+from std.Path use ap, refl, subst, sym, ◌∙◌
+
+any_call {𝓁} : (file : Session) (Is : Exchange → Type 0) → MayDo (ghost_for {𝓁} Anything) file Is
+any_call file Is =
+    may_do (ghost_for Anything) Anything (means_it Anything) file Is λ _ _ _ _ _ _. tt
+
+pub main {𝓁} : needs.main-needs {𝓁}
+main = record {
+  path_session-paths-requires = λ _. record {
+    plain = tt;
+    io =
+        (may_start (ghost_for Anything) Anything (means_it Anything) tt λ _ _ _ _ _ _ _. tt,
+          any_call _ _);
+  };
+  path_session-paths-always = λ _. within_claim (ghost_for Anything) Anything (means_it Anything);
+  create_dir-root-requires-clause-is_path = λ _. (refl, omega);
+  create_dir-root-requires-clause-allowed = λ _. any_call _ _;
+  remove-missing-requires-clause-is_path = λ _. (refl, omega);
+  remove-missing-requires-clause-allowed = λ _. any_call _ _;
+  rename-first-requires-clause-are_paths = λ _. ((refl, omega), (refl, omega));
+  rename-first-requires-clause-allowed = λ _. any_call _ _;
+  create_dir-made-requires-clause-is_path = λ _. (refl, omega);
+  create_dir-made-requires-clause-allowed = λ _. any_call _ _;
+  rename-second-requires-clause-are_paths = λ _. ((refl, omega), (refl, omega));
+  rename-second-requires-clause-allowed = λ _. any_call _ _;
+  rename-back-requires-clause-are_paths = λ _. ((refl, omega), (refl, omega));
+  rename-back-requires-clause-allowed = λ _. any_call _ _;
+  remove_dir-removed-requires-clause-is_path = λ _. (refl, omega);
+  remove_dir-removed-requires-clause-allowed = λ _. any_call _ _;
+  returns = λ known log last.
+      let (root, is_root, r, _) = known.create_dir-root.ensures.value in
+      let (missing, is_missing, m, _) = known.remove-missing.ensures.value in
+      let (first, is_first, f, _) = known.rename-first.ensures.value in
+      let (made, is_made, d, _) = known.create_dir-made.ensures.value in
+      let (second, is_second, s, _) = known.rename-second.ensures.value in
+      let (back, is_back, b, _) = known.rename-back.ensures.value in
+      let (removed, is_removed, u, _) = known.remove_dir-removed.ensures.value in
+      let initial = (known.path_session-paths.ensures.io.0).0 in
+      let one = ap (λ (it : Session). after it root) initial ∙ r.0 in
+      let two = ap (λ (it : Session). after it missing) one ∙ m.0 in
+      let three = ap (λ (it : Session). after it first) two ∙ f.0 in
+      let four = ap (λ (it : Session). after it made) three ∙ d.0 in
+      let five = ap (λ (it : Session). after it second) four ∙ s.0 in
+      let six = ap (λ (it : Session). after it back) five ∙ b.0 in
+      let seven = ap (λ (it : Session). after it removed) six ∙ u.0 in
+      record {
+        plain = tt;
+        io = (root, missing, first, made, second, back, removed,
+            is_root, is_missing, is_first, is_made, is_second, is_back, is_removed,
+            subst HasEnded (sym seven) known.end.ensures.value log last.may_be);
+      };
+}

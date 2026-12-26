@@ -15,8 +15,8 @@ table-impl-Writer-finish = record {
         λ section-index. length now.file-initial ≤ length now.file;
 }
 
-abbrev pub table-imports : goal.table-imports-given {0}
-table-imports = record {
+abbrev pub table-with_entries : goal.table-with_entries-given {0}
+table-with_entries = record {
   loop-function = λ now. Unit;
   loop-import =
       λ now. loops.Counted now.import-iterator-initial now.import-iterator λ import-index. Unit;

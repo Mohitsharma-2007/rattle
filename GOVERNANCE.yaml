@@ -2,7 +2,8 @@ schema: governance-v1
 document: GOVERNANCE
 title: How Open Rattle is run
 body:
-  intro: 'Open Rattle has one lead maintainer today, [@noler-projects](https://github.com/noler-projects). This file says
+  intro: 'Open Rattle has one lead, [@noler-projects](https://github.com/noler-projects), and a team of core maintainers,
+    named in [MAINTAINERS](MAINTAINERS), who may merge a green pull request on any path but the owner''s own. This file says
     how decisions are made now and how that changes as more people join. It is short on purpose: we add rules when there are
     people to use them.'
   decisions-now:
@@ -53,5 +54,6 @@ body:
       open-rattle: 'Renames: a finite job, not a license problem'
   - Contributions here stay Apache-2.0, inbound = outbound, with no CLA. Who besides the lead holds the organization, domain,
     Pages project and package index is not decided yet.
-  changing-this-file: By PR, decided by the lead. When there are three or more maintainers, this file will move to decision
-    by consensus of the maintainers, as Rust's teams and the Linux subsystems do.
+  changing-this-file: By PR, decided by the lead. Core maintainers merge, but do not count as maintainers here. When three
+    or more people besides the lead hold an `M:` line in MAINTAINERS, this file will move to decision by consensus of those
+    maintainers, as Rust's teams and the Linux subsystems do.

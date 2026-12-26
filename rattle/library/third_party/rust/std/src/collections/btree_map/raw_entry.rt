@@ -139,28 +139,44 @@ impl<'a, K, V> Entry<'a, K, V> {
 
 impl<'a, K, V> OccupiedEntry<'a, K, V> {
     #[partial]
-    pub fn key(&self) -> &K {
+    pub fn key(&self) -> &K
+        ensures { result.now ≡ self.now.focus.key }
+    {
         self.focus.get().0
     }
 
     #[partial]
-    pub fn get(&self) -> &V {
+    pub fn get(&self) -> &V
+        ensures { result.now ≡ self.now.focus.value.old }
+    {
         self.focus.get().1
     }
 
     #[partial]
-    pub fn get_mut(&mut self) -> &mut V {
+    pub fn get_mut(&mut self) -> &mut V
+        ensures value { result.old ≡ self.old.focus.value.old }
+        ensures writes_back {
+            (self.new.focus ≡ specs.focus.with_value self.old.focus result.new) × (self.new.place ≡ self.old.place)
+        }
+    {
         self.focus.get_mut()
     }
 
     #[partial]
-    pub fn into_mut(self) -> &'a mut V {
+    pub fn into_mut(self) -> &'a mut V
+        ensures { (result ≡ self.focus.value) × (self.focus.whole.new ≡ self.focus.whole.old) }
+    {
         let OccupiedEntry { focus, place: _ } = self;
         focus.into_mut()
     }
 
     #[partial]
-    pub fn insert(&mut self, value: V) -> V {
+    pub fn insert(&mut self, value: V) -> V
+        ensures value { result ≡ self.old.focus.value.old }
+        ensures writes_back {
+            (self.new.focus ≡ specs.focus.with_value self.old.focus value) × (self.new.place ≡ self.old.place)
+        }
+    {
         mem::replace(self.get_mut(), value)
     }
 
@@ -185,11 +201,15 @@ impl<'a, K, V> OccupiedEntry<'a, K, V> {
 }
 
 impl<'a, K, V> VacantEntry<'a, K, V> {
-    pub fn key(&self) -> &K {
+    pub fn key(&self) -> &K
+        ensures { result.now ≡ self.now.key }
+    {
         &self.key
     }
 
-    pub fn into_key(self) -> K {
+    pub fn into_key(self) -> K
+        ensures { (result ≡ self.key) × (self.map.new ≡ self.map.old) }
+    {
         self.key
     }
 

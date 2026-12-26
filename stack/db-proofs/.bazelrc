@@ -1,0 +1,6 @@
+# This takes your options for Rattle's folder.
+try-import %workspace%/../../rattle/user.bazelrc
+
+# No bazel-* links here: stack/controls.py copies stack/ and would follow
+# them into Bazel's cache.
+build --symlink_prefix=/

@@ -1,10 +1,10 @@
 # uuid
 
-Universally Unique Identifiers (RFC 9562) in plain Rust: parse and format the canonical text form, the nil and max UUIDs, version and variant, version 4 from the operating system's random source, and version 7 from a Unix time and random bytes, with a generator that stays strictly increasing.
+Universally Unique Identifiers (RFC 9562) in plain Rust: parse and format the canonical, braced and URN text forms, the nil and max UUIDs, version and variant, version 4 from the operating system's random source, and version 7 from a Unix time and random bytes, with a generator that stays strictly increasing.
 
 | Item | What | Notes |
 |---|---|---|
-| `Uuid` | 128 bits, ordered as its bytes | `parse` reads the canonical 8-4-4-4-12 form in either case; `Display` writes it in lower case. `from_bytes`, `as_bytes`, `into_bytes` move the raw bytes. `NIL` and `MAX` are the all-zero and all-one UUIDs |
+| `Uuid` | 128 bits, ordered as its bytes | `parse` reads the canonical 8-4-4-4-12 form in either case; `parse_any` also reads the braced and `urn:uuid:` forms; `Display` writes canonical lower case, `to_braced` and `to_urn` write the other forms in lower case. `from_bytes`, `as_bytes`, `into_bytes` move the raw bytes. `NIL` and `MAX` are the all-zero and all-one UUIDs |
 | `Uuid::version` | The version number | The high 4 bits of octet 6, 0 to 15 |
 | `Uuid::variant` | The variant | From the high bits of octet 8: `Ncs`, `Rfc9562`, `Microsoft`, `Future` |
 | `Uuid::new_v4` | Version 4 (random) | From `crypto::random`, the OS source. An `Error` when there is none, never a predictable value. `new_v4_from_random` takes the bytes directly, for tests |
@@ -15,11 +15,16 @@ Universally Unique Identifiers (RFC 9562) in plain Rust: parse and format the ca
 
 `parse` reads exactly the canonical 8-4-4-4-12 form, in either case: no braces, no `urn:uuid:` prefix, no missing or misplaced dashes, no non-hexadecimal character. `Display` writes lower case, so `parse(&u.to_string()) == u` always holds.
 
+`parse_any` reads every form this crate supports: the canonical form, `{...}`, and `urn:uuid:...`. Hexadecimal digits are read in either case, and the `urn:uuid:` prefix is matched without regard to case, since a URI scheme and URN namespace are case-insensitive (RFC 8141). Braces must match exactly: a missing or extra brace, whitespace, or any other deviation returns `None`. `to_braced` and `to_urn` write lower case, and `parse_any` reads both back.
+
 ```rust
 use uuid::Uuid;
 
 let u = Uuid::parse("ABCDEF01-2345-6789-ABCD-EF0123456789").unwrap();
 assert_eq!(u.to_string(), "abcdef01-2345-6789-abcd-ef0123456789");
+assert_eq!(Uuid::parse_any("{ABCDEF01-2345-6789-ABCD-EF0123456789}"), Some(u));
+assert_eq!(u.to_braced(), "{abcdef01-2345-6789-abcd-ef0123456789}");
+assert_eq!(u.to_urn(), "urn:uuid:abcdef01-2345-6789-abcd-ef0123456789");
 ```
 
 ## Version 4
@@ -47,8 +52,8 @@ The derived `Ord` compares the 16 bytes as a big-endian integer, which is byte o
 
 - **Versions 1, 2, 3, 5, 6 and 8.** Only version 4 (random) and version 7 (Unix time plus random) are made here. The other versions need a clock, a node identifier, a namespace or a caller-supplied layout, none of which this crate owns.
 - **Reading the clock.** A Unix time in milliseconds is always an argument. The caller decides where it comes from.
-- **Other text forms.** Braces, URNs, base64 and other encodings are not read or written.
+- **Other text forms.** The 32-digit simple form, Microsoft's mixed-endian GUID layout, base64 and other encodings are not read or written.
 
 ## Tests
 
-`stack/test.sh uuid`. They check the nil and max UUIDs, both cases on input and lower case on output, round trips of sample byte patterns, the vectors of RFC 9562 appendix A, malformed text (wrong length, misplaced dashes, non-hexadecimal characters, braces, a URN prefix), version and variant at every boundary of octet 8, version 4 and version 7 from known inputs against the RFC 9562 layout, byte-order comparison, and the monotonicity of `GeneratorV7` within one millisecond and when the clock goes back. The tests that need the OS random source run on Unix and Windows. The error paths (a random source that fails, an exhausted generator) are tested on every platform by passing a source to the private step of `new_v4` and `GeneratorV7::next`.
+`stack/test.sh uuid`. They check the nil and max UUIDs, both cases on input and lower case on output, round trips of sample byte patterns, the vectors of RFC 9562 appendix A, malformed text (wrong length, misplaced dashes, non-hexadecimal characters, braces and a URN prefix refused by the strict parser), the braced and URN forms read by `parse_any` and written by `to_braced` and `to_urn`, mixed case, missing and extra braces, malformed wrapped text, version and variant at every boundary of octet 8, version 4 and version 7 from known inputs against the RFC 9562 layout, byte-order comparison, and the monotonicity of `GeneratorV7` within one millisecond and when the clock goes back. The tests that need the OS random source run on Unix and Windows. The error paths (a random source that fails, an exhausted generator) are tested on every platform by passing a source to the private step of `new_v4` and `GeneratorV7::next`.

@@ -1,0 +1,28 @@
+-- Copyright 2026 Open Rattle contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod UnionFields {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ◌-◌, ◌≤◌
+use Rattle.goal_lemmas.specs.Loops as loops
+use Rattle.traits.crate.given {𝓁} as goal
+from Rattle.types.specs.Known use Keeps
+from Rattle.types.specs.Ranges use HasAll
+
+abbrev pub check-union_fields-check_union_fields :
+    goal.check-union_fields-check_union_fields-given {0}
+check-union_fields-check_union_fields = record {
+  loop-field = λ now.
+      loops.Counted now.field-iterator-initial now.field-iterator
+        λ field-index. Keeps now.solver.now.items.now now.inference-initial.old now.inference.old;
+}
+
+abbrev pub check-union_fields-needs_no_drop : goal.check-union_fields-needs_no_drop-given {0}
+check-union_fields-needs_no_drop = record {
+  loop-walk = λ now.
+      Keeps now.solver.now.items.now now.inference-initial.old now.inference.old
+        × HasAll now.table.now now.walk;
+  loop-index = λ now.
+      loops.Ranged now.index-initial (λ at. now.index-initial ≤ now.index-end → at ≤ now.index-end)
+        now.index λ index-at. HasAll now.table.now now.walk;
+}

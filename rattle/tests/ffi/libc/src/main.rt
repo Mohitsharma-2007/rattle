@@ -39,6 +39,13 @@ unsafe extern "C" {
     safe fn exit(status: c_int) -> !;
 }
 
+/// A kernel named like a function of the C library doesn't take its place in the checks below, since its symbol for
+/// the host has a prefix.
+mod kernel {
+    #[kernel]
+    pub fn abs(_value: i32) {}
+}
+
 fn abs_again(value: i32) -> i32 {
     unsafe extern "C" {
         safe fn abs(value: i32) -> i32;

@@ -15,18 +15,20 @@
 slots: 40
 
 # Test runs of pull requests (antt.yml) that may be waiting or running at
-# once. Each holds at most matrix_parallel stack parts and two more jobs.
-pr_runs: 4
+# once. Each holds at most matrix_parallel stack parts and three more jobs. A run
+# with nothing left but Mac jobs and ci-ok does not count, here and below.
+pr_runs: 15
 # How many of those are kept for people who are not maintainers: a
 # maintainer's pull requests, our own agents' included, never take them.
-contributor_runs: 1
+contributor_runs: 2
 # How many of those one pusher may start by pushing. The pump gives a pusher
 # more only when nobody with fewer is waiting.
-author_runs: 3
-# Parts of one matrix that may hold a machine at once. Fewer runs, each nearly
-# whole, use the same machines as many narrow ones and answer in half the time:
-# with 4 parts at once half the machines stood idle (22 Dec 2026).
-matrix_parallel: 9
+author_runs: 5
+# Parts of one matrix that may hold a machine at once. The owner wants 15 test
+# runs side by side (25 Dec 2026), and pr_runs x matrix_parallel + long_jobs has
+# to stay within slots, so each run takes two parts at a time: a wide pull
+# request takes more rounds.
+matrix_parallel: 2
 
 # Long jobs (over long_minutes) of pull requests at once: long_jobs while test
 # runs wait, long_jobs_idle when none does. They start only once the tests passed on the head.
@@ -48,17 +50,21 @@ max_waits: 40
 # calls an hour for the whole repository).
 max_starts: 6
 max_job_reads: 12
-# A run that started itself past its pusher's share is cancelled after this.
+# A run that started itself past its pusher's share is cancelled after this. One
+# that holds a machine goes on while no contributor waits for one.
 enforce_after_minutes: 10
 
 # The alarm: an issue opens when nothing has merged for this long while a
 # pull request has been green for as long.
-stall_hours: 6
+stall_hours: 2
 # How many runs the daily usage report reads the jobs of.
 report_job_reads: 300
 # The report opens an issue for a workflow that failed this many times in a
 # day, outside pull requests, and did not pass once.
 broken_after_failures: 3
+# The report opens an issue for a required job that took more than this share
+# of its time limit. At half, a machine twice as slow still finishes.
+near_limit_percent: 50
 
 # Every workflow file and how it takes machines. ci_slots.py check fails a
 # workflow that is not listed, and one that does not keep to its kind:
@@ -74,20 +80,36 @@ workflows:
   landing.yml: long
   slow-kernel.yml: paths
   codegen-bench.yml: paths
+  models.yml: paths
+  model-hardware.yml: paths
+  crypto-proofs.yml: paths
+  rattle-programs.yml: paths
+  install.yml: paths
   platforms.yml: gated
   windows-tests.yml: own-file
+  windows-packages.yml: paths
   stack-cloud.yml: light
   trusted-base.yml: light
   x86-run.yml: light
   pr-closed.yml: light
   automerge.yml: no-pr
   bootstrap.yml: no-pr
+  check-branch.yml: no-pr
   ci-report.yml: no-pr
   ci-sweep.yml: no-pr
   claim.yml: no-pr
   codeql.yml: no-pr
+  last-compiler.yml: no-pr
+  macos-build.yml: no-pr
+  main-whole.yml: no-pr
+  nightly.yml: no-pr
+  outside-projects.yml: no-pr
   pages.yml: no-pr
   plan-drift.yml: no-pr
+  prove-crates.yml: no-pr
+  prove-main.yml: no-pr
+  release.yml: no-pr
   release-stale-claims.yml: no-pr
   upstream-sync.yml: no-pr
   welcome.yml: no-pr
+  windows-compiler.yml: no-pr

@@ -1,0 +1,567 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! The instructions of one function, and how WebAssembly's binary format writes them.
+
+use crate::helpers::Helper;
+use object::Symbol;
+
+/// A type of a WebAssembly value.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Kind {
+    I32,
+    I64,
+    F32,
+    F64,
+}
+
+impl Kind {
+    pub fn byte(self) -> u8 {
+        match self {
+            Kind::I32 => 0x7f,
+            Kind::I64 => 0x7e,
+            Kind::F32 => 0x7d,
+            Kind::F64 => 0x7c,
+        }
+    }
+}
+
+/// The types of a function's parameters and results.
+#[derive(Clone, PartialEq, Eq, Hash, Drop)]
+pub struct Signature {
+    pub parameters: Vec<Kind>,
+    pub results: Vec<Kind>,
+}
+
+impl Signature {
+    pub fn new(parameters: &[Kind], results: &[Kind]) -> Signature {
+        Signature { parameters: Vec::from(parameters), results: Vec::from(results) }
+    }
+
+    /// The one of every function of the program: each word that it takes or gives is an `i64`, a float as its bits.
+    pub fn of_words(parameters: usize, results: usize) -> Signature {
+        Signature { parameters: vec![Kind::I64; parameters], results: vec![Kind::I64; results] }
+    }
+}
+
+// Instructions on `i32`. The one on `i64` is `MATH_64` or `TEST_64` further on.
+pub const EQZ: u8 = 0x45;
+pub const EQ: u8 = 0x46;
+pub const NE: u8 = 0x47;
+pub const LT_S: u8 = 0x48;
+pub const LT_U: u8 = 0x49;
+pub const GT_S: u8 = 0x4a;
+pub const GT_U: u8 = 0x4b;
+pub const LE_S: u8 = 0x4c;
+pub const LE_U: u8 = 0x4d;
+pub const GE_S: u8 = 0x4e;
+pub const GE_U: u8 = 0x4f;
+pub const CLZ: u8 = 0x67;
+pub const CTZ: u8 = 0x68;
+pub const POPCNT: u8 = 0x69;
+pub const ADD: u8 = 0x6a;
+pub const SUB: u8 = 0x6b;
+pub const MUL: u8 = 0x6c;
+pub const DIV_S: u8 = 0x6d;
+pub const DIV_U: u8 = 0x6e;
+pub const REM_S: u8 = 0x6f;
+pub const REM_U: u8 = 0x70;
+pub const AND: u8 = 0x71;
+pub const OR: u8 = 0x72;
+pub const XOR: u8 = 0x73;
+pub const SHL: u8 = 0x74;
+pub const SHR_S: u8 = 0x75;
+pub const SHR_U: u8 = 0x76;
+pub const ROTL: u8 = 0x77;
+pub const ROTR: u8 = 0x78;
+const MATH_64: u8 = 0x12;
+const TEST_64: u8 = 0x0b;
+pub const SELECT: u8 = 0x1b;
+pub const DROP: u8 = 0x1a;
+pub const WRAP: u8 = 0xa7;
+pub const EXTEND_S: u8 = 0xac;
+pub const EXTEND_U: u8 = 0xad;
+// From the low bits of an `i32` to all of it, and the same in an `i64`.
+pub const EXTEND_8: u8 = 0xc0;
+pub const EXTEND_16: u8 = 0xc1;
+pub const EXTEND_8_64: u8 = 0xc2;
+pub const EXTEND_16_64: u8 = 0xc3;
+
+// Instructions that name something or have a body.
+pub const UNREACHABLE: u16 = 0x00;
+pub const BLOCK: u16 = 0x02;
+pub const LOOP: u16 = 0x03;
+pub const IF: u16 = 0x04;
+pub const ELSE: u16 = 0x05;
+pub const END: u16 = 0x0b;
+pub const JUMP: u16 = 0x0c;
+pub const JUMP_IF: u16 = 0x0d;
+pub const JUMP_TABLE: u16 = 0x0e;
+pub const RETURN: u16 = 0x0f;
+pub const CALL: u16 = 0x10;
+pub const CALL_INDIRECT: u16 = 0x11;
+pub const GET: u16 = 0x20;
+pub const SET: u16 = 0x21;
+pub const TEE: u16 = 0x22;
+pub const GET_GLOBAL: u16 = 0x23;
+pub const SET_GLOBAL: u16 = 0x24;
+pub const FIRST_ACCESS: u16 = 0x28;
+pub const FIRST_STORE: u16 = 0x36;
+pub const LAST_STORE: u16 = 0x3e;
+pub const GROW: u16 = 0x40;
+pub const CONSTANT_32: u16 = 0x41;
+pub const CONSTANT_64: u16 = 0x42;
+pub const CONSTANT_F32: u16 = 0x43;
+pub const CONSTANT_F64: u16 = 0x44;
+/// An instruction whose first byte is 0xfc, with the second one added.
+pub const LONG: u16 = 0x100;
+/// From `f32` to a signed `i32`. From `f64` is 2 further, and to `i64` 4.
+pub const TRUNC_SAT: u16 = 0x100;
+pub const COPY: u16 = 0x10a;
+pub const FILL: u16 = 0x10b;
+/// The type of a block that gives nothing.
+pub const NO_RESULT: u32 = 0x40;
+
+// Instructions on `f32`. The one on `f64` is `FLOAT_64` or `FLOAT_TEST_64` further on.
+pub const FLOAT_EQ: u8 = 0x5b;
+pub const FLOAT_NE: u8 = 0x5c;
+pub const FLOAT_LT: u8 = 0x5d;
+pub const FLOAT_LE: u8 = 0x5f;
+pub const FLOAT_ABS: u8 = 0x8b;
+pub const FLOAT_NEG: u8 = 0x8c;
+pub const FLOAT_CEIL: u8 = 0x8d;
+pub const FLOAT_FLOOR: u8 = 0x8e;
+pub const FLOAT_TRUNC: u8 = 0x8f;
+pub const FLOAT_NEAREST: u8 = 0x90;
+pub const FLOAT_SQRT: u8 = 0x91;
+pub const FLOAT_ADD: u8 = 0x92;
+pub const FLOAT_SUB: u8 = 0x93;
+pub const FLOAT_MUL: u8 = 0x94;
+pub const FLOAT_DIV: u8 = 0x95;
+pub const FLOAT_COPYSIGN: u8 = 0x98;
+const FLOAT_64: u8 = 0x0e;
+const FLOAT_TEST_64: u8 = 0x06;
+// From a signed integer.
+pub const F32_OF_I32: u8 = 0xb2;
+pub const F32_OF_I64: u8 = 0xb4;
+pub const F64_OF_I32: u8 = 0xb7;
+pub const F64_OF_I64: u8 = 0xb9;
+/// From `f64`, and to it.
+pub const DEMOTE: u8 = 0xb6;
+pub const PROMOTE: u8 = 0xbb;
+const BITS_OF_F32: u8 = 0xbc;
+const BITS_OF_F64: u8 = 0xbd;
+const F32_OF_BITS: u8 = 0xbe;
+const F64_OF_BITS: u8 = 0xbf;
+/// An instruction whose first byte is 0xfd, with its number added.
+const VECTOR: u16 = 0x300;
+const SHUFFLE: u16 = 0x30d;
+const SPLAT: u16 = 0x312;
+const EXTRACT: u16 = 0x31d;
+const REPLACE: u16 = 0x31e;
+/// The address of a name plus `value`, as an `i32`. The file has a constant there.
+pub const ADDRESS: u16 = 0x200;
+
+/// What the code names. The module gives each its number or its address.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Name {
+    Item(Symbol),
+    Helper(Helper),
+    /// The constants that the function loads from.
+    Pool,
+    /// The lowest address that the stack may use.
+    StackEnd,
+    /// The room for the text that the program leaves for a person.
+    Report,
+}
+
+/// The module's globals: the top of the stack, and how many bytes of the report are written.
+pub const STACK_TOP: u32 = 0;
+pub const REPORTED: u32 = 1;
+
+/// The low 32 bits. A plain `as` is only for numbers that fit.
+pub fn low_half(value: u64) -> u32 {
+    (value % (1 << 32)) as u32
+}
+
+/// Writes an unsigned number, seven bits in each byte.
+#[partial]
+pub fn unsigned(bytes: &mut Vec<u8>, value: u64) {
+    let mut rest = value;
+    while rest >= 128 {
+        bytes.push((rest & 127) as u8 | 128);
+        rest = rest >> 7;
+    }
+    bytes.push(rest as u8);
+}
+
+/// Writes a signed number. The last byte's bit 6 is the sign.
+#[partial]
+pub fn signed(bytes: &mut Vec<u8>, value: i64) {
+    let mut rest = value;
+    while rest < -64 || rest > 63 {
+        bytes.push((rest & 127) as u8 | 128);
+        rest = rest >> 7;
+    }
+    bytes.push((rest & 127) as u8);
+}
+
+/// Writes the operand of an `i32.const` with the low 32 bits of this value.
+pub fn signed_half(bytes: &mut Vec<u8>, value: u64) {
+    signed(bytes, low_half(value).cast_signed() as i64);
+}
+
+/// One instruction.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Step {
+    pub op: u16,
+    /// A local, a global, a row of `names`, `signatures` or `tables`, an offset, a type or how many labels a
+    /// jump leaves.
+    pub index: u32,
+    /// What a constant is.
+    pub value: u64,
+}
+
+/// The instructions of a function, in their order.
+#[derive(Clone, Drop)]
+pub struct Code {
+    pub steps: Vec<Step>,
+    pub names: Vec<Name>,
+    /// Those of the calls through the table.
+    pub signatures: Vec<Signature>,
+    /// The labels of each `JUMP_TABLE`. The last one is for all other numbers.
+    pub tables: Vec<Vec<u32>>,
+    /// How many labels are open, without the function's own.
+    pub depth: u32,
+    /// Whether nothing reaches this point.
+    pub is_ended: bool,
+}
+
+/// A function that is ready for the module. Its parameters are the first locals, which `locals` leaves out.
+#[derive(Clone, Drop)]
+pub struct Written {
+    pub signature: Signature,
+    pub locals: Vec<Kind>,
+    pub code: Code,
+}
+
+impl Code {
+    pub fn new() -> Code {
+        Code {
+            steps: Vec::new(),
+            names: Vec::new(),
+            signatures: Vec::new(),
+            tables: Vec::new(),
+            depth: 0,
+            is_ended: false,
+        }
+    }
+
+    pub fn add(&mut self, op: u16, index: u32, value: u64) {
+        if !self.is_ended {
+            self.steps.push(Step { op, index, value });
+        }
+    }
+
+    /// Adds an instruction that has no operands of its own.
+    pub fn op(&mut self, byte: u8) {
+        self.add(byte as u16, 0, 0);
+    }
+
+    /// Adds an instruction and the index that follows it.
+    pub fn with(&mut self, op: u16, index: u32) {
+        self.add(op, index, 0);
+    }
+
+    pub fn get(&mut self, local: u32) {
+        self.with(GET, local);
+    }
+
+    pub fn set(&mut self, local: u32) {
+        self.with(SET, local);
+    }
+
+    pub fn tee(&mut self, local: u32) {
+        self.with(TEE, local);
+    }
+
+    pub fn i32(&mut self, value: u32) {
+        self.add(CONSTANT_32, 0, value as u64);
+    }
+
+    pub fn i64(&mut self, value: u64) {
+        self.add(CONSTANT_64, 0, value);
+    }
+
+    /// Adds a number of this type that has these bits.
+    pub fn constant(&mut self, kind: Kind, bits: u64) {
+        match kind {
+            Kind::I32 => self.i32(low_half(bits)),
+            Kind::I64 => self.i64(bits),
+            Kind::F32 => self.add(CONSTANT_F32, 0, bits),
+            Kind::F64 => self.add(CONSTANT_F64, 0, bits),
+        }
+    }
+
+    /// Adds arithmetic on numbers of this type, named by its instruction for the one of 32 bits.
+    pub fn math(&mut self, kind: Kind, op: u8) {
+        let further = match kind {
+            Kind::I32 | Kind::F32 => 0,
+            Kind::I64 => MATH_64,
+            Kind::F64 => FLOAT_64,
+        };
+        self.op(op.wrapping_add(further));
+    }
+
+    /// Adds a comparison of numbers of this type.
+    pub fn test(&mut self, kind: Kind, op: u8) {
+        let further = match kind {
+            Kind::I32 | Kind::F32 => 0,
+            Kind::I64 => TEST_64,
+            Kind::F64 => FLOAT_TEST_64,
+        };
+        self.op(op.wrapping_add(further));
+    }
+
+    /// Makes the value on the stack one of another type: the same bits, with zeros above them or without what is
+    /// above.
+    pub fn convert(&mut self, from: Kind, to: Kind) {
+        if from == to {
+            return;
+        }
+        match from {
+            Kind::I32 | Kind::I64 => {}
+            Kind::F32 => self.op(BITS_OF_F32),
+            Kind::F64 => self.op(BITS_OF_F64),
+        }
+        let is_wide = matches!(from, Kind::I64 | Kind::F64);
+        let wants_wide = matches!(to, Kind::I64 | Kind::F64);
+        if is_wide && !wants_wide {
+            self.op(WRAP);
+        } else if wants_wide && !is_wide {
+            self.op(EXTEND_U);
+        }
+        match to {
+            Kind::I32 | Kind::I64 => {}
+            Kind::F32 => self.op(F32_OF_BITS),
+            Kind::F64 => self.op(F64_OF_BITS),
+        }
+    }
+
+    fn name(&mut self, name: Name) -> u32 {
+        if let Some(at) = self.names.iter().position(|it| *it == name) {
+            return at as u32;
+        }
+        self.names.push(name);
+        (self.names.len() - 1) as u32
+    }
+
+    pub fn call(&mut self, name: Name) {
+        let at = self.name(name);
+        self.with(CALL, at);
+    }
+
+    pub fn help(&mut self, helper: Helper) {
+        self.call(Name::Helper(helper));
+    }
+
+    /// Calls the function whose index in the table is on the stack.
+    pub fn call_indirect(&mut self, signature: Signature) {
+        let at = self.signatures.len() as u32;
+        self.signatures.push(signature);
+        self.with(CALL_INDIRECT, at);
+    }
+
+    /// Adds the address of a name, further by `addend` bytes.
+    pub fn address(&mut self, name: Name, addend: u64) {
+        let at = self.name(name);
+        self.add(ADDRESS, at, addend);
+    }
+
+    /// Adds an instruction on vectors of 128 bits that has no operands of its own.
+    pub fn vector(&mut self, number: u8) {
+        self.add(VECTOR + number as u16, 0, 0);
+    }
+
+    /// Makes the `i64` on the stack both halves of a vector.
+    pub fn splat(&mut self) {
+        self.add(SPLAT, 0, 0);
+    }
+
+    /// Makes the vector on the stack its low half, 0, or its high one, 1.
+    pub fn half(&mut self, half: u32) {
+        self.with(EXTRACT, half);
+    }
+
+    /// Puts the `i64` on the stack into the high half of the vector below it.
+    pub fn replace_high(&mut self) {
+        self.with(REPLACE, 1);
+    }
+
+    /// Takes bytes of two vectors. `places` has eight, which go into both halves.
+    pub fn shuffle(&mut self, places: u64) {
+        self.add(SHUFFLE, 0, places);
+    }
+
+    /// Reads a number of 8, 16, 32 or 64 bits, with zeros above it, at the address on the stack.
+    pub fn load(&mut self, bits: u32, kind: Kind, offset: u32) {
+        let (op, natural) = match (bits, kind) {
+            (8, Kind::I64) => (0x31, Kind::I64),
+            (8, _) => (0x2d, Kind::I32),
+            (16, Kind::I64) => (0x33, Kind::I64),
+            (16, _) => (0x2f, Kind::I32),
+            (32, Kind::I64 | Kind::F64) => (0x35, Kind::I64),
+            (32, Kind::F32) => (0x2a, Kind::F32),
+            (_, Kind::I32) => (0x28, Kind::I32),
+            (_, Kind::F64) => (0x2b, Kind::F64),
+            (_, _) => (0x29, Kind::I64),
+        };
+        self.with(op, offset);
+        self.convert(natural, kind);
+    }
+
+    /// The same, with copies of the sign above it, for `i32` and `i64`.
+    pub fn load_signed(&mut self, bits: u32, kind: Kind, offset: u32) {
+        let op = match (bits, kind) {
+            (8, Kind::I32) => 0x2c,
+            (16, Kind::I32) => 0x2e,
+            (32, Kind::I32) => 0x28,
+            (8, _) => 0x30,
+            (16, _) => 0x32,
+            (32, _) => 0x34,
+            (_, _) => 0x29,
+        };
+        self.with(op, offset);
+    }
+
+    /// Writes the low bits of the value on the stack, which has this type, at the address below it.
+    pub fn store(&mut self, bits: u32, kind: Kind, offset: u32) {
+        let op = match (bits, kind) {
+            (8, Kind::I64) => 0x3c,
+            (8, _) => 0x3a,
+            (16, Kind::I64) => 0x3d,
+            (16, _) => 0x3b,
+            (32, Kind::I64) => 0x3e,
+            (32, Kind::F32) => 0x38,
+            (32, _) => 0x36,
+            (_, Kind::F64) => 0x39,
+            (_, _) => 0x37,
+        };
+        self.with(op, offset);
+    }
+
+    /// Opens a block, a loop or an `if`, and gives its level.
+    pub fn open(&mut self, op: u16) -> u32 {
+        self.with(op, NO_RESULT);
+        self.depth += 1;
+        self.depth
+    }
+
+    /// Ends the first part of an `if`. What follows runs if its condition was 0.
+    pub fn otherwise(&mut self) {
+        self.is_ended = false;
+        self.with(ELSE, 0);
+    }
+
+    /// Closes the innermost block.
+    pub fn close(&mut self) {
+        self.is_ended = false;
+        self.with(END, 0);
+        self.depth -= 1;
+    }
+
+    /// Jumps to the label of a level. The function's own is level 0.
+    pub fn jump(&mut self, level: u32) {
+        self.with(JUMP, self.depth - level);
+        self.is_ended = true;
+    }
+
+    /// The same, if the `i32` on the stack isn't 0.
+    pub fn jump_if(&mut self, level: u32) {
+        self.with(JUMP_IF, self.depth - level);
+    }
+
+    /// Jumps to one of these levels by the `i32` on the stack, or to `other`.
+    pub fn jump_table(&mut self, levels: &[u32], other: u32) {
+        let mut labels: Vec<u32> = Vec::new();
+        for level in levels {
+            labels.push(self.depth - *level);
+        }
+        labels.push(self.depth - other);
+        self.with(JUMP_TABLE, self.tables.len() as u32);
+        self.tables.push(labels);
+        self.is_ended = true;
+    }
+
+    /// Returns what is on the stack.
+    pub fn give(&mut self) {
+        self.with(RETURN, 0);
+        self.is_ended = true;
+    }
+
+    /// Stops the program.
+    pub fn trap(&mut self) {
+        self.with(UNREACHABLE, 0);
+        self.is_ended = true;
+    }
+
+    /// Writes the instructions. `links` has the number or the address of each name, and `signatures` the number of
+    /// each signature.
+    pub fn encode(&self, bytes: &mut Vec<u8>, links: &[u64], signatures: &[u32]) {
+        for step in &self.steps {
+            if step.op == ADDRESS {
+                bytes.push(CONSTANT_32 as u8);
+                let address = links[step.index as usize].wrapping_add(step.value);
+                signed_half(bytes, address);
+                continue;
+            }
+            if step.op >= VECTOR {
+                bytes.push(0xfd);
+                unsigned(bytes, (step.op - VECTOR) as u64);
+            } else {
+                if step.op >= LONG {
+                    bytes.push(0xfc);
+                }
+                bytes.push((step.op & 255) as u8);
+            }
+            match step.op {
+                SHUFFLE => {
+                    bytes.extend_from_slice(&step.value.to_le_bytes());
+                    bytes.extend_from_slice(&step.value.to_le_bytes());
+                }
+                EXTRACT | REPLACE => bytes.push(step.index as u8),
+                CONSTANT_32 => signed_half(bytes, step.value),
+                CONSTANT_64 => signed(bytes, step.value.cast_signed()),
+                CONSTANT_F32 => bytes.extend_from_slice(&low_half(step.value).to_le_bytes()),
+                CONSTANT_F64 => bytes.extend_from_slice(&step.value.to_le_bytes()),
+                BLOCK | LOOP | IF => bytes.push(step.index as u8),
+                JUMP | JUMP_IF | GET | SET | TEE | GET_GLOBAL | SET_GLOBAL => {
+                    unsigned(bytes, step.index as u64);
+                }
+                CALL => unsigned(bytes, links[step.index as usize]),
+                CALL_INDIRECT => {
+                    unsigned(bytes, signatures[step.index as usize] as u64);
+                    bytes.push(0);
+                }
+                JUMP_TABLE => {
+                    let labels = &self.tables[step.index as usize];
+                    unsigned(bytes, (labels.len() - 1) as u64);
+                    for label in labels {
+                        unsigned(bytes, *label as u64);
+                    }
+                }
+                GROW | FILL => bytes.push(0),
+                COPY => {
+                    bytes.push(0);
+                    bytes.push(0);
+                }
+                op if op >= FIRST_ACCESS && op <= LAST_STORE => {
+                    // The address may have any alignment, so this promises none.
+                    bytes.push(0);
+                    unsigned(bytes, step.index as u64);
+                }
+                _ => {}
+            }
+        }
+    }
+}

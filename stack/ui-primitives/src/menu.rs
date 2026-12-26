@@ -49,7 +49,12 @@ impl Menu {
         at.map_or_else(Reply::default, |at| Reply::focus(Target::Item(at)))
     }
 
-    fn close(&mut self) {
+    /// Opens on the first enabled item, or stays open and goes back to it.
+    pub(crate) fn open_first(&mut self) -> Reply {
+        self.open_at(first(&self.disabled))
+    }
+
+    pub(crate) fn close(&mut self) {
         self.open = false;
         self.active = None;
     }
@@ -60,7 +65,7 @@ impl Menu {
             self.close();
             Reply::focus(Target::Trigger)
         } else {
-            self.open_at(first(&self.disabled))
+            self.open_first()
         }
     }
 
@@ -76,7 +81,7 @@ impl Menu {
     pub fn key(&mut self, key: Key) -> Reply {
         if !self.open {
             return match key {
-                Key::Down | Key::Enter | Key::Space => self.open_at(first(&self.disabled)),
+                Key::Down | Key::Enter | Key::Space => self.open_first(),
                 Key::Up => self.open_at(last(&self.disabled)),
                 _ => Reply::default(),
             };
@@ -117,17 +122,6 @@ impl Menu {
     /// takes focus (`tabindex="0"`); closed, the menu is `hidden`.
     pub fn view(&self, label: &str) -> Result<Element, BuildError> {
         let button = format!("{}-button", self.id);
-        let items = self.labels.iter().enumerate().map(|(at, text)| {
-            let active = self.active == Some(at);
-            Part::new("li", "item")
-                .attr("role", "menuitem")
-                .attr("id", format!("{}-{at}", self.id))
-                .attr("tabindex", if active { "0" } else { "-1" })
-                .attr_if(self.disabled[at], "aria-disabled", "true")
-                .attr_if(active, "data-state", "active")
-                .text(text)
-                .build()
-        });
         Part::new("div", "root")
             .child(
                 Part::new("button", "trigger")
@@ -139,16 +133,29 @@ impl Menu {
                     .text(label)
                     .build(),
             )
-            .child(
-                Part::new("ul", "menu")
-                    .attr("role", "menu")
-                    .attr("id", &self.id)
-                    .attr("aria-labelledby", &button)
-                    .attr("data-state", open_text(self.open))
-                    .attr_if(!self.open, "hidden", "")
-                    .children(items)
-                    .build(),
-            )
+            .child(self.list("aria-labelledby", &button).build())
             .build()
+    }
+
+    /// The menu itself, named by the attribute `naming`.
+    pub(crate) fn list(&self, naming: &str, name: &str) -> Part {
+        let items = self.labels.iter().enumerate().map(|(at, text)| {
+            let active = self.active == Some(at);
+            Part::new("li", "item")
+                .attr("role", "menuitem")
+                .attr("id", format!("{}-{at}", self.id))
+                .attr("tabindex", if active { "0" } else { "-1" })
+                .attr_if(self.disabled[at], "aria-disabled", "true")
+                .attr_if(active, "data-state", "active")
+                .text(text)
+                .build()
+        });
+        Part::new("ul", "menu")
+            .attr("role", "menu")
+            .attr("id", &self.id)
+            .attr(naming, name)
+            .attr("data-state", open_text(self.open))
+            .attr_if(!self.open, "hidden", "")
+            .children(items)
     }
 }

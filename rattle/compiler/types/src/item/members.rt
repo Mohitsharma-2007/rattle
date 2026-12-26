@@ -373,8 +373,16 @@ impl Signature {
     {
         matches!(
             &self.implementation,
-            Implementation::C(_) | Implementation::Rust(_) | Implementation::Pointed
+            Implementation::C(_)
+                | Implementation::Rust(_)
+                | Implementation::Pointed
+                | Implementation::Address(_)
         )
+    }
+
+    /// Whether it stands for a static in an `extern "C"` block, and gives the static's address.
+    pub fn is_address(&self) -> bool {
+        matches!(&self.implementation, Implementation::Address(_))
     }
 
     pub fn set_implementation(&mut self, implementation: Implementation)

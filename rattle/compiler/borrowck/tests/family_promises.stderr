@@ -1,70 +1,70 @@
-error: a generic type may not live long enough
+error[short-lifetime]: a generic type may not live long enough
   --> family_promises.rt:13:49
    |
 13 | fn bad_free<T: Free>(it: &T::Of<'static, '_>) { lasts(it) }
    |                                                 ^^^^^^^^^
 
-error: a generic type may not live long enough
+error[short-lifetime]: a generic type may not live long enough
   --> family_promises.rt:16:56
    |
 16 | fn bad_repeated<T: Repeats>(it: &T::Of<'_, 'static>) { lasts(it) }
    |                                                        ^^^^^^^^^
 
-error: a generic type may not live long enough
+error[short-lifetime]: a generic type may not live long enough
   --> family_promises.rt:20:65
    |
 20 | fn bad_by_position<T: InType>(it: &T::Of<(&'static u8, &u8)>) { lasts(it) }
    |                                                                 ^^^^^^^^^
 
-error: a generic type may not live long enough
+error[short-lifetime]: a generic type may not live long enough
   --> family_promises.rt:21:49
    |
 21 | fn bad_no_position<T: InType>(it: &T::Of<u8>) { lasts(it) }
    |                                                 ^^^^^^^^^
 
-error: a generic type may not live long enough
+error[short-lifetime]: a generic type may not live long enough
   --> family_promises.rt:24:60
    |
 24 | fn bad_out_of_range<T: Implies>(it: &T::Of<'_, 'static>) { lasts(it) }
    |                                                            ^^^^^^^^^
 
-error: a generic type may not live long enough
+error[short-lifetime]: a generic type may not live long enough
   --> family_promises.rt:31:68
    |
 31 | fn bad_without_a_clause<T: OtherClause>(it: &T::Of<'_, 'static>) { lasts(it) }
    |                                                                    ^^^^^^^^^
 
-error: a generic type may not live long enough
+error[short-lifetime]: a generic type may not live long enough
   --> family_promises.rt:35:64
    |
 35 | fn bad_by_a_supertrait<T: Inherits>(it: &T::Of<'_, 'static>) { lasts(it) }
    |                                                                ^^^^^^^^^
 
-error: a generic type may not live long enough
+error[short-lifetime]: a generic type may not live long enough
   --> family_promises.rt:41:55
    |
 41 | fn bad_with_no_range<T: Empty>(it: &T::Of<'static>) { lasts(it) }
    |                                                       ^^^^^^^^^
 
-error: a generic type may not live long enough
+error[short-lifetime]: a generic type may not live long enough
   --> family_promises.rt:44:68
    |
 44 | fn bad_by_a_binding<'a, T: Tied<Other<'a> = u8>>(it: &T::Of<'a>) { lasts(it) }
    |                                                                    ^^^^^^^^^
 
-error: a generic type may not live long enough
+error[short-lifetime]: a generic type may not live long enough
   --> family_promises.rt:45:78
    |
 45 | fn bad_as_a_value<'a, T: Tied<Of<'a> = <T as Tied>::Plain>>(it: &T::Plain) { lasts(it) }
    |                                                                              ^^^^^^^^^
 
-error: a generic type may not live long enough
+error[short-lifetime]: a generic type may not live long enough
   --> family_promises.rt:49:58
    |
 49 | fn bad_by_a_parameter<'a, T: Asks<'a>>(it: &T::Of<'a>) { lasts(it) }
    |                                                          ^^^^^^^^^
 
-error: a generic type may not live long enough
+error[short-lifetime]: a generic type may not live long enough
   --> family_promises.rt:54:77
    |
 54 | fn bad_part_out_of_range<U, T: for<'a> Above<'a, &'a U>>(it: &'static u8) { lasts(T::part(it)) }

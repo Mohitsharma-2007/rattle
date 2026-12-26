@@ -104,6 +104,12 @@ async function main() {
   assert.deepEqual(await use("translate", editor), [["warning", 'ui: StrayClose("b")']]);
   assert.equal(editor.document.text, 'fn a() {\n    markup!(ul {\n        li { "one" }\n        li { "two" }\n    })\n}\n');
 
+  // A file with \r\n keeps it when HTML is turned into markup too.
+  editor = open(`fn a() {\r\n    ${HTML}\r\n}\r\n`, HTML);
+  assert.deepEqual(await use("translate", editor), [["warning", 'ui: StrayClose("b")']]);
+  assert.equal(editor.document.text,
+    'fn a() {\r\n    markup!(ul {\r\n        li { "one" }\r\n        li { "two" }\r\n    })\r\n}\r\n');
+
   // Nothing selected: the clipboard.
   clipboard = "<p>hi</p>";
   editor = open("let p = ");

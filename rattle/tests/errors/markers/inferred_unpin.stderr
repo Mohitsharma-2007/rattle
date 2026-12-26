@@ -1,10 +1,10 @@
-error: a pinned value can't be moved or borrowed as `&mut`
+error[pinned-value]: a pinned value can't be moved or borrowed as `&mut`
   --> inferred_unpin.rt:24:19
    |
 24 |     let _second = first;
    |                   ^^^^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> inferred_unpin.rt:39:5
    |
 39 |     is_unpin(it)

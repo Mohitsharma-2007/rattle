@@ -50,7 +50,8 @@ impl Image {
         if !contents.starts_with(&table::first_code(is_library)) {
             return Err(Error::NoImports);
         }
-        let entries = table::read_entries(contents, is_library).ok_or(Error::Malformed)?;
+        let first = table::first_code(is_library).len() as u64;
+        let entries = table::read_entries(contents, first).ok_or(Error::Malformed)?;
 
         if size > MAX_IMAGE_BYTES {
             return Err(Error::TooLarge);
@@ -71,20 +72,16 @@ impl Image {
         })
     }
 
-    /// Returns an object with a jump into the image for each import, and one for the image to reach
-    /// each export by. `objects` have their adapters. The largest alignment of an item in them
-    /// fixes where [`Image::join`] puts the program.
+    /// Returns an object with a jump into the image for each import, a routine that gives the address of
+    /// each static, and a jump for the image to reach each export by. `objects` have their adapters. The
+    /// largest alignment of an item in them fixes where [`Image::join`] puts the program.
     pub fn stubs(&mut self, boundary: &Boundary, objects: &[Object]) -> Result<Object, Error> {
         self.check_imports(boundary)?;
         self.check_exports(boundary)?;
         self.align = largest_alignment(objects);
 
-        let mut definitions = self.all_stubs().ok_or(Error::Malformed)?;
-        for (name, entry) in &boundary.exports {
-            definitions.push(routines::export(name.as_str(), *entry));
-        }
-        definitions.push(enter::define_drop_locals(boundary.destroy_all));
-        Ok(Object::new(definitions, boundary.declare_roots(objects)))
+        let to_program = self.distance_to_program().ok_or(Error::Malformed)?;
+        stubs(&self.entries, to_program, boundary, objects).ok_or(Error::Malformed)
     }
 
     fn check_imports(&self, boundary: &Boundary) -> Result<(), Error> {
@@ -126,17 +123,6 @@ impl Image {
         self.try_join(program).ok_or(Error::Malformed)
     }
 
-    fn all_stubs(&self) -> Option<Vec<Definition>> {
-        let to_program = self.distance_to_program()?;
-
-        let mut stubs = Vec::new();
-        for entry in &self.entries {
-            let distance = to_program.checked_sub(entry.start)?;
-            stubs.push(routines::stub(entry.name.as_str(), distance));
-        }
-        Some(stubs)
-    }
-
     /// It counts from the start of the table.
     fn distance_to_program(&self) -> Option<u64> {
         self.program_address()?.checked_sub(self.table.address)
@@ -145,16 +131,8 @@ impl Image {
     /// Fills in the table's jumps into the program.
     fn aim_jumps(&mut self, program: &Program) -> Option<()> {
         let first_end = table::first_code(self.is_library).len() as u64;
-        let mut jumps = vec![(first_end, program.entry)];
-
-        let exports = symbols::addresses(program, &routines::export_symbol(""))?;
-        for entry in &self.entries {
-            if entry.is_export {
-                let symbol = routines::export_symbol(entry.name.as_str());
-                jumps.push((entry.end, *exports.get(&symbol)?));
-            }
-        }
-
+        let mut jumps = export_jumps(&self.entries, program)?;
+        jumps.push((first_end, program.entry));
         for &(end, target) in &jumps {
             self.aim(end, target)?;
         }
@@ -283,7 +261,52 @@ impl Image {
     }
 }
 
-fn largest_alignment(objects: &[Object]) -> u64 {
+/// See [`Image::stubs`]. The program is this far from the start of the table.
+pub fn stubs(
+    entries: &[Entry],
+    to_program: u64,
+    boundary: &Boundary,
+    objects: &[Object],
+) -> Option<Object> {
+    let mut definitions = all_stubs(entries, to_program, boundary)?;
+    for (name, entry) in &boundary.exports {
+        definitions.push(routines::export(name.as_str(), *entry));
+    }
+    definitions.push(enter::define_drop_locals(boundary.destroy_all));
+    Some(Object::new(definitions, boundary.declare_roots(objects)))
+}
+
+fn all_stubs(entries: &[Entry], to_program: u64, boundary: &Boundary) -> Option<Vec<Definition>> {
+    let mut statics = BTreeSet::new();
+    for name in &boundary.statics {
+        statics.insert(name.as_str());
+    }
+
+    let mut stubs = Vec::new();
+    for entry in entries {
+        let distance = to_program.checked_sub(entry.start)?;
+        stubs.push(routines::stub(entry.name.as_str(), distance));
+        if statics.contains(&entry.name.as_str()) {
+            stubs.push(routines::address(entry.name.as_str(), distance, entry.is_export));
+        }
+    }
+    Some(stubs)
+}
+
+/// Where each export's jump ends in the table, and the address in the program that it goes to.
+pub fn export_jumps(entries: &[Entry], program: &Program) -> Option<Vec<(u64, u64)>> {
+    let exports = symbols::addresses(program, &routines::export_symbol(""))?;
+    let mut jumps = Vec::new();
+    for entry in entries {
+        if entry.is_export {
+            let symbol = routines::export_symbol(entry.name.as_str());
+            jumps.push((entry.end, *exports.get(&symbol)?));
+        }
+    }
+    Some(jumps)
+}
+
+pub fn largest_alignment(objects: &[Object]) -> u64 {
     let mut largest = PAGE_BYTES;
     for object in objects {
         for batch in object.batches() {

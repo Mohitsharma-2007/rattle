@@ -1,4 +1,4 @@
-error: this is assigned while it is borrowed
+error[borrow-conflict]: this is assigned while it is borrowed
   --> long_chains.rt:47:5
    |
 47 |     x = 1;
@@ -8,25 +8,25 @@ note: the borrow is at long_chains.rt:34:13
 34 |     let g = || x;
    |             ^^^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> long_chains.rt:50:56
    |
 50 | fn bad_given<'a, 'b>(x: Deep<'a, 'b>) -> &'static u8 { x.give() }
    |                                                        ^^^^^^^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> long_chains.rt:51:50
    |
 51 | fn bad_kept<'a, 'b>(x: Deep<'a, 'b>) -> &'b u8 { x.keep() }
    |                                                  ^^^^^^^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> long_chains.rt:56:5
    |
 56 |     x.iter().rev().rev().chain(y.iter().rev().rev()).rev().rev()
    |     ^^^^^^^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> long_chains.rt:56:32
    |
 56 |     x.iter().rev().rev().chain(y.iter().rev().rev()).rev().rev()

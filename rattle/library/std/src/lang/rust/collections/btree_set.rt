@@ -17,12 +17,15 @@ pub struct BTreeSet<K>(BTreeMap<K, ()>);
 impl<K> BTreeSet<K> {
     pub const fn new() -> Self
         ensures { result.field-0.field-0.len ≡ 0 }
+        ensures empty { result.field-0.field-0.entries ≡ [] }
     {
         BTreeSet(BTreeMap::new())
     }
 
     pub fn len(&self) -> usize
         ensures { result ≡ self.now.field-0.field-0.len }
+        ensures none { result ≡ 0 → self.now.field-0.field-0.entries ≡ [] }
+        ensures fits { length self.now.field-0.field-0.entries < 2 ^ 63 }
     {
         self.0.len()
     }
@@ -34,26 +37,47 @@ impl<K> BTreeSet<K> {
     }
 
     #[inline]
-    pub(super) fn from_raw(raw: RawMap<K, ()>) -> Self {
+    pub(super) fn from_raw(raw: RawMap<K, ()>) -> Self
+        ensures { result.field-0.field-0 ≡ raw }
+    {
         BTreeSet(BTreeMap::from_raw(raw))
     }
 
     #[inline(always)]
-    pub(super) fn raw(&self) -> &RawMap<K, ()> {
+    pub(super) fn raw(&self) -> &RawMap<K, ()>
+        ensures { result.now ≡ self.now.field-0.field-0 }
+    {
         self.0.raw()
     }
 
-    pub fn iter(&self) -> Iter<'_, K> {
+    pub fn iter(&self) -> Iter<'_, K>
+        ensures all {
+            result
+              ≡ record { left = specs.btree.keys self.now.field-0.field-0.entries;
+                         len = self.now.field-0.field-0.len }
+        }
+        ensures fits { result.len < 2 ^ 64 }
+    {
         Iter {
             keys: self.0.keys(),
         }
     }
 
-    pub fn first(&self) -> Option<&K> {
+    pub fn first(&self) -> Option<&K>
+        ensures {
+            specs.btree.seen result
+              ≡ specs.btree.get_elem? (specs.btree.keys self.now.field-0.field-0.entries) 0
+        }
+    {
         Some(self.0.first_key_value()?.0)
     }
 
-    pub fn last(&self) -> Option<&K> {
+    pub fn last(&self) -> Option<&K>
+        ensures {
+            let all = specs.btree.keys self.now.field-0.field-0.entries in
+            specs.btree.seen result ≡ specs.btree.get_elem? all (length all - 1)
+        }
+    {
         Some(self.0.last_key_value()?.0)
     }
 
@@ -97,23 +121,47 @@ impl<K: LooseOrd> BTreeSet<K> {
 }
 
 impl<K: Drop> BTreeSet<K> {
-    pub fn clear(&mut self) {
+    pub fn clear(&mut self)
+        ensures { (self.new.field-0.field-0.entries ≡ []) × (self.new.field-0.field-0.len ≡ 0) }
+        ensures drops {
+            specs.vec.All self.old.field-0.field-0.entries (λ entry. K-Drop.dropped entry.0)
+        }
+    {
         self.0.clear();
     }
 
     #[partial]
-    pub fn pop_first(&mut self) -> Option<K> {
+    pub fn pop_first(&mut self) -> Option<K>
+        ensures {
+            specs.iter.YieldsFirst (specs.btree.keys self.old.field-0.field-0.entries) result
+                (specs.btree.keys self.new.field-0.field-0.entries)
+        }
+    {
         Some(self.0.pop_first()?.0)
     }
 
     #[partial]
-    pub fn pop_last(&mut self) -> Option<K> {
+    pub fn pop_last(&mut self) -> Option<K>
+        ensures {
+            specs.iter.YieldsLast (specs.btree.keys self.old.field-0.field-0.entries) result
+                (specs.btree.keys self.new.field-0.field-0.entries)
+        }
+    {
         Some(self.0.pop_last()?.0)
     }
 
     #[partial]
-    pub fn retain<F: FnMut(&K) -> bool + Unconditional + Drop>(&mut self, mut keep: F) {
-        self.0.retain(|key, _| keep(key));
+    pub fn retain<F: FnMut(&K) -> bool + Unconditional + Drop>(&mut self, mut keep: F)
+        ensures {
+            specs.vec.Retains F-FnMut.post keep (specs.btree.keys self.old.field-0.field-0.entries)
+                (specs.btree.keys self.new.field-0.field-0.entries)
+        }
+    {
+        self.0.retain(move |key: &K, _value: &mut ()| -> bool
+            ensures { F-FnMut.post keep key result after.keep }
+        {
+            keep(key)
+        });
     }
 }
 
@@ -154,24 +202,36 @@ impl<K: LooseOrd + Drop> BTreeSet<K> {
     }
 
     #[partial]
-    pub fn append(&mut self, other: &mut Self) {
+    pub fn append(&mut self, other: &mut Self)
+        ensures empties { other.new.field-0.field-0.entries ≡ [] }
+    {
         self.0.append(&mut other.0);
     }
 
     #[partial]
-    pub fn split_off<Q: LooseComparable<K>>(&mut self, key: Q) -> Self {
+    pub fn split_off<Q: LooseComparable<K>>(&mut self, key: Q) -> Self
+        ensures {
+            (kept : ℕ)
+            × (self.new.field-0.field-0.entries ≡ take kept self.old.field-0.field-0.entries)
+            × (result.field-0.field-0.entries ≡ drop kept self.old.field-0.field-0.entries)
+        }
+    {
         BTreeSet(self.0.split_off(key))
     }
 }
 
 impl<K: Ord> BTreeSet<K> {
-    pub fn from_native(lawful: lawful::BTreeSet<K>) -> Self {
+    pub fn from_native(lawful: lawful::BTreeSet<K>) -> Self
+        ensures { result.field-0.field-0.entries ≡ specs.btree.entries lawful }
+    {
         let lawful::BTreeSet { map } = lawful;
         BTreeSet(BTreeMap::from_native(map))
     }
 
     #[partial]
-    pub fn into_native(self) -> lawful::BTreeSet<K> {
+    pub fn into_native(self) -> lawful::BTreeSet<K>
+        ensures { specs.btree.entries result ≡ self.field-0.field-0.entries }
+    {
         let BTreeSet(map) = self;
         lawful::BTreeSet {
             map: map.into_native(),
@@ -239,6 +299,13 @@ impl<K: Drop> IntoIterator for BTreeSet<K> {
     type Item = K;
     type IntoIter = IntoIter<K>;
 
+    ghost into_iter_gives = {
+        λ set made.
+          (made.left ≡ specs.btree.keys set.field-0.field-0.entries)
+            × (made.len ≡ set.field-0.field-0.len)
+          × made.len < 2 ^ 64
+    };
+
     fn into_iter(self) -> IntoIter<K> {
         let BTreeSet(map) = self;
         IntoIter {
@@ -250,6 +317,13 @@ impl<K: Drop> IntoIterator for BTreeSet<K> {
 impl<'a, K> IntoIterator for &'a BTreeSet<K> {
     type Item = &'a K;
     type IntoIter = Iter<'a, K>;
+
+    ghost into_iter_gives = {
+        λ set made.
+          (made ≡ record { left = specs.btree.keys set.now.field-0.field-0.entries;
+                           len = set.now.field-0.field-0.len })
+          × made.len < 2 ^ 64
+    };
 
     fn into_iter(self) -> Iter<'a, K> {
         self.iter()

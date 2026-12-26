@@ -21,7 +21,10 @@ pub(crate) mod sizes;
 mod spelling;
 pub(crate) mod starts;
 mod stating;
+mod weak;
 pub(crate) mod words;
+
+pub use weak::Weak;
 
 ghost { from Rattle.antt.specs.Panics use AnttMayPanic };
 ghost { from Rattle.encoding.specs.Format use ◌>>=◌ };
@@ -67,6 +70,7 @@ use planning::plan_crate;
 use pool::Pool;
 use resolve::Definitions;
 use statements::{Law, Stated};
+use weak::find_weak;
 use stating::{cite_proofs, state_goals};
 use std::collections::BTreeSet;
 
@@ -181,7 +185,7 @@ impl Prover {
         selection: Selection<'_>,
         type_depth: u32,
         pool: &Pool,
-    ) -> Result<Option<(Layers, Interface)>, Vec<Error>>
+    ) -> Result<(Option<(Layers, Interface)>, Vec<Weak>), Vec<Error>>
         panics_only_if { AnttMayPanic }
     {
         check_inputs(&definitions, whole, &known)?;
@@ -196,6 +200,7 @@ impl Prover {
             &solved,
             known,
             specs,
+            selection.warns_of_weak_contracts,
             pool,
         )?;
         let moved = move_linked_types(whole, all.headers.definitions.items(), &all.known)?;
@@ -220,7 +225,7 @@ impl Prover {
         selection: Selection<'_>,
         type_depth: u32,
         pool: &Pool,
-    ) -> Result<Option<(Layers, Interface)>, Vec<Error>>
+    ) -> Result<(Option<(Layers, Interface)>, Vec<Weak>), Vec<Error>>
         panics_only_if { AnttMayPanic }
     {
         let krate = source.name;
@@ -243,6 +248,7 @@ impl Prover {
             laws,
             declared,
             errors,
+            questions,
             ..
         } = stated;
 
@@ -460,6 +466,12 @@ impl Prover {
             selection.is_trial,
             pool,
         );
+        let mut weak = Vec::new();
+        if selection.warns_of_weak_contracts
+            && let Ok((checked, _)) = &outcome
+        {
+            weak = find_weak(self, krate, questions, interfaces, checked, pool);
+        }
 
         // As in `check_theorem`. Each goes before what it borrows from.
         std::mem::forget((wanted, trimmed, in_scope, selected, opaque, of_closures));
@@ -467,8 +479,11 @@ impl Prover {
         std::mem::forget((headers, known, inferred));
         let (checked, machine_code) = outcome?;
         match layers {
-            Some(layers) => Ok(Some((completed(layers, machine_code, foreign), checked))),
-            None => Ok(None),
+            Some(layers) => Ok((
+                Some((completed(layers, machine_code, foreign), checked)),
+                weak,
+            )),
+            None => Ok((None, weak)),
         }
     }
 }
@@ -570,6 +585,7 @@ fn state_crate(
     solved: &[SolvedItem<'_>],
     mut known: Vec<Contracts>,
     specs: Vec<File>,
+    asks_about_strength: bool,
     pool: &Pool,
 ) -> Result<StatedCrate, Vec<Error>>
     panics_only_if { AnttMayPanic }
@@ -583,6 +599,7 @@ fn state_crate(
         &known,
         &specs,
         solved,
+        asks_about_strength,
         pool,
     )?;
     let closed = headers::closed_items(&headers.definitions, &headers.earlier)?;

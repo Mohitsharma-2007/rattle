@@ -117,7 +117,25 @@ fn copy_of(path: &[(Name, Origin)]) -> MacroPath {
     copy
 }
 
+/// What an import's path is once its first name says where it starts. Before the edition 2018 that is the
+/// crate's root.
+fn with_start(edition: u16, path: &[(Name, Origin)]) -> MacroPath {
+    let Some(((first, origin), others)) = path.split_first() else {
+        return MacroPath::new();
+    };
+    let rest = match first.as_str() {
+        _ if edition >= 2018 || matches!(origin, Origin::Crate(_)) => return copy_of(path),
+        "crate" | "self" | "super" => return copy_of(path),
+        "::" => others,
+        _ => path,
+    };
+    let mut longer = vec![(Name::new("crate"), Origin::Source)];
+    longer.append(&mut copy_of(rest));
+    longer
+}
+
 pub(super) fn add_block_imports(
+    edition: u16,
     written: syntax::Import<'_>,
     block: Span,
     out: &mut Vec<BlockImport>,
@@ -139,14 +157,14 @@ pub(super) fn add_block_imports(
                 out.push(BlockImport {
                     block,
                     name: Some(bound),
-                    path: copy_of(&prefix),
+                    path: with_start(edition, &prefix),
                     may_be_macro,
                 });
             }
             ImportKind::Glob => out.push(BlockImport {
                 block,
                 name: None,
-                path: copy_of(&prefix),
+                path: with_start(edition, &prefix),
                 may_be_macro: true,
             }),
             ImportKind::Within { name, rest } => {

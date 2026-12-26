@@ -31,7 +31,7 @@ from typing import Any
 # The SDK release the reader was written and tested against (README.md says how to install it).
 TESTED_MCP = "2.4.0"
 
-# The RFC's budgets (rfcs/0000-antt-agent-tools.md, "Three MCP tools").
+# The RFC's budgets (rfcs/0186-antt-agent-tools.md, "Three MCP tools").
 INPUT_BUDGET = 16 * 1024 * 1024
 RESPONSE_BUDGET = 64 * 1024
 PREVIEW_CHARS = 256

@@ -1,6 +1,7 @@
 # The stack's cloud lane (#70): builds the notes example's container on
 # free GitHub-hosted runners, x86-64 and arm64, and runs the smoke test
-# against it. Nothing is pushed to a registry.
+# against it. Nothing is pushed to a registry. It also lets OpenTofu read the
+# setup that `deploy` writes for Google Cloud; that asks no cloud either.
 name: stack cloud
 
 on:
@@ -45,6 +46,31 @@ jobs:
         run: |
           [ -f base/.github/scripts/pr_box.py ] || { echo "::notice::pr_box.py is not on the base yet"; exit 0; }
           python3 -B base/.github/scripts/pr_box.py "$PR"
+
+  setup:
+    needs: ready
+    name: setup files are valid
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      VERSION: 1.13.12
+      SHA256: febcebe26ebe2929634b30af516666aa37ca41a96d327c05282180e3f135eaa7
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Get OpenTofu
+        run: |
+          f="tofu_${VERSION}_linux_amd64.tar.gz"
+          mkdir "$RUNNER_TEMP/tofu" && cd "$RUNNER_TEMP/tofu"
+          curl -fsSLO "https://github.com/opentofu/opentofu/releases/download/v${VERSION}/$f"
+          echo "$SHA256  $f" | sha256sum -c -
+          tar xzf "$f" tofu
+          echo "$PWD" >> "$GITHUB_PATH"
+      - name: Build the program that writes them, and test it
+        run: STACK_OUT="$RUNNER_TEMP/out" stack/test.sh deploy
+      - name: OpenTofu reads the setup for Google Cloud
+        run: stack/deploy/validate.sh "$RUNNER_TEMP/out/deploy"
 
   container:
     needs: ready

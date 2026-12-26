@@ -3,10 +3,12 @@
 
 -- The shape of a block of memory.
 
-from Prim.Native.Nat use max, ℕ, ◌*◌, ◌+◌, ◌^◌, ◌≤◌
+from Prim.Native.Nat use max, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌^◌, ◌≤◌
 from RattleGenerated.Prelude use Err, Ok, Result
 from RattleLanguage.Layout.Rules use round_up
 from RattleOwnership.Place.Alignments use IsAlignment
+from native.Bool use eqb
+from std.Bool use cond
 from std.Path use ◌≡◌
 
 pub record Shape : Type 0 where
@@ -34,3 +36,7 @@ offset_after first next = round_up first.size next.align
 
 abbrev pub extended : (first next : Shape) → Shape
 extended first next = shape (offset_after first next + next.size) (max first.align next.align)
+
+-- Each starts where the one before it is padded to, and nothing pads the last one.
+abbrev pub repeated : Shape → (count : ℕ) → Shape
+repeated it count = shape (cond (eqb count 0) 0 ((padded it).size * (count - 1) + it.size)) it.align

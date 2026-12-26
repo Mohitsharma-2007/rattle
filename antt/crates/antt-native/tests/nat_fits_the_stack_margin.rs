@@ -24,9 +24,15 @@ fn fill() -> usize {
     black_box(&mut stretch).as_ptr().addr()
 }
 
-/// How many bytes of stack `call` wrote to, to within a frame or two; `FILLED` if it took them all.
+/// How many bytes of stack `call` took, and at most a frame or two more; `FILLED` or more if it took all that was filled.
+///
+/// The count starts in this function's own frame, which lies above all that `call` can write to. The top of the filled
+/// stretch would not do: `fill` keeps saved registers above it, how many depends on the processor, and a call's first
+/// bytes would be missed.
 #[inline(never)]
 fn stack_taken(call: &mut dyn FnMut()) -> usize {
+    let here = 0u8;
+    let top = std::ptr::from_ref(black_box(&here)).addr();
     let memory = std::fs::File::open("/proc/self/mem")
         .expect("cannot open /proc/self/mem, through which this test reads its stack");
     let mut read = vec![0; FILLED];
@@ -34,7 +40,7 @@ fn stack_taken(call: &mut dyn FnMut()) -> usize {
     call();
     (memory.read_exact_at(&mut read, lowest as u64))
         .expect("cannot read the stretch of stack back through /proc/self/mem");
-    FILLED - read.iter().take_while(|byte| **byte == FILL).count()
+    top - (lowest + read.iter().take_while(|byte| **byte == FILL).count())
 }
 
 /// A number of `limbs` 64-bit words whose highest bit is clear, so that a division has to shift its operands.

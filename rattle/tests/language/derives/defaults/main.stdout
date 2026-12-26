@@ -1,0 +1,10 @@
+Pair((1, 2)) Pair((0, 0)) true Less true
+Nested { first: Pair(Pair(3)), second: [(4, Pair(Pair(5))), (4, Pair(Pair(5)))] } Nested { first: Pair(Pair(0)), second: [(0, Pair(Pair(0))), (0, Pair(Pair(0)))] } true Less true
+Closed(Pair(6)) Closed(Pair(0)) true Less true
+Bounded(7, Pair(8)) Bounded(0, Pair(0)) true Less true
+Less(9) Less(0) true Less true
+Greater(10) Greater(0) true Less true
+Shifted(11) Shifted(0) true Less true
+Function(Some(12)) Function(None) true Less true
+Left((13, "left")) Neither true Less true
+Right { name: "right", value: Pair(Pair(14)) } Neither true Less true

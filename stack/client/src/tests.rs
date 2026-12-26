@@ -56,6 +56,16 @@ fn urls_split_into_host_port_and_target() {
 }
 
 #[test]
+fn only_tls_and_this_machine_are_private() {
+    for private in ["https://example.org/", "https://192.0.2.1/", "http://localhost/", "http://LocalHost:81/", "http://127.0.0.1/", "http://127.8.8.8/", "http://[::1]:81/"] {
+        assert!(url(private).is_private(), "{private}");
+    }
+    for open in ["http://example.org/", "http://localhost.example.org/", "http://127.0.0.1.example.org/", "http://notlocalhost/", "http://192.168.0.1/", "http://0.0.0.0/", "http://[::]/", "http://[::ffff:192.0.2.1]/"] {
+        assert!(!url(open).is_private(), "{open}");
+    }
+}
+
+#[test]
 fn urls_that_are_not_http_or_https_are_refused() {
     let bad = [
         "ftp://example.com/",
@@ -501,8 +511,12 @@ fn a_body_that_ends_early_is_an_error_never_a_short_answer() {
         "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\nT: 1\r\n",
     ];
     for wire in cuts {
-        assert!(matches!(body_of("GET", wire), Err(Error::Malformed(_))), "{wire:?}");
+        let error = body_of("GET", wire).unwrap_err();
+        assert!(matches!(error, Error::Malformed(_)), "{wire:?}");
+        // A cut in the head leaves no answer; one in the body can be told.
+        assert_eq!(error.is_cut_off(), wire.contains("\r\n\r\n"), "{wire:?}");
     }
+    assert!(!body_of("GET", "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nx").unwrap_err().is_cut_off());
 }
 
 #[test]
@@ -645,16 +659,75 @@ fn an_opened_answer_gives_its_head_and_then_its_body_as_it_comes() {
         // A close before the length is an error, never a short body.
         let short = "HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nabc";
         assert_eq!(opened_body(short, step), Err(std::io::ErrorKind::UnexpectedEof), "by {step}");
+        let chunked = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n9;e=1\r\ndata: 1\n\n\r\n9\r\ndata: 2\n\n\r\n0\r\nT: 1\r\n\r\nEXTRA";
+        assert_eq!(opened_body(chunked, step), Ok("data: 1\n\ndata: 2\n\n".to_string()), "by {step}");
+        // So is a close before the last chunk.
+        let cut = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n";
+        assert_eq!(opened_body(cut, step), Err(std::io::ErrorKind::UnexpectedEof), "by {step}");
         let interim = "HTTP/1.1 103 Early Hints\r\n\r\nHTTP/1.1 204 No Content\r\n\r\n";
         assert_eq!(opened_body(interim, step), Ok(String::new()), "by {step}");
     }
     let (address, _thread) = peer(b"HTTP/1.1 200 OK\r\nX-A: b\r\n\r\n".to_vec(), 1);
     let opened = open(&get(&format!("http://{address}/s")), &options()).unwrap();
     assert_eq!((opened.head.status, opened.head.header("x-a")), (200, Some("b")));
-    let (address, _thread) = peer(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n1\r\na\r\n0\r\n\r\n".to_vec(), 1);
-    assert!(matches!(open(&get(&format!("http://{address}/s")), &options()), Err(Error::Malformed(_))));
     let (address, _thread) = peer(b"HTTP/1.1 200 OK\r\nX-A".to_vec(), 1);
     assert!(matches!(open(&get(&format!("http://{address}/s")), &options()), Err(Error::Malformed(_))));
+}
+
+/// The body of a chunked answer read whole after its head came, so that the
+/// chunks are read by `Body` and not by `open`.
+fn late_chunks(chunks: &'static [u8], options: &Options) -> Result<Vec<u8>, std::io::ErrorKind> {
+    let (listener, address) = bind();
+    let (go, wait) = std::sync::mpsc::channel();
+    let thread = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut request = [0u8; 1024];
+        assert!(stream.read(&mut request).unwrap() > 0);
+        stream.write_all(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n").unwrap();
+        wait.recv().unwrap();
+        // (the client may have hung up at the first broken byte)
+        let _ = stream.write_all(chunks);
+    });
+    let mut opened = open(&get(&format!("http://{address}/s")), options).unwrap();
+    go.send(()).unwrap();
+    let mut body = Vec::new();
+    let read = opened.body.read_to_end(&mut body);
+    thread.join().unwrap();
+    read.map(|_| body).map_err(|e| e.kind())
+}
+
+#[test]
+fn an_opened_chunked_body_may_be_longer_than_a_body_that_is_held_and_a_broken_one_is_refused() {
+    let small = Options { max_body: 4, ..options() };
+    assert_eq!(late_chunks(b"4\r\nabcd\r\n4\r\nefgh\r\n0\r\n\r\n", &small), Ok(b"abcdefgh".to_vec()));
+    assert_eq!(late_chunks(b"5\r\nabcde\r\n0\r\n\r\n", &small), Ok(b"abcde".to_vec()));
+    assert_eq!(late_chunks(b"x\r\n", &small), Err(std::io::ErrorKind::InvalidData));
+}
+
+#[test]
+fn a_peer_that_trickles_a_size_line_cannot_hold_a_read_of_an_opened_body() {
+    let (listener, address) = bind();
+    let thread = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut request = [0u8; 1024];
+        assert!(stream.read(&mut request).unwrap() > 0);
+        stream.write_all(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n1;").unwrap();
+        // An extension that goes on, each byte well within the timeout.
+        let start = Instant::now();
+        while start.elapsed() < HOLD {
+            if stream.write_all(b"x").is_err() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    });
+    let mut opened = open(&get(&format!("http://{address}/s")), &Options { timeout: Duration::from_millis(300), ..options() }).unwrap();
+    let start = Instant::now();
+    let kind = opened.body.read(&mut [0u8; 8]).unwrap_err().kind();
+    assert!(matches!(kind, std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock), "{kind:?}");
+    assert!(start.elapsed() < WELL_UNDER, "{:?}", start.elapsed());
+    drop(opened);
+    thread.join().unwrap();
 }
 
 #[test]
@@ -692,17 +765,16 @@ fn an_answer_sent_before_the_body_was_read_still_counts() {
 
 #[test]
 fn refusals_timeouts_and_a_trickling_peer_are_told_apart() {
-    // Nothing listens: bind, note the port, close.
-    let (listener, address) = bind();
-    drop(listener);
-    assert!(matches!(send(&get(&format!("http://{address}/")), &options()), Err(Error::Connect(_))));
+    // Nobody listens at port 1, and the system hands it to no other test. (A URL cannot have port 0.)
+    let nobody = "http://127.0.0.1:1/";
+    assert!(matches!(send(&get(nobody), &options()), Err(Error::Connect(_))));
     // An https URL is read; whether it may be used depends on `Options.tls` (see `tests/tls.rs`).
     assert!(Request::new("GET", "https://h/").is_ok());
     assert!(matches!(Request::new("GET", "http://u@h/"), Err(Error::BadUrl(_))));
     assert!(matches!(get("http://h/").header("Host", "x"), Err(Error::BadRequest(_))));
 
     let endless = Options { timeout: Duration::MAX, ..options() };
-    assert!(matches!(send(&get(&format!("http://{address}/")), &endless), Err(Error::BadRequest(_))));
+    assert!(matches!(send(&get(nobody), &endless), Err(Error::BadRequest(_))));
 
     let quick = Options { timeout: Duration::from_millis(300), ..options() };
     // Accepts and says nothing until the caller has given up.
@@ -820,8 +892,11 @@ mod secure;
 // Their server listens on a Unix socket.
 #[cfg(all(unix, panic = "unwind"))]
 mod tls;
+#[cfg(all(unix, panic = "unwind"))]
+mod client_auth;
 mod expect100;
 mod cookie;
+mod public_suffix;
 mod websocket;
 mod pool;
 mod pooled_tls;

@@ -3,7 +3,7 @@
 //! The methods of a `BinaryHeap` that are about its capacity, or that change it in place.
 
 use super::{BinaryHeap, Drain, lower, mend_from};
-use crate::alloc::AllocError;
+use crate::alloc::{AllocError, Allocator};
 use crate::guard::{Finish, Guard};
 use crate::vec::Vec;
 use ::alloc::retained;
@@ -11,7 +11,7 @@ use core::marker::Model;
 use core::mem;
 use core::ops::{Deref, DerefMut};
 
-impl<T: Ord> BinaryHeap<T> {
+impl<T: Ord, A: Allocator> BinaryHeap<T, A> {
     pub fn capacity(&self) -> usize
         ensures { length self.now ≤ result }
     {
@@ -39,10 +39,23 @@ impl<T: Ord> BinaryHeap<T> {
         self.elements.try_reserve(additional)
     }
 
+    pub fn try_reserve_exact(&mut self, additional: usize) -> Result<(), AllocError>
+        ensures keeps { self.new ≡ self.old }
+        ensures fits { result ≡ Ok tt → 2 * (length self.old + additional) < 2 ^ usize_bits }
+    {
+        self.elements.try_reserve_exact(additional)
+    }
+
     pub fn shrink_to_fit(&mut self)
         ensures { self.new ≡ self.old }
     {
         self.elements.shrink_to_fit();
+    }
+
+    pub fn shrink_to(&mut self, capacity: usize)
+        ensures { self.new ≡ self.old }
+    {
+        self.elements.shrink_to(capacity);
     }
 
     pub fn as_slice(&self) -> &[T]
@@ -51,6 +64,19 @@ impl<T: Ord> BinaryHeap<T> {
         self.elements.as_slice()
     }
 
+    pub fn append(&mut self, other: &mut BinaryHeap<T, A>)
+        ensures contents { specs.cmp.Perm self.new (self.old ++ other.old) }
+        ensures empties { other.new ≡ [] }
+    {
+        if self.len() < other.len() {
+            mem::swap(self, other);
+        }
+        append_to(&mut self.elements, &mut other.elements);
+    }
+}
+
+/// These put another vector in the place of the heap's own, and only `Global` makes one from nothing.
+impl<T: Ord> BinaryHeap<T> {
     /// The heap is empty at once, and gets a new buffer of the same capacity.
     pub fn drain(&mut self) -> Drain<'_, T>
         ensures empties { self.new ≡ [] }
@@ -74,16 +100,6 @@ impl<T: Ord> BinaryHeap<T> {
         ensures { self.new ≡ elements }
     {
         mem::replace(&mut self.elements, elements).destroy_empty();
-    }
-
-    pub fn append(&mut self, other: &mut BinaryHeap<T>)
-        ensures contents { specs.cmp.Perm self.new (self.old ++ other.old) }
-        ensures empties { other.new ≡ [] }
-    {
-        if self.len() < other.len() {
-            mem::swap(self, other);
-        }
-        append_to(&mut self.elements, &mut other.elements);
     }
 
     #[partial]
@@ -110,7 +126,7 @@ impl<T: Ord> BinaryHeap<T> {
     }
 }
 
-fn append_to<T: Ord>(heap: &mut Vec<T>, other: &mut Vec<T>)
+fn append_to<T: Ord, A: Allocator>(heap: &mut Vec<T, A>, other: &mut Vec<T, A>)
     ensures contents { specs.cmp.Perm heap.new (heap.old ++ other.old) }
     ensures order {
         specs.binary_heap.IsHeap T-Ord.cmp heap.old → specs.binary_heap.IsHeap T-Ord.cmp heap.new

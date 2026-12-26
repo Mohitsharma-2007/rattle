@@ -16,7 +16,7 @@ from Rattle.syntax.specs.Internal.Productions use
     function, generic_list, ghost_item, ghost_use, impl_generics, impl_item, impl_types, import,
     item, item_list, item_list_end, item_or_broken, items_up_to, modifiers, module_item,
     plain_function, skip_item, static_item, struct_item, trait_item, trait_path, ty, type_alias,
-    typed_value, use_item, visibility, where_clause
+    typed_value, union_item, use_item, visibility, where_clause
 from Rattle.syntax.specs.Internal.Spans use gap_of
 from Rattle.syntax.specs.Internal.State use here, state_of
 from Rattle.syntax.specs.Internal.Steps use
@@ -119,7 +119,10 @@ parser-items-declaration-returns-clause-plans known = elim known.if-at.branch [
                             | inr way_14 ↦
                                 rw way_14.end-tasks (elim way_14.if-at_macro_rules.branch [
                                   | inl last ↦ finished declaration grind_qf
-                                  | inr last ↦ finished declaration grind_qf
+                                  | inr way_15 ↦ elim way_15.if-at_union.branch [
+                                    | inl last ↦ finished declaration grind_qf
+                                    | inr last ↦ finished declaration grind_qf
+                                  ]
                                 ])
                           ]
                         ]
@@ -529,6 +532,10 @@ parser-items-type_alias-returns known = (grind_qf, grind)
 pub parser-items-typed_value-returns : goal.parser-items-typed_value-returns-goal
 unfolding typed_value
 parser-items-typed_value-returns known = (grind_qf, grind)
+
+pub parser-items-union_item-returns : goal.parser-items-union_item-returns-goal
+unfolding union_item
+parser-items-union_item-returns known = (grind_qf, grind)
 
 pub parser-items-use_item-returns : goal.parser-items-use_item-returns-goal
 unfolding use_item

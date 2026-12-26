@@ -4,7 +4,7 @@
 //! The arguments and the variables as `OsString`s, and the paths that variables hold.
 
 use core::marker::Model;
-use crate::env::{Args, args, environment, var_bytes};
+use crate::env::{Args, args, changes, environment, var_bytes};
 use crate::error::Error;
 use crate::ffi::{AsOsStr, IntoOsStr, OsString, RefOsStr};
 use crate::fmt::{self, Debug, Display, Formatter};
@@ -12,6 +12,7 @@ use crate::fs;
 use crate::os::linux;
 use crate::path::{PathBuf, split_at_first};
 use crate::string::String;
+use crate::vec::{IntoIter, Vec};
 
 pub fn args_os() -> ArgsOs
     ensures { result ≡ specs.env.arguments this-call.ends }
@@ -71,25 +72,50 @@ pub fn var_os<K: AsOsStr + Drop>(name: K) -> Option<OsString>
     ensures {
         (bytes : List ℕ)
         × K-AsOsStr.as_ref_gives name bytes
-        × (result ≡ specs.env.first_value bytes (specs.env.environment this-call.ends))
+        × (specs.env.IsFixed this-call.ends
+          → result ≡ specs.env.first_value bytes (specs.env.environment this-call.ends))
     }
 {
     Some(owned(var_bytes(name.as_ref().bytes)?))
 }
 
+/// The variables as they are now. A later change does not show in what it gives.
 pub fn vars_os() -> VarsOs
-    ensures { result ≡ specs.env.variables (specs.env.environment this-call.ends) }
+    ensures {
+        specs.env.IsFixed this-call.ends
+        → result ≡ specs.env.variables (specs.env.environment this-call.ends)
+    }
 {
-    VarsOs(environment())
+    if let Some((all, may_change)) = changes::now() {
+        may_change.check();
+        let mut variables = Vec::new();
+        for (name, value) in all {
+            variables.push((owned(name), owned(value)));
+        }
+        return VarsOs(Left::Changed(variables.into_iter()));
+    }
+    VarsOs(Left::Started(environment()))
 }
 
 /// It skips an entry that has no `=` after its first byte. A contract sees the names and values that are left.
 #[derive(Drop)]
-pub struct VarsOs(Args);
+pub struct VarsOs(Left);
 
 impl Model for VarsOs {
     ghost Value = { List (List ℕ × List ℕ) };
-    ghost VarsOs = { λ entries. specs.env.variables entries };
+    ghost VarsOs = { λ left. left };
+}
+
+#[derive(Drop)]
+enum Left {
+    Started(Args),
+    Changed(IntoIter<(OsString, OsString)>),
+}
+
+impl Model for Left {
+    ghost Value = { List (List ℕ × List ℕ) };
+    ghost Started = { λ entries. specs.env.variables entries };
+    ghost Changed = { λ left. left };
 }
 
 impl Iterator for VarsOs {
@@ -99,7 +125,10 @@ impl Iterator for VarsOs {
     ghost remaining = { specs.remaining.from_first λ it. it };
 
     fn next(&mut self) -> Option<(OsString, OsString)> {
-        first_variable(&mut self.0)
+        match &mut self.0 {
+            Left::Started(entries) => first_variable(entries),
+            Left::Changed(left) => left.next(),
+        }
     }
 }
 
@@ -125,7 +154,10 @@ fn name_and_value(entry: &[u8]) -> Option<(OsString, OsString)>
 }
 
 pub fn vars() -> Vars
-    ensures { result ≡ specs.env.variables (specs.env.environment this-call.ends) }
+    ensures {
+        specs.env.IsFixed this-call.ends
+        → result ≡ specs.env.variables (specs.env.environment this-call.ends)
+    }
 {
     Vars(vars_os())
 }

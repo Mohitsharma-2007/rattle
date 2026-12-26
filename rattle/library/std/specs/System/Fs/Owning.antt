@@ -5,7 +5,7 @@
 --
 -- An origin is a number if the program claims nothing, and otherwise a pair.
 from Prim.Native.Nat use suc, ℕ
-from Rattle.std.specs.System.Files use open_as, stage_of, standard
+from Rattle.std.specs.System.Files use open_as, stage_of, started
 from Rattle.std.specs.System.Fs.Clauses use
     Ends, Following, Ghost, IsAnyRead, IsAnyWrite, MayClose, MayGoOn, OpenFile, no_run
 from Rattle.std.specs.System.Fs.Models use calls_in
@@ -87,7 +87,7 @@ file_definition c ghost = record {
   pinned = none;
 }
 
--- ---- A standard stream
+-- ---- A standard stream, or a PathSession
 
 abbrev pub decode_stream : Ends → Model → Session
 decode_stream ends m = (decode_file ends m).session
@@ -95,7 +95,7 @@ decode_stream ends m = (decode_file ends m).session
 abbrev pub stream_definition {𝓁} : Ghost {𝓁} → Definition {𝓁}
 stream_definition ghost = record {
   owned = λ m _.
-      fgiven (stage_of (calls_in (history_in m)) ≡ standard)
+      fgiven (stage_of (calls_in (history_in m)) ≡ started)
         (ftoken ghost (origin_in m) (id_in m) (history_in m));
   lent = λ _ _ _. ffalse;
   pinned = none;

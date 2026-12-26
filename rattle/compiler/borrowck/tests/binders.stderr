@@ -1,52 +1,52 @@
-error: this has to work for every lifetime, and doesn't
+error[not-every-lifetime]: this has to work for every lifetime, and doesn't
   --> binders.rt:13:1
    |
 13 | impl BadSupertrait for u8 {}
    | ^
 
-error: this has to work for every lifetime, and doesn't
+error[not-every-lifetime]: this has to work for every lifetime, and doesn't
   --> binders.rt:19:1
    |
 19 | impl BadAssociated for u8 { type With = fn(&'static u8) -> u8; }
    | ^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> binders.rt:27:86
    |
 27 | fn bad_longer<'a, F: Implies<'a>>(f: &F, r: &'a u8, u: &'static ()) -> &'static u8 { first(f, r, u) }
    |                                                                                      ^^^^^^^^^^^^^^
 
-error: this has to work for every lifetime, and doesn't
+error[not-every-lifetime]: this has to work for every lifetime, and doesn't
   --> binders.rt:37:1
    |
 37 | impl<F: Fn(&'static u8)> BadDerived for Calls<F> {}
    | ^
 
-error: this has to work for every lifetime, and doesn't
+error[not-every-lifetime]: this has to work for every lifetime, and doesn't
   --> binders.rt:47:87
    |
 47 | fn bad_for_one_lifetime<'a>(f: fn(&dyn for<'x> Takes<'x>), it: &'a dyn Takes<'a>) { f(it) }
    |                                                                                       ^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> binders.rt:60:59
    |
 60 | fn bad_argument_outlives<T: Family>() { shorten::<T>(&|_, x| x) }
    |                                                           ^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> binders.rt:75:96
    |
 75 | fn bad_below<'a, T: Family>(it: &(T, u8)) { let _: &dyn for<'r> Below<'r, 'a, &'r T::Of<'a>> = it; }
    |                                                                                                ^^
 
-error: this has to work for every lifetime, and doesn't
+error[not-every-lifetime]: this has to work for every lifetime, and doesn't
   --> binders.rt:76:96
    |
 76 | fn bad_above<T: Family>(it: &(T, u8)) { let _: &dyn for<'r, 'a> Above<'r, 'a, &'r T::Of<'a>> = it; }
    |                                                                                                ^^
 
-error: this has to work for every lifetime, and doesn't
+error[not-every-lifetime]: this has to work for every lifetime, and doesn't
    --> binders.rt:102:21
     |
 102 | fn bad_reversed() { reverse::<u8, u8>() }

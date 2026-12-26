@@ -410,7 +410,7 @@ fn redirect(to: &str) -> Response {
 }
 
 fn note_json(note: &Note) -> Value {
-    Value::Object(vec![("id".into(), Value::Number(note.id as f64)), ("text".into(), Value::String(note.text.clone()))])
+    Value::Object(vec![("id".into(), Value::Number(note.id as f64)), ("text".into(), Value::String(note.text.clone()))].into())
 }
 
 // ---- input ----------------------------------------------------------------------------------------

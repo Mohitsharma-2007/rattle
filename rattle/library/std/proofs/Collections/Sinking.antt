@@ -19,7 +19,7 @@ from std.List use List, [], ◌∷◌
 use std.List.Perm
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
-permutes : {A : Type 0} {a b : List A} → Reorders always_less a b → Perm a b
+pub permutes : {A : Type 0} {a b : List A} → Reorders always_less a b → Perm a b
 permutes (stays _) = Perm.rfl
 permutes (behind x _ _ rest) = Perm.cons x (permutes rest)
 permutes (passes x y rest _) = Perm.swap y x rest
@@ -87,9 +87,9 @@ collections-binary_heap-make_heap-returns-clause-order g known =
     from_the_root g.T-Ord.cmp (sym known.end-elements)
       (subst (IsHeapFrom g.T-Ord.cmp it.elements) done it.invariant.1)
 
-pub collections-binary_heap-impl-BinaryHeap-T-into_sorted_vec-returns :
-    needs.collections-binary_heap-impl-BinaryHeap-T-into_sorted_vec-returns-goal
-collections-binary_heap-impl-BinaryHeap-T-into_sorted_vec-returns g known =
+pub collections-binary_heap-impl-BinaryHeap-T-A-into_sorted_vec-returns :
+    needs.collections-binary_heap-impl-BinaryHeap-T-A-into_sorted_vec-returns-goal
+collections-binary_heap-impl-BinaryHeap-T-A-into_sorted_vec-returns g known =
     let heap =
       subst (IsHeap g.T-Ord.cmp) (sym known.as_mut_slice.ensures.before)
         known.invariant_of-self.order in

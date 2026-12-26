@@ -261,3 +261,34 @@ from x = from
     (name)
     (sign)
     (name)))
+
+====================================
+An instances line, and from a name
+====================================
+
+pub instances ring = (ring_monoid, ring_group)
+instances s = (a, b)
+instances = x
+
+---
+
+(source_file
+  (instances_declaration
+    (keyword)
+    (keyword)
+    (name)
+    (sign)
+    (parentheses
+      (name)
+      (name)))
+  (instances_declaration
+    (keyword)
+    (name)
+    (sign)
+    (parentheses
+      (name)
+      (name)))
+  (clause
+    (name)
+    (sign)
+    (name)))

@@ -10,7 +10,7 @@ turned on its side, and a table with many columns gets smaller letters.
 
 Nobody has to redraw anything when a feature is done. A pull request that sets
 a checklist row to Yes is enough: the stats job (tools/site-stats) runs this
-with --publish on main every few minutes and commits the drawings and
+with --publish on main about every six minutes and commits the drawings and
 tables.json to openrattleorg/stats. The README shows the drawings from there,
 site/live-tables.js puts tables.json into the page, and build_site.sh writes
 the same tables into the page it builds. So neither the README nor the page in

@@ -81,6 +81,12 @@ pub taken_twice_word :
 taken_twice_word a b c bit =
     rw (sub_word (at Size.S64 BinOp.Sub a b) c, sub_word a b, word_minus a b c) omega
 
+-- a number that a line adds takes away what gives 2 ^ 64 with it
+pub added_back : (a n : ℕ)
+    → n < 2 ^ 64
+    → at Size.S64 BinOp.Add a n ≡ at Size.S64 BinOp.Sub a ((2 ^ 64 - n) % 2 ^ 64)
+added_back a n small = rw (add_word a n, sub_word a ((2 ^ 64 - n) % 2 ^ 64)) omega
+
 -- the first flag says whether a + b reached 2 ^ 64
 first_flag : (a b u r f : ℕ)
     → a < 2 ^ 64

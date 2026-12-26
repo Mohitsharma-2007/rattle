@@ -196,6 +196,37 @@ class LockTests(unittest.TestCase):
         self.run_lock("--archives", str(self.cache))
         self.assertEqual(self.lock()["packages"][0]["requires"], {})
 
+    def test_an_archive_that_is_here_counts_beside_one_that_is_downloaded(self):
+        entries = {"core": self.https_entry("core"), "near": self.file_entry("near"),
+                   "http": self.https_entry("http", requires={"core": "0.1.0"})}
+        write_program(self.prog, entries)
+        locks = []
+        for away in ("core", "http"):
+            file = self.cache / (away + "-0.1.0.zip")
+            data, asked = file.read_bytes(), []
+            file.unlink()
+            self.lock_path.unlink(missing_ok=True)
+            with served(lambda url: asked.append(url) or data), _cwd(self.prog):
+                code, _, err = run_cargo_rattle("lock", "--archives", str(self.cache))
+            file.write_bytes(data)
+            self.assertEqual(code, 0, err)
+            self.assertEqual(asked, [entries[away]["url"]])
+            locks.append(self.lock())
+        self.assertEqual({p["name"]: p["requires"] for p in locks[0]["packages"]},
+                         {"core": {}, "http": {"core": "0.1.0"}, "near": {}})
+        self.assertEqual(locks[0], locks[1])
+
+    def test_a_wrong_archive_that_is_here_is_named_beside_a_download(self):
+        core, http = self.https_entry("core"), self.https_entry("http")
+        write_program(self.prog, {"core": dict(core, sha256="0" * 64), "http": http})
+        data = (self.cache / "http-0.1.0.zip").read_bytes()
+        (self.cache / "http-0.1.0.zip").unlink()
+        with served(lambda url: data), _cwd(self.prog):
+            code, _, err = run_cargo_rattle("lock", "--archives", str(self.cache))
+        self.assertEqual(code, 1)
+        self.assertIn("core: core-0.1.0.zip has another sha256", err)
+        self.assertFalse(self.lock_path.exists())
+
     def test_offline_without_the_archive_or_a_lock_is_refused(self):
         write_program(self.prog, {"http": self.https_entry("http")})
         _, err = self.run_lock("--offline", code=1)
@@ -218,6 +249,20 @@ class LockTests(unittest.TestCase):
         write_program(self.prog, {"http": newer})
         _, err = self.run_lock("--offline", code=1)
         self.assertIn("http: its archive is not here", err)
+
+    def test_offline_reuses_the_old_lock_when_the_url_moved_and_the_sha256_is_the_same(self):
+        entry = self.https_entry("http", requires={"core": "0.1.0"})
+        core = self.file_entry("core")
+        write_program(self.prog, {"http": entry, "core": core})
+        self.run_lock("--archives", str(self.cache))
+        before = self.lock()
+        moved = dict(entry, url="https://mirror.example.org/http-0.1.0.zip")
+        write_program(self.prog, {"http": moved, "core": core})
+        self.run_lock("--offline")  # the sha256 is the same: the old lock says what it requires
+        old = {p["name"]: p for p in before["packages"]}
+        new = {p["name"]: p for p in self.lock()["packages"]}
+        self.assertEqual(new["http"]["requires"], old["http"]["requires"])
+        self.assertEqual(new["http"]["source"]["url"], moved["url"])
 
     # --locked
 

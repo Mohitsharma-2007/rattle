@@ -1,0 +1,24 @@
+files:
+  - {"path": "rattle/library/third_party/rust/std/src/macros.rt", "change": "edited", "why": "`panic_2015!`, `assert_2015!`, `debug_assert_2015!` and `unreachable_2015!`, which take a lone argument as the message (#1500)"}
+  - {"path": "rattle/library/third_party/rust/core/src/macros.rt", "change": "edited", "why": "`panic_2015!`, `assert_2015!` and `debug_assert_2015!`, which take a lone argument as the message (#1500)"}
+  - {"path": "rattle/library/std/src/panic.rt", "change": "edited", "why": "The message of a `panic_any` that is given a `&'static str` is that text (#1500)"}
+  - {"path": "rattle/library/std/src/panic/hook.rt", "change": "edited", "why": "`payload`'s comment tells what an older edition's `panic!` gives (#1500)"}
+  - {"path": "rattle/compiler/resolve/src/macros/finder.rt", "change": "edited", "why": "A call of `panic!` and the like leads to its older form in a `.rs` file of an edition before 2021 (#1500)"}
+  - {"path": "rattle/third_party/rust/compiler/syntax/expand/src/docs.rt", "change": "edited", "why": "The copy of a call's arguments has an older edition's tokens for a C string (#1500)"}
+  - {"path": "rattle/compiler/syntax/expand/src/derive.rt", "change": "edited", "why": "A derive reads its type in the newest edition's tokens (#1500)"}
+  - {"path": "rattle/compiler/syntax/expand/src/splice.rt", "change": "edited", "why": "A call's arguments are read in the edition of their file (#1500)"}
+  - {"path": "rattle/compiler/syntax/expand/src/rules.rt", "change": "edited", "why": "A C string in the rules of an older edition is split (#1500)"}
+  - {"path": "rattle/compiler/syntax/expand/src/lib.rt", "change": "edited", "why": "The module `older_text`, which splits a C string as older editions do (#1500)"}
+  - {"path": "rattle/compiler/syntax/expand/src/conditions.rt", "change": "edited", "why": "`Configuration::NEWEST_EDITION` is public, since name resolution reads it (#1500)"}
+  - {"path": "rattle/compiler/resolve/src/collect/options.rt", "change": "edited", "why": "`read_extensions` also tells the editions before 2018 apart (#1500)"}
+  - {"path": "rattle/compiler/resolve/src/names.rt", "change": "edited", "why": "`::` is the crate's root in a module of 2015 (#1500)"}
+  - {"path": "rattle/compiler/resolve/src/names/lookup.rt", "change": "edited", "why": "The given crates count as names of the root in 2015 (#1500)"}
+  - {"path": "rattle/compiler/resolve/src/names/imports.rt", "change": "edited", "why": "An import of 2015 knows that its path starts at the root, and waits for the root's names (#1500)"}
+  - {"path": "rattle/compiler/resolve/src/names/imports/follow.rt", "change": "edited", "why": "Follows the first name of such a path from the root (#1500)"}
+  - {"path": "rattle/compiler/resolve/src/names/imports/order.rt", "change": "edited", "why": "Looks for contested first names where the path starts (#1500)"}
+  - {"path": "rattle/third_party/rust/compiler/resolve/src/collect.rt", "change": "edited", "why": "The names of a file know its edition while it is collected, and `pub(in a::b)` starts at the root in 2015 (#1500)"}
+  - {"path": "rattle/compiler/resolve/src/macros/imports.rt", "change": "edited", "why": "A block's import of 2015 leads a macro's path to the root (#1500)"}
+  - {"path": "rattle/compiler/resolve/src/macros/bodies.rt", "change": "edited", "why": "Passes the edition to the imports of a block (#1500)"}
+  - {"path": "rattle/compiler/cli/src/arguments.rt", "change": "edited", "why": "The help of `--edition` names what else an older one changes (#1500)"}
+  - {"path": "rattle/tests/dialect/README.md", "change": "edited", "why": "`panic!`, C strings and the paths of 2015 in the older editions (#1500)"}
+  - {"path": "rattle/compiler/typeck/src/checker/control/lets.rt", "change": "edited", "why": "Before 2024 a later use gives the type of a variable that starts with a jump (#1500)"}

@@ -1,0 +1,73 @@
+{
+  "about": "Public projects that are built before a release, by .github/workflows/outside-projects.yml. .github/scripts/outside_projects.py says what each field means.",
+  "projects": [
+    {
+      "name": "boros",
+      "repository": "https://github.com/RattleSolana/boros",
+      "commit": "09a130a8bb7bd44781cc690d7bc270a6489f7969",
+      "rattle": "third_party/rattle",
+      "minutes": 150,
+      "steps": [
+        ["build", "--output_groups=code", "--norun_validations", "//..."],
+        ["build", "//examples/demo"]
+      ]
+    },
+    {
+      "name": "eth-rattle",
+      "repository": "https://github.com/jiayaoqijia/eth-rattle",
+      "commit": "dc562247dd3e25672b29467fdfb1e0894cb6e1ed",
+      "rattle": "../rattle/rattle",
+      "minutes": 150,
+      "steps": [
+        ["build", "--output_groups=code", "--norun_validations", "//..."],
+        ["build", "//..."]
+      ]
+    },
+    {
+      "name": "ml-with-rattle",
+      "repository": "https://github.com/ZW471/ml-with-rattle",
+      "commit": "1a5abb042afaebf0bb3996f31bef2174509c0153",
+      "rattle": "../rattle/rattle",
+      "minutes": 150,
+      "steps": [
+        ["build", "--output_groups=code", "--norun_validations", "//crates/...", "//tools/..."],
+        ["test", "//crates/..."]
+      ]
+    },
+    {
+      "name": "opentick",
+      "repository": "https://github.com/RitOnchain/opentick",
+      "commit": "5ca2a77fc4cc3e97cfd19509753653a6c237b265",
+      "rattle": "../rattle/rattle",
+      "minutes": 150,
+      "steps": [
+        ["build", "--output_groups=code", "--norun_validations", "//..."],
+        ["build", "//crates/server:opentick"],
+        ["test", "//tests:conformance_test"]
+      ]
+    },
+    {
+      "name": "ratnes",
+      "repository": "https://github.com/mikolalysenko/ratnes",
+      "commit": "644101a7d218a88fed33b93d7bcf892b6640c11e",
+      "rattle": "../rattle/rattle",
+      "minutes": 150,
+      "steps": [
+        ["build", "--output_groups=code", "--norun_validations", "//..."],
+        ["build", "//crates/cart"]
+      ]
+    },
+    {
+      "name": "rattlesnake",
+      "repository": "https://github.com/BastianMIllan/rattlesnake",
+      "commit": "d53121d88195690592cad1f2e6d0c5fe88fbdada",
+      "rattle": "../rattle/rattle",
+      "minutes": 150,
+      "steps": [
+        ["build", "--output_groups=code", "--norun_validations", "//vm", "//fang/memory", "//fang/checker"],
+        ["build", "//fang/memory", "//fang/checker"]
+      ]
+    }
+  ],
+  "looked_at": []
+}

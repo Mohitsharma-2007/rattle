@@ -117,7 +117,8 @@ fn first_keyword(sql: &str) -> &str {
             i += 1;
         }
         if i + 1 < bytes.len() && bytes[i] == b'-' && bytes[i + 1] == b'-' {
-            while i < bytes.len() && bytes[i] != b'\n' {
+            // PostgreSQL ends a line comment at a carriage return too.
+            while i < bytes.len() && !matches!(bytes[i], b'\n' | b'\r') {
                 i += 1;
             }
             continue;

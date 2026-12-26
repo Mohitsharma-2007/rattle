@@ -12,6 +12,6 @@ unsafe extern "system-unwind" {
 }
 
 unsafe extern "system" {
-    // A static of a block isn't supported, whatever the convention.
-    static NAME: u32;
+    // Outside Windows this is C's convention, so a static can be here, but it can't have a value.
+    static NAME: u32 = 1;
 }

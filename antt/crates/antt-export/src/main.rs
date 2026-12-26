@@ -508,7 +508,17 @@ fn run() -> ExitCode {
                     .expect("memory takes it");
                 bytes
             }
-            false => antt_export::file::write_under::<Decides>(&g, &header),
+            false => match antt_export::file::write_under::<Decides>(&g, &header) {
+                Ok(bytes) => bytes,
+                Err(name) => {
+                    return fail(
+                        1,
+                        format!(
+                            "{out} is not written: the definition {name} has no body to export"
+                        ),
+                    );
+                }
+            },
         };
         // whole or not at all: written to OUT.partial, which is then moved onto OUT. (What bears
         // either name is this command's own, or nothing: [`in_the_way`]. An older OUT.partial is

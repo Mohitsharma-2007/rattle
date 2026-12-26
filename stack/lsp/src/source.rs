@@ -45,12 +45,13 @@ pub struct Decl {
     pub elsewhere: bool,
 }
 
-/// A variable, and where its name means it.
+/// A variable or type parameter, and where its name means it.
 #[derive(Debug)]
 pub struct Bind {
     pub name: String,
     pub at: Range<usize>,
     pub live: Range<usize>,
+    pub is_type: bool,
 }
 
 /// An `impl` with braces.
@@ -337,6 +338,9 @@ impl<'a> Reader<'a> {
         let Some(token) = self.tokens.get(name).filter(|t| t.kind == Kind::Word) else {
             return;
         };
+        if matches!(what, What::Fn | What::Struct | What::Union | What::Enum | What::Trait | What::Type) {
+            self.type_parameters(name + 1, all - 1);
+        }
         let above = if first == 0 { 0 } else { self.end(first - 1) };
         let from = self.docs.partition_point(|(at, _)| *at < above);
         let to = self.docs.partition_point(|(at, _)| *at < token.start);
@@ -353,6 +357,41 @@ impl<'a> Reader<'a> {
             member: owner.is_some_and(|(_, member)| member),
             elsewhere: what == What::Mod && self.is(end, ";"),
         });
+    }
+
+    /// Only the first word of each parameter can declare a type. Commas in
+    /// bounds and defaults belong to the nested list, and -> closes no list.
+    fn type_parameters(&mut self, open: usize, end: usize) {
+        if !self.is(open, "<") {
+            return;
+        }
+        let mut at = open;
+        let mut depth = 0;
+        while at < end {
+            if at == open || (depth == 0 && self.is(at, ",")) {
+                let param = self.after_attributes(at + 1, end);
+                let next = param + 1;
+                if param < end && let Some(name) = self.word(param)
+                    && (self.is(next, ",") || self.is(next, ">") || self.is(next, "=")
+                        || (self.is(next, ":") && !self.is(next, "::")))
+                {
+                    self.binds.push(Bind {
+                        name: name.to_owned(),
+                        at: self.start(param)..self.end(param),
+                        live: self.start(open)..self.start(end),
+                        is_type: true,
+                    });
+                }
+            } else if self.is(at, "<") {
+                depth += 1;
+            } else if self.is(at, ">") && !self.is(at - 1, "->") {
+                if depth == 0 {
+                    break;
+                }
+                depth -= 1;
+            }
+            at = self.after(at);
+        }
     }
 
     /// Reads the items of `at..end`, which can also be statements.
@@ -469,10 +508,11 @@ impl<'a> Reader<'a> {
     /// `impl<T> Trait for some::Type<T> where .. { .. }`, from after the first word.
     fn implementation(&mut self, [first, start, at]: [usize; 3], end: usize, depth: usize) -> usize {
         let open = self.find(at, end, &["{", ";"]);
+        let close = if self.is(open, "{") { self.pairs[open].min(end) } else { open };
+        self.type_parameters(at, close);
         if !self.is(open, "{") {
             return open + 1;
         }
-        let close = self.pairs[open].min(end);
         // The last name outside `<>`, starting again at each `for`.
         let (mut angles, mut of, mut is_of_trait) = (0usize, None, false);
         for i in at..open {
@@ -693,7 +733,7 @@ impl<'a> Reader<'a> {
             // From the token before, so that the space after it counts too.
             let from = self.end(live.start.saturating_sub(1));
             let live = from..self.start(live.end).max(from);
-            self.binds.push(Bind { name: name.to_owned(), at: place, live });
+            self.binds.push(Bind { name: name.to_owned(), at: place, live, is_type: false });
         }
     }
 }

@@ -1,0 +1,109 @@
+# Publish your app's built programs as a GitHub release, with their SHA-256
+# sums (#1433). This is a workflow for your app's own repository, not for this
+# one: copy it to .github/workflows/release.yml there, and change two things,
+# the Build step and FILES. Then push a tag:
+#
+#     git tag v1.0 && git push origin v1.0
+#
+# It makes a draft release, uploads the files and SHA256SUMS, downloads them
+# back, checks every sum, and only then publishes the release. It stops, with
+# the release still a draft or not made at all, when a file in FILES was not
+# built, when two files have the same name, or when a file or a sum is missing
+# from the release.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  # To make the release and upload to it.
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      # The files to publish, one per line, from the repository's root. A
+      # release names each file by its own name, so two of them can't share one.
+      FILES: |
+        target/release/hello
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Change this step to your build. It must write every file in FILES.
+      # With a Rattle compiler package unpacked into $RUNNER_TEMP/rattle and
+      # cargo rattle on PATH (stack/cargo-rattle/README.md, "Start a program"):
+      #   cargo rattle build --release --compiler "$RUNNER_TEMP/rattle"
+      - name: Build
+        run: |
+          echo "::error::Build is a stand-in: change this step to your app's build"
+          exit 1
+
+      - name: Write SHA256SUMS
+        run: |
+          set -euo pipefail
+          mkdir release
+          count=0
+          while IFS= read -r file; do
+            [ -n "$file" ] || continue
+            if [ ! -f "$file" ] || [ ! -s "$file" ]; then
+              echo "::error::$file was not built: it is missing or empty"
+              exit 1
+            fi
+            name=$(basename -- "$file")
+            if [ "$name" = SHA256SUMS ] || [ -e "release/$name" ]; then
+              echo "::error::two files to publish are named $name"
+              exit 1
+            fi
+            cp -- "$file" "release/$name"
+            count=$((count + 1))
+          done <<< "$FILES"
+          if [ "$count" -eq 0 ]; then
+            echo "::error::FILES names no file to publish"
+            exit 1
+          fi
+          cd release
+          sha256sum -- * > "$RUNNER_TEMP/SHA256SUMS"
+          mv "$RUNNER_TEMP/SHA256SUMS" SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Upload to a draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$TAG" --draft --verify-tag --title "$TAG" release/*
+
+      # Download what the release holds and check it against what was built:
+      # the same names, each with its sum, and every sum right.
+      - name: Check the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/download"
+          gh release download "$TAG" --dir "$RUNNER_TEMP/download"
+          cd "$RUNNER_TEMP/download"
+          if ! diff <(ls -A "$GITHUB_WORKSPACE/release") <(ls -A); then
+            echo "::error::the release does not hold the files that were built"
+            exit 1
+          fi
+          # The sums written above cover every built file, so the same
+          # SHA256SUMS means each file in the release has its sum.
+          if ! cmp -s SHA256SUMS "$GITHUB_WORKSPACE/release/SHA256SUMS"; then
+            echo "::error::the release's SHA256SUMS is not the one that was written"
+            exit 1
+          fi
+          sha256sum --check --strict SHA256SUMS
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release edit "$TAG" --draft=false

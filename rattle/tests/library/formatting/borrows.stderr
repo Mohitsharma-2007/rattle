@@ -1,10 +1,10 @@
-error: a borrowed value doesn't live long enough
+error[short-lived-value]: a borrowed value doesn't live long enough
   --> borrows.rt:12:5
    |
 12 |     format_args!("{number}")
    |     ^^^^^^^^^^^^^^^^^^^^^^^^
 
-error: a borrowed value doesn't live long enough
+error[short-lived-value]: a borrowed value doesn't live long enough
   --> borrows.rt:13:1
    |
 13 | }
@@ -14,7 +14,7 @@ note: the borrow is at borrows.rt:12:5
 12 |     format_args!("{number}")
    |     ^^^^^^^^^^^^^^^^^^^^^^^^
 
-error: this is assigned while it is borrowed
+error[borrow-conflict]: this is assigned while it is borrowed
   --> borrows.rt:18:5
    |
 18 |     number = 2;
@@ -24,7 +24,7 @@ note: the borrow is at borrows.rt:17:21
 17 |     let arguments = format_args!("{number}");
    |                     ^^^^^^^^^^^^^^^^^^^^^^^^
 
-error: this is moved while it is borrowed
+error[borrow-conflict]: this is moved while it is borrowed
   --> borrows.rt:25:5
    |
 25 |     drop(text);

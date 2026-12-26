@@ -1,0 +1,21 @@
+-- Copyright 2026 Open Rattle contributors
+-- SPDX-License-Identifier: Apache-2.0
+
+from RattleGenerated.Prelude use ThisTarget
+mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+use Rattle.binary_heap.crate.needs {𝓁} as needs
+from Rattle.std.contracts use
+    collections-binary_heap-BinaryHeap-kept_invariants-Hidden,
+    collections-binary_heap-BinaryHeap-read-Hidden
+from std.List use mem-cons_self
+use std.List.Perm
+
+pub greatest-returns :
+    ⦃reads : collections-binary_heap-BinaryHeap-read-Hidden {𝓁}⦄
+    ⦃keeps : collections-binary_heap-BinaryHeap-kept_invariants-Hidden {𝓁}⦄
+    → needs.greatest-returns-goal
+greatest-returns _ known =
+    let top = known.pop-top.ensures.greatest known.in-Some.field-0 in
+    let added = Perm.subset (Perm.symm known.push.ensures.value) _ mem-cons_self in
+    grind only (top _ known.in-Some.is added)

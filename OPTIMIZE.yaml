@@ -14,9 +14,9 @@ rulings:
     findings:
       - id: OPT-OR-001
         ruling: "change"
-        status: pending-implementation
+        status: rejected
         summary: "New root `docs/`. Move `GOVERNANCE.yaml`, `ROADMAP.yaml`, `FORK-CHANGES.yaml`, `rfcs/` into it (`git mv`, one PR). `docs/` is a GitHub-detected folder, so a later CODE_OF_CONDUCT or SUPPORT adds no root entry. Linux keeps process docs under `Documentation/`; Rust keeps governance and RFCs out of the root"
-        enforced_by: "gate: set when landed"
+        enforced_by: "the owner's later order: the governing documents are YAML files at the root (DOCUMENTATION.yaml lists them)"
         revisit_when: "layout or CI structure changes"
       - id: OPT-OR-002
         ruling: "keep"
@@ -62,15 +62,15 @@ rulings:
         revisit_when: "layout or CI structure changes"
       - id: OPT-OR-009
         ruling: "change"
-        status: pending-implementation
+        status: rejected
         summary: "Order: merge #35, #57, #58 first (they edit `FORK-CHANGES.yaml`, `ROADMAP.yaml`, add `rfcs/0000-front-end.md`; a move under them gives rename and directory-rename conflicts). Then OPT-OR-010, then the move PR, then edit issue bodies"
-        enforced_by: "gate: set when landed"
+        enforced_by: "the owner's later order: the governing documents are YAML files at the root (DOCUMENTATION.yaml lists them)"
         revisit_when: "layout or CI structure changes"
       - id: OPT-OR-010
         ruling: "change"
         status: pending-implementation
         summary: "Add a link check to the PR gate before moving: every relative link in fork-owned `.md` files and every `blob/main/<path>` in `site/` and `.github/` resolves to a tracked file. Today nothing checks, and `ROADMAP.yaml` links `THREAT_MODEL.md` at root, which does not exist (real path `rattle/docs/THREAT_"
-        enforced_by: "gate: set when landed"
+        enforced_by: "partly: md_links.py checks relative links; links to this repository written as a full https address are not checked yet"
         revisit_when: "layout or CI structure changes"
       - id: OPT-OR-020
         ruling: "change (merge)"
@@ -110,63 +110,63 @@ rulings:
         revisit_when: "layout or CI structure changes"
       - id: OPT-OR-030
         ruling: "change"
-        status: pending-implementation
+        status: implemented
         summary: "`fork_changes.py` is run by no workflow on `main`; `FORK-CHANGES.yaml:8` says it 'checks this list'. Only unmerged #35 wires it in. (Run by hand today: 22 files, 22 rows, exit 0)"
-        enforced_by: "gate: set when landed"
+        enforced_by: "gate: .github/scripts/fork_changes.py, in the repo job of antt.yml"
         revisit_when: "layout or CI structure changes"
       - id: OPT-OR-031
         ruling: "change"
-        status: pending-implementation
+        status: implemented
         summary: "Neither script has a test. `trusted_base.py:9` offers `--paths` 'for tests'; no test exists. A wrong `trusted()` or a wrong diff filter passes CI"
-        enforced_by: "gate: set when landed"
+        enforced_by: "test: .github/scripts/test_fork_changes.py and test_trusted_base.py"
         revisit_when: "layout or CI structure changes"
       - id: OPT-OR-032
         ruling: "change"
-        status: pending-implementation
+        status: implemented
         summary: "`trusted-base.yml` checks out the PR and runs the PR's own `trusted_base.py` against the PR's own `CODEOWNERS`. A PR that deletes the `/antt/kernels/` and `/.github/` lines and edits a kernel gets `hit = []` and passes; a PR that makes the script `return 0` also passes"
-        enforced_by: "gate: set when landed"
+        enforced_by: "gate: trusted-base.yml takes the script and CODEOWNERS from the base branch"
         revisit_when: "layout or CI structure changes"
       - id: OPT-OR-033
         ruling: "change"
-        status: pending-implementation
+        status: implemented
         summary: "`trusted-base` is not a required check. Protection requires only `does this touch antt` and `release build (macOS arm64)`. A red trusted-base PR is mergeable"
-        enforced_by: "gate: set when landed"
+        enforced_by: "gate: ci-ok and trusted-base are the required checks on main"
         revisit_when: "layout or CI structure changes"
       - id: OPT-OR-034
         ruling: "change"
-        status: pending-implementation
+        status: implemented
         summary: "`trusted()` fails open on any pattern form it does not know. Measured: `*.rs`, `docs`, `/antt/crates/antt-*/` each match nothing, silently"
-        enforced_by: "gate: set when landed"
+        enforced_by: "test: .github/scripts/test_trusted_base.py (BadPattern refuses an unknown form)"
         revisit_when: "layout or CI structure changes"
       - id: OPT-OR-035
         ruling: "change (owner decision)"
         status: pending-implementation
         summary: "`soundness_text` accepts `n/a`, `- [ ] none`, or text inside a code fence. That is tolerable only if a human reads it, but CLAUDE.md lets agents merge their own PRs with `--admin`, which skips the code-owner review. For an agent's trusted-base PR nothing human stands in the path"
-        enforced_by: "gate: set when landed"
+        enforced_by: "partly: the owner paths need an owner-approved status; the text n/a is still accepted as a Soundness section"
         revisit_when: "layout or CI structure changes"
       - id: OPT-OR-036
         ruling: "change"
-        status: pending-implementation
+        status: implemented
         summary: "`fork_changes.py:20` relies on git's rename guess and on `diff.renames` config, omits typechanges (`T`), and opens `FORK-CHANGES.yaml` relative to the cwd while `trusted_base.py` uses `ROOT`"
-        enforced_by: "gate: set when landed"
+        enforced_by: "gate: fork_changes.py (--no-renames, --diff-filter=MDT, paths from ROOT)"
         revisit_when: "layout or CI structure changes"
       - id: OPT-OR-037
         ruling: "change"
-        status: pending-implementation
+        status: implemented
         summary: "A row passes with an empty Why, or with 'edited' for a file that is deleted"
-        enforced_by: "gate: set when landed"
+        enforced_by: "gate: fork_changes.py problems()"
         revisit_when: "layout or CI structure changes"
       - id: OPT-OR-038
         ruling: "change"
-        status: pending-implementation
+        status: implemented
         summary: "`MAINTAINERS` `T:` is a second trusted list and already disagrees with CODEOWNERS: `antt/lib/` sits in an Orphan section with no `T:`; `antt/tools/`, `devloop.sh`, `Cargo.lock`, `rust-toolchain.toml`, `rattle/reference/`, `lakefile.lean`, `lean-toolchain`, `third_party` have no `T:` at all. CODEOWNE"
-        enforced_by: "gate: set when landed"
+        enforced_by: "gate: MAINTAINERS has no T: lines; codeowners.py --check compares the owned paths"
         revisit_when: "layout or CI structure changes"
       - id: OPT-OR-039
         ruling: "change"
-        status: pending-implementation
+        status: implemented
         summary: "`welcome.yml` on `pull_request_target`: 9 of 9 runs are `startup_failure` (latest: run 50489847180, PR #58); the `issues` trigger succeeds 14 of 14. No first PR has ever been greeted. Cause not established from the API; the run page states it"
-        enforced_by: "gate: set when landed"
+        enforced_by: "gate: welcome.yml greets on a schedule instead of pull_request_target"
         revisit_when: "layout or CI structure changes"
       - id: OPT-OR-040
         ruling: "change"
@@ -178,13 +178,13 @@ rulings:
         ruling: "change"
         status: pending-implementation
         summary: "'Check it again from the cache' (`antt.yml:88-92`, `platforms.yml:58-62`) fails only if stderr has one sentence. A cache that silently rechecks everything, or a reworded message, passes"
-        enforced_by: "gate: set when landed"
+        enforced_by: "partly: antt.yml counts the modules loaded; platforms.yml does not yet"
         revisit_when: "layout or CI structure changes"
       - id: OPT-OR-042
         ruling: "change"
-        status: pending-implementation
+        status: implemented
         summary: "`antt/docs/first-proof/` (project + `Lib.antt`) is checked by nothing, though CONTRIBUTING:107 says shown output comes from a real run"
-        enforced_by: "gate: set when landed"
+        enforced_by: "gate: .github/scripts/first_proof.py"
         revisit_when: "layout or CI structure changes"
       - id: OPT-OR-043
         ruling: "keep"
@@ -194,21 +194,21 @@ rulings:
         revisit_when: "layout or CI structure changes"
       - id: OPT-OR-044
         ruling: "change (land #35)"
-        status: pending-implementation
+        status: implemented
         summary: "On `main`, `cancel-in-progress: true` lets a later merge cancel an earlier merge's gate; required checks are per-job names, and a renamed job stops being required. #35 fixes all three"
-        enforced_by: "gate: set when landed"
+        enforced_by: "gate: antt.yml cancel-in-progress only for pull requests; ci-ok is the one required job"
         revisit_when: "layout or CI structure changes"
       - id: OPT-OR-045
         ruling: "change"
-        status: pending-implementation
+        status: implemented
         summary: "`site/` content is unchecked and drifts: FAQ is written twice (JSON-LD 5 questions, visible table 4); line 133 still asks for 'a first-proof tutorial' that exists; line 124 hard-codes '2178 declarations'; `sitemap.xml` dates are typed by hand; `llms.txt` roadmap lists only #1"
-        enforced_by: "gate: set when landed"
+        enforced_by: "gate: .github/scripts/site_faq.py; build_site.sh dates the sitemap from git"
         revisit_when: "layout or CI structure changes"
       - id: OPT-OR-046
         ruling: "change"
-        status: pending-implementation
+        status: implemented
         summary: "`claim.yml`: `/release` from someone never assigned posts 'it's open for anyone to /claim' even while others hold it; `$WHO` is spliced into a jq program (`:34`)"
-        enforced_by: "gate: set when landed"
+        enforced_by: "gate: claim.yml answers a release by someone not assigned, and the login goes to jq as data"
         revisit_when: "layout or CI structure changes"
       - id: OPT-OR-047
         ruling: "keep"
@@ -222,3 +222,33 @@ rulings:
         summary: "Unmet goal: no required check runs a test suite. The Linux landing gate is advisory; the required macOS job only builds and checks `lib`. `ROADMAP.yaml` says so honestly ('Tier 1: none yet')"
         enforced_by: "judgement: specialist keep/reject verdict"
         revisit_when: "layout or CI structure changes"
+  - id: ci-2026-12-23
+    specialist: mythos (claude-mythos-5-2)
+    applicable_entries: []
+    repo_commit_read: fcaa3853f
+    review: "The question was why few pull requests merged on 22 and 23 December. The queue was not clogged: a passing pull request run took 88, 48 and 12 minutes (median) on 21, 22 and 23 December."
+    findings:
+      - id: CI-001
+        ruling: "change"
+        status: implemented
+        summary: "Two pull requests that each change an upstream file conflict in the one list FORK-CHANGES.yaml, and GitHub runs no CI on a pull request that conflicts. A pull request can now bring its rows in a file of its own, fork-changes/NAME.yaml"
+        enforced_by: "test: .github/scripts/test_fork_changes_parts.py and its planted bugs in ci_controls.py"
+        revisit_when: "FORK-CHANGES.yaml is no longer the file most pull requests conflict in"
+      - id: CI-002
+        ruling: "change"
+        status: implemented
+        summary: "46 of 63 open pull requests conflicted with main, and the merge bot told their authors there was nothing to do. It now names the files in conflict and whose move it is"
+        enforced_by: "test: .github/scripts/test_automerge_gate.py and its planted bugs in ci_controls.py"
+        revisit_when: "GitHub runs CI on a pull request that conflicts"
+      - id: CI-003
+        ruling: "change (owner decision)"
+        status: pending-implementation
+        summary: "Main had no green verdict for 21 hours because its macOS job got no machine 125 times of 148, with no real failure, and the merge bot waits for that verdict. Take the macOS release build out of the verdict for each push, or let the newest run that has a verdict decide"
+        enforced_by: "none yet: it changes a merge rule, which the owner decides"
+        revisit_when: "the owner decides"
+      - id: CI-004
+        ruling: "change (owner decision)"
+        status: pending-implementation
+        summary: "The hold label has no reason and no end; 20 pull requests carried it. A hold says why, and after 48 hours goes to the owner"
+        enforced_by: "none yet: it changes a merge rule, which the owner decides"
+        revisit_when: "the owner decides"

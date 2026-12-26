@@ -1,0 +1,35 @@
+# Copyright 2026 Open Rattle contributors
+# SPDX-License-Identifier: Apache-2.0
+
+files:
+  - {"path": "rattle/compiler/backend/codegen/baseline/refinement/lemmas/Calls/Returning.antt", "change": "edited", "why": "Proves the frame that never writes below `rsp` (#294)"}
+  - {"path": "rattle/compiler/backend/codegen/baseline/refinement/lemmas/Prologue/Opening.antt", "change": "edited", "why": "Proves the frame that never writes below `rsp` (#294)"}
+  - {"path": "rattle/compiler/backend/codegen/baseline/refinement/lemmas/Prologue/Return.antt", "change": "edited", "why": "Proves the frame that never writes below `rsp` (#294)"}
+  - {"path": "rattle/compiler/backend/codegen/baseline/refinement/lemmas/Thunks/Calling.antt", "change": "edited", "why": "Proves the frame that never writes below `rsp` (#294)"}
+  - {"path": "rattle/compiler/backend/codegen/baseline/refinement/lemmas/Thunks/Leaving.antt", "change": "edited", "why": "Proves the frame that never writes below `rsp` (#294)"}
+  - {"path": "rattle/compiler/backend/codegen/baseline/refinement/specs/Internal/Call.antt", "change": "edited", "why": "States the frame that never writes below `rsp` (#294)"}
+  - {"path": "rattle/compiler/backend/codegen/baseline/refinement/specs/Internal/Prologue.antt", "change": "edited", "why": "States the frame that never writes below `rsp` (#294)"}
+  - {"path": "rattle/compiler/backend/codegen/baseline/refinement/specs/Internal/Thunk.antt", "change": "edited", "why": "States the frame that never writes below `rsp` (#294)"}
+  - {"path": "rattle/compiler/backend/codegen/baseline/specs/Frames/Slots.antt", "change": "edited", "why": "States the frame that never writes below `rsp` (#294)"}
+  - {"path": "rattle/compiler/backend/codegen/baseline/specs/Thunks.antt", "change": "edited", "why": "States the frame that never writes below `rsp` (#294)"}
+  - {"path": "rattle/compiler/backend/codegen/baseline/src/call/results.rt", "change": "edited", "why": "Leaving a frame raises `rsp` only after `rbp` is read back (#294)"}
+  - {"path": "rattle/compiler/backend/codegen/baseline/src/prologue.rt", "change": "edited", "why": "A frame lowers `rsp` before it stores the caller's `rbp`: Windows has no red zone (#294)"}
+  - {"path": "rattle/compiler/backend/codegen/baseline/src/thunks.rt", "change": "edited", "why": "A thunk lowers `rsp` before it stores the caller's `rbp` (#294)"}
+  - {"path": "rattle/compiler/backend/abi/tables/assembly/src/Compile.antt", "change": "edited", "why": "A caller makes its callee frame above `rsp`: Windows has no red zone (#294)"}
+  - {"path": "rattle/compiler/backend/abi/tables/assembly/src/Machine.antt", "change": "edited", "why": "States the frame that a caller makes above its return address (#294)"}
+  - {"path": "rattle/compiler/backend/abi/tables/assembly/src/Proofs/Expressions.antt", "change": "edited", "why": "Proves the frame that a caller makes above its return address (#294)"}
+  - {"path": "rattle/compiler/backend/abi/tables/assembly/src/Proofs/Frames.antt", "change": "edited", "why": "Proves the frame that a caller makes above its return address (#294)"}
+  - {"path": "rattle/compiler/backend/abi/tables/assembly/src/Proofs/Procedures.antt", "change": "edited", "why": "Proves the frame that a caller makes above its return address (#294)"}
+  - {"path": "rattle/compiler/backend/abi/tables/assembly/src/Proofs/Registers.antt", "change": "edited", "why": "Proves the frame that a caller makes above its return address (#294)"}
+  - {"path": "rattle/compiler/backend/abi/tables/assembly/src/Proofs/Statements.antt", "change": "edited", "why": "Proves the frame that a caller makes above its return address (#294)"}
+  - {"path": "rattle/compiler/backend/abi/tables/assembly/src/Reserve.antt", "change": "edited", "why": "States the frame that a caller makes above its return address (#294)"}
+  - {"path": "rattle/compiler/backend/abi/tables/lemmas/Running/Matching.antt", "change": "edited", "why": "Proves the frame that a caller makes above its return address (#294)"}
+  - {"path": "rattle/compiler/backend/codegen/common/refinement/tests/lemmas/Generic.antt", "change": "edited", "why": "The wrapper's bytes with the frame that never writes below `rsp` (#294)"}
+  - {"path": "rattle/compiler/backend/codegen/common/refinement/tests/lemmas/Wrapping.antt", "change": "edited", "why": "The wrapper's bytes with the frame that never writes below `rsp` (#294)"}
+  - {"path": "rattle/compiler/backend/codegen/common/refinement/tests/lemmas/Written/WrapperCode.antt", "change": "edited", "why": "The wrapper's bytes with the frame that never writes below `rsp` (#294)"}
+  - {"path": "rattle/compiler/backend/codegen/common/refinement/tests/specs/Measure.antt", "change": "edited", "why": "The wrapper's bytes with the frame that never writes below `rsp` (#294)"}
+  - {"path": "rattle/compiler/backend/codegen/common/rules/lemmas/Wrapper/Opening.antt", "change": "edited", "why": "Proves the wrapper's frame that never writes below `rsp` (#294)"}
+  - {"path": "rattle/compiler/backend/codegen/common/rules/lemmas/Wrapper/Theorem.antt", "change": "edited", "why": "Proves the wrapper's frame that never writes below `rsp` (#294)"}
+  - {"path": "rattle/compiler/backend/codegen/common/rules/lemmas/Wrapper/Words.antt", "change": "edited", "why": "Proves the wrapper's frame that never writes below `rsp` (#294)"}
+  - {"path": "rattle/compiler/backend/codegen/common/tracking/specs/Shared/Wrapper.antt", "change": "edited", "why": "States the wrapper's frame that never writes below `rsp` (#294)"}
+  - {"path": "rattle/compiler/backend/codegen/optimizing/lowering/src/shared/wrapper.rt", "change": "edited", "why": "A shared function's wrapper opens and leaves its frame as every other generator does, never writing below `rsp` (#294)"}

@@ -80,6 +80,24 @@ fn a_catalog_finds_the_form_that_the_language_uses() {
 }
 
 #[test]
+fn a_plural_form_has_its_placeholders_filled() {
+    let catalog = Catalog::new("en")
+        .with("en", "files.one", "{number} file of {name}")
+        .with("en", "files.other", "{number} files of {name}, {{as is}}")
+        .with("pl", "files.few", "{name}: {number} pliki")
+        .with("pl", "files.other", "{name}: {number} pliku");
+    let ada = [("name", "Ada {number}")];
+    assert_eq!(catalog.format_plural("en", "files", 1, &ada), "1 file of Ada {number}");
+    assert_eq!(catalog.format_plural("en", "files", 5, &ada), "5 files of Ada {number}, {as is}");
+    assert_eq!(catalog.format_plural("pl-PL", "files", 3, &ada), "Ada {number}: 3 pliki");
+    assert_eq!(catalog.format_plural("pl", "files", "1.50", &[]), "{name}: 1.50 pliku");
+    // The form goes with the number, the text with what the page shows for it.
+    let shown = [("number", "1,234"), ("name", "Ada")];
+    assert_eq!(catalog.format_plural("en", "files", 1234, &shown), "1,234 files of Ada, {as is}");
+    assert_eq!(catalog.format_plural("en", "{number} folders", 2, &[]), "2 folders", "the key stands in");
+}
+
+#[test]
 fn a_user_gets_the_first_of_their_languages_that_the_catalog_has() {
     let catalog = Catalog::new("en")
         .with("en", "a", "")

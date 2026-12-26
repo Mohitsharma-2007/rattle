@@ -58,6 +58,8 @@ pub struct Server {
     has_tree: bool,
     /// Whether it can take changes for one version of a file.
     has_versions: bool,
+    /// Whether the editor prefers plain text for hover.
+    plain_hover: bool,
 }
 
 /// Serves until the editor says to exit or closes the input. Gives whether it
@@ -99,7 +101,7 @@ impl Server {
     /// `check` is the command that finds errors, or empty for none.
     pub fn new(check: Vec<String>) -> Server {
         let (workspace, check) = (Workspace::default(), Check::new(check));
-        Server { state: State::New, workspace, check, shown: HashSet::new(), has_tree: false, has_versions: false }
+        Server { state: State::New, workspace, check, shown: HashSet::new(), has_tree: false, has_versions: false, plain_hover: false }
     }
 
     /// Answers one message.
@@ -128,12 +130,17 @@ impl Server {
         match (&self.state, method) {
             (State::New, "initialize") => {
                 self.workspace.root = root(asked);
-                let can = |path: [&str; 3]| {
-                    let all = asked.get("capabilities");
-                    path.iter().try_fold(all?, |value, name| value.get(name)).map(|value| *value == Value::Bool(true))
+                let capability = |path: [&str; 3]| {
+                    path.iter().try_fold(asked.get("capabilities")?, |value, name| value.get(name))
                 };
-                self.has_tree = can(["textDocument", "documentSymbol", "hierarchicalDocumentSymbolSupport"]) == Some(true);
-                self.has_versions = can(["workspace", "workspaceEdit", "documentChanges"]) == Some(true);
+                let can = |path| capability(path) == Some(&Value::Bool(true));
+                self.has_tree = can(["textDocument", "documentSymbol", "hierarchicalDocumentSymbolSupport"]);
+                self.has_versions = can(["workspace", "workspaceEdit", "documentChanges"]);
+                // Formats are in preference order. Keep Markdown if none is known.
+                if let Some(Value::Array(formats)) = capability(["textDocument", "hover", "contentFormat"]) {
+                    self.plain_hover = formats.iter().filter_map(Value::as_str)
+                        .find(|&kind| matches!(kind, "plaintext" | "markdown")) == Some("plaintext");
+                }
                 self.state = State::Ready;
                 Ok(abilities())
             }
@@ -401,8 +408,12 @@ impl Server {
         let found = self.found(asked)?;
         let mut parts = Vec::new();
         for one in found.iter().take(MAX_HOVERS) {
-            let fence = fence(&one.code);
-            let mut part = format!("{fence}rust\n{}\n{fence}", one.code);
+            let mut part = if self.plain_hover {
+                one.code.clone()
+            } else {
+                let fence = fence(&one.code);
+                format!("{fence}rust\n{}\n{fence}", one.code)
+            };
             if !one.docs.is_empty() {
                 part.push_str(&format!("\n\n{}", one.docs));
             }
@@ -411,7 +422,8 @@ impl Server {
         if found.len() > MAX_HOVERS {
             parts.push(format!("and {} more with this name", found.len() - MAX_HOVERS));
         }
-        let contents = object([("kind", string("markdown")), ("value", string(&parts.join("\n\n---\n\n")))]);
+        let (kind, separator) = if self.plain_hover { ("plaintext", "\n\n") } else { ("markdown", "\n\n---\n\n") };
+        let contents = object([("kind", string(kind)), ("value", Value::String(parts.join(separator)))]);
         Some(object([("contents", contents)]))
     }
 

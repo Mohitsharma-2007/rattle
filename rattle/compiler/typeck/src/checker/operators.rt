@@ -195,6 +195,9 @@ impl<'src> Checker<'src> {
         ensures { Builds self.old.cx self.new.cx result }
     {
         let place = self.as_place(operand);
+        if is_mutable {
+            self.use_uniquely(place);
+        }
         let ty = self
             .cx
             .make(Head::Pointer { is_mutable }, &[], &[self.cx.ty(place)]);
@@ -433,6 +436,9 @@ impl<'src> Checker<'src> {
     ) -> Step
         ensures { Continues self.old.cx self.new.cx result }
     {
+        if written.is_none() && matches!(target.kind(), syntax::ExprKind::Field { .. }) {
+            self.assigned_field = Some(self.at(target.span()));
+        }
         if written.is_none() && is_destructuring(target) {
             self.expr(source, None, Rest::Destructured(target))
         } else if let Some(place) = self.leaf(target, None) {
@@ -453,6 +459,7 @@ impl<'src> Checker<'src> {
         ensures { Continues self.old.cx self.new.cx result }
     {
         let place = self.as_place(target);
+        self.use_uniquely(place);
         let Some(operator) = written else {
             return self.coerced(source, self.cx.ty(place), Rest::AssignedValue(span, place));
         };

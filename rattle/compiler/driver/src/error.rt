@@ -65,6 +65,8 @@ pub enum Error {
     /// A type or a future holds itself by value.
     InfiniteType,
     TypeTooLarge,
+    /// Its `repr` asks for a layout that isn't MIR's.
+    Misfit(field_order::Misfit),
     /// The backend gives no code for the item.
     Refused(codegen::Refusal),
     /// The crate doesn't list the target that code is being made for.
@@ -166,6 +168,15 @@ impl Error {
         match self {
             Error::Elaborate(error, _) => error.is_at_limit(),
             _ => matches!(self, Error::Borrows(borrowck::Error::EndlessType)),
+        }
+    }
+
+    /// The name that `rattle --explain` takes for it, if it has one.
+    pub fn code(&self) -> Option<&'static str> {
+        match self {
+            Error::Borrows(error) => error.code(),
+            Error::Elaborate(elaborate::Error::LosesLinear, _) => Some("lost-value"),
+            _ => None,
         }
     }
 

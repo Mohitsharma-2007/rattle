@@ -71,7 +71,7 @@ impl Resolver {
                 self.search.push(word.to_vec());
             }
         } else if keyword == "options".as_bytes() {
-            for word in words {
+            while let Some(word) = words.next() && !is_comment(word) {
                 self.read_option(word);
             }
         }

@@ -1,10 +1,10 @@
-error: this has to work for every lifetime, and doesn't
+error[not-every-lifetime]: this has to work for every lifetime, and doesn't
   --> upcasts.rt:11:61
    |
 11 | fn bad_more_general(it: &dyn Once) -> &dyn Takes<fn(&u8)> { it }
    |                                                             ^^
 
-error: this has to work for every lifetime, and doesn't
+error[not-every-lifetime]: this has to work for every lifetime, and doesn't
   --> upcasts.rt:12:81
    |
 12 | fn bad_less_general<'a>(it: &'a dyn Always) -> &'a dyn Takes<fn(&'static u8)> { it }

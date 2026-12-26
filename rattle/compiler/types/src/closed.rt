@@ -91,6 +91,7 @@ impl Sort {
             | Owns => Sort::Trait,
             Deref | DerefMut | DerefMove | DerefSlice | DerefSliceMut | DerefStr => Sort::Trait,
             DerefUnsized | DerefUnsizedMut | DynFnOnce | FromArray => Sort::Trait,
+            AsyncFn | AsyncFnMut | AsyncFnOnce => Sort::Trait,
             PartialEq | Eq | PartialOrd | Ord | Hash | Default | From | Into | FloatCast =>
                 Sort::Trait,
             Index | IndexMut | Subslice | Iterator | IntoIterator | Pattern => Sort::Trait,
@@ -119,7 +120,7 @@ impl Sort {
             FailedOperator => Sort::Function,
             ShiftAmount | SaturatingCast | RawTag => Sort::Function,
             ExternFnNew | DestroyLocals | EnterMain | LeaveMain => Sort::Function,
-            UnsafeCellNew | UnsafeCellRawGet => Sort::Function,
+            UnsafeCellNew | UnsafeCellRawGet | UnionFrom => Sort::Function,
             LoosePartialEq | LooseEq | LoosePartialOrd | LooseOrd | LooseHash => Sort::Trait,
             LooseBorrow | LooseEquivalent | LooseComparable => Sort::Trait,
             Spelled | FmtWrite => Sort::Trait,
@@ -647,6 +648,7 @@ fn parameters_of_lang(lang: LangItem) -> Option<usize>
         | LangItem::UnsafeCellRawGet
         | LangItem::BoxPin => Some(1),
         LangItem::OpenRef | LangItem::OpenMut | LangItem::OpenBox | LangItem::PinSlice => Some(2),
+        LangItem::UnionFrom => Some(2),
 
         LangItem::RangeFull | LangItem::RefStr | LangItem::RefCStr => Some(0),
         LangItem::Letters => Some(5),
@@ -673,6 +675,7 @@ fn parameters_of_lang(lang: LangItem) -> Option<usize>
         LangItem::Result | LangItem::ControlFlow | LangItem::CloneForCopy | LangItem::DropForCopy =>
             Some(2),
         LangItem::Fn | LangItem::FnMut | LangItem::FnOnce | LangItem::DynFnOnce => Some(3),
+        LangItem::AsyncFn | LangItem::AsyncFnMut | LangItem::AsyncFnOnce => Some(3),
         _ => None,
     }
 }

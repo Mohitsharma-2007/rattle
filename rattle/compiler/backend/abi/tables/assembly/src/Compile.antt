@@ -3,10 +3,10 @@
 
 -- Compiles the runtime's language to assembly.
 --
--- Every frame has the same size, and lies just below `rsp`, so a procedure has no prologue. A signal's
--- handler spares only the 128 bytes there. So the scratch words lie above the frames, and a caller
--- lowers `rsp` before it writes its callee's arguments. `r11` holds the address of the scratch words,
--- and the result is in `rax`.
+-- Every frame has the same size. A caller makes its callee's frame, which lies just above the return
+-- address, so a procedure has no prologue. Nothing below `rsp` is ever in use, since Windows spares
+-- no byte there: a caller lowers `rsp` before it writes its callee's arguments. The scratch words
+-- lie above the frames. `r11` holds their address, and the result is in `rax`.
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌^◌
 from RattleLanguage.Options use only_if
@@ -40,7 +40,7 @@ abbrev pub scratch_bytes : ℕ
 scratch_bytes = 8 * scratch_words
 
 abbrev pub home : Variable → Offset
-home number = down (8 * (number + 1))
+home number = up (8 * (number + 1))
 
 -- ## Expressions
 
@@ -176,13 +176,14 @@ test (compare comparison left right) otherwise =
     ▸ with_source (simple right) 1 (compute right 1)
         λ source. jump_unless comparison rcx source otherwise
 
--- It holds the arguments in temporaries, and leaves `rsp` just above the callee's frame.
+-- It holds the arguments in temporaries, and leaves `rsp` at the first variable of the callee's
+-- frame, where the call then puts the return address below it.
 abbrev pub pass : List Expression → (first : Variable) → Code
 pass [] _ = emit (arithmetic subtract rsp (immediate (frame_bytes - 8)))
 pass (argument ∷ rest) first =
     compute argument first
     ▸ pass rest (suc first)
-    ▸ emit (store rsp (home (suc first)) (temporary first))
+    ▸ emit (store rsp (up (8 * first)) (temporary first))
 
 abbrev pub label_count : Statement → ℕ
 label_count (first ⨾ rest) = label_count first + label_count rest
@@ -245,7 +246,7 @@ compile (invoke to name arguments) _ =
     ▸ emit (store rsp (home to) rax)
 compile (attempt to name arguments) _ =
     pass arguments 0
-    ▸ emit (store rsp (up (frame_bytes - 8 * (to + 2))) handler)
+    ▸ emit (store rsp (up (frame_bytes + 8 * to)) handler)
     ▸ emit (move handler (register rsp))
     ▸ emit (arithmetic subtract handler (immediate 8))
     ▸ emit (call_procedure name)
@@ -264,12 +265,13 @@ compile no_room _ = emit out_of_room
 abbrev pub entrance : Name → Code
 entrance name =
     emit (arithmetic subtract rsp (immediate scratch_bytes))
-    ▸ emit (store rsp (home 1) rdi)
-    ▸ emit (store rsp (home 2) rsi)
-    ▸ emit (store rsp (home 3) rdx)
-    ▸ emit (store rsp (home 4) rcx)
     ▸ emit (move r11 (register rsp))
+    ▸ emit (arithmetic subtract rsp (immediate (frame_bytes - 8)))
+    ▸ emit (store rsp (up 0) rdi)
+    ▸ emit (store rsp (up 8) rsi)
+    ▸ emit (store rsp (up 16) rdx)
+    ▸ emit (store rsp (up 24) rcx)
     ▸ emit (move handler (immediate 0))
     ▸ emit (call_procedure name)
-    ▸ emit (arithmetic add rsp (immediate scratch_bytes))
+    ▸ emit (arithmetic add rsp (immediate (scratch_bytes + frame_bytes - 8)))
     ▸ emit ret

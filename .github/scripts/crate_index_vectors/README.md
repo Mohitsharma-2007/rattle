@@ -1,6 +1,6 @@
 # Vectors for the package index
 
-These files are the format of the package index (`rfcs/0000-package-index.md`) as data. `crate_index.py` and its test read them. `stack/cargo-rattle` and the website builder pass the same files, so the three agree on what a valid index is.
+These files are the format of the package index (`rfcs/0554-package-index.md`) as data. `crate_index.py` and its test read them. `stack/cargo-rattle` and the website builder pass the same files, so the three agree on what a valid index is.
 
 Every file is ASCII, and a `.gitattributes` here switches off line-end conversion, since some vectors are about `\r` and byte order marks.
 

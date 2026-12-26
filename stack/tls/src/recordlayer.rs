@@ -79,6 +79,7 @@ use crate::plaintext::{
 };
 use crate::record::{OpenError, Opener, SealError, Sealer};
 use crate::schedule::TrafficSecret;
+use crate::suite::Suite;
 
 /// What the read side found.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -97,6 +98,8 @@ pub enum Event {
 
 /// The record layer of one connection (see the module doc).
 pub struct RecordLayer {
+    /// The cipher suite of the keys that are set from now on.
+    suite: Suite,
     /// The record being received: its header and as much of its body as has come.
     input: Vec<u8>,
     /// True once the header in `input` has been judged.
@@ -145,6 +148,7 @@ impl RecordLayer {
     /// bytes is refused (`decode_error`) as soon as its header is read.
     pub fn new(max_message: usize) -> RecordLayer {
         RecordLayer {
+            suite: Suite::ChaCha20Poly1305,
             input: Vec::new(),
             judged: false,
             messages: MessageReader::new(max_message),
@@ -175,6 +179,16 @@ impl RecordLayer {
     /// ClientHello has been taken, and closes it when the peer's Finished has been taken.
     pub fn set_ccs_window(&mut self, open: bool) {
         self.window = open;
+    }
+
+    /// The cipher suite of the keys that are set from now on, in both directions: ChaCha20-Poly1305 until this is
+    /// called. The caller calls it once, when the handshake has chosen and before the first keys are set.
+    pub fn set_suite(&mut self, suite: Suite) {
+        self.suite = suite;
+    }
+
+    pub fn suite(&self) -> Suite {
+        self.suite
     }
 
     // ----- reading -----
@@ -351,7 +365,7 @@ impl RecordLayer {
         // From plain to the first keys: nothing has opened yet. A later change (keys of the application
         // data, a KeyUpdate) follows a record that opened, so the connection stays confirmed.
         self.confirmed = self.read.is_some();
-        self.read = Some(Opener::new(secret));
+        self.read = Some(Opener::for_suite(self.suite, secret));
         if self.input.len() >= HEADER_LEN {
             self.judged = false;
             self.judge()?;
@@ -363,7 +377,7 @@ impl RecordLayer {
 
     /// Sets the keys of the write side: every record after this call is protected.
     pub fn set_write_keys(&mut self, secret: &TrafficSecret) {
-        self.write = Some(Sealer::new(secret));
+        self.write = Some(Sealer::for_suite(self.suite, secret));
     }
 
     fn put(&mut self, content_type: ContentType, content: &[u8]) -> Result<()> {

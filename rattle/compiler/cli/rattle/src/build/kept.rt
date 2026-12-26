@@ -140,10 +140,13 @@ impl Kept {
         }
     }
 
-    /// How many files and folders a look covers. A built crate's files count as one.
+    /// How many files and folders a look covers. A built crate's files go in one task.
     #[never_panics]
-    pub fn watched(&self) -> usize {
-        self.sources.count().max(1)
+    pub fn watched(&self, check_built: bool) -> usize {
+        match &self.origin {
+            Origin::Source(_) => self.sources.count(),
+            Origin::Built(_) => usize::from(check_built),
+        }
     }
 
     #[never_panics]

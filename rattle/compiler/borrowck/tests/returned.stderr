@@ -1,28 +1,28 @@
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> returned.rt:13:33
    |
 13 | fn bad_beside(key: &str) { keep((count(key), key)) }
    |                                 ^^^^^^^^^^^^^^^^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> returned.rt:17:43
    |
 17 | fn bad_for_longer(all: &[u8]) { keep(find(all, &0)) }
    |                                           ^^^
 
-error: a generic type may not live long enough
+error[short-lifetime]: a generic type may not live long enough
   --> returned.rt:18:1
    |
 18 | fn bad_holds_a_pointee<'a, K: Copy>(_: &'a u8, key: &K) -> impl Sized + 'a { *key }
    | ^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> returned.rt:22:36
    |
 22 | fn bad_own_bound(key: &str) { keep(slot(key)) }
    |                                    ^^^^^^^^^
 
-error: a borrowed value doesn't live long enough
+error[short-lived-value]: a borrowed value doesn't live long enough
   --> returned.rt:23:63
    |
 23 | fn bad_put_in() { let swap = slot(&0); { let x = 1; swap(&x); } swap(&0); }
@@ -32,73 +32,73 @@ note: the borrow is at returned.rt:23:58
 23 | fn bad_put_in() { let swap = slot(&0); { let x = 1; swap(&x); } swap(&0); }
    |                                                          ^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> returned.rt:24:1
    |
 24 | fn bad_taken_out<'a>(x: &'a u8) -> impl Fn(&'static u8) -> &'static u8 + 'a { slot(x) }
    | ^
 
-error: a generic type may not live long enough
+error[short-lifetime]: a generic type may not live long enough
   --> returned.rt:28:1
    |
 28 | fn bad_behind_another<T>(it: T) -> impl Sized + 'static { hide(it) }
    | ^
 
-error: a generic type may not live long enough
+error[short-lifetime]: a generic type may not live long enough
   --> returned.rt:29:1
    |
 29 | fn bad_behind_a_future<T>(it: T) -> impl Sized + 'static { later(it) }
    | ^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> returned.rt:33:41
    |
 33 | fn bad_implied_by_a_reference(x: &u8) { lend(same(), x, |_, x| x) }
    |                                         ^^^^^^^^^^^^^^^^^^^^^^^^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> returned.rt:34:38
    |
 34 | fn bad_implied_by_a_header(x: &u8) { lend(same(), x, |f, x| f(x)) }
    |                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-error: a generic type may not live long enough
+error[short-lifetime]: a generic type may not live long enough
   --> returned.rt:40:1
    |
 40 | fn bad_in_a_block<T>(it: T) -> impl Sized + 'static { async move { drop(it) } }
    | ^
 
-error: a generic type may not live long enough
+error[short-lifetime]: a generic type may not live long enough
   --> returned.rt:41:1
    |
 41 | fn bad_item_in_a_block<T: Iterator>(it: T::Item) -> impl Sized + 'static { async move { drop(it) } }
    | ^
 
-error: a generic type may not live long enough
+error[short-lifetime]: a generic type may not live long enough
   --> returned.rt:51:93
    |
 51 | fn bad_by_a_reference<T>(it: T) -> (&'static (impl Sized + 'static), Box<dyn Any>) { (&1u8, Box::new(it)) }
    |                                                                                             ^^^^^^^^^^^^
 
-error: a generic type may not live long enough
+error[short-lifetime]: a generic type may not live long enough
   --> returned.rt:52:96
    |
 52 | fn bad_by_a_struct<T>(it: T) -> (Lasting<impl Sized + 'static>, Box<dyn Any>) { (Lasting(1u8), Box::new(it)) }
    |                                                                                                ^^^^^^^^^^^^
 
-error: a generic type may not live long enough
+error[short-lifetime]: a generic type may not live long enough
   --> returned.rt:53:99
    |
 53 | fn bad_by_a_lifetime<'a, T>(x: &'a u8, it: T) -> (&'a (impl Sized + 'a), Box<dyn Any + 'a>) { (x, Box::new(it)) }
    |                                                                                                   ^^^^^^^^^^^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> returned.rt:61:88
    |
 61 | fn bad_copies_in(long: &Cell<&'static u8>, other: &Cell<&u8>) { shares(long, &0).copy(&shares(other, &0)); }
    |                                                                                        ^^^^^^^^^^^^^^^^^
 
-error: this value may have been moved
+error[moved-value]: this value may have been moved
   --> returned.rt:64:95
    |
 64 | fn bad_moved<'a>(x: &'a [u8], y: Vec<u8>) -> impl Iterator<Item = u8> { drop(y); x.iter().map(move |it| it + y[0]) }
@@ -108,7 +108,7 @@ note: the move is at returned.rt:64:73
 64 | fn bad_moved<'a>(x: &'a [u8], y: Vec<u8>) -> impl Iterator<Item = u8> { drop(y); x.iter().map(move |it| it + y[0]) }
    |                                                                         ^^^^^^^
 
-error: this is mutably borrowed while it is already borrowed
+error[borrow-conflict]: this is mutably borrowed while it is already borrowed
   --> returned.rt:65:96
    |
 65 | fn bad_disturbed<'a>(x: &'a mut Vec<u8>) -> impl Iterator<Item = &'a u8> { let all = x.iter(); x.push(1); all }
@@ -118,31 +118,31 @@ note: the borrow is at returned.rt:65:86
 65 | fn bad_disturbed<'a>(x: &'a mut Vec<u8>) -> impl Iterator<Item = &'a u8> { let all = x.iter(); x.push(1); all }
    |                                                                                      ^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> returned.rt:67:100
    |
 67 | fn bad_beside_the_choice<'a, 'b>(x: &'a Cell<&'b u8>, y: &'a u8) -> impl Iterator<Item = &'a u8> { x.set(y); Some(y).into_iter() }
    |                                                                                                    ^^^^^^^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> returned.rt:68:86
    |
 68 | fn bad_no_choice<'a, 'b>(x: &'a [u8], y: &'b [u8]) -> impl Iterator<Item = &'a u8> { x.iter().chain(y.iter()) }
    |                                                                                      ^^^^^^^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> returned.rt:68:101
    |
 68 | fn bad_no_choice<'a, 'b>(x: &'a [u8], y: &'b [u8]) -> impl Iterator<Item = &'a u8> { x.iter().chain(y.iter()) }
    |                                                                                                     ^^^^^^^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> returned.rt:69:78
    |
 69 | fn bad_in_its_closure<'a, 'b>(x: &'a Cell<&'b u8>, y: &'a u8) -> impl Fn() { move || x.set(y) }
    |                                                                              ^^^^^^^^^^^^^^^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> returned.rt:79:1
    |
 79 | fn bad_any(x: &u8) -> impl std::any::Any { x }

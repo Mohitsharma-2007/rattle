@@ -15,7 +15,7 @@ from Rattle.syntax.specs.Internal.TypeProductions use
     annotation, binary, block_like, borrow_access, const_or_mut, expression, path, result_type,
     segment, ty
 from Rattle.syntax.specs.Lookahead use
-    at, at_last_byte, at_list_end, at_word, closure_is_second, holds, non, second_is,
+    Test, at, at_last_byte, at_list_end, at_word, closure_is_second, holds, non, second_is,
     starts_braced_call, ◌and◌, ◌or◌
 from Rattle.syntax.specs.Operators use at_operator, at_second_comparison, precedence
 from Rattle.syntax.specs.TheConstants use
@@ -24,9 +24,10 @@ from Rattle.syntax.specs.TheConstants use
 from Rattle.syntax.types use
     And, AndAnd, Arrow, Async, Await, Bang, Break, CloseBrace, CloseBracket, CloseFragment,
     CloseParen, Colon, ColonColon, Comma, Const, Continue, Do, Dot, DotDot, Else, Eq, FatArrow, For,
-    Ghost, Identifier, If, In, Let, Lifetime, Loop, Match, Minus, Move, Mut, Number, OpenBlockLike,
-    OpenBrace, OpenBracket, OpenExpression, OpenParen, Or, OrOr, Pound, Question, Quoted, Return,
-    Semicolon, Star, Underscore, Unsafe, While, form-Form as Form, token-TokenKind as TokenKind
+    Ghost, Identifier, If, In, Let, Lifetime, Loop, Lt, Match, Minus, Move, Mut, Number,
+    OpenBlockLike, OpenBrace, OpenBracket, OpenExpression, OpenParen, Or, OrOr, Pound, Question,
+    Quoted, Return, Semicolon, Shl, Star, Underscore, Unsafe, While, form-Form as Form,
+    token-TokenKind as TokenKind
 from RattleLemmas.Tests use if◌then◌else◌, ◌==◌
 from RattleLemmas.Text use codes
 from native.Bool use leb
@@ -38,9 +39,27 @@ condition = binary ASSIGNMENT false
 unfoldable pub no_suffix : Rule
 no_suffix = at Dot or at Question or at OpenBracket or at OpenParen ⇒ fail ∣ nothing
 
+-- A token that goes after an expression and can't start one, as the `.` of `|| .. .clone()` or
+-- the `==` of `x = 1.. == ()`. A range, a `return` or a `break` has no operand before it.
+abbrev pub at_infix_only : Test
+at_infix_only =
+    at Dot
+    or at Question
+    or at_operator 1
+      and non (at Minus
+        or at Star
+        or at And
+        or at AndAnd
+        or at Or
+        or at OrOr
+        or at Lt
+        or at Shl
+        or at_range)
+
 unfoldable pub optional_operand : (lowest : ℕ) (structs : Bool) → Rule
 optional_operand lowest structs =
-    at_expression_end or non (holds structs) and at OpenBrace ⇒ absent ∣ binary lowest structs
+    at_expression_end or at_infix_only or non (holds structs) and at OpenBrace ⇒ absent
+    ∣ binary lowest structs
 
 abbrev pub range_end : (start : Mark) → Rule
 range_end start = close start Form.Range >> (at_operator ASSIGNMENT ⇒ fail ∣ nothing)

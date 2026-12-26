@@ -33,6 +33,10 @@ fn of_one_inside_another() -> TypeId {
     id_of(&Some(pointer()))
 }
 
+fn of_a_closure_in_a_generic_function<T>() -> TypeId {
+    id_of(&|| ())
+}
+
 trait Of<T> {}
 
 trait Both<T>: Of<T> + Of<u8> {}

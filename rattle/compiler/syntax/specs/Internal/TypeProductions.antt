@@ -173,7 +173,7 @@ unfoldable pub access : Rule
 access = at_pin ⇒ keep >> (after Const absent ∣ optional_token Mut) ∣ absent >> optional_token Mut
 
 unfoldable pub borrow_access : Rule
-borrow_access = at_pin and non (second_is Const) and non (second_is Mut) ⇒ fail ∣ access
+borrow_access = at_pin and (second_is Const or second_is Mut) ⇒ access ∣ absent >> optional_token Mut
 
 unfoldable pub reference_type : Rule
 reference_type =

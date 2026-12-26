@@ -42,7 +42,7 @@ impl Session {
 
         position == 0
             || module.place.route == Route::ByPath
-            || file_for(files, module.folder(), self.is_windows)
+            || file_for(files, module.folder(), self.configuration.platform)
                 .is_ok_and(|path| path == module.place.path)
     }
 

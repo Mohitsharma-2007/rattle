@@ -1224,12 +1224,45 @@ wrong_type : (n : N) → Eq N (plus n z) n
 wrong_type z = unfold plus in rfl
 wrong_type (s n) = unfold plus in cong_s n n (wrong_type n)
 
--- rejected NotYetSupported unfold-in-uses-a-recursive-call
 leans : N → N
 leans z = z
 leans (s n) = let r = leans n in unfold two in let e : Eq N r (leans n) = rfl in r
 
--- rejected NotYetSupported unfold-in-uses-a-recursive-call
 under_a_binder : N → N → N
 under_a_binder z = λ m. m
 under_a_binder (s n) = unfold two in λ m. under_a_binder n m
+
+in_a_case : N → N → N
+in_a_case z = λ m. m
+in_a_case (s n) = unfold plus in λ m. elim m [ z ↦ z | s k ↦ plus z (in_a_case n k) ]
+
+through_its_type : N → N
+through_its_type z = z
+through_its_type (s n) = let e : Eq N (through_its_type n) (through_its_type n) = rfl in unfold plus in let d : Eq N (through_its_type n) (plus z (through_its_type n)) = e in z
+
+under_a_binder_two : (m : N) → Eq N (under_a_binder two m) m
+unfolding under_a_binder two
+under_a_binder_two m = rfl
+
+-- rejected NotYetSupported unfold-in-uses-a-recursive-call
+in_the_type_of_a_variable : N → N
+in_the_type_of_a_variable z = z
+in_the_type_of_a_variable (s n) = let g : Eq N (in_the_type_of_a_variable n) z → N = λ e. unfold plus in (let d : Eq N (in_the_type_of_a_variable n) (plus z z) = e in z) in z
+
+-- rejected TypeMismatch
+leans_too_far : N → N
+leans_too_far z = z
+leans_too_far (s n) = let r = leans_too_far n in unfold plus in let e : Eq N r (s (leans_too_far n)) = rfl in r
+
+-- rejected NotStructural
+not_smaller : N → N → N
+not_smaller z = λ m. m
+not_smaller (s n) = unfold plus in λ m. not_smaller m n
+
+-- rejected Scope
+in_a_where_function : N → N
+in_a_where_function z = z
+in_a_where_function (s n) = g z
+  where
+    g : N → N
+    g x = unfold plus in plus x (in_a_where_function n)

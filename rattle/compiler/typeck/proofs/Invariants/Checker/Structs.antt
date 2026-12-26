@@ -3,6 +3,7 @@
 
 from RattleGenerated.Prelude use ThisTarget
 mod Structs {𝓁} ⦃this_target : ThisTarget⦄ where
+pub mod Unions
 pub mod Tuples
 pub mod Offsets
 pub mod Elements

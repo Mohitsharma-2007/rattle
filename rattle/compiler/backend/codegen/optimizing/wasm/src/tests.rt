@@ -1,0 +1,150 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! Comparisons, as an `i32` that is 1 where they hold, or one that isn't 0.
+
+use crate::code::{
+    Kind, EQ, EQZ, EXTEND_16, EXTEND_8, FLOAT_EQ, FLOAT_LE, FLOAT_LT, FLOAT_NE, GE_S, GE_U, GT_S, GT_U, LE_S, LE_U, LT_S,
+    LT_U, NE,
+};
+use crate::facts::{float_kind, width_bits};
+use crate::Writer;
+use machine::Width;
+use mid::{Cond, FloatCond, Inst, Operand, Test};
+
+/// How the result is used.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Use {
+    /// As the number 0 or 1.
+    Number,
+    /// By an instruction that takes any other number like 1.
+    Condition,
+}
+
+fn inverse(cond: Cond) -> Cond {
+    match cond {
+        Cond::Eq => Cond::Ne,
+        Cond::Ne => Cond::Eq,
+        Cond::Ult => Cond::Uge,
+        Cond::Ule => Cond::Ugt,
+        Cond::Ugt => Cond::Ule,
+        Cond::Uge => Cond::Ult,
+        Cond::Slt => Cond::Sge,
+        Cond::Sle => Cond::Sgt,
+        Cond::Sgt => Cond::Sle,
+        Cond::Sge => Cond::Slt,
+    }
+}
+
+fn is_signed(cond: Cond) -> bool {
+    matches!(cond, Cond::Slt | Cond::Sle | Cond::Sgt | Cond::Sge)
+}
+
+/// The comparison of numbers of 32 bits.
+pub fn opcode(cond: Cond) -> u8 {
+    match cond {
+        Cond::Eq => EQ,
+        Cond::Ne => NE,
+        Cond::Ult => LT_U,
+        Cond::Ule => LE_U,
+        Cond::Ugt => GT_U,
+        Cond::Uge => GE_U,
+        Cond::Slt => LT_S,
+        Cond::Sle => LE_S,
+        Cond::Sgt => GT_S,
+        Cond::Sge => GE_S,
+    }
+}
+
+impl Writer<'_> {
+    /// Puts whether the test holds on the stack, or with `is_inverse` whether it doesn't.
+    #[partial]
+    pub fn push_test(&mut self, row: u32, test: Test, is_inverse: bool, for_use: Use) {
+        match test {
+            Test::Float { cond, f, lhs, rhs } => {
+                let kind = float_kind(f);
+                self.push(row, Operand::Reg { reg: lhs }, kind);
+                self.push(row, Operand::Reg { reg: rhs }, kind);
+                let op = match cond {
+                    FloatCond::Eq => FLOAT_EQ,
+                    FloatCond::Ne => FLOAT_NE,
+                    FloatCond::Lt => FLOAT_LT,
+                    FloatCond::Le => FLOAT_LE,
+                };
+                self.code.test(kind, op);
+                if is_inverse {
+                    // Another condition would differ for a NaN.
+                    self.code.op(EQZ);
+                }
+            }
+            Test::Int { cond, w, lhs, rhs } => {
+                let cond = if is_inverse { inverse(cond) } else { cond };
+                self.push_int_test(row, cond, w, lhs, rhs, for_use);
+            }
+        }
+    }
+
+    #[partial]
+    fn push_int_test(&mut self, row: u32, cond: Cond, w: Width, lhs: Operand, rhs: Operand, for_use: Use) {
+        let bits = width_bits(w);
+        if let Operand::Imm { bits: 0 } = rhs
+            && matches!(cond, Cond::Eq | Cond::Ne)
+        {
+            self.push_zero_test(row, cond == Cond::Eq, bits, lhs, for_use);
+            return;
+        }
+        if is_signed(cond) {
+            let kind = if bits == 64 { Kind::I64 } else { Kind::I32 };
+            self.push_signed(row, lhs, bits, kind);
+            self.push_signed(row, rhs, bits, kind);
+            self.code.test(kind, opcode(cond));
+            return;
+        }
+        let kind = self.kind_for(bits, lhs, rhs);
+        self.push_low(row, lhs, bits, kind);
+        self.push_low(row, rhs, bits, kind);
+        self.code.test(kind, opcode(cond));
+    }
+
+    #[partial]
+    fn push_zero_test(&mut self, row: u32, is_zero: bool, bits: u32, value: Operand, for_use: Use) {
+        // A test of a test's result is that test.
+        if let Operand::Reg { reg } = value
+            && let Some(source) = self.folds.source(self.f, row, reg)
+            && let Inst::Set { test, .. } = self.f.insts[source as usize]
+        {
+            self.push_test(source, test, is_zero, for_use);
+            return;
+        }
+        let known = self.facts.bits(value).min(bits);
+        let kind = if known > 32 { Kind::I64 } else { Kind::I32 };
+        self.push_low(row, value, bits, kind);
+        if is_zero {
+            self.code.test(kind, EQZ);
+        } else if kind == Kind::I64 || (known > 1 && for_use == Use::Number) {
+            self.code.constant(kind, 0);
+            self.code.test(kind, NE);
+        }
+    }
+
+    /// The type in which two numbers of this width are compared.
+    fn kind_for(&self, bits: u32, lhs: Operand, rhs: Operand) -> Kind {
+        let used = self.facts.bits(lhs).max(self.facts.bits(rhs));
+        if bits == 64 && used > 32 { Kind::I64 } else { Kind::I32 }
+    }
+
+    /// Puts the low `bits` of a register on the stack, with copies of their sign above them.
+    fn push_signed(&mut self, row: u32, operand: Operand, bits: u32, kind: Kind) {
+        if let Operand::Imm { bits: value } = operand {
+            let above = 64 - bits;
+            self.code.constant(kind, ((value << above).cast_signed() >> above).cast_unsigned());
+            return;
+        }
+        self.push(row, operand, kind);
+        match bits {
+            8 => self.code.op(EXTEND_8),
+            16 => self.code.op(EXTEND_16),
+            _ => {}
+        }
+    }
+}

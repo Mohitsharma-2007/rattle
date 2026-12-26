@@ -1,0 +1,230 @@
+// Copyright 2026 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! The tables that a program built for a processor makes as it runs: here they are part of the module's data.
+//!
+//! Every function that is written has all its generic arguments, so only a few of a table's fields are ever read,
+//! and only those are filled in: a type's size and alignment, a constant's value, and a witness's methods and
+//! parts. They are where `recipes::format` has them.
+
+use crate::module::Module;
+use crate::source::Source;
+use base::ItemId;
+use layout::{Concrete, Environment, Types, View};
+use mir::{Declaration, FunctionRef, GenericArg, Generics, TermIndex};
+use recipes::format::{ALIGN_LOG, ARGUMENTS, CODE, CONST_VALUE, FIRST_METHOD, FIRST_PART, SIZE, WITNESS};
+use recipes::{Slots, Wanted};
+use std::collections::HashMap;
+
+#[derive(Drop)]
+pub struct Tables<'s> {
+    pub types: Types<'s>,
+    /// The optimizer's copies, by the function and the arguments that each stands for.
+    copies: HashMap<(ItemId, Vec<Concrete>), ItemId>,
+    known: HashMap<Concrete, u64>,
+    /// Tables whose bytes aren't written yet, with their addresses.
+    queue: Vec<(Concrete, u64)>,
+}
+
+fn missing() -> String {
+    String::from("a type or an implementation that can't be found")
+}
+
+impl<'s> Tables<'s> {
+    pub fn new(source: &'s Source<'_>) -> Tables<'s> {
+        let mut types = Types::new(&source.items);
+        let mut copies: HashMap<(ItemId, Vec<Concrete>), ItemId> = HashMap::new();
+        for copy in source.copies {
+            if !source.has(copy.id()) {
+                continue;
+            }
+            let function = copy.item().get();
+            let Some(FunctionRef::Function(callee, arguments)) = codegen::last_name(function.body) else {
+                continue;
+            };
+            let Ok(env) = types.instantiate(&function.generics, &[]) else {
+                continue;
+            };
+            let mut found: Vec<Concrete> = Vec::new();
+            let count = arguments.len();
+            for argument in arguments {
+                if let GenericArg::Known(term) = argument
+                    && let Ok(it) = env.lookup(term)
+                {
+                    found.push(it);
+                }
+            }
+            if found.len() == count {
+                copies.insert((callee, found), copy.id());
+            }
+        }
+        Tables { types, copies, known: HashMap::new(), queue: Vec::new() }
+    }
+
+    /// The function that has these generic arguments.
+    fn target(&self, source: &Source<'_>, id: ItemId, arguments: Vec<Concrete>) -> Result<ItemId, String> {
+        if arguments.is_empty() {
+            return Ok(id);
+        }
+        self.copies
+            .get(&(id, arguments))
+            .copied()
+            .ok_or_else(|| format!("a pointer to the generic function `{}`", source.name(id)))
+    }
+
+    /// The address of the table of a type, a constant or a witness.
+    pub fn address(&mut self, module: &mut Module, target: Concrete) -> Result<u64, String> {
+        if let Some(&at) = self.known.get(&target) {
+            return Ok(at);
+        }
+        // How much of the table is before its address, and how much after.
+        let (before, after) = match self.types.view(target) {
+            View::Witness(id) => {
+                let Some(Declaration::Impl(item)) = self.types.declaration(id) else {
+                    return Err(missing());
+                };
+                (8 * item.methods.len() as u64, FIRST_PART as u64 + 8 * item.parts.len() as u64)
+            }
+            View::Const(_) => (0, CONST_VALUE as u64 + 8),
+            _ => (ALIGN_LOG.unsigned_abs() as u64, 0),
+        };
+        let at = module.reserve(before + after, 8).wrapping_add(before);
+        self.known.insert(target, at);
+        self.queue.push((target, at));
+        Ok(at)
+    }
+
+    /// Writes the bytes of a table, if one still has none.
+    pub fn write_next(&mut self, source: &Source<'_>, module: &mut Module) -> Option<Result<(), String>> {
+        let (target, at) = self.queue.pop()?;
+        Some(self.write(source, module, target, at))
+    }
+
+    fn write(&mut self, source: &Source<'_>, module: &mut Module, target: Concrete, at: u64) -> Result<(), String> {
+        let mut put = |offset: i32, value: u64| {
+            module.put(at.wrapping_add_signed(offset as i64), Vec::from(value.to_le_bytes()));
+        };
+        match self.types.view(target) {
+            View::Const(value) => put(CONST_VALUE, value),
+            View::Witness(id) => {
+                put(WITNESS, at);
+                return self.write_witness(source, module, target, id, at);
+            }
+            _ => {
+                let layout = self
+                    .types
+                    .layout(target)
+                    .map_err(|_| String::from("a type that is too large"))?;
+                put(SIZE, layout.size());
+                put(ALIGN_LOG, layout.align().trailing_zeros() as u64);
+            }
+        }
+        Ok(())
+    }
+
+    fn write_witness(
+        &mut self,
+        source: &Source<'_>,
+        module: &mut Module,
+        witness: Concrete,
+        id: ItemId,
+        at: u64,
+    ) -> Result<(), String> {
+        let Some(Declaration::Impl(item)) = self.types.declaration(id) else {
+            return Err(missing());
+        };
+        for index in 0..item.methods.len() as u32 {
+            // One with generic parameters of its own has no row, as nothing can call it through a `dyn`.
+            if let Ok((id, arguments)) = self.types.method(witness, item.trait_id, index) {
+                let function = self.target(source, id, arguments)?;
+                let offset = FIRST_METHOD as i64 - 8 * index as i64;
+                let value = module.pointer_to(function);
+                module.put(at.wrapping_add_signed(offset), Vec::from(value.to_le_bytes()));
+            }
+        }
+        for index in 0..item.parts.len() as u32 {
+            let part = self.types.part(witness, index).map_err(|_| missing())?;
+            let is_type = !matches!(self.types.view(part), View::Witness(_) | View::Const(_));
+            // A type without a size, such as a slice, has none to give.
+            if is_type && self.types.layout(part).is_err() {
+                continue;
+            }
+            let value = self.address(module, part)?;
+            module.put(at + FIRST_PART as u64 + 8 * index as u64, Vec::from(value.to_le_bytes()));
+        }
+        Ok(())
+    }
+
+    /// The values of the slots of a function or a static. There is at least one, and the first isn't 0, which would
+    /// mean that the slots still have to be filled.
+    pub fn slot_values(
+        &mut self,
+        source: &Source<'_>,
+        module: &mut Module,
+        slots: &Slots,
+        generics: &Generics<'_>,
+    ) -> Result<Vec<u64>, String> {
+        let env = self.types.instantiate(generics, &[]).map_err(|_| missing())?;
+        for term in slots.required() {
+            let ty = env.lookup(*term).map_err(|_| missing())?;
+            if self.types.layout(ty).is_err() {
+                return Err(String::from("a type that has no layout"));
+            }
+        }
+        if slots.scope_count() > 0 {
+            return Err(String::from("a call with a type that only its witness names"));
+        }
+        let mut values: Vec<u64> = Vec::new();
+        while let Some((wanted, arguments, path)) = slots.asked(values.len()) {
+            let value = self.slot_value(source, module, &env, wanted, arguments, path)?;
+            values.push(value);
+        }
+        if values.is_empty() {
+            values.push(1);
+        }
+        Ok(values)
+    }
+
+    fn slot_value(
+        &mut self,
+        source: &Source<'_>,
+        module: &mut Module,
+        env: &Environment,
+        wanted: Wanted,
+        arguments: &[TermIndex],
+        path: &[(u32, u32)],
+    ) -> Result<u64, String> {
+        let mut more: Vec<Concrete> = Vec::new();
+        for term in arguments {
+            more.push(env.lookup(*term).map_err(|_| missing())?);
+        }
+        match wanted {
+            Wanted::Nothing => Ok(1),
+            Wanted::Term(term) | Wanted::Field(term) | Wanted::Vtable(term) if path.is_empty() => {
+                let target = env.lookup(term).map_err(|_| missing())?;
+                self.address(module, target)
+            }
+            Wanted::Callee(id) => {
+                let function = self.target(source, id, more)?;
+                Ok(module.pointer_to(function))
+            }
+            Wanted::Method(term, index) => {
+                let witness = env.lookup(term).map_err(|_| missing())?;
+                let View::Witness(id) = self.types.view(witness) else {
+                    return Err(missing());
+                };
+                let Some(Declaration::Impl(item)) = self.types.declaration(id) else {
+                    return Err(missing());
+                };
+                let (id, mut all) = self
+                    .types
+                    .method(witness, item.trait_id, index)
+                    .map_err(|_| missing())?;
+                all.extend_from_slice(&more);
+                let function = self.target(source, id, all)?;
+                Ok(module.pointer_to(function))
+            }
+            _ => Err(String::from("a layout or a constant that it looks up as it runs")),
+        }
+    }
+}

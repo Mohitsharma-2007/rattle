@@ -1,0 +1,24 @@
+# Copyright 2026 Open Rattle contributors
+# SPDX-License-Identifier: Apache-2.0
+
+files:
+  - {"path": "antt/crates/antt-text/src/ide.rs", "change": "edited", "why": "antt: index core declarations alongside their uses (anthropics/rattle#25)"}
+  - {"path": "antt/crates/antt-text/src/tests.rs", "change": "edited", "why": "antt: index core declarations alongside their uses (anthropics/rattle#25)"}
+  - {"path": "antt/crates/antt-lsp/src/tests.rs", "change": "edited", "why": "antt-lsp: bound header lines, reject duplicate Content-Length (anthropics/rattle#104)"}
+  - {"path": "antt/third_party/lsp-server/crates/antt-lsp/src/framing.rs", "change": "edited", "why": "antt-lsp: bound header lines, reject duplicate Content-Length (anthropics/rattle#104)"}
+  - {"path": "antt/crates/antt-elab/src/values/read.rs", "change": "edited", "why": "perf: avoid per-node allocation in term walk and cache counts.py (anthropics/rattle#127)"}
+  - {"path": "antt/tools/front-page/counts.py", "change": "edited", "why": "perf: avoid per-node allocation in term walk and cache counts.py (anthropics/rattle#127)"}
+  - {"path": "antt/crates/antt-elab/src/project.rs", "change": "edited", "why": "fix(antt-elab): escape control characters in project name and mount errors (anthropics/rattle#241)"}
+  - {"path": "antt/crates/antt-cli/src/lib.rs", "change": "edited", "why": "antt-cli: refuse an antt interface FILE that is empty or names a folder (anthropics/rattle#276)"}
+  - {"path": "antt/crates/antt/tests/cli_interface.rs", "change": "edited", "why": "antt-cli: refuse an antt interface FILE that is empty or names a folder (anthropics/rattle#276)"}
+  - {"path": "antt/crates/antt-formats/src/rows.rs", "change": "edited", "why": "antt-formats: items_named omitted sealed definitions (anthropics/rattle#303)"}
+  - {"path": "antt/crates/antt-bytes/src/reads.rs", "change": "edited", "why": "antt-bytes: encode_reads was not a function of the set (anthropics/rattle#304)"}
+  - {"path": "antt/crates/antt-formats/src/archive.rs", "change": "edited", "why": "antt-formats: a duplicate interface part was silently dropped (anthropics/rattle#307)"}
+  - {"path": "antt/crates/antt-elab/src/ide.rs", "change": "edited", "why": "antt-elab: hover a tuple's or a nested action's parentheses as that term (anthropics/rattle#1156)"}
+  - {"path": "antt/crates/antt-elab/src/tests/ide.rs", "change": "edited", "why": "antt-elab: hover a tuple's or a nested action's parentheses as that term (anthropics/rattle#1156)"}
+  - {"path": "antt/crates/antt-text/src/wire.rs", "change": "edited", "why": "antt-text: refuse a number past u64::MAX in the wire reader (anthropics/rattle#1467)"}
+  - {"path": "antt/crates/antt-terms/src/error.rs", "change": "edited", "why": "antt-terms: keep the reads of a refusal in first-read order when it meets what was found (anthropics/rattle#1538)"}
+  - {"path": "antt/crates/antt-terms/src/tests.rs", "change": "edited", "why": "antt-terms: keep the reads of a refusal in first-read order when it meets what was found (anthropics/rattle#1538)"}
+  - {"path": "antt/crates/antt-terms/src/trace.rs", "change": "edited", "why": "antt-terms: keep the reads of a refusal in first-read order when it meets what was found (anthropics/rattle#1538)"}
+  - {"path": "antt/crates/antt-tree/src/bytes.rs", "change": "edited", "why": "fix(antt-tree): reject bool bytes other than 0 and 1 (anthropics/rattle#1623)"}
+  - {"path": "antt/crates/antt-tree/tests/tree.rs", "change": "edited", "why": "fix(antt-tree): reject bool bytes other than 0 and 1 (anthropics/rattle#1623)"}

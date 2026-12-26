@@ -52,7 +52,7 @@ impl Context {
         }
     }
 
-    fn missing<T>() -> Missing {
+    fn missing<T: Any>() -> Missing {
         Missing(type_name::<T>())
     }
 

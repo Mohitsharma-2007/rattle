@@ -36,7 +36,26 @@ pub fn enter() -> Declaration {
     Declaration::new(symbol, Name::new("_enter"), Vec::new())
 }
 
-/// The foreign functions that the objects declare. One may come more than once.
+/// The routine that gives a foreign static's address, which an image has for each of [`static_names`].
+pub fn address_routine(name: &str) -> Declaration {
+    // No path has a space.
+    let routine = format!("address {name}");
+    let symbol = Symbol::Function(foreign_id("main").child(&routine));
+    Declaration::new(symbol, Name::from_string(routine), Vec::new())
+}
+
+/// The foreign statics that the objects declare. One may come more than once.
+pub fn static_names(objects: &[Object]) -> Vec<Name> {
+    let mut names = Vec::new();
+    for crossing in &crossings(objects) {
+        if let (Role::Address, Some(name)) = (crossing.role(), crossing.symbol()) {
+            names.push(name.clone());
+        }
+    }
+    names
+}
+
+/// The foreign functions and statics that the objects declare. One may come more than once.
 pub fn imported_names(objects: &[Object]) -> Vec<Name> {
     let mut names = Vec::new();
     for crossing in &crossings(objects) {
@@ -111,7 +130,10 @@ fn add_for(objects: Vec<Object>, limits: CompilationConfig, windows: bool) -> Re
             adapters.push(body);
         }
         if let Some(name) = imported_name(crossing) {
-            imports.push(Declaration::foreign(name.as_str()));
+            imports.push(match crossing.role() {
+                Role::Address => address_routine(name.as_str()),
+                _ => Declaration::foreign(name.as_str()),
+            });
         }
     }
 
@@ -175,6 +197,7 @@ fn body(types: &mut Types<'_>, crossing: &Crossing) -> Option<Definition> {
 fn adapter(types: &mut Types<'_>, crossing: &Crossing) -> Option<Definition> {
     let plan = Plan::new(types, crossing)?;
     let code = match crossing.role() {
+        Role::Address => code::address(address_routine(crossing.symbol()?.as_str()).symbol()),
         Role::Import | Role::ShimImport => {
             code::call(&plan, Some(foreign_id(crossing.symbol()?.as_str())))?
         }
@@ -208,7 +231,7 @@ fn adapter_id(crossing: &Crossing) -> ItemId {
 
 fn imported_name(crossing: &Crossing) -> Option<&Name> {
     match crossing.role() {
-        Role::Import | Role::ShimImport => crossing.symbol(),
+        Role::Import | Role::ShimImport | Role::Address => crossing.symbol(),
         Role::CallOfPointer | Role::Entry | Role::ThreadEnd => None,
     }
 }

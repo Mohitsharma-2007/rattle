@@ -49,6 +49,6 @@ pub use layouts::Layouts;
 pub use prover::{Logic, Prover, is_for_tests};
 pub use select::Selection;
 pub use source::Crate;
-pub use theorem::Theorem;
+pub use theorem::{Theorem, Weak};
 pub use verdict::Verdict;
 pub use verdict::assuming::{ConditionalVerdict, Import};

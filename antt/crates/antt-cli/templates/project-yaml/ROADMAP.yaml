@@ -1,0 +1,14 @@
+# Where the project is going, by area, and what is done.
+# Enforced by: check_project_yaml.py (shape); each area links its
+# FUNCTIONALITY-CHECKLIST.yaml rows
+schema: roadmap-v1
+document: ROADMAP
+purpose: "Where the project is going, by area, and what is done."
+enforced_by: "check_project_yaml.py (shape); each area links its FUNCTIONALITY-CHECKLIST.yaml rows"
+row_shapes:
+  areas: [id, goal, state]
+areas: []
+# areas row:
+# - id: kebab-case id
+#   goal: what the area delivers
+#   state: done, in progress or planned

@@ -1,0 +1,29 @@
+files:
+  - {"path": "rattle/compiler/backend/abi/ffi/README.md", "change": "edited", "why": "The two rules, and what holds of an archive (#1363)"}
+  - {"path": "rattle/compiler/cli/src/arguments.rt", "change": "edited", "why": "The step `archive` (#1363)"}
+  - {"path": "rattle/compiler/cli/src/steps.rt", "change": "edited", "why": "The step `archive` (#1363)"}
+  - {"path": "rattle/compiler/cli/src/messages.rt", "change": "edited", "why": "The two errors of an archive (#1363)"}
+  - {"path": "rattle/compiler/cli/src/lib.rt", "change": "edited", "why": "The step `archive` (#1363)"}
+  - {"path": "rattle/compiler/cli/rattle/src/main.rt", "change": "edited", "why": "The step `archive` (#1363)"}
+  - {"path": "rattle/compiler/backend/codegen/src/lib.rt", "change": "edited", "why": "`link_archive` is public (#1363)"}
+  - {"path": "rattle/compiler/backend/abi/ffi/hosted/src/lib.rt", "change": "edited", "why": "Module `archive`, and its two errors (#1363)"}
+  - {"path": "rattle/compiler/backend/abi/ffi/hosted/src/routines.rt", "change": "edited", "why": "The runtime of an archive, which takes the place of its tables from the import table (#1363)"}
+  - {"path": "rattle/compiler/backend/codegen/src/program.rt", "change": "edited", "why": "`link_archive` (#1363)"}
+  - {"path": "rattle/compiler/backend/runtime/src/lib.rt", "change": "edited", "why": "`place_tables` is public (#1363)"}
+  - {"path": "rattle/docs/THREAT_MODEL_DETAILS.md", "change": "edited", "why": "The rules for libraries make unproved builds too (#1363)"}
+  - {"path": "rattle/compiler/backend/abi/ffi/hosted/src/image.rt", "change": "edited", "why": "`stubs` and `export_jumps` are free functions, for an archive too (#1363)"}
+  - {"path": "rattle/compiler/backend/abi/ffi/hosted/src/table.rt", "change": "edited", "why": "An archive's first code and words, and the room for its tables (#1363)"}
+  - {"path": "rattle/compiler/backend/abi/ffi/hosted/proofs/Answers/Image.antt", "change": "edited", "why": "The loops of `stubs`, `all_stubs` and `export_jumps`, which are free functions now (#1363)"}
+  - {"path": "rattle/compiler/backend/abi/ffi/hosted/proofs/Invariants/Image.antt", "change": "edited", "why": "The loops of `stubs`, `all_stubs` and `export_jumps`, which are free functions now (#1363)"}
+  - {"path": "rattle/bazel/rules.bzl", "change": "edited", "why": "`rattle_shared_library` and `rattle_static_library` (#1363)"}
+  - {"path": "rattle/compiler/backend/abi/ffi/hosted/proofs/Answers.antt", "change": "edited", "why": "Names the module for an archive (#1363)"}
+  - {"path": "rattle/compiler/backend/abi/ffi/hosted/proofs/Answers/Program.antt", "change": "edited", "why": "A turn of the loop in `Program::size` (#1363)"}
+  - {"path": "rattle/compiler/backend/abi/ffi/hosted/proofs/Answers/Table.antt", "change": "edited", "why": "`with_entries` has the loops that `imports` had (#1363)"}
+  - {"path": "rattle/compiler/backend/abi/ffi/hosted/proofs/Invariants.antt", "change": "edited", "why": "Names the module for an archive, and the functions that moved (#1363)"}
+  - {"path": "rattle/compiler/backend/abi/ffi/hosted/proofs/Invariants/Program.antt", "change": "edited", "why": "The loop in `Program::size` (#1363)"}
+  - {"path": "rattle/compiler/backend/abi/ffi/hosted/proofs/Invariants/Table.antt", "change": "edited", "why": "`with_entries` has the loops that `imports` had (#1363)"}
+  - {"path": "rattle/compiler/backend/abi/ffi/hosted/specs/Allows.antt", "change": "edited", "why": "What dropping an `Archive` may do (#1363)"}
+  - {"path": "rattle/compiler/backend/abi/ffi/hosted/src/program.rt", "change": "edited", "why": "The size that a program takes in memory, its bytes there, and where its data lies (#1363)"}
+  - {"path": "rattle/compiler/backend/runtime/src/thread.rt", "change": "edited", "why": "`place_tables`, for an archive, which gets its tables from its object (#1363)"}
+  - {"path": "rattle/tests/ffi/images/BUILD.bazel", "change": "edited", "why": "C programs and a shared object that link the archive, and `rattle_shared_library` (#1363)"}
+  - {"path": "rattle/compiler/backend/codegen/specs/Allows.antt", "change": "edited", "why": "`link_archive` starts threads, like the other functions that link (#1363)"}

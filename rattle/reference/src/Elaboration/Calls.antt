@@ -7,12 +7,15 @@ use Rattle.body.specs.Syntax as Code
 from Rattle.body.specs.Syntax use Variable
 from Rattle.body.specs.Types use Access, owning, owning_pinned, shared, unique
 from Rattle.syntax.specs.Ast use Ast
+use RattleLanguage.Syntax as Mir
 from RattleReference.Elaboration.Builder use
-    Build, DropScope, Steps, a_scope, all_items, as_body, compute, emit, end_of_body, entry_of,
-    in_table, last_draft, new_local, pack, store
-from RattleReference.Elaboration.Fields use code_place
+    Build, DropScope, Steps, a_scope, aggregate, all_items, as_body, compute, emit, end_of_body,
+    entry_of, in_table, last_draft, new_local, pack, store
+from RattleReference.Elaboration.Discriminants use discriminant_as
+from RattleReference.Elaboration.Fields use code_place, field_types
 from RattleReference.Elaboration.Jumps use leave, variables_in
-from RattleReference.Elaboration.Places use Place, contents, moving, project, type_at, use_for
+from RattleReference.Elaboration.Places use
+    Place, contents, deref_place, moving, project, type_at, use_for
 from RattleReference.Elaboration.Temporaries use
     Elaborator, as_operand, as_operands, as_place, ordinary
 from RattleReference.Elaboration.Uses use borrow, borrow_type, copy_or_move
@@ -21,13 +24,14 @@ from RattleReference.Names.Items use
 from RattleReference.Names.Queries use
     call_traits, callable_traits, is_alias, is_among, lang_bound, trait_of
 from RattleReference.Prelude use
-    List, Option, String, [], done, false, filter, filter_map, find, flat_map, get, get_or,
-    is_empty, is_some, length, lift, map, modify, none, numbered, only_if, pure, some, true,
-    try_filter, try_map, undecided, unwrap_or, when, without, zip, ℕ, if◌then◌else◌, ◌&&◌, ◌++◌,
-    ◌+◌, ◌==◌, ◌>>=◌, ◌>>◌, ◌∷◌
+    Bool, List, Option, String, [], any, done, false, filter, filter_map, find, flat_map, get,
+    get_or, is_empty, is_some, length, lift, map, modify, none, not, numbered, only_if, pure, some,
+    true, try_filter, try_map, undecided, unwrap_or, when, without, zip, ℕ, if◌then◌else◌, ◌&&◌,
+    ◌++◌, ◌+◌, ◌==◌, ◌>>=◌, ◌>>◌, ◌∷◌
 use RattleReference.Traits.Solving
 from RattleReference.Types use
-    Ty, array_ty, has_head, inner_tuples, of_dyn, of_named, parts, shape, slice_ty, tuple_of, unit
+    Bound, Ty, array_ty, has_head, head, inner_tuples, leaf, of_dyn, of_named, of_scalar, of_trait,
+    parts, shape, slice_ty, tuple_of, unit
 from RattleReference.Typing.Tree use Expr, type_of
 
 abbrev pub callee_of : Id → (arguments : List Ty) → Build Code.Callee
@@ -84,10 +88,33 @@ check_sized trait self = do
   when (has_head of_dyn self && trait == lang (← all_items) "fn_once")
       (undecided "a `dyn` inherits `FnOnce`")
 
+-- `mem::discriminant`, which is the one function that `IsEnum` bounds. MIR can't read the variant of a type
+-- parameter, so each call reads it where the enum is known (as the compiler's elaborate/src/walk/variants.rt
+-- does), and the function's own body, an `abort()`, never runs.
+abbrev reads_variant : Items → (function : Id) → Bool
+reads_variant items id =
+    let is_enum = lang items "is_enum" in
+    not (is_enum == 0)
+    && any (λ (bound : Bound). elim (head bound) [ of_trait it ↦ it == is_enum | _ ↦ false ])
+      (item items id).generics.bounds
+
+abbrev u64 : Ty
+u64 = leaf (of_scalar (Mir.int Mir.u64))
+
 mod _ ⦃inner : Elaborator⦄ where
+  -- `mem::discriminant(reference)`: a `Discriminant` of the bits of the variant's discriminant, in two's
+  -- complement, as `core::patterns::discriminant_with` makes it.
+  abbrev read_variant : Ty → List Expr → DropScope → Build Variable
+  read_variant τ [ operand ] scope = do
+    reference ← as_operand scope ordinary operand
+    bits ← discriminant_as u64 (deref_place reference)
+    marker ← field_types τ 0 >>= λ fields. aggregate (get_or fields 1 unit) 0 []
+    aggregate τ 0 [ bits, marker ]
+  read_variant _ _ _ = undecided "`mem::discriminant` with other than one argument"
+
   -- A `pin` argument stays where it is, and a `Box<dyn FnOnce()>` already has an address.
-  abbrev pub call_item : Ty → Id → List Ty → List Expr → DropScope → Build Variable
-  call_item τ id arguments operands scope = do
+  abbrev call_plain : Ty → Id → List Ty → List Expr → DropScope → Build Variable
+  call_plain τ id arguments operands scope = do
     items ← all_items
     check_sized (item items id).parent (get_or arguments 0 unit)
     let is_boxed =
@@ -100,6 +127,11 @@ mod _ ⦃inner : Elaborator⦄ where
     ]
     values ← try_map (zip accesses waiting) λ (access, place). pass access place
     emit_call τ (← callee_of id arguments) values
+
+  abbrev pub call_item : Ty → Id → List Ty → List Expr → DropScope → Build Variable
+  call_item τ id arguments operands scope = all_items >>= λ items.
+      if reads_variant items id then read_variant τ operands scope
+      else call_plain τ id arguments operands scope
 
   abbrev pub call_pointer : Ty → (pointer : Expr) → List Expr → DropScope → Build Variable
   call_pointer τ pointer operands scope = do

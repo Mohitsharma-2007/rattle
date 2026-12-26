@@ -1,7 +1,9 @@
 // Copyright 2026 Anthropic PBC
 // SPDX-License-Identifier: Apache-2.0
 
-//! `extern "C" fn`, and the attribute that exports one.
+//! `extern "C" fn`, and the attributes that export one: `#[unsafe(no_mangle)]`, `#[unsafe(export_name)]` and
+//! `#[kernel]`, which a GPU's host launches by the function's name. The symbol that a kernel is exported under for
+//! the host has `KERNEL_PREFIX` before that name.
 
 ghost { from RattleLemmas.Results use IfOk };
 
@@ -10,7 +12,8 @@ use crate::collect::{Declared, Foreign, is_identifier};
 use crate::error::Outcome;
 use crate::{Error, Feature, ForeignError};
 use base::Name;
-use syntax::{Attribute, ExprKind, Function, Literal, LiteralToken};
+use foreign::KERNEL_PREFIX;
+use syntax::{Attribute, ExprKind, Function, LiteralToken};
 use types::{Implementation, Signature};
 
 /// `is_plain` says that it is neither `main` nor a trait's method, which only Rattle calls.
@@ -27,12 +30,21 @@ pub(super) fn with_abi<'s>(
         written.name(),
         find_only(entry.item.attributes(), "unsafe")?,
     );
+    let is_kernel = find_only(entry.item.attributes(), "kernel")?.is_some();
+    if is_kernel && (!is_plain || signature.is_async() || !signature.has_body()) {
+        return Err((name.span(), Error::Foreign(ForeignError::MisplacedKernel)));
+    }
     let Some(abi) = written.abi() else {
         if attribute.is_some() && defined_path(entry.item).is_none() {
             return Err((
                 name.span(),
                 Error::Foreign(ForeignError::ExportWithoutExtern),
             ));
+        }
+        // A kernel is exported with the C ABI.
+        if is_kernel {
+            signature.make_extern_c(Some(kernel_symbol(written)?));
+            return Ok(signature);
         }
         if matches!(signature.implementation(), Implementation::C(_)) {
             signature.make_extern_c(None);
@@ -59,6 +71,7 @@ pub(super) fn with_abi<'s>(
             Some(symbol) if is_identifier(symbol) => Some(Name::new(symbol)),
             _ => return Err((it.name().span(), Error::MalformedAttribute)),
         },
+        None if is_kernel => Some(kernel_symbol(written)?),
         None => None,
     };
     signature.make_extern_c(export);
@@ -66,6 +79,15 @@ pub(super) fn with_abi<'s>(
         signature.make_win64();
     }
     Ok(signature)
+}
+
+/// The symbol of a `#[kernel]` function that doesn't say its own with `unsafe`.
+fn kernel_symbol(written: Function<'_>) -> Outcome<Name> {
+    let name = written.name();
+    if !is_identifier(name.bare()) {
+        return Err((name.span(), Error::MalformedAttribute));
+    }
+    Ok(Name::from_string(format!("{KERNEL_PREFIX}{}", name.bare())))
 }
 
 /// The ABI that an `extern fn` item or a pointer's type writes.
@@ -91,10 +113,10 @@ impl Convention {
 
 /// The ABI of an `extern fn` item or of a pointer's type.
 pub(crate) fn function_abi(abi: LiteralToken<'_>) -> Outcome<Convention> {
-    match abi.value() {
-        Ok(Literal::String("C")) => Ok(Convention::C),
-        Ok(Literal::String("win64")) => Ok(Convention::Win64),
-        Ok(Literal::String("system")) => Ok(Convention::System),
+    match abi.string() {
+        Some("C") => Ok(Convention::C),
+        Some("win64") => Ok(Convention::Win64),
+        Some("system") => Ok(Convention::System),
         _ => Err((abi.span(), Error::Unsupported(Feature::FunctionAbi))),
     }
 }

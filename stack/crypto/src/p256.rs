@@ -48,7 +48,7 @@
 //!   are the same code as in signing and happen to be constant-time anyway.) It must
 //!   not be used with a secret, and it is not a way to test a secret for equality.
 //! * Reading a private key from PEM or DER is not here (step 8 of
-//!   `rfcs/0000-https.md`). Compressed points and P-384 are not here either.
+//!   `rfcs/0398-https.md`). Compressed points and P-384 are not here either.
 //!
 //! # The nonce: deterministic, RFC 6979
 //!

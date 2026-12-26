@@ -4,7 +4,7 @@
 //! The part that touches the disk and the socket: each command, done.
 //!
 //! Every decision comes from the pure modules (`args`, `template`, `page`,
-//! `package`, `deb`, `rpm`, `watch`, `doctor`); what stays here is making
+//! `package`, `deb`, `rpm`, `msi`, `watch`, `doctor`); what stays here is making
 //! folders, reading and writing files, listening, running macOS's own signing
 //! and disk image tools, and starting the programs `doctor` asks about.
 
@@ -23,6 +23,7 @@ use server::{Call, Handler};
 
 use crate::deb;
 use crate::doctor;
+use crate::msi;
 use crate::package;
 use crate::page;
 use crate::rpm;
@@ -51,12 +52,15 @@ pub fn create(parent: &Path, name: &str) -> io::Result<PathBuf> {
 
 /// The router `serve` uses: every request goes to the files of `dir`, and a
 /// path that ends in `/` to that folder's `index.html`. Each page gets
-/// `watch::SCRIPT_TAG`, and `/__app/reload.js` and `/__app/changes` (the
+/// `watch::script_tag`, and `/__app/reload.js` and `/__app/changes` (the
 /// events of `watch`, looked for every `POLL`) make it reload as `dir` changes.
 pub fn router(dir: &Path) -> io::Result<Router<Handler>> {
     let files = Files::new(dir, "")?;
     let root = fs::canonicalize(dir)?;
+    let watched = root.clone();
     let handler = move |call: &Call| {
+        // Before the page is read, so that an edit from here on is a change to it.
+        let mark = watch::mark(&snapshot(&watched));
         let response = match page::with_index(&call.request.path) {
             Some(index) => {
                 let mut request = call.request.clone();
@@ -65,7 +69,7 @@ pub fn router(dir: &Path) -> io::Result<Router<Handler>> {
             }
             None => files.respond(call.request),
         };
-        with_reload(response)
+        with_reload(response, &mark)
     };
     let script = |_: &Call| {
         Response::new(200)
@@ -77,7 +81,10 @@ pub fn router(dir: &Path) -> io::Result<Router<Handler>> {
             })
             .unwrap_or_else(|_| Response::new(500))
     };
-    let changes = move |_: &Call| changes(root.clone(), POLL);
+    let changes = move |call: &Call| {
+        let seen = call.request.query.as_deref().and_then(|query| query.strip_prefix("seen="));
+        changes(root.clone(), POLL, seen)
+    };
     Ok(Router::new()
         .route("GET", "/__app/reload.js", Box::new(script) as Handler)
         .route("GET", "/__app/changes", Box::new(changes) as Handler)
@@ -91,10 +98,10 @@ pub const POLL: Duration = Duration::from_millis(250);
 /// page goes out as it is.
 pub const MAX_PAGE: usize = 4 << 20;
 
-/// A whole HTML page (200) with `watch::SCRIPT_TAG` put in, and with nothing
+/// A whole HTML page (200) with the `watch::script_tag` of `mark` put in, and with nothing
 /// that lets a browser keep it, since it must ask again after each change.
 /// Any other answer is `response` as it was.
-pub fn with_reload(response: Response) -> Response {
+pub fn with_reload(response: Response, mark: &str) -> Response {
     let html = response.headers().iter().any(|(n, v)| n.eq_ignore_ascii_case("content-type") && v.starts_with("text/html"));
     if response.status != 200 || !html || !response.is_streamed() {
         return response;
@@ -116,7 +123,7 @@ pub fn with_reload(response: Response) -> Response {
         Ok(out) => out,
         Err(_) => return Response::new(500),
     };
-    out.body = watch::inject(&text).into_bytes();
+    out.body = watch::inject(&text, mark).into_bytes();
     out
 }
 
@@ -148,15 +155,19 @@ pub fn snapshot(dir: &Path) -> Snapshot {
 
 /// The event stream of `/__app/changes`: a comment at once, then the
 /// events of each change to `dir`, looked for every `poll`, and a comment
-/// every 15 seconds so a closed page ends the stream.
-pub fn changes(dir: PathBuf, poll: Duration) -> Response {
+/// every 15 seconds so a closed page ends the stream. `page` is the
+/// `watch::mark` that the page carries: where the files changed since, it is
+/// told to reload at once.
+pub fn changes(dir: PathBuf, poll: Duration, page: Option<&str>) -> Response {
     let mut seen = snapshot(&dir);
+    let missed = page.is_some_and(|mark| mark != watch::mark(&seen));
     let mut started = false;
     let mut quiet = Duration::ZERO;
     let pieces = std::iter::from_fn(move || {
         if !started {
             started = true;
-            return Some(Ok(b": watching\n\n".to_vec()));
+            let first = if missed { watch::events(&[watch::Change::Reload]) } else { ": watching\n\n".to_string() };
+            return Some(Ok(first.into_bytes()));
         }
         loop {
             std::thread::sleep(poll);
@@ -360,17 +371,22 @@ pub fn package(ask: &Package) -> Result<Packaged, String> {
 /// Makes the `.deb` of `program` in `out`, on any system, and gives its place.
 /// It is written beside its place first, so a failure leaves an earlier one whole.
 pub fn deb(program: &Path, config: &Path, out: &Path) -> Result<PathBuf, String> {
-    linux(program, config, out, |settings, name, bytes, icon, resources| deb::build(settings, name, bytes, icon, resources).map(|made| (made.name, made.bytes)))
+    installer(program, config, out, |settings, name, bytes, icon, resources| deb::build(settings, name, bytes, icon, resources).map(|made| (made.name, made.bytes)))
 }
 
 /// Makes the `.rpm` of `program`, as `deb` does the `.deb`.
 pub fn rpm(program: &Path, config: &Path, out: &Path) -> Result<PathBuf, String> {
-    linux(program, config, out, |settings, name, bytes, icon, resources| rpm::build(settings, name, bytes, icon, resources).map(|made| (made.name, made.bytes)))
+    installer(program, config, out, |settings, name, bytes, icon, resources| rpm::build(settings, name, bytes, icon, resources).map(|made| (made.name, made.bytes)))
 }
 
-/// Reads what a Linux package is made from, has `build` make its name and its
-/// bytes, and writes them.
-fn linux(
+/// Makes the `.msi` of `program`, as `deb` does the `.deb`.
+pub fn msi(program: &Path, config: &Path, out: &Path) -> Result<PathBuf, String> {
+    installer(program, config, out, |settings, name, bytes, icon, resources| msi::build(settings, name, bytes, icon, resources).map(|made| (made.name, made.bytes)))
+}
+
+/// Reads what a Linux or Windows package is made from, has `build` make its
+/// name and its bytes, and writes them.
+fn installer(
     program: &Path,
     config: &Path,
     out: &Path,
@@ -473,7 +489,7 @@ fn copy_folder(from: &Path, to: &Path) -> Result<(), String> {
 /// an app before it will notarise it: the hardened runtime and a timestamp.
 /// `entitlements` is the property list of what the app may ask for.
 fn sign(path: &Path, identity: Option<&str>, entitlements: Option<&Path>) -> Result<(), String> {
-    let mut args: Vec<&OsStr> = vec!["--force".as_ref(), "--sign".as_ref(), identity.unwrap_or("-").as_ref()];
+    let mut args: Vec<&OsStr> = ["--force", "--sign", identity.unwrap_or("-")].map(OsStr::new).into();
     if identity.is_some() {
         args.extend(["--options", "runtime", "--timestamp"].map(OsStr::new));
     }

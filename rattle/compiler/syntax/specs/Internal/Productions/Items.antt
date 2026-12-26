@@ -15,7 +15,7 @@ from Rattle.syntax.specs.Internal.Steps use
 from Rattle.syntax.specs.Internal.Tests use
     at_angle_end, at_extern_crate, at_ghost_use, at_global_import, at_impl_generics, at_level,
     at_level_bound, at_logic, at_macro_item, at_macro_rules, at_modifier_word, at_pin,
-    at_plain_path, at_predicate_end, at_receiver, at_restart, at_restriction, at_where_end
+    at_plain_path, at_predicate_end, at_receiver, at_restart, at_restriction, at_union, at_where_end
 from Rattle.syntax.specs.Internal.TypeProductions use
     angle_comma, binder, borrow_access, bound_list, closing_angle, generic_argument, name, path,
     result_type, trait_path, ty
@@ -190,6 +190,10 @@ struct_item = marked λ start.
           >> (at OpenBrace ⇒ fields ∣ fields >> expect Semicolon)
           >> close start Form.Struct)
 
+unfoldable pub union_item : Rule
+union_item =
+    node Form.Union (skip >> token Identifier >> generic_list >> where_clause >> fields)
+
 unfoldable pub variant : Rule
 variant = node Form.Variant (attribute_list >> token Identifier >> fields >> initializer)
 
@@ -316,6 +320,7 @@ declaration =
     ∣ at_extern_crate ⇒ extern_crate
     ∣ at Extern ⇒ extern_item
     ∣ at_macro_rules ⇒ macro_rules
+    ∣ at_union ⇒ union_item
     ∣ fail
 
 unfoldable pub item : Rule

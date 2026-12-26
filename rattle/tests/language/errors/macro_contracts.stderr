@@ -47,27 +47,27 @@ error: a `$name` in antt text has to be a number with no sign or suffix, `true`,
    | ^^^^^^^^^^^^^^^^^^^^^^
 
 error: this macro can't write a contract here; docs/MACROS.md says where one can
-  --> macro_contracts.rt:66:1
+  --> macro_contracts.rt:72:1
    |
-66 | any_kind!(keyword spec);
+72 | any_kind!(keyword spec);
    | ^^^^^^^^^^^^^^^^^^^^^^^^
 
 error: this macro can't write a contract here; docs/MACROS.md says where one can
-  --> macro_contracts.rt:67:1
+  --> macro_contracts.rt:73:1
    |
-67 | any_kind!(separator io);
+73 | any_kind!(separator io);
    | ^^^^^^^^^^^^^^^^^^^^^^^^
 
 error: a contract can't be passed to a macro
-  --> macro_contracts.rt:75:1
+  --> macro_contracts.rt:81:1
    |
-75 | forgets!(fn documented() spec /** This doesn't hide the clause. */ { false } {});
+81 | forgets!(fn documented() spec /** This doesn't hide the clause. */ { false } {});
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 error: a contract can't be passed to a macro
-  --> macro_contracts.rt:78:1
+  --> macro_contracts.rt:84:1
    |
-78 | forgets!(impl Weighed for u16 total_if { true } {});
+84 | forgets!(impl Weighed for u16 total_if { true } {});
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 found 12 errors

@@ -1,0 +1,15 @@
+# Copyright 2026 The Open Rattle contributors
+# SPDX-License-Identifier: Apache-2.0
+
+load("//tests:defs.bzl", "program_test")
+
+# Don't regenerate an output with the compiler that it tests. This one is rustc's.
+program_test(
+    name = "defaults",
+    srcs = ["main.rs"],
+    output = "main.stdout",
+    # It checks what the program prints, not its proofs.
+    proved = False,
+    root = "main.rs",
+    deps = ["//library/std"],
+)

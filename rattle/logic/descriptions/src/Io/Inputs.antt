@@ -6,7 +6,7 @@
 mod Inputs {𝓁} where
 from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌
 from RattleDescriptions.Io.Launched use started_in
-from RattleDescriptions.Io.Started use started_with
+from RattleDescriptions.Io.Started use started_by, started_with
 from RattleDescriptions.Use {𝓁} use Use, a_static, ownership
 from RattleIntegers.Integer use pos
 from RattleLanguage.Options use all
@@ -14,13 +14,15 @@ from RattleLanguage.Syntax use Ty, u8
 from RattleLanguage.Types use Concrete, array_of, scalar
 from RattleLanguage.Value use Pointer, Value, Values, aggregate, no_provenance, ptr, to_values
 from RattleLinuxInputs.Inputs use Inputs, input_bounds_id, input_bytes, terminated
+from RattleOwnership.Atom {𝓁} use is_granted_only_if
 from RattleOwnership.Builtin {𝓁} use freadable
-from RattleOwnership.Formula {𝓁} use Definition, Formula, ◌⋆◌
+from RattleOwnership.Formula {𝓁} use Definition, Formula, fatom, ◌⋆◌
 from RattleOwnership.Formula.Binders use fobservation, fsome
 from RattleOwnership.Formula.Forms {𝓁} use ffalse
 from RattleOwnership.Model use nil
 from RattleOwnership.Name {𝓁} use Name, item, nothing
 from RattleTriples.Locations use offset_by
+from RattleTriples.Permissions use usual_permissions
 from native.Bool use ltb
 from native.List use length
 from std.Bool use Bool, cond, false, true, ◌&&◌
@@ -95,9 +97,11 @@ abbrev pub bounds_value : Inputs → (start list : Pointer) → Value
 bounds_value inputs start list =
     array_from (scalar Ty.non_null) (bound_value start list) (input_bounds inputs)
 
+-- They also say whether the program is confined, so code that may do anything knows that its program is marked.
 abbrev pub finputs : Pointer → Formula
-finputs p = fsome ((inputs : Inputs) × Pointer × Pointer × AreStrings inputs) λ z.
-    fobservation (λ π. started_in π ≡ started_with z.0)
+finputs p = fsome ((inputs : Inputs) × Pointer × Pointer × AreStrings inputs × Bool) λ z.
+    fobservation (λ π. started_in π ≡ started_by z.4 (started_with z.0))
+    ⋆ fatom (is_granted_only_if usual_permissions (z.4 ≡ false))
     ⋆ freadable bounds_type [] p (bounds_value z.0 z.1 z.2)
     ⋆ freadable (bytes_type z.0) [] z.1 (bytes_value z.0)
     ⋆ freadable (pointers_type z.0) [] z.2 (pointers_value z.0 z.1)

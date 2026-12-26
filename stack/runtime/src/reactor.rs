@@ -40,17 +40,19 @@ mod sys {
         pub(crate) revents: i16,
     }
 
-    #[cfg(any(target_os = "linux", target_os = "android"))]
+    #[cfg(any(all(target_os = "linux", not(target_env = "")), target_os = "android"))]
     type Count = std::os::raw::c_ulong;
     #[cfg(not(any(target_os = "linux", target_os = "android")))]
     type Count = std::os::raw::c_uint;
 
+    #[cfg(not(all(target_os = "linux", target_env = "")))]
     unsafe extern "C" {
         fn poll(fds: *mut PollFd, count: Count, timeout_ms: i32) -> i32;
     }
 
     /// Waits until one of `fds` is ready or `timeout_ms` passes (-1: no
     /// limit). An interrupted wait returns as if it timed out.
+    #[cfg(not(all(target_os = "linux", target_env = "")))]
     pub(crate) fn wait(fds: &mut [PollFd], timeout_ms: i32) -> io::Result<()> {
         let count = Count::try_from(fds.len()).map_err(|_| io::Error::other("too many sockets"))?;
         // SAFETY: `fds` is a live, exclusively borrowed slice of `count`
@@ -62,6 +64,28 @@ mod sys {
             if error.kind() != io::ErrorKind::Interrupted {
                 return Err(error);
             }
+        }
+        Ok(())
+    }
+
+    /// The same under Rattle, the one Linux build whose `target_env` is empty. It links no C library, so the call is
+    /// that of its `std`, which takes the records as bytes.
+    #[cfg(all(target_os = "linux", target_env = ""))]
+    pub(crate) fn wait(fds: &mut [PollFd], timeout_ms: i32) -> io::Result<()> {
+        const INTERRUPTED: isize = -4;
+        let count = u32::try_from(fds.len()).map_err(|_| io::Error::other("too many sockets"))?;
+        let mut records: Vec<u8> = Vec::with_capacity(fds.len() * 8);
+        for entry in fds.iter() {
+            records.extend_from_slice(&entry.fd.to_ne_bytes());
+            records.extend_from_slice(&entry.events.to_ne_bytes());
+            records.extend_from_slice(&[0, 0]);
+        }
+        let result = std::os::linux::poll(&mut records, count, timeout_ms as u32);
+        if result < 0 {
+            return if result == INTERRUPTED { Ok(()) } else { Err(io::Error::from_raw_os_error(-result as i32)) };
+        }
+        for (entry, record) in fds.iter_mut().zip(records.chunks_exact(8)) {
+            entry.revents = i16::from_ne_bytes([record[6], record[7]]);
         }
         Ok(())
     }

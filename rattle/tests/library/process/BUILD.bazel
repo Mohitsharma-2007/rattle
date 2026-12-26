@@ -5,6 +5,39 @@ load("//tests:defs.bzl", "PANICKED", "program_test")
 
 # Don't regenerate the output with the compiler that it tests.
 program_test(
+    name = "changed_variables",
+    srcs = ["changed_variables.rs"],
+    interpret = False,
+    output = "changed_variables.stdout",
+    root = "changed_variables.rs",
+    variables = {
+        "REMOVED": "old",
+        "REPLACED": "old",
+    },
+    deps = ["//library/std"],
+)
+
+[
+    program_test(
+        name = "refused_variables_" + case,
+        srcs = ["refused_variables.rs"],
+        arguments = [case],
+        baseline = True,
+        interpret = False,
+        output = "refused_variables_%s.stdout" % case,
+        root = "refused_variables.rs",
+        status = PANICKED,
+        deps = ["//library/std"],
+    )
+    for case in [
+        "empty",
+        "removed",
+        "sign",
+        "zero",
+    ]
+]
+
+program_test(
     name = "exit",
     srcs = ["exit.rt"],
     interpret = False,

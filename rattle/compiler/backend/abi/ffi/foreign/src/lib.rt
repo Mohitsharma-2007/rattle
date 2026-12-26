@@ -14,6 +14,7 @@ mod c;
 mod crossing;
 mod rust;
 mod shims;
+pub mod windows;
 
 ghost {
   from Rattle.types.types use
@@ -28,6 +29,10 @@ pub use crossing::{Abi, Crossing, Role};
 use limits::Limit;
 pub use shims::{are_shims, write_shims};
 use types::{Implementation, Item, ItemKind, Items};
+
+/// Before the name of a `#[kernel]` function in the symbol that it is exported under for the host, so that it can't
+/// take the place of a function of the C library, as safe code could make one of `close`. `emit_ptx` takes it off.
+pub const KERNEL_PREFIX: &str = "rattle_kernel_";
 
 /// What keeps a signature from crossing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -51,6 +56,8 @@ pub fn check(items: &Items, item: &Item) -> Result<(), Refusal> {
         }
         // It has its caller's generics.
         Implementation::Pointed => return c::check(items, item, function.ty()),
+        // Its result is a pointer to the static.
+        Implementation::Address(_) => c::check(items, item, function.ty())?,
         _ if function.is_extern_c() => c::check(items, item, function.ty())?,
         _ => return Ok(()),
     }
@@ -84,7 +91,7 @@ pub fn symbol(items: &Items, item: &Item) -> Option<Name> {
     };
 
     match function.implementation() {
-        Implementation::C(name) => Some(name.clone()),
+        Implementation::C(name) | Implementation::Address(name) => Some(name.clone()),
         Implementation::Rust(_) => Some(shims::Shim::new(items, item)?.symbol()),
         _ => None,
     }

@@ -202,4 +202,5 @@ pub from Rattle.statements.crate.invariants.Traits.Unconditional {𝓁} use
     traits-unconditional-impl-Scope-a-add_unconditional_laws,
     traits-unconditional-impl-Terms-a-own_unconditional
 pub from Rattle.statements.crate.invariants.Uses {𝓁} use uses-stated_by
-pub from Rattle.statements.crate.invariants.Writing {𝓁} use writing-impl-Terms-a-instantiate
+pub from Rattle.statements.crate.invariants.Writing {𝓁} use
+    writing-impl-Terms-a-instantiate, writing-impl-Terms-a-instantiate_slot

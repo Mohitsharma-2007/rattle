@@ -32,7 +32,7 @@ ghost { from Rattle.types.specs.Table use Has };
 ghost { from RattleLemmas.Options use IfSome };
 ghost { from RattleLemmas.Results use IfOk };
 
-use crate::collect::{Declared, Kind, check_attributes, visibility};
+use crate::collect::{Declared, Foreign, Kind, check_attributes, visibility};
 use crate::constant::constant_bits;
 use crate::definitions::Home;
 use crate::error::{Outcome, at};
@@ -41,8 +41,8 @@ use crate::resolver::refuse_forms;
 use crate::scope::generics::refuse_level_predicates;
 use crate::scope::{Elision, Scope};
 use crate::terms::{function_type, intern};
-use crate::{Definitions, Error, Feature, attributes};
-use base::ItemId;
+use crate::{Definitions, Error, Feature, ForeignError, attributes};
+use base::{ItemId, Name};
 pub(crate) use extern_function::{Convention, function_abi};
 pub(crate) use families::{family, push_families};
 pub(crate) use function::{FUTURE, function, returns_impl_trait};
@@ -54,6 +54,7 @@ pub(crate) use results::{RESULT, is_late};
 pub(crate) use sizes::unsized_trait;
 use syntax::{Attribute, ItemKind as Written, List};
 pub(crate) use traits::{has_unfinished_supertrait, trait_outline, trait_with_bounds};
+pub use type_definition::{OwnLayout, own_layout};
 pub(crate) use type_definition::{
     WrittenType, has_ghost_fields, type_outline, type_with_bounds, type_with_fields,
 };
@@ -178,6 +179,9 @@ pub(crate) fn constant<'a>(
     ensures keeps { IfOk result (λ it. it.path.id ≡ entry.now.path.id) }
     ensures names { IfOk result (HasItsTraits definitions.now.items) }
 {
+    if let Some(Foreign::Static { symbol, is_unsafe }) = entry.foreign() {
+        return foreign_static(definitions, types, entry, symbol, *is_unsafe);
+    }
     let thread_local = attributes::find_only(entry.item.attributes(), "thread_local")?;
     let owner = function::owner_of(definitions.items(), entry);
     let mut is_mutable = false;
@@ -292,6 +296,46 @@ fn local_stage<'a>(
         )?)),
         _ => Ok(None),
     }
+}
+
+/// A static of an `extern "C"` block. Its item is a function that gives its address, since only the system's
+/// loader knows where it is. A path to the static is a call of that function, and a `*` of what it gives.
+fn foreign_static<'a>(
+    definitions: &'a Definitions,
+    types: &mut Inference,
+    entry: &Declared<'a>,
+    symbol: &Name,
+    is_unsafe: bool,
+) -> Outcome<Item>
+    requires given { IfSome entry.now.home.owner (HasItem definitions.now.items) }
+    requires traits { HasTraits definitions.now.items }
+    ensures keeps { IfOk result (λ it. it.path.id ≡ entry.now.path.id) }
+    ensures names { IfOk result (HasItsTraits definitions.now.items) }
+{
+    let Written::Static {
+        is_mutable,
+        ty: written,
+        ..
+    } = entry.item.kind() else {
+        return Err((entry.item.span(), Error::MisplacedItem));
+    };
+    let mut scope = scope_in_owner(definitions, types, entry);
+    scope.set_elision(Elision::Always(Lifetime::Static));
+    let resolved = scope.declared_type(types, written)?;
+    let pointer = types.make(Head::Pointer { is_mutable }, &[], &[resolved]);
+    let head = Head::Function { binds: 0, is_unsafe };
+    let whole = function_type(types, pointer, &[], head, types.bare_level());
+
+    let (mut table, generics) = scope.export(types);
+    let ty = intern(types, whole, &mut table);
+    let implementation = Implementation::Address(symbol.clone());
+    let signature = Signature::new(Owner::Module, None, ty, implementation, false, Inline::Unmarked);
+    let kind = ItemKind::Function(signature);
+    let item = finish(definitions.items(), entry, table, generics, kind)?;
+    if foreign::check(definitions.items(), &item).is_err() {
+        return Err((written.span(), Error::Foreign(ForeignError::CannotCross)));
+    }
+    Ok(item)
 }
 
 fn constant_type(types: &mut Inference, resolved: Ty, is_method: bool) -> Ty

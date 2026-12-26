@@ -1,7 +1,7 @@
 //! Menus: what is in them, and what an app asks of them.
 //!
 //! Owns `Menu`, `Item`, `Tray` and the calls that show them. Pure: `windows` numbers the items and knows whose
-//! they are, and `macos` hands them to the system. Never absorbs a shortcut that works while another program is in
+//! they are, and `system` hands them to the system. Never absorbs a shortcut that works while another program is in
 //! front, which is `shortcuts`.
 //!
 //! A menu is a value, made again whenever what it shows changes: from a handler, or from a `ui_state::reactive`

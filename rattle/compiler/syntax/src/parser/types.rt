@@ -783,12 +783,15 @@ fn array_length(parser: &mut Parser<'_>)
     parser.later(&[Task::Expression, Task::Close(start, Form::ConstArgument)]);
 }
 
-/// After a `&`, `pin` needs `const` or `mut`.
+/// After a `&`, `pin` is pinned only before `const` or `mut`, so `&pin total_if` is a
+/// reference to a type named `pin`.
 pub(super) fn borrow_access(parser: &mut Parser<'_>)
     ensures { Parses borrow_access parser.old parser.new }
 {
-    if at_pin(parser) && !parser.second_is(Const) && !parser.second_is(Mut) {
-        return parser.fail(Error::Expected(Const));
+    if at_pin(parser) && (parser.second_is(Const) || parser.second_is(Mut)) {
+        access(parser);
+    } else {
+        parser.absent();
+        parser.optional_token(Mut);
     }
-    access(parser);
 }

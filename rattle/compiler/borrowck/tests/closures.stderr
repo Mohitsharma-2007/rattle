@@ -1,16 +1,16 @@
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> closures.rt:16:59
    |
 16 | fn bad_passed_up<'a>(q: &Queue<'a>, r: &mut u8) { q.spawn(move |q| q.spawn(move |_| *r = 1)) }
    |                                                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> closures.rt:17:31
    |
 17 | fn bad_queue_escapes() { run(|q| q.spawn(move |_| q.spawn(|_| {}))) }
    |                               ^
 
-error: a borrowed value doesn't live long enough
+error[short-lived-value]: a borrowed value doesn't live long enough
   --> closures.rt:18:98
    |
 18 | fn bad_borrows_its_local() { run(|q| { let mut x = 0u8; let r = &mut x; q.spawn(move |_| *r = 1) }) }
@@ -20,7 +20,7 @@ note: the borrow is at closures.rt:18:65
 18 | fn bad_borrows_its_local() { run(|q| { let mut x = 0u8; let r = &mut x; q.spawn(move |_| *r = 1) }) }
    |                                                                 ^^^^^^
 
-error: this is assigned while it is borrowed
+error[borrow-conflict]: this is assigned while it is borrowed
   --> closures.rt:19:101
    |
 19 | fn bad_shares_a_mut(r: &mut u8) { run(move |q| { let again = &mut *r; q.spawn(move |_| *again = 1); *r = 2 }) }
@@ -30,7 +30,7 @@ note: the borrow is at closures.rt:19:62
 19 | fn bad_shares_a_mut(r: &mut u8) { run(move |q| { let again = &mut *r; q.spawn(move |_| *again = 1); *r = 2 }) }
    |                                                              ^^^^^^^
 
-error: this is assigned while it is borrowed
+error[borrow-conflict]: this is assigned while it is borrowed
   --> closures.rt:22:64
    |
 22 | fn bad_still_captured(mut x: u8) { let mut add = || x = 1; x = 2; add(); }
@@ -40,19 +40,19 @@ note: the borrow is at closures.rt:22:50
 22 | fn bad_still_captured(mut x: u8) { let mut add = || x = 1; x = 2; add(); }
    |                                                  ^^^^^^^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> closures.rt:25:80
    |
 25 | fn bad_stores_a_capture<'a>(mut out: &'a u8, x: &u8) -> &'a u8 { let mut set = || out = x; set(); out }
    |                                                                                ^^^^^^^^^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> closures.rt:28:49
    |
 28 | fn bad_stores_an_argument(mut out: &u8) { each(|x| out = x); read(out) }
    |                                                 ^
 
-error: a borrowed value doesn't live long enough
+error[short-lived-value]: a borrowed value doesn't live long enough
   --> closures.rt:32:65
    |
 32 | fn bad_returns_a_local(_k: &u8) -> &u8 { let x = 1; call(|| &x) }
@@ -62,7 +62,7 @@ note: the borrow is at closures.rt:32:58
 32 | fn bad_returns_a_local(_k: &u8) -> &u8 { let x = 1; call(|| &x) }
    |                                                          ^^^^^
 
-error: a borrowed value doesn't live long enough
+error[short-lived-value]: a borrowed value doesn't live long enough
   --> closures.rt:39:96
    |
 39 | fn bad_result_outlives_argument() -> u8 { let f = |x: &u8| x; let r; { let a = 1u8; r = f(&a); } *r }
@@ -72,19 +72,19 @@ note: the borrow is at closures.rt:39:91
 39 | fn bad_result_outlives_argument() -> u8 { let f = |x: &u8| x; let r; { let a = 1u8; r = f(&a); } *r }
    |                                                                                           ^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> closures.rt:42:56
    |
 42 | fn bad_as_a_pointer<'a>() -> fn(&'a u8) -> &'static u8 { |x| x }
    |                                                        ^^^^^^^^^
 
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> closures.rt:43:84
    |
 43 | fn bad_as_a_pointer_later<'a>() -> fn(&'a u8) -> &'static u8 { let f = |x| x; call(|| f as fn(&'a u8) -> &'static u8) }
    |                                                                                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-error: a generic type may not live long enough
+error[short-lifetime]: a generic type may not live long enough
   --> closures.rt:47:44
    |
 47 | fn bad_pointer_keeps<T: Drop>() -> fn(T) { |x| keep(x) }

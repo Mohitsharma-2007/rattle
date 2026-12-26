@@ -2,12 +2,14 @@
 
 //! Strings as Linux has them: any bytes, which are usually UTF-8.
 
+use core::alloc::AllocError;
 use core::convert::Infallible;
 use core::ops::DerefUnsized;
 use core::marker::Model;
 use core::option::ToTarget;
 use core::str::{FromStr, from_utf8};
 use crate::borrow::{Borrow, Cow, CowStr, IntoOwned, Like, Reference};
+use crate::boxed::Box;
 use crate::ffi::AsOsStr;
 use crate::fmt::{self, Debug, Formatter};
 use crate::path::{PathBuf, RefPath};
@@ -30,6 +32,14 @@ impl<'a> RefOsStr<'a> {
 
     #[inline]
     pub fn from_bytes(bytes: &'a [u8]) -> RefOsStr<'a>
+        ensures { result.bytes.now ≡ bytes.now }
+    {
+        RefOsStr { bytes }
+    }
+
+    /// Any bytes will do, as `from_bytes` says.
+    #[inline]
+    pub unsafe fn from_encoded_bytes_unchecked(bytes: &'a [u8]) -> RefOsStr<'a>
         ensures { result.bytes.now ≡ bytes.now }
     {
         RefOsStr { bytes }
@@ -72,6 +82,13 @@ impl<'a> RefOsStr<'a> {
     }
 
     #[inline]
+    pub fn is_ascii(self) -> bool
+        ensures { result ≡ true ↔ specs.str.IsAscii self.bytes.now }
+    {
+        self.bytes.is_ascii()
+    }
+
+    #[inline]
     pub fn to_str(self) -> Option<&'a str>
         ensures {
             elim result [ Some text ↦ text.now ≡ self.bytes.now | None ↦ ¬ (specs.utf8.IsUtf8 self.bytes.now) ]
@@ -81,7 +98,9 @@ impl<'a> RefOsStr<'a> {
     }
 
     /// Each sequence that isn't UTF-8 becomes U+FFFD.
-    pub fn to_string_lossy(self) -> CowStr<'a> {
+    pub fn to_string_lossy(self) -> CowStr<'a>
+        ensures valid { specs.utf8.IsUtf8 self.bytes.now → specs.contents result ≡ self.bytes.now }
+    {
         String::from_utf8_lossy(self.bytes)
     }
 
@@ -179,6 +198,14 @@ impl OsString {
         OsString { bytes }
     }
 
+    /// Any bytes will do, as `from_vec` says.
+    #[inline]
+    pub unsafe fn from_encoded_bytes_unchecked(bytes: Vec<u8>) -> OsString
+        ensures { result ≡ bytes }
+    {
+        OsString { bytes }
+    }
+
     #[inline]
     pub fn into_vec(self) -> Vec<u8>
         ensures { result ≡ self }
@@ -240,10 +267,44 @@ impl OsString {
         self.bytes.reserve(additional);
     }
 
+    pub fn try_reserve(&mut self, additional: usize) -> Result<(), AllocError>
+        ensures keeps { self.new ≡ self.old }
+        ensures fits { result ≡ Ok tt → 2 * (length self.old + additional) < 2 ^ usize_bits }
+    {
+        self.bytes.try_reserve(additional)
+    }
+
+    pub fn reserve_exact(&mut self, additional: usize)
+        ensures { self.new ≡ self.old }
+    {
+        self.bytes.reserve_exact(additional);
+    }
+
+    pub fn try_reserve_exact(&mut self, additional: usize) -> Result<(), AllocError>
+        ensures keeps { self.new ≡ self.old }
+        ensures fits { result ≡ Ok tt → 2 * (length self.old + additional) < 2 ^ usize_bits }
+    {
+        self.bytes.try_reserve_exact(additional)
+    }
+
     pub fn shrink_to_fit(&mut self)
         ensures { self.new ≡ self.old }
     {
         self.bytes.shrink_to_fit();
+    }
+
+    pub fn shrink_to(&mut self, capacity: usize)
+        ensures { self.new ≡ self.old }
+    {
+        self.bytes.shrink_to(capacity);
+    }
+
+    /// Nothing frees the text, so it can last as long as is needed.
+    pub fn leak<'a>(self) -> RefOsStr<'a>
+        ensures { result.bytes.now ≡ self }
+    {
+        let leaked: &'a OsString = Box::leak(Box::new(self));
+        leaked.as_os_str()
     }
 }
 

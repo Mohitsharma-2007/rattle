@@ -180,7 +180,11 @@ impl Definitions {
         let home = self
             .home(function)
             .ok_or((Span::new(0, 0), Error::Internal))?;
-        let mut locals = Locals::new(self.names().root(), 0);
+        let edition = self
+            .settings
+            .conditions_in(self.names(), home.module)
+            .edition();
+        let mut locals = Locals::new(self.names().root(), 0, edition);
         if !blocks.is_empty() {
             add_locals(input, header.input().as_str().len(), &mut locals)?;
         }
@@ -721,7 +725,11 @@ fn expand_site(
 ) -> (Rewritten, Vec<Found>) {
     let (input, start) = (site.input, site.item.span().start());
     let limits = definitions.items().limits();
-    let mut locals = Locals::new(definitions.names().root(), start);
+    let edition = definitions
+        .settings
+        .conditions_in(definitions.names(), site.module.id())
+        .edition();
+    let mut locals = Locals::new(definitions.names().root(), start, edition);
     let bodies = match site.kind {
         SiteKind::Hoisted { offset } => return (parse_hoisted(input, start, offset), Vec::new()),
         SiteKind::Calls => early_bodies(&definitions.writers, site.item),

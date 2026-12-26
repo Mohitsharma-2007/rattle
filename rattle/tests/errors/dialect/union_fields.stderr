@@ -1,0 +1,13 @@
+error: not supported yet: a union with no fields, a ghost or pinned field, or fields of different types whose sizes aren't all known here
+ --> union_fields.rs:4:7
+  |
+4 | union Empty {}
+  |       ^^^^^
+
+error: the name `whole` is already taken
+ --> union_fields.rs:8:5
+  |
+8 |     whole: u8,
+  |     ^^^^^
+
+found 2 errors

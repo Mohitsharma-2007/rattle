@@ -1,4 +1,4 @@
-error: a lifetime may not live long enough
+error[short-lifetime]: a lifetime may not live long enough
   --> lazy_values.rt:16:47
    |
 16 | fn bad_longer<'a>(x: &'a u8) -> &'static u8 { value::<Lent<'static, X<'static>>>(x) }

@@ -1,0 +1,10 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+# `rattle_binary` links `@rattle//library/core` by default; `//:db_value` itself
+# stays zero-`core` (`uses_core = False`).
+rattle_binary(
+    name = "db_value_check",
+    srcs = ["src/main.rt"],
+    root = "src/main.rt",
+    deps = ["//:db_value"],
+)

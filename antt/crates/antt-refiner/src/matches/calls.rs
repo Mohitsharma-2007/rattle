@@ -1287,6 +1287,7 @@ impl<'h> El<'_, 'h> {
                     self.owe_term(cx, [tm, ty], call.at, false);
                 }
                 self.a_call_is_served(cx, served, ty);
+                self.note_a_served_call(cx, e, served);
                 self.note_served(cx, served, tm);
                 Ok(Out::term(self.as_its_leaf_takes_it(cx, served)))
             }

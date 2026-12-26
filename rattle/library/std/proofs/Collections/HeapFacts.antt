@@ -5,41 +5,37 @@
 from RattleGenerated.Prelude use ThisTarget
 mod HeapFacts {𝓁} ⦃this_target : ThisTarget⦄ where
 from Rattle.alloc.contracts {𝓁} use vec-Vec-facts-use
-from Rattle.alloc.types {𝓁} use vec-Vec-head
 use Rattle.std.crate.goals {𝓁} as goals
 use Rattle.std.crate.private {𝓁} as hidden
 use Rattle.std.crate.src
 use Rattle.std.types {𝓁} as types
 from RattleAssertions.Assertion {𝓁} use Resources
-from RattleDescriptions.DataType {𝓁} use parameter_in
 from RattleDescriptions.Use {𝓁} use mir_type
-from RattleGenerated.Logic.Types.Forms {𝓁} use only_named
 from RattleOwnership.Setting {𝓁} use Setting, the_declarations
 from RattleSep.Places.Typing use declared_variants
 from RattleStatements.Proofs.DataType {𝓁} use owns_its_fields
-from RattleTyping.Items {𝓁} use arguments_of, declared_from, type_of_field
-from RattleTyping.Rules.StatedFacts {𝓁} use assumed_by, by_decoding, by_first_field
+from RattleTyping.Items {𝓁} use arguments_of, declared_from
+from RattleTyping.Rules.StatedFacts {𝓁} use assumed_by, by_first_field
 from std.Path use refl
 
 pub collections-binary_heap-BinaryHeap-facts-by_hand :
     ⦃R : Resources⦄ ⦃S : Setting⦄ → goals.collections-binary_heap-BinaryHeap-facts
 collections-binary_heap-BinaryHeap-facts-by_hand ⦃R⦄ ⦃S⦄ runtime markers callees hold builtins T
-      order invariants T-facts ϝ _ lasts _ parameters =
+      A order witness kept invariants T-facts A-facts ϝ _ lasts is_kept parameters =
     let instance B = builtins in
     let has =
       assumed_by runtime markers callees goals.collections-binary_heap-BinaryHeap-facts-uses hold in
     let head = types.collections-binary_heap-BinaryHeap-head in
     let mir = src.collections-binary_heap-BinaryHeap in
     let type = hidden.collections-binary_heap-BinaryHeap-type mir in
-    let name = types.collections-binary_heap-BinaryHeap-name T.name order invariants in
+    let name =
+      types.collections-binary_heap-BinaryHeap-name T.name A.name order witness kept invariants in
     let declared =
       declared_from type name
         (owns_its_fields type (has hidden.collections-binary_heap-BinaryHeap-ownership refl)
           (arguments_of name))
         (declared_variants (has (mir_type head.id mir) refl).lower _ refl) in
-    let part =
-      parameter_in vec-Vec-head (arguments_of (type_of_field S.declarations type name 0)) in
     let of_vec =
-      has vec-Vec-facts-use refl builtins T (only_named (part 1)) _ (part 2) T-facts (λ _. Unit {0})
-        ϝ tt lasts refl (parameters.0, (by_decoding λ _ _. tt, tt)) in
+      has vec-Vec-facts-use refl builtins T A witness kept T-facts A-facts ϝ tt lasts is_kept
+        parameters in
     by_first_field declared refl refl refl of_vec.owned of_vec.shared λ _ _ it. it.lower

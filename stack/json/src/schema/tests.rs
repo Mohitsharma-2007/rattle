@@ -297,6 +297,15 @@ fn unsupported_keywords_are_refused() {
 }
 
 #[test]
+fn an_empty_required_asks_for_nothing() {
+    // Draft 2020-12 validation, section 6.5.3: the same as leaving it out.
+    let s = schema(r##"{"type":"object","properties":{"a":{"type":"string"}},"required":[]}"##);
+    assert_eq!(validate(&s, "{}"), vec![]);
+    assert_eq!(validate(&s, r##"{"a":"x"}"##), vec![]);
+    assert_eq!(validate(&s, r##"{"a":1}"##).len(), 1);
+}
+
+#[test]
 fn malformed_schemas_are_refused() {
     assert_eq!(refused("5").why, "schema document must be an object");
     assert_eq!(refused(r##"{"type":5}"##).why, "type must be a string or an array of strings");
@@ -307,7 +316,6 @@ fn malformed_schemas_are_refused() {
     assert_eq!(refused(r##"{"enum":"x"}"##).why, "enum must be a non-empty array");
     assert_eq!(refused(r##"{"required":"a"}"##).why, "required must be an array of strings");
     assert_eq!(refused(r##"{"required":[1]}"##).why, "required must be an array of strings");
-    assert_eq!(refused(r##"{"required":[]}"##).why, "required must not be an empty array");
     assert_eq!(refused(r##"{"required":["a","a"]}"##).why, "required lists a property twice");
     assert_eq!(refused(r##"{"properties":5}"##).why, "properties must be an object of schemas");
     assert_eq!(refused(r##"{"properties":{"a":5}}"##).why, "not a schema: expected an object or a boolean");
@@ -504,6 +512,63 @@ fn work_limit_stops_multiplied_comparison() {
 }
 
 #[test]
+fn ref_percent_escapes_are_uri_fragment_escapes() {
+    // `%20` decodes to a space before the name is looked up, so this names
+    // `a b` (false), not the literal key `a%20b` (true).
+    let s = schema(r##"{"$defs":{"a b":false,"a%20b":true},"$ref":"#/$defs/a%20b"}"##);
+    assert_eq!(validate(&s, "null"), vec![issue("", "$ref", "false schema")]);
+
+    // The decoded name validates normally.
+    let s = schema(r##"{"$defs":{"a b":{"type":"string"}},"$ref":"#/$defs/a%20b"}"##);
+    assert!(validate(&s, r#""x""#).is_empty());
+    assert_eq!(
+        validate(&s, "5"),
+        vec![issue("", "type", "expected string, found number")]
+    );
+
+    // Pointer escapes are undone after percent-decoding: `~1` names `/`.
+    let s = schema(r##"{"$defs":{"a/b c":{"type":"string"}},"$ref":"#/$defs/a~1b%20c"}"##);
+    assert!(validate(&s, r#""x""#).is_empty());
+    assert_eq!(
+        validate(&s, "5"),
+        vec![issue("", "type", "expected string, found number")]
+    );
+
+    // Broken escapes and bytes that are not UTF-8 are refused.
+    for text in [
+        r##"{"$defs":{"a":{}},"$ref":"#/$defs/a%"}"##,
+        r##"{"$defs":{"a":{}},"$ref":"#/$defs/a%2"}"##,
+        r##"{"$defs":{"a":{}},"$ref":"#/$defs/a%zz"}"##,
+        r##"{"$defs":{"a":{}},"$ref":"#/$defs/%FF"}"##,
+        r##"{"$defs":{"a":{}},"$ref":"#/$defs/%C0%AF"}"##,
+    ] {
+        assert_eq!(
+            refused(text).why,
+            "unsupported or unresolved $ref: only \"#\" and \"#/$defs/name\" are local",
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn ref_decoded_slash_separates_segments() {
+    // `%2F` is decoded before splitting on `/`, so it is a segment
+    // separator like a plain `/`, not part of the flat key `a/b`.
+    for text in [
+        r##"{"$defs":{"a/b":{}},"$ref":"#/$defs/a%2Fb"}"##,
+        r##"{"$defs":{"a":{"not":{}}},"$ref":"#/$defs/a%2Fb"}"##,
+    ] {
+        assert_eq!(
+            refused(text).why,
+            "unsupported or unresolved $ref: only \"#\" and \"#/$defs/name\" are local",
+            "{text}"
+        );
+    }
+    // `~1` is how the flat key with a slash is named.
+    assert!(read(r##"{"$defs":{"a/b":{}},"$ref":"#/$defs/a~1b"}"##).is_ok());
+}
+
+#[test]
 fn ref_name_is_one_pointer_segment() {
     // A raw `/` in a `$ref` would name a further pointer segment, which
     // this subset does not support; it is refused instead of being read as
@@ -533,6 +598,6 @@ fn deep_values_are_refused_when_the_schema_is_read() {
     for _ in 0..1000 {
         deep = Value::Array(vec![deep]);
     }
-    let doc = Value::Object(vec![("const".to_string(), deep)]);
+    let doc = Value::Object(vec![("const".to_string(), deep)].into());
     assert_eq!(Schema::read(&doc).unwrap_err().why, "value nested too deep");
 }

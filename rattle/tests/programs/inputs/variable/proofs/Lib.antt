@@ -34,14 +34,14 @@ pub main {𝓁} : main-needs {𝓁}
 main = record {
   returns-else-var_bytes = λ known.
       is_mode (environment known.this-call.ends) known.as_bytes.ensures.same
-        known.var_bytes-value.ensures.value (ap bytes_of known.in-None.is);
+        (known.var_bytes-value.ensures.value known.environment_is_fixed) (ap bytes_of known.in-None.is);
   returns-then-len-eq0 = λ known.
       if_empty known.in-Some.field-0.now omega
       ∙ is_mode (environment known.this-call.ends) known.as_bytes.ensures.same
-          known.var_bytes-value.ensures.value (ap bytes_of known.in-Some.is);
+          (known.var_bytes-value.ensures.value known.environment_is_fixed) (ap bytes_of known.in-Some.is);
   in_bounds-value = λ known. omega;
   returns = λ known.
       at_zero known.in-Some.field-0.now _ known.element-value.is
       ∙ is_mode (environment known.this-call.ends) known.as_bytes.ensures.same
-          known.var_bytes-value.ensures.value (ap bytes_of known.in-Some.is);
+          (known.var_bytes-value.ensures.value known.environment_is_fixed) (ap bytes_of known.in-Some.is);
 }

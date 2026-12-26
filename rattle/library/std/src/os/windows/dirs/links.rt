@@ -116,7 +116,26 @@ pub unsafe fn symlink(text: *const u8, path: *const u8, text_size: usize, size: 
 #[partial]
 #[unconfined]
 pub unsafe fn symlinkat(text: *const u8, directory: u32, path: *const u8, text_size: usize, size: usize) -> isize {
-    let units = match link_units(unsafe { c_string(text, text_size) }) {
+    unsafe { make_link(c_string(text, text_size), directory, path, size, None) }
+}
+
+/// A link `path` that holds `text`, of the kind that the caller says (`std::os::windows::fs`). `EINVAL` for a zero in
+/// either name.
+#[partial]
+#[unconfined]
+pub fn symlink_of_kind(text: &[u8], path: &[u8], is_directory: bool) -> isize {
+    if text.contains(&0) || path.contains(&0) {
+        return -(EINVAL as isize);
+    }
+    unsafe { make_link(text, AT_FDCWD, path.as_ptr(), path.len(), Some(is_directory)) }
+}
+
+/// Makes `path` (relative to `directory`) a link that holds `text`: a link to a directory or to a file, as
+/// `is_directory` says, and with `None` as the target is now.
+#[partial]
+#[unconfined]
+unsafe fn make_link(text: &[u8], directory: u32, path: *const u8, size: usize, is_directory: Option<bool>) -> isize {
+    let units = match link_units(text) {
         Ok(units) => units,
         Err(errno) => return -(errno as isize),
     };
@@ -124,8 +143,12 @@ pub unsafe fn symlinkat(text: *const u8, directory: u32, path: *const u8, text_s
         Ok(target) => target,
         Err(error) => return error,
     };
+    let is_directory = match is_directory {
+        Some(is_directory) => is_directory,
+        None => names_directory(units.as_slice(), link.name.as_slice()),
+    };
     let mut flags = SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE;
-    if names_directory(units.as_slice(), link.name.as_slice()) {
+    if is_directory {
         flags += SYMBOLIC_LINK_FLAG_DIRECTORY;
     }
     let mut made = unsafe { CreateSymbolicLinkW(link.name.as_slice().as_ptr(), units.as_slice().as_ptr(), flags) };

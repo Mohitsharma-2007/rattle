@@ -204,7 +204,8 @@ impl<'src> Checker<'src> {
         }
     }
 
-    /// An `Fn` bound, whose parts after any `Self` are its parameters and its result.
+    /// An `Fn` or `AsyncFn` bound, whose parts after any `Self` are its parameters and its result.
+    /// An `AsyncFn` bound's result is what the closure's future gives, so it isn't the closure's own.
     fn read_bound(&self, bound: Ty) -> Option<Expectation>
         requires { HasTy self.now.cx bound }
         ensures { IfSome result (HasExpectation self.now.cx) }
@@ -218,7 +219,10 @@ impl<'src> Checker<'src> {
         else {
             return None;
         };
-        let kind = self.cx.kind_of_call(trait_id)?;
+        let (kind, gives_future) = match self.cx.kind_of_call(trait_id) {
+            Some(kind) => (kind, false),
+            None => (self.cx.kind_of_async_call(trait_id)?, true),
+        };
 
         let (parameters, binding) = if has_self {
             (parts[1], parts.get(2))
@@ -226,8 +230,8 @@ impl<'src> Checker<'src> {
             (parts[0], parts.get(1))
         };
         let result = match binding {
-            Some(&fixed) => Some(self.cx.child(fixed, 0)),
-            None => None,
+            Some(&fixed) if !gives_future => Some(self.cx.child(fixed, 0)),
+            _ => None,
         };
         Some(Expectation {
             kind,

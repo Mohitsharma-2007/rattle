@@ -86,6 +86,23 @@ fn a_finger_held_still_is_one_long_press_and_no_tap() {
 }
 
 #[test]
+fn a_wake_at_the_deadline_is_a_long_press_whenever_the_touch_began() {
+    for tenth in 0..20_000 {
+        let ms = f64::from(tenth) / 10.0;
+        let down = Contact { phase: Phase::Down, id: 1, target: 0, x: 0.0, y: 0.0, at: ms / 1000.0 };
+        // A renderer waits for the deadline, or adds the time in its own unit.
+        for own_unit in [false, true] {
+            let mut gestures = Gestures::default();
+            gestures.contact(down);
+            let deadline = gestures.next_deadline().unwrap();
+            let at = if own_unit { (ms + LONG_PRESS * 1000.0) / 1000.0 } else { deadline };
+            let pressed = gestures.contact(Contact { phase: Phase::Wake, at, ..down });
+            assert!(matches!(pressed, Some(Event::Gesture(LongPress, _))), "down at {ms} ms, woken at {at} s");
+        }
+    }
+}
+
+#[test]
 fn a_quick_long_move_is_a_swipe_with_a_direction() {
     let mut hand = Hand::default();
     let ways = [(-50.0, 20.0, Direction::Left), (50.0, 20.0, Direction::Right), (9.0, -40.0, Direction::Up), (9.0, 40.0, Direction::Down)];

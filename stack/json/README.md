@@ -39,8 +39,9 @@ let back: Pin = json::from_str(&text)?;
 |---|---|
 | A key the type does not have is refused | A typo in a field name fails loudly instead of being dropped |
 | A missing key is refused unless the field is an `Option<T>`; an explicit `null` is read normally | Optional fields stay optional, required ones stay required |
-| An integer must be whole and fit its type, within ±2^53 | A number is never silently rounded or wrapped |
+| An integer is read only if it is whole, fits its type and is within ±(2^53 - 1) | A JSON number is an `f64` here, and 2^53 + 1 would be read as 2^53; a larger integer is written rounded, so send it as a `String` |
 | An enum is its variant's name, spelled exactly | `"park"` is not `Park` |
+| A raw identifier is written and read without `r#` | `r#` is how Rust spells a keyword as a name; the name of `r#type` is `type` |
 
 For a type declared somewhere else, `json::wire_struct!(Ty { fields })` and `json::wire_enum!(Ty { variants })` add the same JSON form to it.
 
@@ -91,11 +92,12 @@ let errors = schema.validate(&json::decode(r#"{"age":3}"#).expect("instance text
 | `minLength`, `maxLength` | string length, counted in characters |
 | `minimum`, `maximum`, `exclusiveMinimum`, `exclusiveMaximum` | number bounds |
 | `allOf`, `anyOf`, `oneOf`, `not` | combinations |
-| `$ref` | only the local `#` and `#/$defs/name`, the name one pointer segment (`~0`/`~1` escapes) |
+| `$ref` | only the local `#` and `#/$defs/name`; the fragment is percent-decoded as UTF-8 first (RFC 6901 section 6), then the name is one pointer segment (`~0`/`~1` escapes) |
 
 | Rule | Why |
 |---|---|
 | A keyword the module does not know is refused when the schema is read | A constraint like `pattern` or `format` is never silently dropped |
+| A broken percent escape or non-UTF-8 `$ref` fragment is refused, and a decoded `/` separates pointer segments | A reference never silently reads a different definition |
 | Annotation keywords (`title`, `description`, `$schema`, ...) are read and ignored | They constrain nothing |
 | `minLength` counts characters, not bytes | `"é"` is one character |
 | Object keywords apply only to objects, array keywords only to arrays, and so on | As the specification has it |
