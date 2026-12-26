@@ -4,7 +4,7 @@ use ui::element::Element;
 
 /// What a screen reader gets: the names of the figure's rows, and whether
 /// there is anything else to read.
-fn rows(chart: &Element) -> Vec<Vec<String>> {
+pub(super) fn rows(chart: &Element) -> Vec<Vec<String>> {
     fn all<'a>(node: &'a A11yNode, out: &mut Vec<&'a A11yNode>) {
         out.push(node);
         node.children.iter().for_each(|child| all(child, out));

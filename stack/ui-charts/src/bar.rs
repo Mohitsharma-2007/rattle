@@ -13,8 +13,13 @@ const FILLED: f64 = 0.8;
 impl Chart {
     /// The chart as bars, one for each series beside each other.
     pub fn bar(&self, words: &Words) -> Result<Element, BuildError> {
+        self.bars(words, "bar", FILLED)
+    }
+
+    /// Draw groups of bars from zero, sharing the band's width by series.
+    pub(crate) fn bars(&self, words: &Words, kind: &str, filled_band: f64) -> Result<Element, BuildError> {
         let plot = Plot::new(self, Scale::of(self.numbers(), true));
-        let wide = plot.band * FILLED / self.series.len().max(1) as f64;
+        let wide = plot.band * filled_band / self.series.len().max(1) as f64;
         let mut drawing = vec![hatches(&self.id, self.series.len())?];
         drawing.extend(plot.axis(self, words)?);
         for (at, data) in self.series.iter().enumerate() {
@@ -22,7 +27,7 @@ impl Chart {
             let mut bars = Vec::new();
             for (place, value) in data.values.iter().enumerate() {
                 let Some(value) = value else { continue };
-                let x = num(plot.x(place) - plot.band * FILLED / 2.0 + at as f64 * wide);
+                let x = num(plot.x(place) - plot.band * filled_band / 2.0 + at as f64 * wide);
                 let (top, bottom) = (plot.y(value.max(0.0)), plot.y(value.min(0.0)));
                 let (y, width, height) = (num(top), num(wide), num(bottom - top));
                 let attrs = [
@@ -38,6 +43,6 @@ impl Chart {
             }
             drawing.push(series(at, bars)?);
         }
-        self.figure("bar", drawing, self.legend(Swatch::Fill)?, self.table(words)?)
+        self.figure(kind, drawing, self.legend(Swatch::Fill)?, self.table(words)?)
     }
 }

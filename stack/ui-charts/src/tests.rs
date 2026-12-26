@@ -2,6 +2,7 @@
 //! its table through `ui::a11y`, the tree a screen reader gets.
 
 mod bar;
+mod histogram;
 mod line;
 mod pie;
 mod scale;
