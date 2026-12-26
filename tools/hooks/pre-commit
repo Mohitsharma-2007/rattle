@@ -18,7 +18,9 @@ if grep -q '^\.github/workflows/' <<<"$staged_all" && command -v actionlint >/de
   # Lint the staged tree, not unstaged repairs in the working tree.
   if tmp=$(mktemp -d); then
     trap 'rm -rf "$tmp"' EXIT
-    if git checkout-index --prefix="$tmp/" --ignore-skip-worktree-bits -a; then
+    # Export only .github: actionlint needs nothing else, and a partial clone
+    # should not have to fetch the rest of the repository for a staged workflow.
+    if git ls-files -z -- .github | git checkout-index --prefix="$tmp/" --ignore-skip-worktree-bits -z --stdin; then
       # actionlint needs a .git entry beside .github/workflows to take $tmp as
       # its project root; without it, it fails or walks up to the real repo.
       if mkdir "$tmp/.git"; then

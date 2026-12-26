@@ -50,6 +50,10 @@ class Hook(unittest.TestCase):
             "  echo 'fake actionlint: the staged workflow is broken' >&2\n"
             "  exit 1\n"
             "fi\n"
+            "if [ -e outside.txt ]; then\n"
+            "  echo 'fake actionlint: a file outside .github was exported' >&2\n"
+            "  exit 1\n"
+            "fi\n"
             "exit 0\n",
             encoding="utf-8")
         path.chmod(path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
@@ -91,6 +95,16 @@ class Hook(unittest.TestCase):
         self.write_workflow(BROKEN)
         done = self.commit()
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertNotEqual(self.git("rev-parse", "HEAD"), self.base)
+
+    def test_only_files_under_github_are_exported_for_actionlint(self):
+        (self.root / "outside.txt").write_text("not for actionlint\n", encoding="utf-8")
+        self.git("add", "outside.txt")
+        self.write_workflow(GOOD + "# staged change\n")
+        self.git("add", WORKFLOW)
+        done = self.commit()
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertNotIn("outside .github", done.stderr)
         self.assertNotEqual(self.git("rev-parse", "HEAD"), self.base)
 
 
