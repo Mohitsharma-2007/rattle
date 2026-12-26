@@ -93,9 +93,9 @@ By the last extension, in any case. Text types say `charset=utf-8`; the files ar
 
 `Files::new(..)?.list_directories(true)` shows an HTML listing at the mount prefix and at paths ending in a slash when there is no servable `index.html`. An index file takes precedence. The existing redirect option still redirects slash-less folders with an index. Use the trailing slash to reach a listing for a folder below the mount prefix.
 
-Names are sorted by their UTF-8 spelling. A link for a folder ends in a slash. The same path and root rules apply to the entries. Listings omit dotfiles, `.well-known` too, and links to them, even with `serve_dotfiles(true)`; a folder whose name starts with a dot has no listing. Names that the server cannot address, including those without valid UTF-8, are omitted. The page percent-encodes names in links and escapes their labels in HTML.
+Names are sorted by their UTF-8 spelling. A link for a folder ends in a slash. The same path and root rules apply to the entries. Listings omit dotfiles, `.well-known` too, and links to them, even with `serve_dotfiles(true)`; a folder whose name starts with a dot has no listing. Names that the server cannot address, including those without valid UTF-8, are omitted, and so are files and folders whose link would be refused. The page percent-encodes names in links and escapes their labels in HTML.
 
-A folder with more than 1,000 disk entries gets a page saying it is too large to list, with no entries shown. The cap includes names that the listing would omit, so work stays bounded even when most names are hidden or unusable. Listing links also respect the mounted router's depth limit of 16 names. Generated listings do not use the file validators, range responses or immutable caching.
+A folder with more than 1,000 disk entries gets a page saying it is too large to list, with no entries shown. The cap includes names that the listing would omit, so work stays bounded even when most names are hidden or unusable. Listing links also respect the mounted router's depth limit of 16 names. Generated listings do not use the file validators, range responses or immutable caching. The folder is read on the thread that answers the request, so on a slow disk a listing can keep other requests waiting.
 
 ## Not here
 

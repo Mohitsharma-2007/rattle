@@ -232,7 +232,9 @@ impl Files {
         let base = listing::directory_url(&self.prefix, &names);
         let decoded_len: usize = names.iter().map(|name| 1 + name.len()).sum();
         let mut entries = Vec::new();
-        for (at, entry) in fs::read_dir(real).map_err(open_status)?.enumerate() {
+        // A folder that may not be read stays 404, as it is without listings.
+        let on_disk = fs::read_dir(real).map_err(|e| if e.kind() == io::ErrorKind::PermissionDenied { 404 } else { open_status(e) })?;
+        for (at, entry) in on_disk.enumerate() {
             // Stop even when most names would be filtered out. Returning a
             // partial list would make the selection depend on disk order.
             if at >= listing::MAX_ENTRIES {
@@ -256,6 +258,8 @@ impl Files {
         listing_response(listing::page(&base, Some(&entries)), now)
     }
 
+    /// Whether `names` is a folder, if a listing may show it: a file that
+    /// opens, or a folder whose slash form gives its index or a listing.
     fn listed_kind(&self, names: &[String]) -> Option<bool> {
         let real = self.real_inside(names).ok()?;
         if !self.visible_path(&real) {
@@ -263,7 +267,14 @@ impl Files {
         }
         let meta = fs::metadata(&real).ok()?;
         if meta.is_dir() {
-            (self.directory_with_index(names) || fs::read_dir(real).is_ok()).then_some(true)
+            let mut index = names.to_vec();
+            index.push("index.html".to_string());
+            let answers = match self.find(&index) {
+                Ok(index) => self.visible_path(&index) && File::open(index).is_ok(),
+                Err(404) => fs::read_dir(real).is_ok(),
+                Err(_) => false,
+            };
+            answers.then_some(true)
         } else {
             (meta.is_file() && File::open(real).is_ok()).then_some(false)
         }

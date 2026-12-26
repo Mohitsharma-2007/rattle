@@ -36,7 +36,7 @@ fn a_listing_encodes_links_and_escapes_labels_in_name_order() {
     let files = Files::new(dir.0.join("site"), "/static").unwrap().list_directories(true);
     let response = get(&files, "/static/folder%2f");
     assert_eq!(response.status, 200);
-    let text = String::from_utf8(response.body).unwrap();
+    let text = String::from_utf8(response.body.clone()).unwrap();
     let links: Vec<_> = text.lines().filter(|line| line.contains("<a ")).collect();
     assert_eq!(links, [
         "<li><a href=\"/static/folder/a%25%23%20%26%27b.txt\">a%# &amp;&#39;b.txt</a></li>",
@@ -69,7 +69,7 @@ fn a_listing_omits_hidden_and_unservable_names() {
     let files = dir.site().list_directories(true);
     for files in [files.clone(), files.serve_dotfiles(true)] {
         let listing = get(&files, "/");
-        let text = String::from_utf8(listing.body).unwrap();
+        let text = String::from_utf8(listing.body.clone()).unwrap();
         assert!(text.contains("href=\"/okay.txt\""));
         assert_eq!(get(&files, "/.well-known/").status, 404);
         for name in [".secret", ".well-known", "less", "double", "question", "javascript", "href=\"/.."] {
@@ -97,12 +97,41 @@ fn a_listing_uses_the_served_root_for_links() {
     symlink(outside, dir.0.join("site/outside-link")).unwrap();
     symlink(hidden, dir.0.join("site/hidden-link")).unwrap();
     symlink(inside, dir.0.join("site/inside-link")).unwrap();
+    fs::create_dir(dir.0.join("site/hidden-index")).unwrap();
+    symlink(dir.0.join("site/.secret"), dir.0.join("site/hidden-index/index.html")).unwrap();
     let files = dir.site().serve_dotfiles(true).list_directories(true);
     let listing = get(&files, "/");
-    let text = String::from_utf8(listing.body).unwrap();
+    let text = String::from_utf8(listing.body.clone()).unwrap();
     assert!(text.contains("href=\"/inside-link\""));
     assert!(!text.contains("outside-link"));
     assert!(!text.contains("hidden-link"));
+    assert!(!text.contains("hidden-index"));
+    assert_eq!(body(&get(&files, "/hidden-index/")), b"hidden", "asked for by name, it is served as without a listing");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_listing_leaves_out_folders_that_would_be_refused() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = Dir::new();
+    dir.write("site/open/a.txt", b"a");
+    dir.write("site/shut/a.txt", b"a");
+    let index = dir.write("site/shut-index/index.html", b"index");
+    let shut = dir.0.join("site/shut");
+    let mode = |path: &std::path::Path, mode| fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+    // It may be entered but not read, so its files are served and its names are not told.
+    mode(&shut, 0o311);
+    mode(&index, 0o000);
+    if fs::read_dir(&shut).is_err() {
+        let files = dir.site().list_directories(true);
+        let text = String::from_utf8(get(&files, "/").body.clone()).unwrap();
+        assert!(text.contains("href=\"/open/\""));
+        assert!(!text.contains("shut"));
+        assert_eq!(get(&files, "/shut/").status, 404);
+        assert_eq!(get(&files, "/shut/a.txt").status, 200);
+        assert_eq!(get(&files, "/shut-index/").status, 403);
+    }
+    mode(&shut, 0o755);
 }
 
 #[test]
@@ -113,11 +142,11 @@ fn a_folder_past_the_listing_limit_shows_a_message_instead_of_names() {
         dir.write(&format!("site/file{i:04}.txt"), b"x");
     }
     let full = get(&files, "/");
-    assert_eq!(String::from_utf8(full.body).unwrap().matches("<a ").count(), MAX_ENTRIES);
+    assert_eq!(String::from_utf8(full.body.clone()).unwrap().matches("<a ").count(), MAX_ENTRIES);
     fs::write(dir.0.join("site/one-more.txt"), b"x").unwrap();
     let large = get(&files, "/");
     assert_eq!(large.status, 200);
-    let text = String::from_utf8(large.body).unwrap();
+    let text = String::from_utf8(large.body.clone()).unwrap();
     assert!(text.contains("This folder is too large to list."));
     assert!(!text.contains("<a "));
 }
