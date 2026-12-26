@@ -56,6 +56,7 @@ def script(name, *args):
 CHECKS = (
     Check("workflow files (actionlint)", ("actionlint",)),
     Check("paths Windows can check out", script("windows_paths.py")),
+    Check("no build output or huge file is tracked", script("tracked_binaries.py")),  # MISTAKES.yaml build-output-committed
     Check("test ports", script("free_ports.py")),
     Check("tight clocks and shared folders in tests", script("flaky_tests.py")),
     Check("reference copy of the compiler's types", ("bash", "rattle/reference/mounts/generate.sh", "--check")),
@@ -77,7 +78,7 @@ CHECKS = (
     Check("shipped skills", script("skill_models.py")),
     Check("functionality checklist", script("functionality_checklist.py", "--check"), ("--base", "{base}")),
     # Reads the pull request's text from PR_BODY, when there is one.
-    Check("one plan", script("plan.py", "--check")),
+    Check("one plan", script("plan.py", "--check"), ("--commits", "{base}..HEAD")),
     Check("Markdown links", script("md_links.py")),
     Check("FORK-CHANGES.yaml", script("fork_changes.py", "{upstream}")),
     Check("floor documents", script("floor_docs.py")),

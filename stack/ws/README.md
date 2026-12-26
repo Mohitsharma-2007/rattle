@@ -42,10 +42,12 @@ A browser does not apply the same-origin policy to a WebSocket, and it sends the
 
 | Handshake (4.2.1) | Answer |
 |---|---|
-| Not `GET` | 405, `Allow: GET` |
+| Not `GET` (and not the `CONNECT` of HTTP/2, see below) | 405, `Allow: GET` |
 | HTTP/1.0, a body, no or two `Host`, no `websocket` in `Upgrade`, no `upgrade` in `Connection`, no or two `Sec-WebSocket-Key`, a key that is not the canonical base64 of 16 bytes, two `Origin`, a bad `Sec-WebSocket-Protocol` or `Sec-WebSocket-Extensions` list, no or two or a malformed `Sec-WebSocket-Version` | 400 |
 | `Sec-WebSocket-Version` other than 13 | 426 with `Sec-WebSocket-Version: 13` (section 4.4), and the `Upgrade` and `Connection` fields that a 426 needs (RFC 9110 sections 15.5.22 and 7.8) |
 | An origin the caller does not accept | 403 (`Refusal::Forbidden`, the caller's choice) |
+
+**Over HTTP/2** ([RFC 8441](https://www.rfc-editor.org/rfc/rfc8441)) the handshake is a `CONNECT` whose `:protocol` is `websocket`, and `accept` takes it too. The [`server`](../server/README.md#websockets-over-http2) crate hands it over as a request with the method `CONNECT` and one field named `:protocol`, a name that no HTTP/1.1 request can carry. It has no `Upgrade`, `Connection` or `Sec-WebSocket-Key` (section 5), so those three conditions are left out; the version, `Host` (from `:authority`), `Origin`, the subprotocols and the extensions are read by the same code and refused in the same way. `Handshake::response()` is then a `101` without `Upgrade`, `Connection` and `Sec-WebSocket-Accept`, which `server` sends as the `200` that HTTP/2 has in its place. A handler written for HTTP/1.1 needs no change. A `CONNECT` without the field, or with another protocol in it, is not a handshake (405).
 
 Lists (`Connection`, `Upgrade`, `Sec-WebSocket-Protocol`) may be split over several lines and commas, in any case. The subprotocol is the first of the client's, in its order, that the caller supports; if none, no field and no failure. Extensions are checked for their grammar and, unless `accept_deflate` is used, never accepted: the answer has no `Sec-WebSocket-Extensions`.
 
@@ -189,7 +191,7 @@ Publishing never blocks and never waits for a slow subscriber: when a subscriber
 - No clock: pings on a timer, a peer that never answers our close, and a handshake or read timeout are the caller's. The RFC asks for a TCP close after the closing handshake (section 7.1.1); the caller does it.
 - No context takeover: with `permessage-deflate` each message is compressed by itself, and a compressed message is still written from a whole buffer. `compress` has an encoder that works in pieces (`compress::Encoder`); this crate does not use it yet.
 - No sending from a reader: `Encoder::text(s, false)` and `binary(b, false)` write a message in fragments, and the caller reads its own source.
-- No HTTP/2 (RFC 8441) and no `wss`: TLS is not in this stack yet. A handshake whose request target is an absolute URI (section 4.2.1 allows it) is already refused as malformed by `http`, which takes only the origin form.
+- No client side over HTTP/2, and no HTTP/3 (RFC 9220). A handshake whose request target is an absolute URI (section 4.2.1 allows it) is already refused as malformed by `http`, which takes only the origin form.
 - No proof: these are `.rs` files for now, like the other crates.
 
 ## Tests

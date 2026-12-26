@@ -20,7 +20,8 @@ pub enum Error {
     /// unusable afterwards.
     Protocol(&'static str),
     /// A reply is over a limit (depth, element count, bulk size, line
-    /// length, reply size). The connection is unusable afterwards.
+    /// length, reply size), or a message does not fit in the queue of a
+    /// `Subscriber`. The connection is unusable afterwards.
     TooLarge(&'static str),
     /// The server replied with an error (`-ERR ...` or a RESP3 blob error).
     /// The connection stays usable: the error reply is a whole reply, and the

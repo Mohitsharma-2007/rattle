@@ -1,0 +1,23 @@
+[]
+  true
+[5]
+  true
+[1, 2, 2, 7]
+  1 2: true
+  2 2: true
+  2 7: true
+  true
+[4, 9, 3, 8]
+  4 9: true
+  9 3: false
+  false
+[9, 4, 1]
+  9 4: true
+  4 1: true
+  true
+[6, 6, 6, 6, 6]
+  6 6: true
+  6 6: true
+  6 6: false
+  false
+asked 3 times

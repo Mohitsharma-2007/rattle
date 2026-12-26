@@ -317,6 +317,13 @@ CONTROLS = [
     ("scripts/tracked_binaries.py", "if what and size > EXECUTABLE:", "if what and size > LARGEST:",
      "test_tracked_binaries", ("test_a_large_executable_is_refused", "test_a_staged_build_output_fails_and_is_named",
                                 "test_one_git_process_reads_every_large_file")),
+    # The tracked-binary check leaves the one list of quick checks, so a build output
+    # committed with --no-verify lands unnoticed (MISTAKES.yaml build-output-committed).
+    ("scripts/tree_checks.py", '    Check("no build output or huge file is tracked", script("tracked_binaries.py")),  # MISTAKES.yaml build-output-committed\n', "",
+     "test_tracked_binaries", "test_the_repo_checks_run_it"),
+    # ... or leaves the landing, so it reaches main.
+    ("../tools/maintainer/land-pr.sh", "python3 -B .github/scripts/tree_checks.py --base origin/main --upstream refs/upstream/main\n", "",
+     "test_tracked_binaries", "test_the_landing_runs_it_before_the_push"),
     # Only direct dependents count, so a change two crates down skips controls it can break.
     ("scripts/stack_scope.py", "if folder not in reach and deps & reach:", "if folder not in reach and deps & changed:",
      "test_stack_scope", ("test_a_crate_change_reaches_every_crate_built_on_it", "test_parts_follow_the_number_of_controls",
@@ -413,7 +420,7 @@ CONTROLS = [
     (CHECK, '"rev-list", "--first-parent", main_ref', '"rev-list", main_ref',
      "test_check.MergeOf", "test_a_merge_with_something_else_than_main_is_refused"),
     # The line names the merge, which exists nowhere but on the runner.
-    (CHECK, '(args.merge_of or git("rev-parse", "HEAD").stdout.strip())[:12]', 'git("rev-parse", "HEAD").stdout.strip()[:12]',
+    (CHECK, "(args.merge_of or current)[:12]", 'git("rev-parse", "HEAD").stdout.strip()[:12]',
      "test_check.Report", "test_a_merge_with_main_names_the_branch_and_not_the_merge"),
     # All branches checked from main share one run, and each new one cancels the last.
     ("workflows/check-branch.yml", "  group: check-branch-${{ inputs.branch && format('refs/heads/{0}', inputs.branch) || github.ref }}",
@@ -525,6 +532,9 @@ CONTROLS = [
      "test_floor_docs", "test_a_document_listed_twice_or_gone_is_refused"),
     ("scripts/floor_docs.py", "for n in sorted(listed - real)]", "for n in sorted(set())]",
      "test_floor_docs", "test_a_listed_script_that_is_gone_is_refused"),
+    # A commit's message may close the issue of an open row.
+    ("scripts/plan.py", ' | closes(messages(args.commits) if args.commits else "")', "",
+     "test_plan.Plan.test_the_command_reads_the_commits_it_is_given", "test_the_command_reads_the_commits_it_is_given"),
     # A not-planned cell shows a count, as if the work were coming.
     ("scripts/support_matrix.py", "cells.append([status, note, issue, NOT_PLANNED])", 'cells.append([status, note, issue, "0/0 features"])',
      "test_support_matrix", "test_a_not_planned_cell_says_so_and_counts_nothing"),
@@ -760,7 +770,7 @@ CONTROLS = [
      "  group: welcome-${{ github.event_name }}\n",
      "test_ci_slots", "test_each_issue_is_greeted_in_its_own_line_by_a_step_of_ours"),
     # A matrix takes a machine for every part at once again.
-    (ANTT, "      max-parallel: 6\n      matrix:\n        part:", "      matrix:\n        part:",
+    (ANTT, "      max-parallel: 2   # .github/ci-budget.yaml matrix_parallel\n      matrix:\n        part:", "      matrix:\n        part:",
      "test_ci_slots", "test_the_tree_keeps_to_its_budget"),
     # The repo checks start beside the slot step, on a run that is sent back.
     (ANTT, "    needs: changes\n    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.result == 'success') }}\n", "",
@@ -811,7 +821,8 @@ CONTROLS = [
     ("scripts/pr_box.py", "if NO_LLM.search(text) and not LLM.search(text):", "if True:",
      "test_pr_box", ("test_the_agent_declares_it_too", "test_an_agent_that_does_not_say_green_or_who_it_is_is_sent_back",
                      "test_who_is_sent_back_reads_how_an_agent_helps_its_owner",
-                     "test_the_template_asks_for_the_line_and_does_not_pass_as_it_stands")),
+                     "test_the_template_asks_for_the_line_and_does_not_pass_as_it_stands",
+                     "test_a_newer_pull_request_names_surface_os_and_machine")),
     # The bot starts any failed run again, whatever failed in it.
     ("scripts/automerge_bot.py", 's["name"] == BOX_STEP and s["conclusion"] == "failure"', 's["name"] == BOX_STEP',
      "test_automerge_bot", "test_a_run_that_failed_for_another_reason_is_left_alone"),
@@ -1103,7 +1114,7 @@ def run(control):
                         ignore=shutil.ignore_patterns("__pycache__"))  # test_crate_checks.py runs it
         shutil.copytree(ROOT / "tools/maintainer", base / "tools/maintainer",
                         ignore=shutil.ignore_patterns("__pycache__"))  # test_land_pr.py runs the landing script
-        shutil.copy2(ROOT / "tools/check.py", base / "tools/check.py")
+        shutil.copy2(ROOT / "tools/check.py", base / "tools/check.py")  # test_check.py and test_tracked_binaries.py read it
         apply(base, rel, old, new)
         out = subprocess.run(
             [sys.executable, "-B", "-m", "unittest", module],

@@ -143,6 +143,35 @@ fn the_time_is_checked_to_the_second_at_both_ends() {
     assert_eq!(run(&at(NOT_AFTER + 1)), Err(CertError::Expired));
 }
 
+/// What `verify_again` says of a chain: the question before a session is resumed.
+fn again(verifier: &RootVerifier, chain: &[Vec<u8>], name: &ServerName) -> Result<(), CertError> {
+    let refs: Vec<&[u8]> = chain.iter().map(|c| c.as_slice()).collect();
+    verifier.verify_again(&refs, name)
+}
+
+#[test]
+fn a_chain_is_judged_again_for_a_resumption_by_time_name_and_roots_and_without_a_signature() {
+    let p = pki();
+    let at = |now| RootVerifier::at(roots(&[&p.root]), now);
+    let name = dns_name("example.com");
+    assert_eq!(again(&at(NOW), &p.chain, &name), Ok(()));
+    assert_eq!(again(&at(NOW), &p.chain, &ServerName::Ip("192.0.2.7".parse().unwrap())), Ok(()));
+    // a session does not outlive its certificate, to the second
+    assert_eq!(again(&at(NOT_AFTER), &p.chain, &name), Ok(()));
+    assert_eq!(again(&at(NOT_AFTER + 1), &p.chain, &name), Err(CertError::Expired));
+    assert_eq!(again(&at(NOT_BEFORE - 1), &p.chain, &name), Err(CertError::Expired));
+    // nor is it good for another name, for roots that changed, or for a chain that is not the one that was judged
+    assert_eq!(again(&at(NOW), &p.chain, &dns_name("example.org")), Err(CertError::NotForName));
+    assert_eq!(again(&at(NOW), &p.chain, &dns_name("exa mple.com")), Err(CertError::Bad));
+    assert_eq!(again(&RootVerifier::at(Arc::new(Roots::new()), NOW), &p.chain, &name), Err(CertError::UnknownIssuer));
+    assert_eq!(again(&at(NOW), &p.chain[..1], &name), Err(CertError::UnknownIssuer));
+    assert_eq!(again(&at(NOW), &[], &name), Err(CertError::Bad));
+    let mut changed = p.chain.clone();
+    let last = changed[0].len() - 1;
+    changed[0][last] ^= 1;
+    assert_eq!(again(&at(NOW), &changed, &name), Err(CertError::Bad));
+}
+
 #[test]
 fn the_system_clock_is_used_when_no_time_is_given() {
     // The certificates of `Parts::new` end in 2027-01-01, so on a clock that is right they are valid only until

@@ -439,6 +439,17 @@ pub struct QuicHandshake {
     machine: Machine,
 }
 
+#[cfg(test)]
+impl QuicHandshake {
+    /// Whether a client has what a session is made of. (It never has: nothing is resumed over QUIC.)
+    pub(crate) fn keeps_tickets(&self) -> bool {
+        match &self.machine {
+            Machine::Client(client) => crate::client::harness::keeps_tickets(client),
+            Machine::Server(_) => false,
+        }
+    }
+}
+
 fn check_config(alpn: &[Vec<u8>], params: &[u8]) -> std::result::Result<(), StartError> {
     if alpn.is_empty() {
         return Err(StartError::BadConfig("QUIC needs an application protocol"));

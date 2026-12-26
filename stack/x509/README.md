@@ -122,7 +122,7 @@ Certificate (`certificate`, `extensions`, `name`, `algorithm`, `time`):
 - **Built chains.** Chains of P-256 certificates, made and signed in the test, break one rule at a time: a CA flag, a key usage, a path length, a purpose, a limit.
 - **Clients.** `src/tests/client.rs` has chains of a client, made in the test: good, expired, not valid yet, another root, a hole in the chain, another key's signature, each wrong purpose and name constraints. `../client/src/tests/client_auth.rs` connects `openssl s_client` with certificates that OpenSSL made to a server with `ClientRootVerifier`.
 - **x509-limbo.** `src/testdata/limbo.txt` has 127 cases of [x509-limbo](https://github.com/C2SP/x509-limbo) (Apache-2.0), made by `limbo.py`: the rules and decisions below, name constraints and path building included. `X509_LIMBO=FILE x509-tests --ignored the_whole_limbo` runs the 9,769 cases of the whole suite that a server check can run (`limbo.py` writes the file), in about 4 seconds. Of those, 9,715 agree and 54 differ **for a reason that the test names**; a difference without a reason fails the test. All 9,572 BetterTLS cases agree (2,117 of the cases agree by a name constraint that refuses them, and 915 by being accepted). The 54 are choices: key identifiers are not required, the common name is not read, a root's own extensions are not read, no list of public suffixes, ML-DSA, and the like.
-- **Controls.** `controls.py` plants 182 bugs, one at a time, and requires that exactly the named tests fail.
+- **Controls.** `controls.py` plants 183 bugs, one at a time, and requires that exactly the named tests fail.
 
 ## Run
 

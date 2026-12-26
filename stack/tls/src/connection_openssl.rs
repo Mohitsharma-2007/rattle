@@ -18,6 +18,8 @@ use crate::client_auth::ClientAuth;
 use crate::client_auth::harness::Known;
 use crate::connection::{EcdsaP256, Failed, ServerConfig, ServerConnection, Status, SystemRandom};
 use crate::error::AlertDescription;
+use crate::ticket::harness::{Hands, START};
+use crate::ticket::Tickets;
 
 const LIMIT: Duration = Duration::from_secs(30);
 const CHACHA20: &str = "TLS_CHACHA20_POLY1305_SHA256";
@@ -83,6 +85,8 @@ struct Seen {
     failed: Option<Failed>,
     /// Whether a HelloRetryRequest was among the bytes that the server wrote.
     retried: bool,
+    /// Whether the handshake resumed a session.
+    resumed: bool,
 }
 
 /// The first client. If OpenSSL ends before it connects, the test fails and does not wait for ever.
@@ -110,6 +114,7 @@ fn serve(listener: TcpListener, config: Arc<ServerConfig>) -> Seen {
     let started = Instant::now();
     let mut status = conn.status();
     let mut client_certificate = None;
+    let mut resumed = false;
     let mut echoed = Vec::new();
     let mut sent = Vec::new();
     let mut buf = [0u8; 4096];
@@ -139,6 +144,7 @@ fn serve(listener: TcpListener, config: Arc<ServerConfig>) -> Seen {
         if matches!(conn.status(), Status::Connected { .. }) {
             status = conn.status();
             client_certificate = conn.client_certificate().map(<[u8]>::to_vec);
+            resumed = conn.is_resumed();
         }
         send(&mut stream, &mut sent, conn.output());
         match conn.status() {
@@ -157,7 +163,7 @@ fn serve(listener: TcpListener, config: Arc<ServerConfig>) -> Seen {
     let clean_end = conn.end_of_input().is_ok();
     let retried = sent.windows(32).any(|w| w == crate::server::HELLO_RETRY_REQUEST_RANDOM);
     let failed = if let Status::Failed(failed) = conn.status() { Some(failed) } else { None };
-    Seen { status, echoed, clean_end, client_certificate, failed, retried }
+    Seen { status, echoed, clean_end, client_certificate, failed, retried, resumed }
 }
 
 fn client(port: u16, suites: &str, groups: &str) -> Child {
@@ -279,6 +285,86 @@ fn openssl_s_client_with_a_certificate_is_known_and_without_one_is_let_in_or_ref
     assert_eq!(seen.failed.map(|f| f.alert.description), Some(AlertDescription::CertificateRequired));
     assert_eq!((seen.status, seen.echoed.as_slice(), line.as_str()), (Status::Handshaking, &b""[..], ""));
     assert!(said.contains("alert number 116"), "OpenSSL was not told: {said}");
+}
+
+/// One connection of `openssl s_client` with the options `extra`: a line goes in and has to come back, then the end of
+/// its input ends it. What the server saw, and what OpenSSL printed.
+fn one_line(config: &Arc<ServerConfig>, extra: &[&str]) -> (Seen, String) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let config = Arc::clone(config);
+    let server = thread::spawn(move || serve(listener, config));
+    let mut command = Command::new("openssl");
+    command.args(["s_client", "-connect", &format!("127.0.0.1:{port}"), "-tls1_3", "-servername", "localhost"]);
+    command.args(extra);
+    let child = command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn();
+    let mut child = child.expect("openssl starts");
+    let mut stdin = child.stdin.take().unwrap();
+    stdin.write_all(b"the same line\n").unwrap();
+    stdin.flush().unwrap();
+    // OpenSSL prints what it knows of the session and then what the server sends: the line, or the end.
+    let mut reader = BufReader::new(child.stdout.take().unwrap());
+    let (mut said, mut line) = (String::new(), String::new());
+    while line != "the same line\n" {
+        line.clear();
+        if reader.read_line(&mut line).unwrap_or(0) == 0 {
+            break;
+        }
+        said.push_str(&line);
+    }
+    drop(stdin);
+    let seen = server.join().expect("the server thread ends");
+    let _ = child.kill();
+    let _ = child.wait();
+    assert_eq!((seen.failed, seen.echoed.as_slice()), (None, &b"the same line\n"[..]), "{said}");
+    assert!(said.ends_with("the same line\n"), "the line did not come back: {said}");
+    (seen, said)
+}
+
+/// OpenSSL keeps the session of a first connection (`-sess_out`) and comes back with it (`-sess_in`): the handshake is
+/// resumed, twice with the same ticket, and it is a full one with a server that has other keys for its tickets and
+/// after the lifetime of the session, by the server's clock.
+#[test]
+fn openssl_s_client_resumes_with_its_ticket_and_not_with_other_keys_or_after_the_lifetime() {
+    if !openssl_is_usable() {
+        return;
+    }
+    let folder = Folder(std::env::temp_dir().join(format!("rattle-tls-resume-{}", std::process::id())));
+    std::fs::create_dir_all(&folder.0).unwrap();
+    let ours = make_identity(&folder, "localhost");
+    let hands = Hands::at(START);
+    let config_with = |tickets: Tickets| {
+        let mut config = ServerConfig::new(vec![ours.certificate.clone()], Box::new(EcdsaP256(ours.key.clone())));
+        config.tickets = Some(Arc::new(tickets));
+        Arc::new(config)
+    };
+    let tickets = || Tickets::with(Box::new(SystemRandom), Box::new(hands.clone()), 3600).unwrap();
+    let (config, other) = (config_with(tickets()), config_with(tickets()));
+    let session = folder.0.join("session.pem");
+    let session = session.to_str().unwrap();
+
+    // a client that offers nothing: a full handshake, and a ticket to keep
+    let (seen, said) = one_line(&config, &["-sess_out", session]);
+    assert!(!seen.resumed && said.contains("New, TLSv1.3"), "{said}");
+    assert!(std::fs::metadata(session).is_ok_and(|file| file.len() > 0), "OpenSSL kept no session: {said}");
+    // a good ticket, and the same one again
+    for _ in 0..2 {
+        hands.forward(60_000);
+        let (seen, said) = one_line(&config, &["-sess_in", session]);
+        assert!(seen.resumed && said.contains("Reused, TLSv1.3"), "{said}");
+    }
+    // a ticket that this server cannot open: sealed with other keys
+    let (seen, said) = one_line(&other, &["-sess_in", session]);
+    assert!(!seen.resumed && said.contains("New, TLSv1.3"), "{said}");
+    // a ticket that is too old: one millisecond before the hour it is good, at the hour it is not
+    hands.set(START + 3_600_000 - 1);
+    assert!(one_line(&config, &["-sess_in", session]).0.resumed);
+    hands.set(START + 3_600_000);
+    let (seen, said) = one_line(&config, &["-sess_in", session]);
+    assert!(!seen.resumed && said.contains("New, TLSv1.3"), "{said}");
+    // and a server without tickets takes none
+    let plain = Arc::new(ServerConfig::new(vec![ours.certificate.clone()], Box::new(EcdsaP256(ours.key.clone()))));
+    assert!(!one_line(&plain, &["-sess_in", session]).0.resumed);
 }
 
 /// `suites` is the client's list. The server has to take ChaCha20 if it is there.

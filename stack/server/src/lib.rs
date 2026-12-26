@@ -99,8 +99,9 @@ mod asynch;
 pub use asynch::{serve_async, AsyncConfig, MAX_ASYNC_CONNECTIONS};
 
 mod h2;
+mod tunnel;
 
-pub use h2::{answer_of, fields_of, request_of, Bad, MAX_STREAMS};
+pub use h2::{answer_of, fields_of, request_of, Bad, MAX_STREAMS, MAX_TUNNELS};
 
 use http::chunked::{self, Decoder};
 use http::request::{parse, Framing, Parsed, Refused, Request, MAX_HEAD};
@@ -204,6 +205,10 @@ struct State {
     /// Of `open`, the ones that a `101` handed over (or is about to): what
     /// `MAX_UPGRADED` limits.
     switched: usize,
+    /// WebSockets over HTTP/2 (RFC 8441), each with a thread of its own: they share `MAX_UPGRADED` with the
+    /// switched connections. Their connections are not switched: one still serves requests, and is one of
+    /// `MAX_CONNECTIONS`. (Always 0 in the async mode, which has no HTTP/2.)
+    tunnels: usize,
     /// The accept loop still owns the listener.
     accepting: bool,
     next: u64,
@@ -419,7 +424,7 @@ impl<T: Transport> Server<T> {
                 SocketAddr::new(Ipv4Addr::LOCALHOST.into(), local.port()),
             ],
         };
-        let state = State { open: 0, switched: 0, handshaking: 0, accepting: true, next: 0, conns: Vec::new(), report: None };
+        let state = State { open: 0, switched: 0, tunnels: 0, handshaking: 0, accepting: true, next: 0, conns: Vec::new(), report: None };
         let shared = Shared {
             stopping: AtomicBool::new(false),
             failed: AtomicU64::new(0),
@@ -712,12 +717,30 @@ fn serve_connection<T: Transport>(socket: &Arc<TcpStream>, router: &Router<Handl
     let reserved = Cell::new(false);
     let reserve = || {
         let mut state = shared.state();
-        let free = state.switched < MAX_UPGRADED;
+        let free = state.switched + state.tunnels < MAX_UPGRADED;
         if free {
             state.switched += 1;
             reserved.set(true);
         }
         free
+    };
+    // How many of those places the WebSockets of this connection hold, if it speaks HTTP/2. The connection is not
+    // switched by them: it still serves requests, and counts as one of `MAX_CONNECTIONS`.
+    let tunnels = Cell::new(0usize);
+    let reserve_tunnel = || {
+        let mut state = shared.state();
+        let room = state.tunnels + state.switched < MAX_UPGRADED;
+        if room {
+            state.tunnels += 1;
+            tunnels.set(tunnels.get() + 1);
+        }
+        room
+    };
+    let release_tunnel = || {
+        if tunnels.get() > 0 {
+            shared.state().tunnels -= 1;
+            tunnels.set(tunnels.get() - 1);
+        }
     };
     // A client that hangs up early is its own problem, not ours.
     let life = Life {
@@ -729,6 +752,8 @@ fn serve_connection<T: Transport>(socket: &Arc<TcpStream>, router: &Router<Handl
         can_switch: true,
         prior_knowledge: T::RAW,
         reserve: Some(&reserve),
+        reserve_tunnel: Some(&reserve_tunnel),
+        release_tunnel: Some(&release_tunnel),
     };
     // (HTTP/2 ends with its last answer or its GOAWAY, as it does when `run` finds the preface.)
     let ran = if transport.speaks_http2(&stream) { h2::serve(&mut stream, router, &life, Vec::new()).map(|()| End::Answered) } else { run(&mut stream, router, &life) };
@@ -758,6 +783,8 @@ fn serve_connection<T: Transport>(socket: &Arc<TcpStream>, router: &Router<Handl
         // Also in the middle of an answer that could not be written.
         Err(_) => transport.abandon(stream),
     }
+    // (HTTP/2 gives each WebSocket's place back before it returns; this is for the day that it does not.)
+    shared.state().tunnels -= tunnels.get();
     reserved.get()
 }
 
@@ -912,6 +939,11 @@ struct Life<'a> {
     /// Asked before a `101` is written: whether there is a place for one more
     /// switched connection, which this call then holds. None: no limit.
     reserve: Option<&'a dyn Fn() -> bool>,
+    /// Asked before a WebSocket over HTTP/2 is answered: whether there is a place for it among those of the
+    /// switched connections, which it then holds. None: no limit.
+    reserve_tunnel: Option<&'a dyn Fn() -> bool>,
+    /// Gives back a place that `reserve_tunnel` gave: the WebSocket is over, and its handler's thread has ended.
+    release_tunnel: Option<&'a dyn Fn()>,
 }
 
 /// The most that one `write` is given. The timeout of a socket is meant for
@@ -970,7 +1002,7 @@ fn put(stream: &mut impl Write, life: &Life, mut bytes: &[u8]) -> io::Result<()>
 /// written of it may look whole.
 pub fn handle(stream: &mut (impl Read + Write), router: &Router<Handler>) -> io::Result<()> {
     let never = AtomicBool::new(false);
-    let life = Life { stopping: &never, set_timeout: None, set_write_timeout: None, timeout: TIMEOUT, peer: None, can_switch: false, prior_knowledge: true, reserve: None };
+    let life = Life { stopping: &never, set_timeout: None, set_write_timeout: None, timeout: TIMEOUT, peer: None, can_switch: false, prior_knowledge: true, reserve: None, reserve_tunnel: None, release_tunnel: None };
     match run(stream, router, &life)? {
         End::Cut => Err(io::Error::new(ErrorKind::UnexpectedEof, "the answer broke off")),
         End::Quiet | End::Answered | End::Switch(..) => Ok(()),

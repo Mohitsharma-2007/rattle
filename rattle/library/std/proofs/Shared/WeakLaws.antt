@@ -6,8 +6,8 @@ mod WeakLaws {𝓁} where
 from Rattle.core.specs.Traits.Hash use each
 from Rattle.std.crate.proofs.Shared.ArcLaws {𝓁} use arc_arguments, for_subtypes, handle_subtype
 from Rattle.std.specs.Owners.Arc {𝓁} use
-    Address, FirstAddress, arc_to, counts_definition, counts_meaning, fhandle, fone_observer, fview,
-    inner_type, observer_definition, observer_meaning
+    Address, FirstAddress, arc_to, counts_definition, counts_meaning, fhandle, fobserver_of,
+    fone_observer, fview, fview_of, inner_type, observer_definition, observer_meaning
 from Rattle.std.specs.Owners.Lives use Sharing, life
 use Rattle.std.types {𝓁} as types
 from RattleAssertions.Assertion {𝓁} use Resources, emp, ◌∗◌, ◌⊢◌
@@ -88,7 +88,7 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄
     (it : Defines observer_head.id (as_observer S.declarations)) where
   any_observer_in : (Self : Concrete) (T : Name) (m : Model) (p : Pointer)
       → IsPlace (inner_type (concrete_of T)) p
-      → mean (fone_observer (concrete_of T) T p) ⊢ own (AnyObserver Self T) m (arc_to Self p)
+      → mean (fobserver_of (concrete_of T) T m p) ⊢ own (AnyObserver Self T) m (arc_to Self p)
   any_observer_in Self T m p is_place =
       choosing _ (p, is_place, refl) itself
       ⨾ pack m (arc_to Self p) it Self (arc_arguments Self T)
@@ -106,24 +106,29 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄
           ⨾ for_each λ z. choosing _ z (
               for_each λ y.
                 choosing _ y
-                  (mono (handle_subtype (concrete_of T) T y.0 z.0 y.1 is_below) itself)))
+                  (mono (handle_subtype (concrete_of T) T m z.0 y.0 is_below) itself)))
 
   pub observer_in : (T : Name) (m : Model) (p : Pointer)
       → IsPlace (inner_type (concrete_of T)) p
-      → mean (fone_observer (concrete_of T) T p) ⊢ own (Observer T) m (observer_value T p)
+      → mean (fobserver_of (concrete_of T) T m p) ⊢ own (Observer T) m (observer_value T p)
   observer_in T = any_observer_in (concrete_of (Observer T)) T
 
   pub observer_out : (T : Name) (m : Model) (v : Value)
       → own (Observer T) m v
         ⊢ exists λ (z : Address (concrete_of T) (concrete_of (Observer T)) v).
-          mean (fone_observer (concrete_of T) T z.0)
+          mean (fobserver_of (concrete_of T) T m z.0)
   observer_out T = any_observer_out (concrete_of (Observer T)) T
+
+  -- For the pointers to a `dyn`, which don't say whose value it is.
+  pub of_any_value : (T : Name) (m : Model) (p : Pointer)
+      → mean (fobserver_of (concrete_of T) T m p) ⊢ mean (fone_observer (concrete_of T) T p)
+  of_any_value T m p = for_each λ y. choosing _ (m, y.0, y.1) itself
 
 mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ (it : Defines counts_head.id (as_counts S.declarations))
     (κ : Lifetime) (T : Name) (m : Model) where
   pub counts_in : (other : Value) (p : Pointer)
       → IsPlace (inner_type (concrete_of T)) p
-      → mean (fview (concrete_of T) T κ p)
+      → mean (fview_of (concrete_of T) T m κ p)
         ⊢ own
             (Counts κ T)
             m
@@ -136,7 +141,7 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ (it : Defines counts_head.id (as_cou
   pub counts_out : (v : Value)
       → own (Counts κ T) m v
         ⊢ exists λ (z : FirstAddress (concrete_of T) (concrete_of (Counts κ T)) v).
-          mean (fview (concrete_of T) T κ z.0)
+          mean (fview_of (concrete_of T) T m κ z.0)
   counts_out v =
       let Self = concrete_of (Counts κ T) in
       unpack Self m v it (counts_arguments Self κ T) (
@@ -148,8 +153,8 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ (it : Defines counts_head.id (as_cou
           λ ρ U longer is_below.
             along (λ c. mean ((counts_meaning c Self U ρ).owned m v)) (same_concrete is_below)
             ⨾ for_each λ z. choosing _ z (
-                for_each λ y. choosing _ y (
-                  mono (handle_subtype (concrete_of T) T y.0 z.0 y.1 is_below)
+                for_each λ s. choosing _ s (
+                  mono (handle_subtype (concrete_of T) T m z.0 s is_below)
                     (included_shorter _ longer))))
 
   -- The handle, with a token for the counts.
@@ -157,15 +162,15 @@ mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ (it : Defines counts_head.id (as_cou
       → τ.lifetime ⊑ κ
       → own (Counts κ T) m v ∗ alive τ
         ⇛ exists λ (z : FirstAddress (concrete_of T) (concrete_of (Counts κ T)) v).
-          exists λ (y : Model × (s : Sharing) × (σ : Token) × σ.lifetime ⊑ (life s.block)).
-            mean (fhandle (concrete_of T) T y.0 z.0 y.1)
-            ∗ alive y.2
-            ∗ step_to borrow_world (alive y.2) (alive τ)
+          exists λ (y : (s : Sharing) × (σ : Token) × σ.lifetime ⊑ (life s.block)).
+            mean (fhandle (concrete_of T) T m z.0 y.0)
+            ∗ alive y.1
+            ∗ step_to borrow_world (alive y.1) (alive τ)
   counts_open τ v lasts = by do
     begin [ "counts", "alive" ]
     z ← obtain "counts" (counts_out v)
-    y ← obtain "counts" itself
+    s ← obtain "counts" itself
     have [ "counts" ] [ "handle", "included" ] itself
-    update [ "included", "alive" ] [ "alive" ] (on_borrows emp (extend (life y.1.block) τ lasts))
+    update [ "included", "alive" ] [ "alive" ] (on_borrows emp (extend (life s.block) τ lasts))
     σ ← obtain "alive" itself
-    finish [ "handle", "alive" ] (choosing _ z (choosing _ (y.0, y.1, σ.0, σ.1) itself))
+    finish [ "handle", "alive" ] (choosing _ z (choosing _ (s, σ.0, σ.1) itself))

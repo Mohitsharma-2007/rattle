@@ -10,12 +10,12 @@ use crate::intrinsics;
 use super::adding::{add_one, try_add_one};
 use super::{Arc, ArcInner};
 
-/// It keeps an `Arc`'s block, but not its value.
+/// It keeps an `Arc`'s block, but not its value. A contract sees the value that the block has, or had.
 pub(super) struct Observer<T>(pub(super) NonNull<ArcInner<T>>);
 
 unsafe impl<T> Owns for Observer<T> {
-    ghost Value = { Unit };
-    ghost decode = { λ _ _. tt };
+    ghost Value = { T };
+    ghost decode = { T-decode };
     ghost definition = { specs.arc.observer_definition Self-mir T-name };
 }
 
@@ -49,16 +49,19 @@ unsafe impl<#[may_dangle] T> Drop for Observer<T> {
 }
 
 /// The right to take one step on a block's counts, which an owner or an observer lends.
+/// A contract sees the value that the block has, or had.
 pub(super) struct Counts<'a, T>(pub(super) NonNull<ArcInner<T>>, pub(super) PhantomData<&'a ()>);
 
 unsafe impl<'a, T> Owns for Counts<'a, T> {
-    ghost Value = { Unit };
-    ghost decode = { λ _ _. tt };
+    ghost Value = { T };
+    ghost decode = { T-decode };
     ghost definition = { specs.arc.counts_definition Self-mir T-name lifetime-a };
 }
 
 impl<'a, T> Counts<'a, T> {
-    pub(super) fn of_owner(owner: &'a Arc<T>) -> Counts<'a, T> {
+    pub(super) fn of_owner(owner: &'a Arc<T>) -> Counts<'a, T>
+        ensures { result ≡ owner.now }
+    {
         Counts(owner.0, PhantomData)
     }
 
@@ -87,7 +90,9 @@ impl<'a, T> Counts<'a, T> {
     }
 
     /// It fails if the count is 0, full or locked, or changes meanwhile.
-    pub(super) fn try_own(self) -> Option<Arc<T>> {
+    pub(super) fn try_own(self) -> Option<Arc<T>>
+        ensures { elim result [ Some owner ↦ owner ≡ self | None ↦ ⊤ ] }
+    {
         let Counts(inner, _) = self;
         let place: *mut ArcInner<T> = unsafe { intrinsics::retype(inner) };
         if unsafe { try_add_one(&raw mut (*place).owners) } {
@@ -96,7 +101,9 @@ impl<'a, T> Counts<'a, T> {
         None
     }
 
-    pub(super) fn observe(self) -> Observer<T> {
+    pub(super) fn observe(self) -> Observer<T>
+        ensures { result ≡ self }
+    {
         let Counts(inner, _) = self;
         let place: *mut ArcInner<T> = unsafe { intrinsics::retype(inner) };
         unsafe { add_one(&raw mut (*place).observers) };
