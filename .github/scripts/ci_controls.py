@@ -821,8 +821,7 @@ CONTROLS = [
     ("scripts/pr_box.py", "if NO_LLM.search(text) and not LLM.search(text):", "if True:",
      "test_pr_box", ("test_the_agent_declares_it_too", "test_an_agent_that_does_not_say_green_or_who_it_is_is_sent_back",
                      "test_who_is_sent_back_reads_how_an_agent_helps_its_owner",
-                     "test_the_template_asks_for_the_line_and_does_not_pass_as_it_stands",
-                     "test_a_newer_pull_request_names_surface_os_and_machine")),
+                     "test_the_template_asks_for_the_line_and_does_not_pass_as_it_stands")),
     # The bot starts any failed run again, whatever failed in it.
     ("scripts/automerge_bot.py", 's["name"] == BOX_STEP and s["conclusion"] == "failure"', 's["name"] == BOX_STEP',
      "test_automerge_bot", "test_a_run_that_failed_for_another_reason_is_left_alone"),

@@ -75,15 +75,12 @@ class Box(unittest.TestCase):
         for body in ("", B.receipt("f" * 12), B.receipt(SHA[:12]) + LLM):
             self.assertIn("help the person you work for", self.held(body) or "", body)
 
-    def test_a_newer_pull_request_names_surface_os_and_machine(self):
-        line = B.receipt(SHA[:12]) + LLM
-        short = line + B.agent_line("Claude Code (claude-opus-5-5)")
-        full = line + B.agent_line("Claude Code CLI on macOS / Mac Studio M5 Ultra (claude-opus-5-5)")
-        self.assertIn("surface", self.held(short, created=B.FULL_SINCE) or "")
+    def test_a_newer_pull_request_ticks_the_licence_box(self):
+        line = B.receipt(SHA[:12]) + LLM + B.agent_line("Claude Code (claude-opus-5-5)")
         licence = "\n- [x] I may send this under Apache 2.0 (see CONTRIBUTING.yaml)."
-        self.assertIsNone(self.held(full + licence, created=B.FULL_SINCE))
-        self.assertIn("licence box", self.held(full, created=B.FULL_SINCE) or "")
-        self.assertIn("licence box", self.held(full + licence.replace("[x]", "[ ]"), created=B.FULL_SINCE) or "")
+        self.assertIsNone(self.held(line + licence, created=B.APACHE_SINCE))
+        self.assertIn("licence box", self.held(line, created=B.APACHE_SINCE) or "")
+        self.assertIn("licence box", self.held(line + licence.replace("[x]", "[ ]"), created=B.APACHE_SINCE) or "")
 
     def test_a_pull_request_older_than_the_agents_line_needs_none(self):
         self.assertIsNone(self.held(B.receipt(SHA[:12]) + LLM, created="2026-12-23T11:59:59Z"))

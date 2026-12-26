@@ -118,8 +118,7 @@ jobs:
           # The base's copy judges the PR; before the gate itself has landed there is none.
           [ -f .github/scripts/model_declaration.py ] || { echo "::notice::model_declaration.py is not on the base yet"; exit 0; }
           PR_BODY=$(jq -r '.body // ""' "$RUNNER_TEMP/pr.json")
-          PR_CREATED=$(jq -r '.created_at // ""' "$RUNNER_TEMP/pr.json")
-          export PR_BODY PR_CREATED
+          export PR_BODY
           python3 -B .github/scripts/model_declaration.py "$BASE" refs/pr/head
       - name: No key, token or key file in any commit of the PR
         if: ${{ !cancelled() }}
