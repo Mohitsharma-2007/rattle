@@ -31,11 +31,14 @@ pub fn crate_name(dir: &Path) -> Result<String, String> {
     if valid_ident(&name) { Ok(name) } else { Err(format!("{}: the folder's name is not a crate name", dir.display())) }
 }
 
+/// Returns whether `name` is a valid module or crate identifier: it starts
+/// with an ASCII letter or `_` and continues with ASCII letters, digits or `_`.
 fn valid_ident(name: &str) -> bool {
     let mut chars = name.chars();
     chars.next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_') && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
+/// Reads a UTF-8 source file, refusing files larger than [`MAX_FILE`] bytes.
 fn read(path: &Path) -> Result<String, String> {
     let size = fs::metadata(path).map_err(|e| format!("{}: {e}", path.display()))?.len();
     if size > MAX_FILE {
