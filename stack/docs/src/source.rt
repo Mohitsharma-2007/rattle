@@ -39,6 +39,8 @@ pub struct Item {
     pub members: Vec<Member>,
 }
 
+/// One named member of a public struct or enum: a field or a variant,
+/// with `kind` set to `"field"` or `"variant"`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Member {
     pub kind: &'static str,
@@ -325,6 +327,8 @@ fn split_group(text: &str) -> Vec<&str> {
     parts
 }
 
+/// Joins `prefix` and `path` with `::`, omitting the separator when either
+/// side is empty.
 fn join_path(prefix: &str, path: &str) -> String {
     if prefix.is_empty() {
         path.to_string()
@@ -386,6 +390,8 @@ struct TypeBody {
 }
 
 impl TypeBody {
+    /// Consumes one line of a public struct or enum body. On the closing
+    /// brace, records its fields or variants on the item and returns `None`.
     fn read(mut self, code: &[char], module: &mut Module) -> Option<Self> {
         for &c in code {
             match c {
